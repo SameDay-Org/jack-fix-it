@@ -1,4 +1,4 @@
-import "@/i18n";
+import i18n from "@/i18n";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
@@ -7,7 +7,6 @@ import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { Image } from "react-native";
 
 import { ApiError, apiGet } from "@/api";
-import i18n from "@/i18n";
 import { dismissToast, toastStore } from "@/components/ui/toast";
 
 import type { ReceiptOut } from "../api";
