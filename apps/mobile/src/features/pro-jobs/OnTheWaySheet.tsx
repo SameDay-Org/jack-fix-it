@@ -59,7 +59,7 @@ export function OnTheWaySheet() {
   }, [busy, leave, leaving, sameSession, usable]);
   if (!job) return null;
 
-  const name = customerName(job) ?? t("proJobs.customerFallback");
+  const name = customerName(t, job) ?? t("proJobs.customerFallback");
   const minutes = choice === null ? null : choice.kind === "preset" ? choice.minutes : custom;
   const arrival = minutes === null ? null : formatTimeOfDay(pickedAt + minutes * MINUTE_MS);
 

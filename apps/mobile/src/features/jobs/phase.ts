@@ -101,8 +101,15 @@ export function firstName(name: string | null): string | null {
   return name?.trim().split(/\s+/)[0] || null;
 }
 
-/** The pro as a sentence starts with them ("Dan", "Your pro") and inside one ("your pro"). */
+/**
+ * The pro as a sentence starts with them ("Dan", "Your pro") and inside one ("your pro"). A
+ * deleted account (#592) is "Deleted user" in both, whole: never through `firstName`.
+ */
 export function proNames(t: TFunction, job: CustomerJob): { lead: string; inline: string } {
+  if (job.pro.pro_deleted) {
+    const deleted = t("common.deletedUser");
+    return { lead: deleted, inline: deleted };
+  }
   const first = firstName(job.pro.name);
   return {
     lead: first ?? t("jobs.pro.fallback"),

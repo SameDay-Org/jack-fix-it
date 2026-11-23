@@ -31,16 +31,17 @@ export function useJobChoices(): JobChoice[] {
   const { active } = useActiveJob();
   const { data: proJobs } = useProJobs({ refetchOnReturn: false });
 
+  // A deleted account (#592) is "Deleted user"; a name the API withholds leaves "My job".
+  const deleted = t("common.deletedUser");
   if (active) {
     const { id, pro } = active.job;
-    return [
-      { id, label: pro.name ? t("support.job.withPro", { name: pro.name }) : t("support.job.own") },
-    ];
+    const name = pro.pro_deleted ? deleted : pro.name;
+    return [{ id, label: name ? t("support.job.withPro", { name }) : t("support.job.own") }];
   }
-  return (proJobs ?? []).map(({ id, customer_first_name: name }) => ({
-    id,
-    label: name ? t("support.job.forCustomer", { name }) : t("support.job.own"),
-  }));
+  return (proJobs ?? []).map(({ id, customer_first_name, customer_deleted }) => {
+    const name = customer_deleted ? deleted : customer_first_name;
+    return { id, label: name ? t("support.job.forCustomer", { name }) : t("support.job.own") };
+  });
 }
 
 export type ContactForm = {

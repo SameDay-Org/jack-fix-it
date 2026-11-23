@@ -52,9 +52,15 @@ export const whenLabel = (
     time: formatTimeOfDay(Date.parse(iso), locale),
   });
 
-/** The customer's first name, or null when the API has none to show. */
-export const customerName = (job: Pick<ProJob, "customer_first_name">): string | null =>
-  job.customer_first_name?.trim() || null;
+/**
+ * The customer's first name, "Deleted user" for a deleted account (#592), or null when the API has
+ * none to show.
+ */
+export const customerName = (
+  t: TFunction,
+  job: Pick<ProJob, "customer_first_name" | "customer_deleted">,
+): string | null =>
+  job.customer_deleted ? t("common.deletedUser") : job.customer_first_name?.trim() || null;
 
 /** The address in two lines: the street (and unit), then "City, ST 33301". */
 export function addressLines(address: JobAddress): [string, string] {

@@ -7,6 +7,7 @@ import { isAvailableAsync, shareAsync } from "expo-sharing";
 import { Image } from "react-native";
 
 import { ApiError, apiGet } from "@/api";
+import i18n from "@/i18n";
 import { dismissToast, toastStore } from "@/components/ui/toast";
 
 import type { ReceiptOut } from "../api";
@@ -169,6 +170,29 @@ describe("ReceiptScreen (#62)", () => {
     expect(paper().getByText("Receipt JF-000124")).toBeTruthy();
     expect(paper().getByText("Thank you for using Jack Fix It.")).toBeTruthy();
     expect(screen.getByLabelText("Total paid, $137.50")).toBeTruthy();
+  });
+
+  // #592: a deleted pro's account comes with no name and the flag; the words go whole.
+  it("names a deleted pro 'Deleted user' on the paper and on the tip line, in both languages", async () => {
+    await renderScreen(async () => receipt({ pro_name: null, pro_deleted: true }));
+    await screen.findByTestId("receipt-paper");
+
+    expect(paper().getByText("With Deleted user")).toBeTruthy();
+    expect(screen.getByLabelText("Tip for Deleted user, $12.50")).toBeTruthy();
+
+    await act(async () => {
+      await i18n.changeLanguage("es");
+    });
+    try {
+      expect(paper().getByText("Con Usuario eliminado")).toBeTruthy();
+      expect(paper().getByTestId("receipt-line-tip")).toHaveTextContent(
+        /Propina para Usuario eliminado/,
+      );
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en");
+      });
+    }
   });
 
   it("an amount that went back is its own dated line, with the status that says so", async () => {

@@ -457,6 +457,53 @@ describe("the job chat screen (#74)", () => {
     });
   });
 
+  // #592: a deleted account comes with no name and the flag: "Deleted user", whole, no initials.
+  describe("a deleted account", () => {
+    it("calls a deleted pro 'Deleted user' in the bar and in the empty state, with no initials", async () => {
+      mockApi.customerJob = customerJob({
+        pro: { ...customerJob().pro, name: null, pro_deleted: true },
+      });
+      await renderChat();
+      const empty = await screen.findByTestId("chat-empty");
+      await waitFor(() =>
+        expect(screen.getByTestId("chat-peer-name").props.children).toBe("Deleted user"),
+      );
+
+      expect(within(empty).getByText("Say hello to Deleted user")).toBeTruthy();
+      const bar = screen.getByTestId("chat-top-bar");
+      expect(within(bar).queryByText("DU", HIDDEN)).toBeNull();
+      expect(within(bar).queryByText("D", HIDDEN)).toBeNull();
+      expect(within(empty).queryByText("DU", HIDDEN)).toBeNull();
+    });
+
+    it("calls a deleted customer 'Deleted user' to the pro", async () => {
+      setSession(signedIn({ role: "pro" }), 1);
+      mockApi.proJob = proJob({ customer_first_name: null, customer_deleted: true });
+      mockApi.messages = () => Promise.resolve(page([message(1, { sender: "customer" })]));
+      await renderChat(PRO_URL);
+      await screen.findByTestId("chat-list");
+
+      const bar = screen.getByTestId("chat-top-bar");
+      await waitFor(() =>
+        expect(within(bar).getByTestId("chat-peer-name").props.children).toBe("Deleted user"),
+      );
+      expect(within(bar).queryByText("DU", HIDDEN)).toBeNull();
+    });
+
+    it("a false flag keeps the fallback for a withheld name", async () => {
+      mockApi.customerJob = customerJob({
+        pro: { ...customerJob().pro, name: null, pro_deleted: false },
+      });
+      mockApi.messages = () => Promise.resolve(page([message(1)]));
+      await renderChat();
+      await screen.findByTestId("chat-list");
+
+      await waitFor(() =>
+        expect(screen.getByTestId("chat-peer-name").props.children).toBe("Your pro"),
+      );
+    });
+  });
+
   describe("loading and empty", () => {
     it("shows the skeleton while the first page is on its way, then the list", async () => {
       const held = deferred<ChatPage>();

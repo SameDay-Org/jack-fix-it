@@ -68,7 +68,7 @@ const SAVE_REVEAL_MARGIN = 24;
 
 /** The customer's first name, or "the customer" in the middle of a sentence. */
 const nameOf = (t: TFunction, job: ProJob): string =>
-  customerName(job) ?? t("proJobs.customerFallback");
+  customerName(t, job) ?? t("proJobs.customerFallback");
 
 /** The time the hero shows for each step, and the label above it. */
 function heroTime(job: ProJob, step: JobStep): { label: Exclude<JobStep, "locked">; at: string } {
@@ -255,7 +255,7 @@ export function ProJobScreen() {
             <ChatEntry
               jobId={data.id}
               // The chat's own fallback reads inside "Message …" in both languages ("tu cliente").
-              name={customerName(data) ?? t("chat.peer.customer.inline")}
+              name={customerName(t, data) ?? t("chat.peer.customer.inline")}
               status={data.status}
               unread={data.unread_messages}
             />
@@ -384,7 +384,7 @@ function JobHero({ job, now }: { job: ProJob; now: number }) {
   const time = heroTime(job, step);
   const at = Date.parse(time.at);
   const category = categoryLabel(t, job.category);
-  const name = customerName(job);
+  const name = customerName(t, job);
   // On the way, the day line says when the job was set for; otherwise the hero's own day.
   const day =
     time.label === "onTheWay"
@@ -438,7 +438,7 @@ function JobHero({ job, now }: { job: ProJob; now: number }) {
 function JobFacts({ job }: { job: ProJob }) {
   const { t } = useTranslation();
   const { fontScale } = useWindowDimensions();
-  const name = customerName(job);
+  const name = customerName(t, job);
   // Two half-width columns hold a title at the default text size; larger text stacks them, so a
   // name or an amount never breaks mid-word.
   const stacked = fontScale > 1;

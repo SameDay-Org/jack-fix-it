@@ -23,6 +23,7 @@ import {
 import { attachQueryClient, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
 import { customerJob } from "../../jobs/__tests__/helpers";
+import { proJob } from "../../pro-jobs/__tests__/helpers";
 import { MESSAGE_MAX, sendFailureOf } from "../api";
 import { ContactScreen } from "../ContactScreen";
 import { forgetForm, updateDraft } from "../draft";
@@ -62,6 +63,10 @@ let posts: Answer[];
 let mine: ServerTicket[] | "down";
 /** Whether the customer has a job under way. */
 let hasJob: boolean;
+/** The customer's job under way, as `GET /v1/requests/{id}/job` answers it. */
+let job: ReturnType<typeof customerJob>;
+/** The pro's current jobs, as `GET /v1/pros/me/jobs` answers them. */
+let proJobs: ReturnType<typeof proJob>[];
 
 // A ticket as `GET /v1/support/tickets/mine` answers it: no text, since #363.
 type ServerTicket = ApiSchema<"MySupportTicketOut">;
@@ -130,6 +135,8 @@ beforeEach(async () => {
   posts = [];
   mine = [];
   hasJob = false;
+  job = JOB;
+  proJobs = [];
   fetchMock = installFetchMock();
   fetchMock.mockImplementation(async (...call) => {
     const path = callPath(call);
@@ -147,7 +154,9 @@ beforeEach(async () => {
       const items = hasJob ? [{ id: REQUEST_ID, status: "accepted" }] : [];
       return jsonResponse(200, { items, next_cursor: null });
     }
-    if (path === `/v1/requests/${REQUEST_ID}/job`) return jsonResponse(200, JOB);
+    if (path === `/v1/requests/${REQUEST_ID}/job`) return jsonResponse(200, job);
+    if (path === "/v1/pros/me/jobs")
+      return jsonResponse(200, { items: proJobs, next_cursor: null });
     if (path === "/v1/auth/logout") return jsonResponse(204);
     return errorResponse(404, "not_found");
   });
@@ -232,6 +241,32 @@ describe("Talk to Jack: the form", () => {
 
     await fireEvent.press(topic("My job with Dan K."));
     expect(topic("My job with Dan K.")).toBeChecked();
+  });
+
+  // #592: a deleted account comes with no name and the flag.
+  it("names the job of a deleted pro with 'Deleted user', in Spanish too", async () => {
+    hasJob = true;
+    job = customerJob({
+      status: "in_progress",
+      pro: { ...JOB.pro, name: null, pro_deleted: true },
+    });
+    await renderForm();
+    expect(topic("My job with Deleted user")).toBeOnTheScreen();
+
+    await act(() => i18n.changeLanguage("es"));
+    expect(topic("Mi trabajo con Usuario eliminado")).toBeOnTheScreen();
+  });
+
+  it("names a pro's job for a deleted customer with 'Deleted user'; a false flag keeps the name", async () => {
+    sessionStore.setState({ user: { ...user, role: "pro" } });
+    proJobs = [
+      proJob({ id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427", customer_first_name: "Ana" }),
+      proJob({ customer_first_name: null, customer_deleted: true }),
+    ];
+    await renderForm();
+
+    expect(topic("My job for Ana")).toBeOnTheScreen();
+    expect(topic("My job for Deleted user")).toBeOnTheScreen();
   });
 
   it("reads in Spanish", async () => {

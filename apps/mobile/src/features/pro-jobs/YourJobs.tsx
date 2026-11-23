@@ -55,7 +55,7 @@ function rowText(t: TFunction, job: ProJob, now: number): RowText {
       })
     : t("proJobs.when", { day: dayLabel(t, at, now, locale), time: clock });
   const category = categoryLabel(t, job.category);
-  const name = customerName(job);
+  const name = customerName(t, job);
   const city = job.address?.city ?? null;
   const place = joinFacts([name, city].filter((part): part is string => Boolean(part)));
   const what = name ? t("proJobs.yourJobs.for", { category, name }) : category;

@@ -203,6 +203,28 @@ describe("firstName and proNames", () => {
     await i18n.changeLanguage("es");
     expect(proNames(t, job({ proName: null })).lead).toBe("Tu profesional");
   });
+
+  // #592: the API sends no name and a flag; the words go whole, never through firstName.
+  const deletedPro = (proDeleted: boolean): CustomerJob => {
+    const base = job({ proName: null });
+    return { ...base, pro: { ...base.pro, pro_deleted: proDeleted } };
+  };
+
+  it("calls a deleted pro 'Deleted user' whole: as a lead, inside a sentence, in the headline", async () => {
+    expect(proNames(t, deletedPro(true))).toEqual({ lead: "Deleted user", inline: "Deleted user" });
+    expect(plain(jobText(t, deletedPro(true), NOW, CLOSE, EN).headline)).toBe(
+      "Deleted user is booked",
+    );
+    await i18n.changeLanguage("es");
+    expect(proNames(t, deletedPro(true))).toEqual({
+      lead: "Usuario eliminado",
+      inline: "Usuario eliminado",
+    });
+  });
+
+  it("keeps the fallback for a withheld name when the flag is false", () => {
+    expect(proNames(t, deletedPro(false))).toEqual({ lead: "Your pro", inline: "your pro" });
+  });
 });
 
 describe("etaOf", () => {

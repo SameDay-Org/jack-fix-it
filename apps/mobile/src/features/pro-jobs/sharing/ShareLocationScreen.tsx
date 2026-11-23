@@ -65,7 +65,7 @@ function Explanation({ job, generation, leave, flight }: ExplanationProps) {
   const { access, openSettings } = useLocationAccess();
   const { busy, run, mounted } = flight;
   const blocked = access === "blocked";
-  const name = customerName(job) ?? t("proJobs.customerFallback");
+  const name = customerName(t, job) ?? t("proJobs.customerFallback");
 
   const share = () =>
     void run(async () => {

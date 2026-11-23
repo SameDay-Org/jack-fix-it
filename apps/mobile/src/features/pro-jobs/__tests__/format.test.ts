@@ -91,12 +91,27 @@ describe("whenLabel", () => {
 
 describe("customerName", () => {
   it("shows the first name, trimmed", () => {
-    expect(customerName(proJob())).toBe("Maria");
-    expect(customerName(proJob({ customer_first_name: "  Ana " }))).toBe("Ana");
+    expect(customerName(t, proJob())).toBe("Maria");
+    expect(customerName(t, proJob({ customer_first_name: "  Ana " }))).toBe("Ana");
   });
 
   it.each([null, "", "   "])("has no name to show for %j", (name) => {
-    expect(customerName(proJob({ customer_first_name: name }))).toBeNull();
+    expect(customerName(t, proJob({ customer_first_name: name }))).toBeNull();
+    expect(
+      customerName(t, proJob({ customer_first_name: name, customer_deleted: false })),
+    ).toBeNull();
+  });
+
+  // #592: the API sends no name and the flag for a deleted account.
+  it("calls a deleted customer 'Deleted user', in Spanish too", async () => {
+    const deleted = proJob({ customer_first_name: null, customer_deleted: true });
+    expect(customerName(t, deleted)).toBe("Deleted user");
+    await i18n.changeLanguage("es");
+    try {
+      expect(customerName(t, deleted)).toBe("Usuario eliminado");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 });
 
