@@ -12,6 +12,7 @@
     "hidePassword": "Ocultar contraseña",
     "dismiss": "Cerrar",
     "notSet": "Sin elegir",
+    "deletedUser": "Usuario eliminado",
     "optionalLabel": "{{label}} (opcional)",
     "stars": {
       "value": "{{count}} de {{max}} estrellas",
