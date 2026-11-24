@@ -279,7 +279,7 @@ class Settings(BaseSettings):
     # Email through Resend (D4.3, #27). Required in staging and production; without them, the
     # reset code is never sent (logged as an error).
     resend_api_key: SecretStr | None = None
-    # The sender, e.g. "Jack Fix It <no-reply@...>" on a domain verified in Resend.
+    # The sender, e.g. "John Got It <no-reply@johngotit.com>" on a domain verified in Resend.
     email_from: str | None = None
     resend_timeout_seconds: float = Field(default=5.0, gt=0)
     # Password reset by emailed code (#27): how long a code lives, how many tries it allows,
@@ -638,6 +638,8 @@ class Settings(BaseSettings):
     route_refresh_distance_m: float = Field(default=100.0, ge=0)
     route_max_points: int = Field(default=500, ge=2)
     route_max_steps: int = Field(default=30, gt=0)
+    # The live job view (#596): an ETA from a pro's position older than this is not shown.
+    live_position_max_age_seconds: int = Field(default=120, gt=0)
     # Geocode on save (#384): true gives a request's address its point once, when the request
     # is made, with Mapbox's PERMANENT geocoding (the only kind that may be stored), so its
     # route asks for no geocoding. Mapbox bills that kind apart and refuses it to an account

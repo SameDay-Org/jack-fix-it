@@ -1,4 +1,5 @@
 import asyncio
+import os
 import time
 import uuid
 from collections import Counter
@@ -26,8 +27,32 @@ from app.modules.jobs.location import Position, get_job_location_store
 from app.modules.jobs.route import CachedRoute, Turn, get_job_route_cache
 from app.modules.users.models import User
 from app.rate_limit import RateLimitResult, get_rate_limiter, window_position
+from tests.sharding import SHARD_ENV, parse_shard, split, weight
 
 API_DIR = Path(__file__).resolve().parents[1]
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """With PYTEST_SHARD set (CI's api jobs, #613), only this share's test files run; the
+    others are reported as deselected. Unset, every collected test runs."""
+    spec = os.environ.get(SHARD_ENV)
+    if not spec:
+        return
+    try:
+        shard, shards = parse_shard(spec)
+    except ValueError:
+        raise pytest.UsageError(
+            f"{SHARD_ENV} must be <index>/<count>, e.g. 1/2; got {spec!r}"
+        ) from None
+    names = {item.path: item.path.relative_to(config.rootpath).as_posix() for item in items}
+    shares = split({name: weight(path) for path, name in names.items()}, shards)
+    kept = [item for item in items if shares[names[item.path]] == shard]
+    dropped = [item for item in items if shares[names[item.path]] != shard]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = kept
+
+
 # Fixture value only; real secrets live in Railway variables.
 TEST_JWT_SECRET = "test-jwt-secret-not-for-real-use-0123456789"
 # Fixture values only: a dummy endpoint (.invalid never resolves) and fake credentials. Signing is
@@ -63,7 +88,7 @@ TEST_REFRESH_SETTINGS: dict[str, object] = {
 # call Resend.
 TEST_EMAIL_SETTINGS: dict[str, object] = {
     "resend_api_key": "re_test_key_not_real",
-    "email_from": "Jack Fix It <no-reply@example.invalid>",
+    "email_from": "John Got It <no-reply@example.invalid>",
 }
 # Fixture values only: test-mode-shaped keys that are not keys (tests never call Stripe), and
 # a public URL that never resolves.
@@ -145,6 +170,7 @@ class InMemoryJobLocationStore:
 
     def __init__(self) -> None:
         self.positions: dict[uuid.UUID, Position] = {}
+        self.trips: dict[uuid.UUID, float] = {}
 
     async def put(
         self, job_id: uuid.UUID, position: Position, *, min_interval: timedelta, ttl_seconds: int
@@ -163,6 +189,14 @@ class InMemoryJobLocationStore:
 
     async def delete(self, job_id: uuid.UUID) -> None:
         self.positions.pop(job_id, None)
+        self.trips.pop(job_id, None)
+
+    async def keep_trip_distance(self, job_id: uuid.UUID, meters: float) -> None:
+        if job_id in self.positions:
+            self.trips.setdefault(job_id, meters)
+
+    async def trip_distance(self, job_id: uuid.UUID) -> float | None:
+        return self.trips.get(job_id)
 
 
 class InMemoryJobRouteCache:
