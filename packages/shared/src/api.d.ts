@@ -2745,11 +2745,14 @@ export interface components {
             last_name: string | null;
             /**
              * Phone
-             * @description E.164, when the account has one.
+             * @description E.164, when the account has one. Null for a deleted account (#594).
              */
             phone: string | null;
-            /** Email */
-            email: string;
+            /**
+             * Email
+             * @description Null for a deleted account (#594): it has no address to write to, and the placeholder it keeps is never shown.
+             */
+            email: string | null;
             /**
              * Language
              * @description The language the request was written in, e.g. en or es.
