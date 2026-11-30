@@ -11,9 +11,13 @@ export const FOR_PROS_PATHS: Record<Locale, string> = { en: "/for-pros", es: "/e
 /** The web request flow (#86): no account needed. Not indexed, never cached. */
 export const REQUEST_PATHS: Record<Locale, string> = { en: "/request", es: "/es/request" };
 
-/** The legal pages the footer links to: placeholders until the texts are approved (#10). */
+/** The legal pages the footers link to, with the published texts (#638). */
 export const TERMS_PATHS: Record<Locale, string> = { en: "/terms", es: "/es/terms" };
 export const PRIVACY_PATHS: Record<Locale, string> = { en: "/privacy", es: "/es/privacy" };
+export const PRO_AGREEMENT_PATHS: Record<Locale, string> = {
+  en: "/pro-agreement",
+  es: "/es/pro-agreement",
+};
 
 /**
  * This site's public origin, from SITE_URL (https, no path), or null when it is not set or

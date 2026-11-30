@@ -23,8 +23,9 @@ import { requestMetadata } from "@/features/request-flow/metadata";
 import { serviceMetadata } from "@/features/seo/metadata";
 import { CLEANING, PAINTING, SOUTH_FLORIDA, catalogFetch } from "@/features/seo/seo-test-helpers";
 import { ServicePage } from "@/features/seo/service-page";
-import { LegalPlaceholder } from "@/features/showcase/legal-placeholder";
-import { legalMetadata, showcaseMetadata } from "@/features/showcase/metadata";
+import { LegalPage } from "@/features/legal/legal-page";
+import { legalMetadata } from "@/features/legal/metadata";
+import { showcaseMetadata } from "@/features/showcase/metadata";
 import { ShowcasePage } from "@/features/showcase/showcase-page";
 
 /**
@@ -79,8 +80,9 @@ async function pages(locale: Locale): Promise<[string, string][]> {
         await ServicePage({ locale, slug: "painting", city: "fort-lauderdale" }),
       ),
     ],
-    ["terms", renderToStaticMarkup(await LegalPlaceholder({ locale, document: "terms" }))],
-    ["privacy", renderToStaticMarkup(await LegalPlaceholder({ locale, document: "privacy" }))],
+    ["terms", renderToStaticMarkup(await LegalPage({ locale, document: "terms" }))],
+    ["privacy", renderToStaticMarkup(await LegalPage({ locale, document: "privacy" }))],
+    ["pro agreement", renderToStaticMarkup(await LegalPage({ locale, document: "proAgreement" }))],
   ].map(([name, html]) => [name, decoded(html)]);
 }
 
@@ -95,6 +97,7 @@ async function metadataOf(locale: Locale): Promise<[string, Metadata][]> {
     ["city", await serviceMetadata(locale, "painting", "fort-lauderdale")],
     ["terms", await legalMetadata(locale, "terms")],
     ["privacy", await legalMetadata(locale, "privacy")],
+    ["pro agreement", await legalMetadata(locale, "proAgreement")],
   ];
 }
 
@@ -142,23 +145,24 @@ describe("the brand (#602)", () => {
   });
 
   it.each([
-    ["en", "terms", "Terms of Service", "Our Terms of Service will be published here."],
-    ["en", "privacy", "Privacy Policy", "Our Privacy Policy will be published here."],
-    ["es", "terms", "Términos de servicio", "Aquí publicaremos nuestros Términos de servicio."],
+    ["en", "terms", "Terms of Service", "John Got It Terms of Service"],
+    ["en", "privacy", "Privacy Policy", "John Got It Privacy Policy"],
+    ["en", "proAgreement", "Pro Agreement", "John Got It Pro Agreement"],
+    ["es", "terms", "Términos de servicio", "Términos de Servicio de John Got It"],
+    ["es", "privacy", "Política de privacidad", "Política de Privacidad de John Got It"],
     [
       "es",
-      "privacy",
-      "Política de privacidad",
-      "Aquí publicaremos nuestra Política de privacidad.",
+      "proAgreement",
+      "Acuerdo para profesionales",
+      "Acuerdo para Profesionales de John Got It",
     ],
   ] as const)(
-    "legal pages show the new brand and the placeholder notice unchanged: %s %s",
-    async (locale, document, title, lead) => {
-      const html = decoded(renderToStaticMarkup(await LegalPlaceholder({ locale, document })));
+    "legal pages show the new brand: %s %s (#638)",
+    async (locale, document, title, heading) => {
+      const html = decoded(renderToStaticMarkup(await LegalPage({ locale, document })));
 
       expect(html).toContain('John<span class="text-green-500"> Got It</span>');
-      expect(html).toMatch(new RegExp(`<h1[^>]*>${title}</h1>`));
-      expect(html).toContain(lead);
+      expect(html).toMatch(new RegExp(`<h1[^>]*>${heading}</h1>`));
       expect(html).not.toMatch(OLD_NAME);
       expect((await legalMetadata(locale, document)).title).toBe(`${title} · ${NEW_NAME}`);
     },
