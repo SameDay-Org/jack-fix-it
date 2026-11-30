@@ -35,6 +35,7 @@ import {
   type InputHandle,
 } from "@/components/ui";
 import { AddressForm } from "@/features/addresses/AddressForm";
+import { LegalConsent } from "@/features/legal";
 import { CODE_LENGTH, phoneConfig } from "@/features/phone/config";
 import { formatE164 } from "@/features/phone/phoneNumber";
 
@@ -295,6 +296,7 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
               onLoginInstead={() => router.replace("/(auth)/login")}
               testID="sign-up-screen"
             />
+            <LegalConsent pro={role === "pro"} testID="sign-up-legal" />
           </View>
         );
       case "name":

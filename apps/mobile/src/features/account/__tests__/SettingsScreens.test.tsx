@@ -9,7 +9,6 @@ import i18n from "@/i18n";
 
 import { METRICS } from "../../auth/__tests__/helpers";
 import { signedIn } from "../../home/__tests__/helpers";
-import { LegalScreen } from "../InfoScreens";
 import { refreshPermission, resetPermissionForTests } from "../../notifications/permission";
 import { SettingsScreen } from "../SettingsScreen";
 
@@ -107,25 +106,5 @@ describe("SettingsScreen", () => {
     expect(
       screen.getByRole("button", { name: "Verifica tu teléfono, Aún no verificado" }),
     ).toBeOnTheScreen();
-  });
-});
-
-describe("LegalScreen", () => {
-  it("says plainly that its content is not ready, with nothing to press but Back", async () => {
-    await renderScreen(<LegalScreen />);
-
-    expect(screen.getByRole("header", { name: "Legal" })).toBeOnTheScreen();
-    expect(screen.getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual([
-      "Back",
-    ]);
-  });
-
-  it("reads in Spanish", async () => {
-    await i18n.changeLanguage("es");
-
-    await renderScreen(<LegalScreen />);
-
-    expect(screen.getByRole("header", { name: "Legal" })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: "Atrás" })).toBeOnTheScreen();
   });
 });

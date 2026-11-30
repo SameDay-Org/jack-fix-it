@@ -1342,8 +1342,16 @@
   },
   "legal": {
     "title": "Legal",
-    "lead": "Aquí publicaremos nuestros Términos de servicio y nuestra Política de privacidad.",
-    "body": "Los estamos terminando. Cuando estén listos, podrás leerlos completos en esta página."
+    "viewOnWeb": "Leer en la web",
+    "openFailed": "No pudimos abrir la página. Inténtalo de nuevo.",
+    "documents": {
+      "terms": "Términos de servicio",
+      "privacy": "Política de privacidad",
+      "proAgreement": "Acuerdo para profesionales"
+    },
+    "consent": {
+      "lead": "Al crear una cuenta, aceptas nuestros:"
+    }
   },
   "jobs": {
     "loading": "Cargando tu trabajo",

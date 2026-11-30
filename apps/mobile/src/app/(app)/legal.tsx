@@ -1,1 +1,1 @@
-export { LegalScreen as default } from "@/features/account";
+export { LegalScreen as default } from "@/features/legal";
