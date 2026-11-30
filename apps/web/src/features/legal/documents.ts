@@ -21,7 +21,7 @@ export type LegalDocument = (typeof LEGAL_DOCUMENTS)[number];
  * web PR goes live, as YYYY-MM-DD, the same day for all three. It is a legal fact the owner
  * sets: no agent picks it. Until it is a date, the pages show this text as it is.
  */
-const EFFECTIVE_DATE_TO_BE_SET = "YYYY-MM-DD";
+const EFFECTIVE_DATE_TO_BE_SET = "2026-11-30";
 
 export const TERMS_VERSION = "terms-v2";
 export const TERMS_EFFECTIVE_DATE: string = EFFECTIVE_DATE_TO_BE_SET;
