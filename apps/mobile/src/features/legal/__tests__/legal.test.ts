@@ -81,7 +81,7 @@ describe("the legal texts", () => {
 
   it("the Terms have twenty sections, and the Spanish says the English controls", () => {
     expect(sectionNumbers(legalText("terms", "en"))).toHaveLength(20);
-    expect(legalText("terms", "es")).toContain("prevalece el inglés");
+    expect(legalText("terms", "es")).toContain("Prevalece la versión en inglés");
   });
 
   it("is the version-locked texts, not the old draft", () => {

@@ -47,7 +47,7 @@ describe("LegalScreen in Spanish", () => {
     await renderScreen(<LegalScreen />);
 
     expect(
-      screen.getByRole("header", { name: "Términos de servicio de John Got It" }),
+      screen.getByRole("header", { name: "Términos de Servicio de John Got It" }),
     ).toBeOnTheScreen();
     await fireEvent.press(screen.getByTestId("legal-proAgreement-web"));
     expect(openURL).toHaveBeenCalledWith("https://johngotit.com/es/pro-agreement");
