@@ -79,11 +79,14 @@ export function DeleteAccountScreen() {
     try {
       await apiPost("/v1/me/delete", { password }, { auth: true, generation: sessionGeneration() });
     } catch (error) {
+      // The secret is not kept after an attempt: each retry needs it typed again.
+      setPassword("");
       inFlight.current = false;
       setFailure(failureOf(error));
       setBusy(false);
       return;
     }
+    setPassword("");
     // Every session is ended on the server: the local one is cleared the way a sign-out is.
     showToast({ message: t("account.delete.done"), tone: "neutral" });
     try {

@@ -211,6 +211,26 @@ describe("DeleteAccountScreen", () => {
     },
   );
 
+  it.each([
+    ["a wrong password", new ApiError(403, "invalid_password")],
+    ["a 409", new ApiError(409, "active_job")],
+    ["a 429", new ApiError(429, "rate_limited")],
+    ["a network failure", new NetworkError(false)],
+  ])(
+    "empties the password field after %s, and a retry needs it typed again",
+    async (_name, error) => {
+      jest.mocked(apiPost).mockRejectedValue(error);
+      await renderScreen(<DeleteAccountScreen />);
+
+      await submitWith(PASSWORD);
+
+      await waitFor(() => expect(screen.getByTestId("delete-password")).toHaveDisplayValue(""));
+      // Pressing Delete with the field empty sends nothing: the password must be typed again.
+      await fireEvent.press(deleteButton());
+      expect(apiPost).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("sends one request while one is in flight, from the button or from Return", async () => {
     let answer: () => void = () => undefined;
     jest.mocked(apiPost).mockReturnValue(
