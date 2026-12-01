@@ -1,5 +1,36 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
-import { AndroidConfig, withAndroidManifest, type ConfigPlugin } from "expo/config-plugins";
+import { AndroidConfig, withAndroidManifest, withDangerousMod, withProjectBuildGradle, type ConfigPlugin } from "expo/config-plugins";
+import { appendFileSync } from "fs";
+import { join } from "path";
+
+// Stripe's compileOnly push-provisioning dependency
+// needs play-services-tapandpay, which EAS cannot resolve for lint classpaths: keep it out of the lint configurations.
+const withTapAndPayLintExclusion: ConfigPlugin = (config) =>
+  withProjectBuildGradle(config, (mod) => {
+    mod.modResults.contents += `
+allprojects {
+  configurations.all { conf ->
+    if (conf.name.toLowerCase().contains('lint')) {
+      conf.exclude(group: 'com.google.android.gms', module: 'play-services-tapandpay')
+    }
+  }
+}
+`;
+    return mod;
+  });
+
+// R8 fails on Stripe push-provisioning classes that are not on the classpath (the app does not use that module).
+const withStripePushProvisioningDontWarn: ConfigPlugin = (config) =>
+  withDangerousMod(config, [
+    "android",
+    async (cfg) => {
+      appendFileSync(
+        join(cfg.modRequest.platformProjectRoot, "app", "proguard-rules.pro"),
+        "\n-dontwarn com.stripe.android.pushProvisioning.**\n",
+      );
+      return cfg;
+    },
+  ]);
 
 import en from "./src/i18n/locales/en.json";
 import es from "./src/i18n/locales/es.json";
@@ -125,6 +156,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
     },
     plugins: [
+      withTapAndPayLintExclusion,
+      withStripePushProvisioningDontWarn,
       "expo-router",
       "expo-secure-store",
       "expo-localization",
