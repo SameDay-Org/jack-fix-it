@@ -1,4 +1,9 @@
+import { createInstance } from "i18next";
 import { describe, expect, it } from "vitest";
+
+import type { Locale } from "@/i18n/config";
+import { legalEn, legalEs } from "@/i18n/locales/legal";
+import { getT } from "@/i18n/server";
 
 import {
   LEGAL_DOCUMENTS,
@@ -20,6 +25,11 @@ const VERSIONS: Record<LegalDocument, string> = {
   proAgreement: PRO_AGREEMENT_VERSION,
 };
 
+/** A document as the site reads it: through the translator for that language. */
+async function read(document: LegalDocument, locale: Locale) {
+  return legalText(await getT(locale), document);
+}
+
 /** A text's numbering: each section heading's number and each numbered rule's, in order. */
 function numbering(blocks: Block[]): string[] {
   return blocks.flatMap((block) => {
@@ -39,9 +49,9 @@ function references(blocks: Block[]): string[] {
 describe("the published legal texts (#638)", () => {
   it.each(LEGAL_DOCUMENTS)(
     "%s: each language opens with the version the site declares",
-    (document) => {
+    async (document) => {
       for (const locale of ["en", "es"] as const) {
-        const text = legalText(document, locale);
+        const text = await read(document, locale);
         expect(text.version).toBe(VERSIONS[document]);
         expect(text.blocks.length).toBeGreaterThan(10);
       }
@@ -50,9 +60,9 @@ describe("the published legal texts (#638)", () => {
 
   it.each(LEGAL_DOCUMENTS)(
     "%s: the Spanish keeps the English numbering and every number it cites",
-    (document) => {
-      const english = legalText(document, "en").blocks;
-      const spanish = legalText(document, "es").blocks;
+    async (document) => {
+      const english = (await read(document, "en")).blocks;
+      const spanish = (await read(document, "es")).blocks;
 
       expect(numbering(spanish)).toEqual(numbering(english));
       expect(numbering(english).length).toBeGreaterThan(10);
@@ -61,16 +71,52 @@ describe("the published legal texts (#638)", () => {
     },
   );
 
-  it.each(LEGAL_DOCUMENTS)("%s: the Spanish says the English controls", (document) => {
-    const spanish = JSON.stringify(legalText(document, "es").blocks);
+  it.each(LEGAL_DOCUMENTS)("%s: the Spanish says the English controls", async (document) => {
+    const spanish = JSON.stringify((await read(document, "es")).blocks);
     expect(spanish).toContain("prevalece la versión en inglés");
   });
 
   it("gives the three documents one effective date", () => {
     expect(PRIVACY_EFFECTIVE_DATE).toBe(TERMS_EFFECTIVE_DATE);
     expect(PRO_AGREEMENT_EFFECTIVE_DATE).toBe(TERMS_EFFECTIVE_DATE);
-    // Either the placeholder Cesar fills before merging, or a real date.
-    expect(TERMS_EFFECTIVE_DATE).toMatch(/^(YYYY-MM-DD|\d{4}-\d{2}-\d{2})$/);
+    // The date the owner set: a real day, which the pages spell out in each language.
+    expect(TERMS_EFFECTIVE_DATE).toBe("2026-11-30");
+    expect(formatEffectiveDate(TERMS_EFFECTIVE_DATE, "en")).toBe("November 30, 2026");
+  });
+});
+
+describe("the legal texts come through i18next (#638)", () => {
+  const CASES = LEGAL_DOCUMENTS.flatMap((document) =>
+    (["en", "es"] as const).map((locale) => [document, locale] as const),
+  );
+
+  it.each(CASES)("the translator gives %s in %s as published", async (document, locale) => {
+    const t = await getT(locale);
+    expect(t(document, { ns: "legal" })).toBe({ en: legalEn, es: legalEs }[locale][document]);
+  });
+
+  it("reads the document the translator gives it", async () => {
+    const markdown = `# A Title
+
+**Version:** terms-v2
+**Effective:** in the app
+
+## 1. One
+
+Body.
+`;
+    const t = await createInstance().init({
+      lng: "en",
+      resources: { en: { legal: { terms: markdown } } },
+    });
+
+    const text = legalText(t, "terms");
+
+    expect(text.title).toBe("A Title");
+    expect(text.blocks).toEqual([
+      { kind: "heading", level: 2, text: "1. One" },
+      { kind: "paragraph", content: [{ text: "Body.", strong: false }] },
+    ]);
   });
 });
 

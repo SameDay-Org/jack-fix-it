@@ -60,7 +60,7 @@ function block(item: Block, index: number): ReactNode {
  */
 export async function LegalPage({ locale, document }: { locale: Locale; document: LegalDocument }) {
   const t = await getT(locale);
-  const text = legalText(document, locale);
+  const text = legalText(t, document);
   const paths = LEGAL_PATHS[document];
 
   return (

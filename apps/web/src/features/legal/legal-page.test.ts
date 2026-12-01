@@ -42,7 +42,7 @@ describe("the legal pages (#638)", () => {
     "%s %s shows the whole text, as HTML, under its title",
     async (locale, document) => {
       const html = await page(locale, document);
-      const text = legalText(document, locale);
+      const text = legalText(await getT(locale), document);
       const sections = text.blocks.filter((block) => block.kind === "heading");
 
       expect(html).toMatch(new RegExp(`^<div lang="${locale}"`));
@@ -62,7 +62,7 @@ describe("the legal pages (#638)", () => {
     "%s %s states its version and effective date at the top",
     async (locale, document) => {
       const html = await page(locale, document);
-      const { version, effectiveDate } = legalText(document, locale);
+      const { version, effectiveDate } = legalText(await getT(locale), document);
       const date = formatEffectiveDate(effectiveDate, locale);
       const label = { en: `Version ${version}`, es: `Versión ${version}` }[locale];
       const effective = { en: `Effective ${date}`, es: `Vigente desde el ${date}` }[locale];

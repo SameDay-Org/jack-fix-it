@@ -1,13 +1,9 @@
+import type { TFunction } from "i18next";
+
 import { PRIVACY_PATHS, PRO_AGREEMENT_PATHS, TERMS_PATHS } from "@/features/site/routes";
 import type { Locale } from "@/i18n/config";
 
 import { type Block, parseMarkdown } from "./markdown";
-import { PRIVACY_EN } from "./texts/privacy-en";
-import { PRIVACY_ES } from "./texts/privacy-es";
-import { PRO_AGREEMENT_EN } from "./texts/pro-agreement-en";
-import { PRO_AGREEMENT_ES } from "./texts/pro-agreement-es";
-import { TERMS_EN } from "./texts/terms-en";
-import { TERMS_ES } from "./texts/terms-es";
 
 /**
  * The legal documents the site publishes (#638): the ones the apps ask each account to accept
@@ -17,39 +13,26 @@ export const LEGAL_DOCUMENTS = ["terms", "privacy", "proAgreement"] as const;
 export type LegalDocument = (typeof LEGAL_DOCUMENTS)[number];
 
 /**
- * PLACEHOLDER: Cesar sets the effective dates below before merging (#638). Each is the day the
- * web PR goes live, as YYYY-MM-DD, the same day for all three. It is a legal fact the owner
- * sets: no agent picks it. Until it is a date, the pages show this text as it is.
+ * The day the three documents take effect, as YYYY-MM-DD: the day the pages go live, set by the
+ * owner (Cesar) to 2026-11-30 (#638). It is a legal fact the owner sets: no agent picks it.
  */
-const EFFECTIVE_DATE_TO_BE_SET = "2026-11-30";
+const OWNER_SET_EFFECTIVE_DATE = "2026-11-30";
 
 export const TERMS_VERSION = "terms-v2";
-export const TERMS_EFFECTIVE_DATE: string = EFFECTIVE_DATE_TO_BE_SET;
+export const TERMS_EFFECTIVE_DATE: string = OWNER_SET_EFFECTIVE_DATE;
 
 export const PRIVACY_VERSION = "privacy-v2";
-export const PRIVACY_EFFECTIVE_DATE: string = EFFECTIVE_DATE_TO_BE_SET;
+export const PRIVACY_EFFECTIVE_DATE: string = OWNER_SET_EFFECTIVE_DATE;
 
 export const PRO_AGREEMENT_VERSION = "pro-agreement-v2";
-export const PRO_AGREEMENT_EFFECTIVE_DATE: string = EFFECTIVE_DATE_TO_BE_SET;
+export const PRO_AGREEMENT_EFFECTIVE_DATE: string = OWNER_SET_EFFECTIVE_DATE;
 
-type Source = { version: string; effectiveDate: string; text: Record<Locale, string> };
+type Source = { version: string; effectiveDate: string };
 
 const SOURCES: Record<LegalDocument, Source> = {
-  terms: {
-    version: TERMS_VERSION,
-    effectiveDate: TERMS_EFFECTIVE_DATE,
-    text: { en: TERMS_EN, es: TERMS_ES },
-  },
-  privacy: {
-    version: PRIVACY_VERSION,
-    effectiveDate: PRIVACY_EFFECTIVE_DATE,
-    text: { en: PRIVACY_EN, es: PRIVACY_ES },
-  },
-  proAgreement: {
-    version: PRO_AGREEMENT_VERSION,
-    effectiveDate: PRO_AGREEMENT_EFFECTIVE_DATE,
-    text: { en: PRO_AGREEMENT_EN, es: PRO_AGREEMENT_ES },
-  },
+  terms: { version: TERMS_VERSION, effectiveDate: TERMS_EFFECTIVE_DATE },
+  privacy: { version: PRIVACY_VERSION, effectiveDate: PRIVACY_EFFECTIVE_DATE },
+  proAgreement: { version: PRO_AGREEMENT_VERSION, effectiveDate: PRO_AGREEMENT_EFFECTIVE_DATE },
 };
 
 /** Each document's page, in each language. */
@@ -74,26 +57,30 @@ export type LegalText = {
  */
 const HEAD = /^# ([^\n]+)\n\n\*\*[^*\n]+:\*\* (\S+)\n\*\*[^*\n]+:\*\* [^\n]+\n\n/;
 
-export function legalText(document: LegalDocument, locale: Locale): LegalText {
+/**
+ * A document in the translator's language. Its text is the document's entry in the `legal`
+ * i18next namespace (`src/i18n/locales/legal`).
+ */
+export function legalText(t: TFunction, document: LegalDocument): LegalText {
   const source = SOURCES[document];
-  const head = HEAD.exec(source.text[locale]);
-  if (!head)
-    throw new Error(`The ${locale} ${document} text does not open with its title and version`);
+  const markdown = t(document, { ns: "legal" });
+  const head = HEAD.exec(markdown);
+  if (!head) throw new Error(`The ${document} text does not open with its title and version`);
   const [whole, title, version] = head;
   if (version !== source.version) {
-    throw new Error(`The ${locale} ${document} text is ${version}, not ${source.version}`);
+    throw new Error(`The ${document} text is ${version}, not ${source.version}`);
   }
   return {
     title,
     version,
     effectiveDate: source.effectiveDate,
-    blocks: parseMarkdown(source.text[locale].slice(whole.length)),
+    blocks: parseMarkdown(markdown.slice(whole.length)),
   };
 }
 
 /**
- * The effective date in the page's language ("December 1, 2026", "1 de diciembre de 2026"), or
- * the value as it is while it is not a date (the placeholder above).
+ * The effective date in the page's language ("November 30, 2026", "30 de noviembre de 2026"),
+ * or the value as it is if it is not a valid date.
  */
 export function formatEffectiveDate(value: string, locale: Locale): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;

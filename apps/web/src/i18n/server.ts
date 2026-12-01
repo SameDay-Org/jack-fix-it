@@ -3,10 +3,12 @@ import { createInstance, type TFunction } from "i18next";
 import { defaultLocale, type Locale } from "./config";
 import en from "./locales/en.json";
 import es from "./locales/es.json";
+import { legalEn, legalEs } from "./locales/legal";
 
+/** The `legal` namespace holds the legal documents (#638), apart from the interface strings. */
 const resources = {
-  en: { translation: en },
-  es: { translation: es },
+  en: { translation: en, legal: legalEn },
+  es: { translation: es, legal: legalEs },
 };
 
 /**
