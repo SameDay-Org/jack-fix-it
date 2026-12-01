@@ -3,12 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LandingFooter } from "@/features/landing/landing-footer";
 import { SiteFooter } from "@/features/showcase/site-footer";
-import { DELETE_ACCOUNT_PATHS, PRIVACY_PATHS, TERMS_PATHS } from "@/features/site/routes";
+import { DELETE_ACCOUNT_PATHS } from "@/features/site/routes";
 import type { Locale } from "@/i18n/config";
 import { legalEn, legalEs } from "@/i18n/locales/legal";
 import { getT } from "@/i18n/server";
 
-import { DELETE_STEPS, DeleteAccountPage, REFUSALS, SUPPORT_EMAIL } from "./delete-account-page";
+import {
+  DELETE_STEPS,
+  DELETION_SUBJECT,
+  DeleteAccountPage,
+  SUPPORT_EMAIL,
+} from "./delete-account-page";
 import { deleteAccountMetadata } from "./metadata";
 
 const SITE = "https://johngotit.com";
@@ -33,74 +38,29 @@ function strings(value: unknown): string[] {
 }
 
 describe("the account deletion page", () => {
-  it.each(LOCALES)(
-    "%s shows its title, the app steps in order and every section",
-    async (locale) => {
-      const html = await page(locale);
-      const copy = COPY[locale];
-
-      expect(html).toMatch(new RegExp(`^<div lang="${locale}"`));
-      expect(html.match(/<h1/g)).toHaveLength(1);
-      expect(html).toContain(`>${copy.title}</h1>`);
-      const steps = html.slice(html.indexOf("<ol"), html.indexOf("</ol>"));
-      // The in-app flow (D19): Account, Delete account, the current password, confirm.
-      expect(DELETE_STEPS).toEqual(["open", "account", "choose", "password", "confirm"]);
-      expect([...steps.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1])).toEqual(
-        DELETE_STEPS.map((step) => copy.steps.items[step]),
-      );
-      for (const section of [
-        copy.steps,
-        copy.refused,
-        copy.noApp,
-        copy.erased,
-        copy.kept,
-        copy.after,
-        copy.dataOnly,
-        copy.contact,
-        copy.more,
-      ]) {
-        expect(html).toContain(`>${section.title}</h2>`);
-      }
-      // Every sentence of the copy is on the page (the email address filled in).
-      for (const text of strings(copy).filter((text) => text !== copy.description)) {
-        for (const part of text.split("{{email}}")) expect(html).toContain(part);
-      }
-    },
-  );
-
-  it.each(LOCALES)("%s lists every reason the app refuses a deletion for now", async (locale) => {
+  it.each(LOCALES)("%s shows its title, the app steps in order, then the email", async (locale) => {
     const html = await page(locale);
-    const reasons = html.slice(
-      html.indexOf(COPY[locale].refused.intro),
-      html.indexOf(COPY[locale].refused.after),
-    );
+    const copy = COPY[locale];
 
-    expect(REFUSALS.map(([, code]) => code)).toEqual([
-      "payment_in_progress",
-      "active_job",
-      "open_dispute",
-      "refund_pending",
-      "active_quote",
-      "payout_pending",
+    expect(html).toMatch(new RegExp(`^<div lang="${locale}"`));
+    expect(html.match(/<h1/g)).toHaveLength(1);
+    expect(html).toContain(`>${copy.title}</h1>`);
+    // Two sections: the steps in the app, then the email, at the end.
+    expect([...html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map((match) => match[1])).toEqual([
+      copy.steps.title,
+      copy.email.title,
     ]);
-    expect(reasons.match(/<li>/g)).toHaveLength(REFUSALS.length);
-    for (const [reason] of REFUSALS) {
-      expect(reasons).toContain(`<li>${COPY[locale].refused.items[reason]}</li>`);
-    }
-  });
-
-  it("names, in English, the reasons the API refuses", () => {
-    const items = Object.values(COPY.en.refused.items).join(" ");
-    for (const reason of [
-      /payment is still being made/,
-      /tip/,
-      /job is not finished/,
-      /dispute is open/,
-      /refund has not reached the card/,
-      /quote that is still open or being paid/,
-      /payout/,
-    ]) {
-      expect(items).toMatch(reason);
+    // The in-app flow (D19): Account, Delete account, the current password, confirm.
+    expect(DELETE_STEPS).toEqual(["open", "account", "choose", "password", "confirm"]);
+    const steps = html.slice(html.indexOf("<ol"), html.indexOf("</ol>"));
+    expect([...steps.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1])).toEqual(
+      DELETE_STEPS.map((step) => copy.steps.items[step]),
+    );
+    expect(html.indexOf("mailto:")).toBeGreaterThan(html.indexOf("</ol>"));
+    // Every sentence of the copy is on the page, the address and subject filled in.
+    for (const text of strings(copy).filter((text) => text !== copy.description)) {
+      const filled = text.replace("{{subject}}", DELETION_SUBJECT);
+      for (const part of filled.split("{{email}}")) expect(html).toContain(part);
     }
   });
 
@@ -109,36 +69,40 @@ describe("the account deletion page", () => {
 
     expect(SUPPORT_EMAIL).toBe("support@johngotit.com");
     expect([...html.matchAll(/href="(mailto:[^"]*)"/g)].map((match) => match[1])).toEqual([
-      `mailto:${SUPPORT_EMAIL}`,
-      `mailto:${SUPPORT_EMAIL}`,
+      "mailto:support@johngotit.com?subject=Account%20deletion",
     ]);
     expect(new Set(html.match(/[\w.+-]+@[\w-]+\.[\w.]+/g))).toEqual(new Set([SUPPORT_EMAIL]));
     expect(html).not.toMatch(/href="tel:|\(\d{3}\)|\d{3}[-.\s]\d{3}[-.\s]\d{4}/);
     // The copy names no address of its own: only the one filled in.
     expect(strings(COPY[locale]).join(" ")).not.toContain("@");
-    expect(COPY[locale].noApp.body).toContain("{{email}}");
-    expect(COPY[locale].contact.body).toContain("{{email}}");
+    expect(COPY[locale].email.body).toContain("{{email}}");
+    expect(COPY[locale].email.body).toContain("“{{subject}}”");
   });
 
-  it.each(LOCALES)("%s states no number of days", async (locale) => {
-    expect(await page(locale)).not.toMatch(/\d+\s*(day|días|hour|hora|week|semana)/i);
+  it.each([
+    ["en", /the email address and the full name on your account/],
+    ["es", /el correo y el nombre completo de tu cuenta/],
+  ] as const)("%s asks for the account's email and full name", (locale, ask) => {
+    expect(COPY[locale].email.body).toMatch(ask);
   });
 
-  it.each(LOCALES)(
-    "%s switches language to the same page and links the policies",
-    async (locale) => {
-      const html = await page(locale);
-      const other = locale === "en" ? "es" : "en";
-      const header = html.slice(0, html.indexOf("</header>"));
-      const article = html.slice(html.indexOf("<article"));
+  it.each(LOCALES)("%s promises no time", async (locale) => {
+    const text = (await page(locale)).replace(/<[^>]+>/g, " ");
+    expect(text).toContain(COPY[locale].email.title);
+    expect(text).not.toMatch(
+      /\d|within|short time|soon|hours?\b|days?\b|dentro de|poco tiempo|pronto|horas?\b|días?\b/i,
+    );
+  });
 
-      expect(header).toMatch(
-        new RegExp(`<a hrefLang="${other}"[^>]*href="${DELETE_ACCOUNT_PATHS[other]}"`),
-      );
-      expect(article).toContain(`href="${PRIVACY_PATHS[locale]}"`);
-      expect(article).toContain(`href="${TERMS_PATHS[locale]}"`);
-    },
-  );
+  it.each(LOCALES)("%s switches language to the same page", async (locale) => {
+    const html = await page(locale);
+    const other = locale === "en" ? "es" : "en";
+    const header = html.slice(0, html.indexOf("</header>"));
+
+    expect(header).toMatch(
+      new RegExp(`<a hrefLang="${other}"[^>]*href="${DELETE_ACCOUNT_PATHS[other]}"`),
+    );
+  });
 
   it.each(LOCALES)("%s: both footers link the page", async (locale) => {
     const t = await getT(locale);
