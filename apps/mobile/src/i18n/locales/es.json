@@ -164,7 +164,48 @@
       "paymentMethods": "Métodos de pago",
       "help": "Ayuda",
       "legal": "Legal",
-      "logOut": "Cerrar sesión"
+      "logOut": "Cerrar sesión",
+      "deleteAccount": "Eliminar cuenta"
+    },
+    "delete": {
+      "title": "Eliminar tu cuenta",
+      "intro": "Así cierras tu sesión en todos los dispositivos y eliminas tu cuenta. No se puede deshacer.",
+      "removedTitle": "Qué se elimina",
+      "removed": "Tu nombre, correo, teléfono, direcciones, fotos, documentos, dispositivos y tarjetas guardadas.",
+      "removedRequests": "Las solicitudes que aún no han empezado se cancelan.",
+      "keptTitle": "Qué se queda",
+      "kept": "Tus trabajos, pagos, reseñas y recibos se quedan, y también las fotos de trabajos y disputas, para la otra parte y para impuestos. Aparecen como \"Usuario eliminado\".",
+      "password": "Contraseña actual",
+      "passwordMissing": "Escribe tu contraseña actual.",
+      "wrongPassword": "La contraseña no es correcta.",
+      "cancel": "Cancelar",
+      "confirm": "Eliminar cuenta",
+      "supportLead": "¿No puedes abrir la app? Escribe a",
+      "supportFailed": "No pudimos abrir tu app de correo.",
+      "done": "Tu cuenta se eliminó.",
+      "failure": {
+        "unknown": {
+          "title": "No pudimos confirmar el resultado",
+          "body": "Revisa de nuevo en un momento, o escribe a soporte si no estás seguro."
+        },
+        "rateLimited": {
+          "title": "Demasiados intentos",
+          "body": "Espera unos minutos e inténtalo de nuevo. No se eliminó nada."
+        },
+        "staff": {
+          "title": "Esta cuenta no se puede eliminar aquí",
+          "body": "Un administrador elimina las cuentas del equipo. Escribe a soporte para pedirlo."
+        }
+      },
+      "blocked": {
+        "title": "Tu cuenta aún no se puede eliminar",
+        "activeJob": "Tienes un trabajo en curso, esperando confirmación o su pago. Termínalo e inténtalo de nuevo.",
+        "openDispute": "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta.",
+        "refundPending": "Un abono a tu tarjeta aún no ha llegado. Inténtalo cuando llegue.",
+        "paymentInProgress": "Un pago aún se está haciendo. Inténtalo en unos minutos.",
+        "payoutPending": "Un pago a ti aún va en camino. Inténtalo cuando llegue.",
+        "activeQuote": "Tienes un presupuesto abierto o en cobro. Inténtalo cuando se cierre."
+      }
     },
     "logOut": {
       "title": "¿Cerrar sesión?",
