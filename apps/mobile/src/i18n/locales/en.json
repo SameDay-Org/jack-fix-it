@@ -186,7 +186,7 @@
       "failure": {
         "unknown": {
           "title": "We couldn't confirm the result",
-          "body": "Check again in a moment. If you're signed out, the deletion went through."
+          "body": "Check again in a moment, or email support if you're not sure."
         },
         "rateLimited": {
           "title": "Too many tries",

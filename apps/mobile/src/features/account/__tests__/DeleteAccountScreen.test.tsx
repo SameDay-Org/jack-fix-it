@@ -61,7 +61,7 @@ const renderScreen = (ui: ReactElement, client = new QueryClient()) =>
     </SafeAreaProvider>,
   );
 
-const deleteButton = () => screen.getByRole("button", { name: "Delete account" });
+const deleteButton = () => screen.getByRole("button", { name: i18n.t("account.delete.confirm") });
 
 /** Types the password and presses Delete, the way a customer does. */
 async function submitWith(password: string) {
@@ -195,9 +195,7 @@ describe("DeleteAccountScreen", () => {
 
       expect(await screen.findByText("We couldn't confirm the result")).toBeOnTheScreen();
       expect(
-        screen.getByText(
-          "Check again in a moment. If you're signed out, the deletion went through.",
-        ),
+        screen.getByText("Check again in a moment, or email support if you're not sure."),
       ).toBeOnTheScreen();
       expect(screen.queryByText(/Nothing was deleted|couldn't reach|didn't delete/)).toBeNull();
       expect(logout).not.toHaveBeenCalled();
@@ -233,48 +231,123 @@ describe("DeleteAccountScreen", () => {
   });
 });
 
-describe("a deletion that returns 204", () => {
-  it("clears the session, the secure store token, the push token, and the local data", async () => {
-    // The real session, signed in on the device, the way a person has it before deleting.
-    fetchMock.mockImplementation(async (...call) => {
-      const path = callPath(call);
-      if (path === "/v1/auth/login") return jsonResponse(200, { ...authResponse(1), user });
-      if (path === "/v1/me/delete" || path === "/v1/auth/logout") return jsonResponse(204);
-      throw new Error(`unexpected request to ${path}`);
-    });
-    const client = new QueryClient();
-    attachQueryClient(client);
-    client.setQueryData(["account", "addresses"], { items: [{ id: "a" }] });
-    await actual.login({ email: user.email, password: PASSWORD });
+/**
+ * A signed-in session (the real one), then the deletion answers 204 and the logout call gets
+ * `logoutStatus`: 204 for a revoke that works, 401 when the server already revoked the session.
+ */
+async function deleteWithSession(logoutStatus: 204 | 401) {
+  fetchMock.mockImplementation(async (...call) => {
+    const path = callPath(call);
+    if (path === "/v1/auth/login") return jsonResponse(200, { ...authResponse(1), user });
+    if (path === "/v1/me/delete") return jsonResponse(204);
+    if (path === "/v1/auth/logout") {
+      return logoutStatus === 204
+        ? jsonResponse(204)
+        : jsonResponse(401, { error: { code: "invalid_token", message: "Invalid token." } });
+    }
+    throw new Error(`unexpected request to ${path}`);
+  });
+  const client = new QueryClient();
+  attachQueryClient(client);
+  client.setQueryData(["account", "addresses"], { items: [{ id: "a" }] });
+  await actual.login({ email: user.email, password: PASSWORD });
+  expect(sessionStore.getState().status).toBe("signedIn");
+  expect(storedRefreshToken()).not.toBeNull();
+
+  // Stands in for the push token's removal, which runs while the session can still call the API.
+  const removePushToken = jest.fn(async () => {
     expect(sessionStore.getState().status).toBe("signedIn");
     expect(storedRefreshToken()).not.toBeNull();
+  });
+  const unregister = beforeSignOut(removePushToken, { timeoutMs: 1000 });
+  jest.mocked(apiPost).mockImplementationOnce(actual.apiPost);
+  jest.mocked(logout).mockImplementationOnce(actual.logout);
 
-    // Stands in for the push token's removal, which runs while the session can still call the API.
-    const removePushToken = jest.fn(async () => {
-      expect(sessionStore.getState().status).toBe("signedIn");
-      expect(storedRefreshToken()).not.toBeNull();
+  try {
+    await renderScreen(<DeleteAccountScreen />, client);
+    await submitWith(PASSWORD);
+
+    await waitFor(() => expect(sessionStore.getState().status).toBe("signedOut"));
+    expect(callsTo(fetchMock, "/v1/me/delete")).toHaveLength(1);
+    expect(removePushToken).toHaveBeenCalledTimes(1);
+    expect(storedRefreshToken()).toBeNull();
+    expect(secureStoreMock.deleteItemAsync).toHaveBeenCalled();
+    expect(client.getQueryData(["account", "addresses"])).toBeUndefined();
+    expect(showToast).toHaveBeenCalledWith({
+      message: "Your account is deleted.",
+      tone: "neutral",
     });
-    const unregister = beforeSignOut(removePushToken, { timeoutMs: 1000 });
-    jest.mocked(apiPost).mockImplementationOnce(actual.apiPost);
-    jest.mocked(logout).mockImplementationOnce(actual.logout);
+  } finally {
+    unregister();
+  }
+}
 
-    try {
-      await renderScreen(<DeleteAccountScreen />, client);
+describe("a deletion that returns 204", () => {
+  it("clears the session, the secure store token, the push token, and the local data", async () => {
+    await deleteWithSession(204);
+  });
+
+  it("still clears all of it when the server had already revoked the session (logout refused)", async () => {
+    await deleteWithSession(401);
+    expect(callsTo(fetchMock, "/v1/auth/logout")).toHaveLength(1);
+  });
+});
+
+describe("DeleteAccountScreen in Spanish", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("es");
+  });
+
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it.each([
+    [
+      "active_job",
+      "Tienes un trabajo en curso, esperando confirmación o su pago. Termínalo e inténtalo de nuevo.",
+    ],
+    ["open_dispute", "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta."],
+    ["refund_pending", "Un abono a tu tarjeta aún no ha llegado. Inténtalo cuando llegue."],
+    ["payment_in_progress", "Un pago aún se está haciendo. Inténtalo en unos minutos."],
+    ["payout_pending", "Un pago a ti aún va en camino. Inténtalo cuando llegue."],
+    ["active_quote", "Tienes un presupuesto abierto o en cobro. Inténtalo cuando se cierre."],
+  ])(
+    "explains the 409 %s in Spanish, never the code, and deletes nothing",
+    async (code, sentence) => {
+      jest.mocked(apiPost).mockRejectedValue(new ApiError(409, code));
+      await renderScreen(<DeleteAccountScreen />);
+
       await submitWith(PASSWORD);
 
-      await waitFor(() => expect(sessionStore.getState().status).toBe("signedOut"));
-      expect(callsTo(fetchMock, "/v1/me/delete")).toHaveLength(1);
-      expect(removePushToken).toHaveBeenCalledTimes(1);
-      expect(storedRefreshToken()).toBeNull();
-      expect(secureStoreMock.deleteItemAsync).toHaveBeenCalled();
-      expect(client.getQueryData(["account", "addresses"])).toBeUndefined();
-      expect(showToast).toHaveBeenCalledWith({
-        message: "Your account is deleted.",
-        tone: "neutral",
-      });
-    } finally {
-      unregister();
-    }
+      expect(await screen.findByText("Tu cuenta aún no se puede eliminar")).toBeOnTheScreen();
+      expect(screen.getByText(sentence)).toBeOnTheScreen();
+      expect(screen.queryByText(new RegExp(code))).toBeNull();
+      expect(logout).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows the wrong password in Spanish on the field", async () => {
+    jest.mocked(apiPost).mockRejectedValue(new ApiError(403, "invalid_password"));
+    await renderScreen(<DeleteAccountScreen />);
+
+    await submitWith("wrong");
+
+    expect(await screen.findByText("La contraseña no es correcta.")).toBeOnTheScreen();
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it("says in Spanish that the result could not be confirmed, without claiming a result", async () => {
+    jest.mocked(apiPost).mockRejectedValue(new NetworkError(false));
+    await renderScreen(<DeleteAccountScreen />);
+
+    await submitWith(PASSWORD);
+
+    expect(await screen.findByText("No pudimos confirmar el resultado")).toBeOnTheScreen();
+    expect(
+      screen.getByText("Revisa de nuevo en un momento, o escribe a soporte si no estás seguro."),
+    ).toBeOnTheScreen();
+    expect(logout).not.toHaveBeenCalled();
   });
 });
 

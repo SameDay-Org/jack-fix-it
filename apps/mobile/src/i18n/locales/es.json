@@ -186,7 +186,7 @@
       "failure": {
         "unknown": {
           "title": "No pudimos confirmar el resultado",
-          "body": "Revisa de nuevo en un momento. Si ya no tienes sesión iniciada, la eliminación se hizo."
+          "body": "Revisa de nuevo en un momento, o escribe a soporte si no estás seguro."
         },
         "rateLimited": {
           "title": "Demasiados intentos",
