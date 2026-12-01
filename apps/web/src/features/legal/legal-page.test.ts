@@ -8,7 +8,7 @@ import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 import { getT } from "@/i18n/server";
 
-import { LEGAL_DOCUMENTS, LEGAL_PATHS, legalText } from "./documents";
+import { LEGAL_DOCUMENTS, LEGAL_PATHS, formatEffectiveDate, legalText } from "./documents";
 import { LegalPage } from "./legal-page";
 import { legalMetadata } from "./metadata";
 
@@ -62,9 +62,10 @@ describe("the legal pages (#638)", () => {
     "%s %s states its version and effective date at the top",
     async (locale, document) => {
       const html = await page(locale, document);
-      const { version } = legalText(document, locale);
+      const { version, effectiveDate } = legalText(document, locale);
+      const date = formatEffectiveDate(effectiveDate, locale);
       const label = { en: `Version ${version}`, es: `Versión ${version}` }[locale];
-      const effective = { en: "Effective YYYY-MM-DD", es: "Vigente desde el YYYY-MM-DD" }[locale];
+      const effective = { en: `Effective ${date}`, es: `Vigente desde el ${date}` }[locale];
 
       const top = html.slice(html.indexOf("</h1>"), html.indexOf("<h2"));
       expect(top).toContain(label);
