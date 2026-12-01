@@ -164,7 +164,52 @@
       "paymentMethods": "Payment methods",
       "help": "Help",
       "legal": "Legal",
-      "logOut": "Log out"
+      "logOut": "Log out",
+      "deleteAccount": "Delete account"
+    },
+    "delete": {
+      "title": "Delete your account",
+      "intro": "This signs you out everywhere and deletes your account. It can't be undone.",
+      "removedTitle": "What is deleted",
+      "removed": "Your name, email, phone number, addresses, photos, documents, devices and saved cards.",
+      "removedRequests": "Requests you haven't started yet are cancelled.",
+      "keptTitle": "What stays",
+      "kept": "Your jobs, payments, reviews and receipts stay, for the other side and for tax. They show as \"Deleted user\".",
+      "password": "Current password",
+      "passwordMissing": "Enter your current password.",
+      "wrongPassword": "That password isn't right.",
+      "cancel": "Cancel",
+      "confirm": "Delete account",
+      "supportLead": "Can't open the app? Email",
+      "supportFailed": "We couldn't open your email app.",
+      "done": "Your account is deleted.",
+      "failure": {
+        "offline": {
+          "title": "We couldn't reach John Got It",
+          "body": "Check your connection and try again. Nothing was deleted."
+        },
+        "rateLimited": {
+          "title": "Too many tries",
+          "body": "Wait a few minutes, then try again. Nothing was deleted."
+        },
+        "staff": {
+          "title": "This account can't be deleted here",
+          "body": "An administrator removes staff accounts. Email support to ask."
+        },
+        "failed": {
+          "title": "We couldn't delete your account",
+          "body": "Nothing was deleted. Try again in a moment."
+        }
+      },
+      "blocked": {
+        "title": "Your account can't be deleted yet",
+        "activeJob": "You have a job in progress, waiting for confirmation or for its payout. Finish it, then try again.",
+        "openDispute": "A dispute is still open. Once it is settled, you can delete your account.",
+        "refundPending": "A payment back to your card hasn't arrived yet. Try again once it has.",
+        "paymentInProgress": "A payment is still being made. Try again in a few minutes.",
+        "payoutPending": "A payout is still on its way. Try again once it has arrived.",
+        "activeQuote": "You have a quote that is still open or being paid. Try again once it has closed."
+      }
     },
     "logOut": {
       "title": "Log out?",
