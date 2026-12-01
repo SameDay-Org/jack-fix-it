@@ -4,7 +4,16 @@ import { router } from "expo-router";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { ApiError, apiPost, attachQueryClient, beforeSignOut, logout, NetworkError } from "@/api";
+import {
+  ApiError,
+  apiPost,
+  attachQueryClient,
+  beforeSignOut,
+  logout,
+  NetworkError,
+  SessionExpiredError,
+  sessionGeneration,
+} from "@/api";
 import { showToast } from "@/components/ui";
 import i18n from "@/i18n";
 
@@ -231,20 +240,28 @@ describe("DeleteAccountScreen", () => {
   });
 });
 
+const invalidToken = () =>
+  jsonResponse(401, { error: { code: "invalid_token", message: "Invalid token." } });
+
 /**
  * A signed-in session (the real one), then the deletion answers 204 and the logout call gets
  * `logoutStatus`: 204 for a revoke that works, 401 when the server already revoked the session.
+ * With `pushToken: "refused"`, the push token's removal (a sign-out task, run while the session can
+ * still call the API) gets 401 and so does the refresh: the session ends inside that task, the
+ * logout must still settle, and everything is cleared.
  */
-async function deleteWithSession(logoutStatus: 204 | 401) {
+async function deleteWithSession(
+  logoutStatus: 204 | 401,
+  pushToken: "accepted" | "refused" = "accepted",
+) {
+  const refused = pushToken === "refused";
   fetchMock.mockImplementation(async (...call) => {
     const path = callPath(call);
     if (path === "/v1/auth/login") return jsonResponse(200, { ...authResponse(1), user });
     if (path === "/v1/me/delete") return jsonResponse(204);
-    if (path === "/v1/auth/logout") {
-      return logoutStatus === 204
-        ? jsonResponse(204)
-        : jsonResponse(401, { error: { code: "invalid_token", message: "Invalid token." } });
-    }
+    if (refused && (path === "/v1/devices" || path === "/v1/auth/refresh")) return invalidToken();
+    if (path === "/v1/auth/logout")
+      return logoutStatus === 204 ? jsonResponse(204) : invalidToken();
     throw new Error(`unexpected request to ${path}`);
   });
   const client = new QueryClient();
@@ -255,19 +272,37 @@ async function deleteWithSession(logoutStatus: 204 | 401) {
   expect(storedRefreshToken()).not.toBeNull();
 
   // Stands in for the push token's removal, which runs while the session can still call the API.
+  // A refused removal is recorded, not asserted here: the logout catches a failing task.
+  const seen = { before: -1, after: -1, removal: undefined as unknown };
   const removePushToken = jest.fn(async () => {
-    expect(sessionStore.getState().status).toBe("signedIn");
-    expect(storedRefreshToken()).not.toBeNull();
+    if (!refused) {
+      expect(sessionStore.getState().status).toBe("signedIn");
+      expect(storedRefreshToken()).not.toBeNull();
+      return;
+    }
+    seen.before = sessionGeneration();
+    seen.removal = await actual
+      .apiDelete(
+        "/v1/devices",
+        { expo_push_token: "ExponentPushToken[device]" },
+        { auth: true, generation: seen.before },
+      )
+      .catch((error: unknown) => error);
+    seen.after = sessionGeneration();
   });
   const unregister = beforeSignOut(removePushToken, { timeoutMs: 1000 });
   jest.mocked(apiPost).mockImplementationOnce(actual.apiPost);
-  jest.mocked(logout).mockImplementationOnce(actual.logout);
+  let logoutDone: Promise<void> = Promise.resolve();
+  jest.mocked(logout).mockImplementationOnce(() => (logoutDone = actual.logout()));
 
   try {
     await renderScreen(<DeleteAccountScreen />, client);
     await submitWith(PASSWORD);
 
-    await waitFor(() => expect(sessionStore.getState().status).toBe("signedOut"));
+    // The logout itself settles, so the cleanup is not left waiting on anything.
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    await expect(logoutDone).resolves.toBeUndefined();
+    expect(sessionStore.getState().status).toBe("signedOut");
     expect(callsTo(fetchMock, "/v1/me/delete")).toHaveLength(1);
     expect(removePushToken).toHaveBeenCalledTimes(1);
     expect(storedRefreshToken()).toBeNull();
@@ -277,6 +312,13 @@ async function deleteWithSession(logoutStatus: 204 | 401) {
       message: "Your account is deleted.",
       tone: "neutral",
     });
+    if (refused) {
+      expect(seen.removal).toBeInstanceOf(SessionExpiredError);
+      expect(seen.after).not.toBe(seen.before);
+      expect(callsTo(fetchMock, "/v1/devices")).toHaveLength(1);
+      expect(callsTo(fetchMock, "/v1/auth/refresh")).toHaveLength(1);
+      expect(callsTo(fetchMock, "/v1/auth/logout")).toHaveLength(0);
+    }
   } finally {
     unregister();
   }
@@ -290,6 +332,10 @@ describe("a deletion that returns 204", () => {
   it("still clears all of it when the server had already revoked the session (logout refused)", async () => {
     await deleteWithSession(401);
     expect(callsTo(fetchMock, "/v1/auth/logout")).toHaveLength(1);
+  });
+
+  it("still settles and clears all of it when the push token's removal and the refresh are refused", async () => {
+    await deleteWithSession(204, "refused");
   });
 });
 
