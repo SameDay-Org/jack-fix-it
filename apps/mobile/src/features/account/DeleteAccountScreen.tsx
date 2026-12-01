@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyboardAvoidingView, Linking, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ApiError, apiPost, logout, sessionGeneration, useSession } from "@/api";
@@ -195,11 +195,12 @@ export function DeleteAccountScreen() {
             />
           </View>
 
-          <Text className="text-callout text-gray-500" testID="delete-support">
-            {t("account.delete.supportLead")}{" "}
-            <Text
+          <View className="gap-1" testID="delete-support">
+            <Text className="text-callout text-gray-500">{t("account.delete.supportLead")}</Text>
+            {/* The link is a 48 dp target: the text alone is about 20 dp tall. */}
+            <Pressable
               accessibilityRole="link"
-              className="text-callout text-navy-900 underline"
+              className="min-h-12 justify-center self-start"
               onPress={() =>
                 void Linking.openURL(`mailto:${SUPPORT_EMAIL}`).catch(() =>
                   showToast({ message: t("account.delete.supportFailed"), tone: "danger" }),
@@ -207,9 +208,9 @@ export function DeleteAccountScreen() {
               }
               testID="delete-support-email"
             >
-              {SUPPORT_EMAIL}
-            </Text>
-          </Text>
+              <Text className="text-callout text-navy-900 underline">{SUPPORT_EMAIL}</Text>
+            </Pressable>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>
