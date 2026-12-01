@@ -8,7 +8,7 @@ import { continuousCorners, tokens, type ColorToken } from "@/theme";
 import { cx } from "./cx";
 import { useFlag } from "./useFlag";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "hero";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "hero" | "danger";
 export type ButtonSize = "md" | "lg";
 
 export type ButtonProps = {
@@ -83,6 +83,13 @@ export const VARIANT: Record<ButtonVariant, VariantClasses> = {
     fill: { rest: "bg-white/15", pressed: "bg-white/25" },
     label: { rest: "text-white", pressed: "text-white" },
     on: ["navy-900"],
+  },
+  // A destructive action (delete the account): white on the danger token, AA (4.8:1). Pressed it
+  // turns navy, the deck's darkest, since the danger token has no darker shade.
+  danger: {
+    base: "",
+    fill: { rest: "bg-danger", pressed: "bg-navy-900" },
+    label: { rest: "text-white", pressed: "text-white" },
   },
 };
 

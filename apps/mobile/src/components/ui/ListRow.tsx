@@ -43,6 +43,8 @@ export type ListRowProps = {
    * pronounces it in that language (iOS).
    */
   accessibilityLanguage?: string;
+  /** `danger` colours the label for an action that destroys something (delete the account). */
+  tone?: "danger";
   testID?: string;
 };
 
@@ -62,6 +64,7 @@ export function ListRow({
   accessory,
   selected,
   accessibilityLanguage,
+  tone,
   testID,
 }: ListRowProps) {
   const [pressed, pressIn, pressOut] = useFlag();
@@ -73,7 +76,10 @@ export function ListRow({
       <View className="flex-1 gap-0.5">
         {/* A word longer than the line (Configuración at a large font) is hyphenated on Android
             rather than cut at any letter. */}
-        <Text android_hyphenationFrequency="full" className="text-body text-navy-900">
+        <Text
+          android_hyphenationFrequency="full"
+          className={cx("text-body", tone === "danger" ? "text-danger" : "text-navy-900")}
+        >
           {label}
         </Text>
         {value ? (
