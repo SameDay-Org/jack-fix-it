@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyboardAvoidingView, Linking, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ApiError, apiPost, logout, NetworkError, sessionGeneration, useSession } from "@/api";
+import { ApiError, apiPost, logout, sessionGeneration, useSession } from "@/api";
 import { Button, Notice, PasswordInput, Screen, showToast } from "@/components/ui";
 import { backToPrevious, BackButton } from "@/features/auth/components/BackButton";
 
@@ -30,11 +30,16 @@ const BLOCKED_REASONS = new Map<string, BlockedReason>([
 type DeleteFailure =
   | { kind: "wrongPassword" }
   | { kind: "blocked"; reason: BlockedReason }
-  | { kind: "offline" | "rateLimited" | "staff" | "failed" };
+  | { kind: "rateLimited" | "staff" }
+  /** No answer, or an answer that is not a refusal: the deletion may or may not have happened. */
+  | { kind: "unknown" };
 
-/** What a refused deletion says. Nothing was deleted in any of these. */
+/**
+ * What a refusal says. Only the API's own refusals (a wrong password, a 409, a 429, a staff
+ * account) mean nothing was deleted; any other failure (no answer, a timeout, a 5xx) does not
+ * tell us, so the screen never claims either way.
+ */
 function failureOf(error: unknown): DeleteFailure {
-  if (error instanceof NetworkError) return { kind: "offline" };
   if (error instanceof ApiError) {
     if (error.status === 403 && error.code === "invalid_password") {
       return { kind: "wrongPassword" };
@@ -44,7 +49,7 @@ function failureOf(error: unknown): DeleteFailure {
     if (reason) return { kind: "blocked", reason };
     if (error.status === 429) return { kind: "rateLimited" };
   }
-  return { kind: "failed" };
+  return { kind: "unknown" };
 }
 
 /**
@@ -61,15 +66,20 @@ export function DeleteAccountScreen() {
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<DeleteFailure | null>(null);
+  const inFlight = useRef(false);
 
   const submit = async () => {
     setChecked(true);
-    if (password.length === 0) return;
+    // One request at a time: a second press (or Return) while it is in flight sends nothing. The
+    // flag stays up after a 204, since the screen is leaving.
+    if (password.length === 0 || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setFailure(null);
     try {
       await apiPost("/v1/me/delete", { password }, { auth: true, generation: sessionGeneration() });
     } catch (error) {
+      inFlight.current = false;
       setFailure(failureOf(error));
       setBusy(false);
       return;

@@ -174,7 +174,7 @@
       "removed": "Your name, email, phone number, addresses, photos, documents, devices and saved cards.",
       "removedRequests": "Requests you haven't started yet are cancelled.",
       "keptTitle": "What stays",
-      "kept": "Your jobs, payments, reviews and receipts stay, for the other side and for tax. They show as \"Deleted user\".",
+      "kept": "Your jobs, payments, reviews and receipts stay, and so do the photos from jobs and disputes, for the other side and for tax. They show as \"Deleted user\".",
       "password": "Current password",
       "passwordMissing": "Enter your current password.",
       "wrongPassword": "That password isn't right.",
@@ -184,9 +184,9 @@
       "supportFailed": "We couldn't open your email app.",
       "done": "Your account is deleted.",
       "failure": {
-        "offline": {
-          "title": "We couldn't reach John Got It",
-          "body": "Check your connection and try again. Nothing was deleted."
+        "unknown": {
+          "title": "We couldn't confirm the result",
+          "body": "Check again in a moment. If you're signed out, the deletion went through."
         },
         "rateLimited": {
           "title": "Too many tries",
@@ -195,10 +195,6 @@
         "staff": {
           "title": "This account can't be deleted here",
           "body": "An administrator removes staff accounts. Email support to ask."
-        },
-        "failed": {
-          "title": "We couldn't delete your account",
-          "body": "Nothing was deleted. Try again in a moment."
         }
       },
       "blocked": {
