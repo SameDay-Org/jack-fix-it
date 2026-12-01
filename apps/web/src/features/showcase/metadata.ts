@@ -24,15 +24,3 @@ export async function showcaseMetadata(locale: Locale): Promise<Metadata> {
     twitter: { card: "summary_large_image", title, description },
   };
 }
-
-/** A legal placeholder's metadata: its title, and no indexing while it holds no text. */
-export async function legalMetadata(
-  locale: Locale,
-  document: "terms" | "privacy",
-): Promise<Metadata> {
-  const t = await getT(locale);
-  return {
-    title: `${t(`showcase.legal.${document}.title`)} · ${t("brand.name")}`,
-    robots: { index: false, follow: true },
-  };
-}

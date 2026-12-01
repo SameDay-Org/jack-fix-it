@@ -5,7 +5,7 @@ import type { Locale } from "@/i18n/config";
 import { cn } from "@/lib/utils";
 
 import { LanguageToggle } from "@/features/site/language-toggle";
-import { PRIVACY_PATHS, TERMS_PATHS } from "@/features/site/routes";
+import { PRIVACY_PATHS, PRO_AGREEMENT_PATHS, TERMS_PATHS } from "@/features/site/routes";
 
 import { ANCHORS, SHOWCASE_PATHS } from "./routes";
 import { CONTAINER, FOCUS_ON_NAVY } from "@/features/site/ui";
@@ -17,8 +17,8 @@ const FOOTER_LINK = cn(
 );
 
 /**
- * The footer: the brand and its line, the sections again, the legal pages (placeholders until
- * the texts are approved), the language switch, and the note that the screens above show
+ * The footer: the brand and its line, the sections again, the legal pages (#638), the language
+ * switch, and the note that the screens above show
  * sample data. `year` is the year the page was built.
  */
 export function SiteFooter({ t, locale, year }: { t: TFunction; locale: Locale; year: number }) {
@@ -62,6 +62,11 @@ export function SiteFooter({ t, locale, year }: { t: TFunction; locale: Locale; 
                 <li>
                   <Link href={PRIVACY_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
                     {t("showcase.footer.privacy")}
+                  </Link>
+                </li>
+                <li>
+                  <Link href={PRO_AGREEMENT_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
+                    {t("showcase.footer.proAgreement")}
                   </Link>
                 </li>
               </ul>

@@ -7,6 +7,7 @@ import {
   serviceCategories,
   servicePaths,
 } from "@/features/seo/catalog";
+import { LEGAL_DOCUMENTS, LEGAL_PATHS } from "@/features/legal/documents";
 import { FOR_PROS_PATHS, LANDING_PATHS, SHOWCASE_PATHS, siteUrl } from "@/features/site/routes";
 import { locales } from "@/i18n/config";
 
@@ -21,14 +22,11 @@ export const dynamic = "force-dynamic";
  * alternate. Its addresses must be absolute: without SITE_URL there is no sitemap entry rather
  * than a guessed address.
  *
- * Besides the landing, the showcase and the page for professionals: a page per active service
+ * Besides the landing, the showcase, the page for professionals and the legal pages (#638, the
+ * Terms of Service, the Privacy Policy and the Pro Agreement): a page per active service
  * and one per active service in each city with an active ZIP (#87, the Foreman's D1), from the
  * API's catalog. When the catalog cannot be read this throws, as the pages do (D4): an error,
  * not a sitemap that leaves them out.
- *
- * The terms and privacy pages are left out while they are `noindex` placeholders
- * (features/showcase/metadata.ts): a sitemap lists only indexable pages. They come back with the
- * legal text.
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = siteUrl();
@@ -39,6 +37,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     LANDING_PATHS,
     SHOWCASE_PATHS,
     FOR_PROS_PATHS,
+    ...LEGAL_DOCUMENTS.map((document) => LEGAL_PATHS[document]),
     ...services.map((service) => servicePaths(service.slug)),
     ...servedCities(catalog).flatMap((city) =>
       services.map((service) => cityServicePaths(city.slug, service.slug)),

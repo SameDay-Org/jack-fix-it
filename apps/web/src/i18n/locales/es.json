@@ -138,6 +138,7 @@
       "forPros": "Para profesionales",
       "terms": "Términos",
       "privacy": "Privacidad",
+      "proAgreement": "Acuerdo para profesionales",
       "contact": "Contacto",
       "rights": "© {{year}} John Got It. Todos los derechos reservados."
     }
@@ -472,6 +473,7 @@
       "legalLabel": "Legal",
       "terms": "Términos de servicio",
       "privacy": "Política de privacidad",
+      "proAgreement": "Acuerdo para profesionales",
       "sampleData": "Las pantallas de la app en esta página muestran datos de ejemplo.",
       "rights": "© {{year}} John Got It"
     },
@@ -488,15 +490,20 @@
     "legal": {
       "terms": {
         "title": "Términos de servicio",
-        "lead": "Aquí publicaremos nuestros Términos de servicio.",
-        "body": "Los estamos terminando. Cuando estén listos, podrás leerlos completos en esta página."
+        "description": "Los Términos de Servicio de la app y del sitio web de John Got It: cómo funciona el mercado, los pagos, las cancelaciones, las disputas y la cuenta."
       },
       "privacy": {
         "title": "Política de privacidad",
-        "lead": "Aquí publicaremos nuestra Política de privacidad.",
-        "body": "La estamos terminando. Cuando esté lista, podrás leerla completa en esta página."
+        "description": "Cómo John Got It recopila, usa, comparte y conserva la información personal, y qué opciones tiene cada persona."
       },
-      "back": "Volver a la página de la app"
+      "proAgreement": {
+        "title": "Acuerdo para profesionales",
+        "description": "El acuerdo entre John Got It y los profesionales independientes que toman trabajos a través de la app."
+      },
+      "version": "Versión {{version}}",
+      "effective": "Vigente desde el {{date}}",
+      "translation": "Esta es una traducción del original en inglés. Si los dos textos difieren, prevalece la versión en inglés.",
+      "readEnglish": "Leer la versión en inglés"
     }
   },
   "admin": {

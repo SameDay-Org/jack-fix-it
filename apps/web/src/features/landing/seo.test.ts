@@ -9,8 +9,9 @@ import robots from "@/app/robots";
 import sitemap from "@/app/sitemap";
 import { CatalogUnavailableError } from "@/features/seo/catalog";
 import { CLEANING, PAINTING, SOUTH_FLORIDA, catalogFetch } from "@/features/seo/seo-test-helpers";
-import { legalMetadata, showcaseMetadata } from "@/features/showcase/metadata";
-import { PRIVACY_PATHS, TERMS_PATHS } from "@/features/site/routes";
+import { LEGAL_DOCUMENTS, LEGAL_PATHS } from "@/features/legal/documents";
+import { legalMetadata } from "@/features/legal/metadata";
+import { showcaseMetadata } from "@/features/showcase/metadata";
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 
@@ -46,10 +47,21 @@ describe("the sitemap", () => {
     vi.stubEnv("SITE_URL", SITE);
     serveCatalog();
     const entries = await sitemap();
-    expect(entries.slice(0, 6).map((entry) => entry.url)).toEqual(
-      ["/", "/es", "/app", "/es/app", "/for-pros", "/es/for-pros"].map(
-        (path) => new URL(path, SITE).href,
-      ),
+    expect(entries.slice(0, 12).map((entry) => entry.url)).toEqual(
+      [
+        "/",
+        "/es",
+        "/app",
+        "/es/app",
+        "/for-pros",
+        "/es/for-pros",
+        "/terms",
+        "/es/terms",
+        "/privacy",
+        "/es/privacy",
+        "/pro-agreement",
+        "/es/pro-agreement",
+      ].map((path) => new URL(path, SITE).href),
     );
     expect(entries[1]?.alternates?.languages).toEqual({ en: `${SITE}/`, es: `${SITE}/es` });
     expect(entries[2]?.alternates?.languages).toEqual({ en: `${SITE}/app`, es: `${SITE}/es/app` });
@@ -63,7 +75,7 @@ describe("the sitemap", () => {
     vi.stubEnv("SITE_URL", SITE);
     serveCatalog();
     const entries = await sitemap();
-    const paths = entries.slice(6).map((entry) => new URL(entry.url).pathname);
+    const paths = entries.slice(12).map((entry) => new URL(entry.url).pathname);
 
     expect(paths).toEqual([
       "/house-cleaning",
@@ -90,15 +102,17 @@ describe("the sitemap", () => {
     await expect(sitemap()).rejects.toBeInstanceOf(CatalogUnavailableError);
   });
 
-  it("leaves out the legal pages while they are noindex placeholders", async () => {
+  it("lists the legal pages, indexable, each with its twin (#638)", async () => {
     vi.stubEnv("SITE_URL", SITE);
     serveCatalog();
-    const urls = (await sitemap()).map((entry) => entry.url);
-    for (const locale of ["en", "es"] as const) {
-      for (const document of ["terms", "privacy"] as const) {
-        expect((await legalMetadata(locale, document)).robots).toMatchObject({ index: false });
-        const path = (document === "terms" ? TERMS_PATHS : PRIVACY_PATHS)[locale];
-        expect(urls).not.toContain(new URL(path, SITE).href);
+    const entries = await sitemap();
+    for (const document of LEGAL_DOCUMENTS) {
+      const paths = LEGAL_PATHS[document];
+      const twins = { en: `${SITE}${paths.en}`, es: `${SITE}${paths.es}` };
+      for (const locale of ["en", "es"] as const) {
+        expect((await legalMetadata(locale, document)).robots).toBeUndefined();
+        const entry = entries.find((item) => item.url === twins[locale]);
+        expect(entry?.alternates?.languages).toEqual(twins);
       }
     }
   });

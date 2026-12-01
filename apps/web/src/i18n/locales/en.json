@@ -138,6 +138,7 @@
       "forPros": "For professionals",
       "terms": "Terms",
       "privacy": "Privacy",
+      "proAgreement": "Pro Agreement",
       "contact": "Contact",
       "rights": "© {{year}} John Got It. All rights reserved."
     }
@@ -472,6 +473,7 @@
       "legalLabel": "Legal",
       "terms": "Terms of Service",
       "privacy": "Privacy Policy",
+      "proAgreement": "Pro Agreement",
       "sampleData": "App screens on this page show sample data.",
       "rights": "© {{year}} John Got It"
     },
@@ -488,15 +490,20 @@
     "legal": {
       "terms": {
         "title": "Terms of Service",
-        "lead": "Our Terms of Service will be published here.",
-        "body": "They're being finalized. Once they're ready, you'll be able to read them in full on this page."
+        "description": "The Terms of Service of the John Got It app and website: how the marketplace works, payments, cancellations, disputes and your account."
       },
       "privacy": {
         "title": "Privacy Policy",
-        "lead": "Our Privacy Policy will be published here.",
-        "body": "It's being finalized. Once it's ready, you'll be able to read it in full on this page."
+        "description": "How John Got It collects, uses, shares and keeps personal information, and the choices you have."
       },
-      "back": "Back to the app page"
+      "proAgreement": {
+        "title": "Pro Agreement",
+        "description": "The agreement between John Got It and the independent professionals who take jobs through the app."
+      },
+      "version": "Version {{version}}",
+      "effective": "Effective {{date}}",
+      "translation": "This is a translation of the English original. If the two texts differ, the English version controls.",
+      "readEnglish": "Read the English version"
     }
   },
   "admin": {
