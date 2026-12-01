@@ -43,6 +43,8 @@ describe("the account deletion page", () => {
       expect(html.match(/<h1/g)).toHaveLength(1);
       expect(html).toContain(`>${copy.title}</h1>`);
       const steps = html.slice(html.indexOf("<ol"), html.indexOf("</ol>"));
+      // The in-app flow (D19): Account, Delete account, the current password, confirm.
+      expect(DELETE_STEPS).toEqual(["open", "account", "choose", "password", "confirm"]);
       expect([...steps.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1])).toEqual(
         DELETE_STEPS.map((step) => copy.steps.items[step]),
       );
