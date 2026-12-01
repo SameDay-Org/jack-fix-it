@@ -139,6 +139,7 @@
       "terms": "Terms",
       "privacy": "Privacy",
       "proAgreement": "Pro Agreement",
+      "deleteAccount": "Delete account",
       "contact": "Contact",
       "rights": "© {{year}} John Got It. All rights reserved."
     }
@@ -474,6 +475,7 @@
       "terms": "Terms of Service",
       "privacy": "Privacy Policy",
       "proAgreement": "Pro Agreement",
+      "deleteAccount": "Delete account",
       "sampleData": "App screens on this page show sample data.",
       "rights": "© {{year}} John Got It"
     },

@@ -6,6 +6,7 @@ import {
   FOR_PROS_PATHS,
   PRIVACY_PATHS,
   PRO_AGREEMENT_PATHS,
+  DELETE_ACCOUNT_PATHS,
   TERMS_PATHS,
 } from "@/features/site/routes";
 import { CONTAINER, FOCUS_ON_NAVY } from "@/features/site/ui";
@@ -67,6 +68,11 @@ export function LandingFooter({
               <li>
                 <Link href={PRO_AGREEMENT_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
                   {t("landing.footer.proAgreement")}
+                </Link>
+              </li>
+              <li>
+                <Link href={DELETE_ACCOUNT_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
+                  {t("landing.footer.deleteAccount")}
                 </Link>
               </li>
               {contact ? (

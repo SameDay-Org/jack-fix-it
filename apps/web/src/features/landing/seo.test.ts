@@ -10,8 +10,9 @@ import sitemap from "@/app/sitemap";
 import { CatalogUnavailableError } from "@/features/seo/catalog";
 import { CLEANING, PAINTING, SOUTH_FLORIDA, catalogFetch } from "@/features/seo/seo-test-helpers";
 import { LEGAL_DOCUMENTS, LEGAL_PATHS } from "@/features/legal/documents";
-import { legalMetadata } from "@/features/legal/metadata";
+import { deleteAccountMetadata, legalMetadata } from "@/features/legal/metadata";
 import { showcaseMetadata } from "@/features/showcase/metadata";
+import { DELETE_ACCOUNT_PATHS } from "@/features/site/routes";
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 
@@ -47,7 +48,7 @@ describe("the sitemap", () => {
     vi.stubEnv("SITE_URL", SITE);
     serveCatalog();
     const entries = await sitemap();
-    expect(entries.slice(0, 12).map((entry) => entry.url)).toEqual(
+    expect(entries.slice(0, 14).map((entry) => entry.url)).toEqual(
       [
         "/",
         "/es",
@@ -61,6 +62,8 @@ describe("the sitemap", () => {
         "/es/privacy",
         "/pro-agreement",
         "/es/pro-agreement",
+        "/delete-account",
+        "/es/delete-account",
       ].map((path) => new URL(path, SITE).href),
     );
     expect(entries[1]?.alternates?.languages).toEqual({ en: `${SITE}/`, es: `${SITE}/es` });
@@ -75,7 +78,7 @@ describe("the sitemap", () => {
     vi.stubEnv("SITE_URL", SITE);
     serveCatalog();
     const entries = await sitemap();
-    const paths = entries.slice(12).map((entry) => new URL(entry.url).pathname);
+    const paths = entries.slice(14).map((entry) => new URL(entry.url).pathname);
 
     expect(paths).toEqual([
       "/house-cleaning",
@@ -114,6 +117,21 @@ describe("the sitemap", () => {
         const entry = entries.find((item) => item.url === twins[locale]);
         expect(entry?.alternates?.languages).toEqual(twins);
       }
+    }
+  });
+
+  it("lists the account deletion page, indexable, with its twin", async () => {
+    vi.stubEnv("SITE_URL", SITE);
+    serveCatalog();
+    const entries = await sitemap();
+    const twins = {
+      en: `${SITE}${DELETE_ACCOUNT_PATHS.en}`,
+      es: `${SITE}${DELETE_ACCOUNT_PATHS.es}`,
+    };
+    for (const locale of ["en", "es"] as const) {
+      expect((await deleteAccountMetadata(locale)).robots).toBeUndefined();
+      const entry = entries.find((item) => item.url === twins[locale]);
+      expect(entry?.alternates?.languages).toEqual(twins);
     }
   });
 });

@@ -139,6 +139,7 @@
       "terms": "Términos",
       "privacy": "Privacidad",
       "proAgreement": "Acuerdo para profesionales",
+      "deleteAccount": "Eliminar cuenta",
       "contact": "Contacto",
       "rights": "© {{year}} John Got It. Todos los derechos reservados."
     }
@@ -474,6 +475,7 @@
       "terms": "Términos de servicio",
       "privacy": "Política de privacidad",
       "proAgreement": "Acuerdo para profesionales",
+      "deleteAccount": "Eliminar cuenta",
       "sampleData": "Las pantallas de la app en esta página muestran datos de ejemplo.",
       "rights": "© {{year}} John Got It"
     },

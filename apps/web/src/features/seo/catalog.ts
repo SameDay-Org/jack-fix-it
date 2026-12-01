@@ -35,6 +35,7 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "admin",
   "api",
   "app",
+  "delete-account",
   "es",
   "for-pros",
   "mascot",

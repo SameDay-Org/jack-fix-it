@@ -8,7 +8,13 @@ import {
   servicePaths,
 } from "@/features/seo/catalog";
 import { LEGAL_DOCUMENTS, LEGAL_PATHS } from "@/features/legal/documents";
-import { FOR_PROS_PATHS, LANDING_PATHS, SHOWCASE_PATHS, siteUrl } from "@/features/site/routes";
+import {
+  DELETE_ACCOUNT_PATHS,
+  FOR_PROS_PATHS,
+  LANDING_PATHS,
+  SHOWCASE_PATHS,
+  siteUrl,
+} from "@/features/site/routes";
 import { locales } from "@/i18n/config";
 
 /**
@@ -23,7 +29,7 @@ export const dynamic = "force-dynamic";
  * than a guessed address.
  *
  * Besides the landing, the showcase, the page for professionals and the legal pages (#638, the
- * Terms of Service, the Privacy Policy and the Pro Agreement): a page per active service
+ * Terms of Service, the Privacy Policy and the Pro Agreement), the account deletion page: a page per active service
  * and one per active service in each city with an active ZIP (#87, the Foreman's D1), from the
  * API's catalog. When the catalog cannot be read this throws, as the pages do (D4): an error,
  * not a sitemap that leaves them out.
@@ -38,6 +44,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     SHOWCASE_PATHS,
     FOR_PROS_PATHS,
     ...LEGAL_DOCUMENTS.map((document) => LEGAL_PATHS[document]),
+    DELETE_ACCOUNT_PATHS,
     ...services.map((service) => servicePaths(service.slug)),
     ...servedCities(catalog).flatMap((city) =>
       services.map((service) => cityServicePaths(city.slug, service.slug)),
