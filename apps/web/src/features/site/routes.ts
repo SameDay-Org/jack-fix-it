@@ -18,6 +18,11 @@ export const PRO_AGREEMENT_PATHS: Record<Locale, string> = {
   en: "/pro-agreement",
   es: "/es/pro-agreement",
 };
+/** How to delete an account and its data: the public deletion page Google Play asks for. */
+export const DELETE_ACCOUNT_PATHS: Record<Locale, string> = {
+  en: "/delete-account",
+  es: "/es/delete-account",
+};
 
 /**
  * This site's public origin, from SITE_URL (https, no path), or null when it is not set or

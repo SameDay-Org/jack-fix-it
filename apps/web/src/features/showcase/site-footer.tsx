@@ -5,7 +5,12 @@ import type { Locale } from "@/i18n/config";
 import { cn } from "@/lib/utils";
 
 import { LanguageToggle } from "@/features/site/language-toggle";
-import { PRIVACY_PATHS, PRO_AGREEMENT_PATHS, TERMS_PATHS } from "@/features/site/routes";
+import {
+  DELETE_ACCOUNT_PATHS,
+  PRIVACY_PATHS,
+  PRO_AGREEMENT_PATHS,
+  TERMS_PATHS,
+} from "@/features/site/routes";
 
 import { ANCHORS, SHOWCASE_PATHS } from "./routes";
 import { CONTAINER, FOCUS_ON_NAVY } from "@/features/site/ui";
@@ -67,6 +72,15 @@ export function SiteFooter({ t, locale, year }: { t: TFunction; locale: Locale; 
                 <li>
                   <Link href={PRO_AGREEMENT_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
                     {t("showcase.footer.proAgreement")}
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href={DELETE_ACCOUNT_PATHS[locale]}
+                    prefetch={false}
+                    className={FOOTER_LINK}
+                  >
+                    {t("showcase.footer.deleteAccount")}
                   </Link>
                 </li>
               </ul>

@@ -20,9 +20,14 @@ describe("locale catalogs", () => {
     expect(Object.keys(flatten(es)).sort()).toEqual(Object.keys(flatten(en)).sort());
   });
 
-  it("the legal namespace has the same documents in en and es (#638)", () => {
-    expect(Object.keys(legalEs).sort()).toEqual(Object.keys(legalEn).sort());
-    expect(Object.keys(legalEn).sort()).toEqual(["privacy", "proAgreement", "terms"]);
+  it("the legal namespace has the same keys in en and es (#638)", () => {
+    expect(Object.keys(flatten(legalEs)).sort()).toEqual(Object.keys(flatten(legalEn)).sort());
+    expect(Object.keys(legalEn).sort()).toEqual([
+      "deleteAccount",
+      "privacy",
+      "proAgreement",
+      "terms",
+    ]);
   });
 
   it.each([
