@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -16,6 +20,7 @@ import {
 } from "./delete-account-page";
 import { deleteAccountMetadata } from "./metadata";
 
+const here = dirname(fileURLToPath(import.meta.url));
 const SITE = "https://johngotit.com";
 const COPY = { en: legalEn.deleteAccount, es: legalEs.deleteAccount } as const;
 const LOCALES = ["en", "es"] as const;
@@ -30,6 +35,16 @@ async function page(locale: Locale): Promise<string> {
     .replace(/&#x27;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&");
+}
+
+/** The mobile app's strings the steps name (the in-app deletion, #641). */
+function appStrings(locale: Locale): {
+  tabs: { account: string };
+  account: { menu: { deleteAccount: string }; delete: { password: string; confirm: string } };
+} {
+  return JSON.parse(
+    readFileSync(join(here, `../../../../mobile/src/i18n/locales/${locale}.json`), "utf8"),
+  );
 }
 
 /** Every string of a copy tree, flattened. */
@@ -50,7 +65,7 @@ describe("the account deletion page", () => {
       copy.steps.title,
       copy.email.title,
     ]);
-    // The in-app flow (D19): Account, Delete account, the current password, confirm.
+    // The in-app flow (#641): Account, Delete account, the current password, the button.
     expect(DELETE_STEPS).toEqual(["open", "account", "choose", "password", "confirm"]);
     const steps = html.slice(html.indexOf("<ol"), html.indexOf("</ol>"));
     expect([...steps.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1])).toEqual(
@@ -78,6 +93,19 @@ describe("the account deletion page", () => {
     expect(COPY[locale].email.body).toContain("{{email}}");
     expect(COPY[locale].email.body).toContain("“{{subject}}”");
   });
+
+  it.each(LOCALES)(
+    "%s names the app's own labels: the tab, the row, the field and the button",
+    (locale) => {
+      const app = appStrings(locale);
+      const items = COPY[locale].steps.items;
+
+      expect(items.account).toContain(app.tabs.account);
+      expect(items.choose).toContain(app.account.menu.deleteAccount);
+      expect(items.password.toLowerCase()).toContain(app.account.delete.password.toLowerCase());
+      expect(items.confirm).toContain(app.account.delete.confirm);
+    },
+  );
 
   it.each([
     ["en", /the email address and the full name on your account/],

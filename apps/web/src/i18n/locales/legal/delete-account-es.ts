@@ -12,10 +12,10 @@ export const DELETE_ACCOUNT_ES: typeof DELETE_ACCOUNT_EN = {
     title: "Elimina tu cuenta en la app",
     items: {
       open: "Abre la app de John Got It.",
-      account: "Ve a Cuenta.",
-      choose: "Elige Eliminar cuenta.",
+      account: "Ve a la pestaña Cuenta.",
+      choose: "Toca Eliminar cuenta, al final de la pestaña.",
       password: "Escribe tu contraseña actual.",
-      confirm: "Confirma.",
+      confirm: "Toca el botón Eliminar cuenta para confirmar.",
     },
   },
   email: {

@@ -1,6 +1,7 @@
 // The account deletion page (Google Play's deletion URL): the steps in the app (the in-app flow,
-// D19), then how to ask by email. `{{email}}` is SUPPORT_EMAIL and `{{subject}}` is
-// DELETION_SUBJECT (features/legal/delete-account-page.tsx).
+// #641, named by the app's own labels: the Account tab, the Delete account row, the current
+// password, the Delete account button), then how to ask by email. `{{email}}` is SUPPORT_EMAIL
+// and `{{subject}}` is DELETION_SUBJECT (features/legal/delete-account-page.tsx).
 export const DELETE_ACCOUNT_EN = {
   title: "Delete your John Got It account",
   description: "How to delete your John Got It account: the steps in the app, or ask us by email.",
@@ -9,10 +10,10 @@ export const DELETE_ACCOUNT_EN = {
     title: "Delete your account in the app",
     items: {
       open: "Open the John Got It app.",
-      account: "Go to Account.",
-      choose: "Choose Delete account.",
+      account: "Go to the Account tab.",
+      choose: "Tap Delete account, at the bottom of the tab.",
       password: "Enter your current password.",
-      confirm: "Confirm.",
+      confirm: "Tap the Delete account button to confirm.",
     },
   },
   email: {
