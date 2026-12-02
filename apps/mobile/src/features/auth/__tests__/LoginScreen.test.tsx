@@ -1,7 +1,7 @@
 import "@/i18n";
 
 import { act, fireEvent, screen } from "@testing-library/react-native";
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { Redirect, router, useLocalSearchParams, useNavigation } from "expo-router";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -15,9 +15,11 @@ import { ApiError, login } from "@/api";
 import { moveAccessibilityFocus } from "@/components/ui";
 import { tokens } from "@/theme";
 
+import { user } from "../../../api/__tests__/helpers";
+import { sessionStore } from "../../../api/session";
 import { LoginScreen } from "../LoginScreen";
 import { createPanelHandoff, type PanelHandoff } from "../panelHandoff";
-import { METRICS, renderInSafeArea } from "./helpers";
+import { METRICS, renderInSafeArea, SIGNED_OUT } from "./helpers";
 
 jest.mock(
   "../../../api/config",
@@ -30,6 +32,7 @@ jest.mock(
 jest.mock("@/api", () => ({ ...jest.requireActual("@/api"), login: jest.fn() }));
 jest.mock("expo-router", () => ({
   router: { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) },
+  Redirect: jest.fn(() => null),
   useLocalSearchParams: jest.fn(() => ({})),
   // The focus effect (hardware back while focused) runs only where a test calls it.
   useFocusEffect: jest.fn(),
@@ -93,7 +96,9 @@ describe("LoginScreen", () => {
   });
 
   beforeEach(() => {
+    sessionStore.setState(SIGNED_OUT);
     jest.mocked(login).mockReset();
+    jest.mocked(Redirect).mockClear();
     jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
     keyboardListeners = [];
     jest.spyOn(Keyboard, "addListener").mockImplementation((type, listener) => {
@@ -152,6 +157,46 @@ describe("LoginScreen", () => {
       email: "maria@example.com",
       password: "correct horse battery",
     });
+  });
+
+  /** The account in the store, signed in on its sign-up flow: it left the flow for Welcome. */
+  const onFlow = () =>
+    sessionStore.setState({
+      ...SIGNED_OUT,
+      status: "signedIn",
+      user,
+      accessToken: "access",
+      accessTokenExpiresAt: Date.now() + 60_000,
+      onboardingUserId: user.id,
+    });
+  const redirectedTo = () => jest.mocked(Redirect).mock.calls.map(([props]) => props.href);
+
+  it("the account that left its sign-up flow logs in again and resumes the flow", async () => {
+    onFlow();
+    // The session keeps the account on its flow, as `applyAuth` does for the same account.
+    jest.mocked(login).mockImplementation(async () => onFlow());
+    await renderInSafeArea(<LoginScreen />, handoff);
+    expect(redirectedTo()).toEqual([]); // nothing moves before the login
+
+    await fillAndSubmit("maria@example.com", "correct horse battery");
+
+    expect(redirectedTo()).toContain("/(auth)/sign-up");
+  });
+
+  it("another account's login ends the flow and leaves the routing to the gate", async () => {
+    onFlow();
+    jest.mocked(login).mockImplementation(async () =>
+      sessionStore.setState({
+        ...sessionStore.getState(),
+        user: { ...user, id: "other-account" },
+        onboardingUserId: null,
+      }),
+    );
+    await renderInSafeArea(<LoginScreen />, handoff);
+
+    await fillAndSubmit("ana@example.com", "correct horse battery");
+
+    expect(redirectedTo()).toEqual([]);
   });
 
   describe("reached from Welcome's panel", () => {

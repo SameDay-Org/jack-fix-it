@@ -349,18 +349,43 @@ describe("SignUpScreen: the name step", () => {
     expect(screen.getByText("Tell us your name!")).toBeTruthy();
   });
 
-  it("has no way back: the Back row is hidden and a system Back stays on the step", async () => {
-    await reachName();
+  it.each(["button", "system"] as const)(
+    "Back (the %s) leaves for Welcome, unguarded, with the account kept on its flow",
+    async (how) => {
+      await reachName();
+      const account = sessionStore.getState();
+      expect(mockGuard.on).toBe(true);
 
-    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-    // Out of sight too, not only out of reach (the steps' fade wraps it, never overrides it).
-    expect(screen.getByTestId("sign-up-back-row", { includeHiddenElements: true })).toHaveStyle({
-      opacity: 0,
-    });
-    expect(mockGuard.on).toBe(true);
+      if (how === "button") await fireEvent.press(button("Back"));
+      else await act(async () => mockGuard.onBlocked());
+
+      expect(router.dismissTo).toHaveBeenCalledWith("/(auth)/welcome");
+      expect(mockGuard.on).toBe(false);
+      expect(router.back).not.toHaveBeenCalled();
+      // Nothing is undone or ended: Get started, a login or a relaunch picks the flow up (#292).
+      expect(sessionStore.getState()).toMatchObject({
+        status: "signedIn",
+        user: account.user,
+        onboardingUserId: account.user?.id,
+      });
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(endOnboarding).not.toHaveBeenCalled();
+    },
+  );
+
+  it("Back waits while the name is being saved", async () => {
+    const save = deferred<SessionUser>();
+    jest.mocked(apiPatch).mockReturnValue(save.promise);
+    await reachName();
+    await enterNames("Ana", "Cruz");
+    await fireEvent.press(button("Continue"));
+
     await act(async () => mockGuard.onBlocked());
-    expect(screen.getByText("Tell us your name!")).toBeTruthy();
-    expect(router.back).not.toHaveBeenCalled();
+
+    expect(router.dismissTo).not.toHaveBeenCalled();
+    expect(mockGuard.on).toBe(true);
+    await act(async () => save.resolve({ ...user, first_name: "Ana", last_name: "Cruz" }));
+    expect(await arrive("Where do you live?")).toBeTruthy();
   });
 });
 

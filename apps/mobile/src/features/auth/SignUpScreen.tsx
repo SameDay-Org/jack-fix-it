@@ -112,6 +112,8 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
   // A step is sliding in: its action and Back wait for it, so a second tap meant for the step that
   // left never submits or validates the one arriving.
   const [moving, setMoving] = useState(false);
+  // Back on the first step after the account's: the flow is left for Welcome, the account kept.
+  const [left, setLeft] = useState(false);
   const headings = useRef<Partial<Record<Pane, ComponentRef<typeof Text> | null>>>({});
   const firstFields = useRef<Partial<Record<Pane, InputHandle | null>>>({});
   const lastName = useRef<InputHandle>(null);
@@ -215,7 +217,9 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
       ? "done"
       : index >= 1 && status === "signedOut"
         ? "sessionLost"
-        : null;
+        : left
+          ? "left"
+          : null;
 
   // The code goes back to its number, kept as typed.
   const changeNumber = () => {
@@ -224,25 +228,33 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
     phone.changeNumber();
   };
   const stepBack = () => {
-    if (busy || moving || index < 2 || stage !== "steps") return;
+    if (busy || moving || index < 1 || stage !== "steps") return;
     if (pane === "code") {
       changeNumber();
+      return;
+    }
+    // The account step is not shown again: the account exists. The flow is left for Welcome with
+    // the account signed in, and resumes at its first unfinished step from Get started, a login
+    // or a relaunch (#292).
+    if (index === 1) {
+      Keyboard.dismiss();
+      setLeft(true);
       return;
     }
     slide(-1);
     setStep(SIGN_UP_STEPS[index - 1]);
   };
 
-  // Nothing leaves the flow once the account exists: Back goes a step back from step 2 on, and
-  // does nothing on step 1 (the account is not un-created) or on the finished card. Nothing leaves
-  // while the account is being created either: the session would arrive for a screen that is gone.
+  // Once the account exists, Back (the button or the system's) goes a step back, and from the
+  // first step after the account's out to Welcome; on the finished card it does nothing. Nothing
+  // leaves while the account is being created: the session would arrive for a screen that is gone.
   usePreventRemove(ending === null && (index >= 1 || busy), stepBack);
 
   // After the commit that turned the guard off, so neither the gate's switch to the app nor the
   // way back to Welcome is blocked.
   useEffect(() => {
     if (ending === "done") void endOnboarding();
-    if (ending === "sessionLost") router.dismissTo("/(auth)/welcome");
+    if (ending === "sessionLost" || ending === "left") router.dismissTo("/(auth)/welcome");
   }, [ending]);
 
   // Focus follows the step: a screen reader's to its heading, everyone else's to its first field.
@@ -469,7 +481,6 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
     phone.cardPhone ||
     (user?.phone_verified && user.phone ? formatE164(user.phone, phoneConfig.countryCode) : "");
   const onSteps = stage === "steps";
-  const showBack = onSteps && (index === 0 || index >= 2);
   const actionLabel = !onSteps
     ? t("signUp.finish.continue")
     : step === "account"
@@ -502,14 +513,9 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
           keyboardDismissMode="on-drag"
           testID="sign-up-scroll"
         >
-          {/* The row keeps its height on step 2, which has no way back: nothing below moves. Two
-              views: the animated fade would override the row's own opacity. */}
+          {/* Every step has a way back; the row fades out with the steps on the finished card. */}
           <Animated.View style={finishMoment.stepsStyle}>
-            <View
-              style={{ opacity: showBack ? 1 : 0 }}
-              {...hiddenProps(!showBack)}
-              testID="sign-up-back-row"
-            >
+            <View {...hiddenProps(!onSteps)} testID="sign-up-back-row">
               {index === 0 ? (
                 <BackButton />
               ) : (
