@@ -1,6 +1,5 @@
 import type { SessionUser } from "@/api";
 import type { IdCardVariant, StatusTone } from "@/components/ui";
-import { phoneConfig } from "@/features/phone/config";
 import { formatE164 } from "@/features/phone/phoneNumber";
 
 /** The role badge's tone: the person's own role reads as information, a pro's as the brand. */
@@ -42,10 +41,7 @@ export function cardDetails(user: SessionUser): CardDetails {
     name: fullName(user) ?? "",
     city: user.home_city ?? undefined,
     state: user.home_state ?? undefined,
-    phone:
-      user.phone_verified && user.phone
-        ? formatE164(user.phone, phoneConfig.countryCode)
-        : undefined,
+    phone: user.phone_verified && user.phone ? formatE164(user.phone) : undefined,
     photoUri: user.photo?.url,
     publicCode: user.public_code,
   };

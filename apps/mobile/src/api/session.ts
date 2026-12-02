@@ -232,9 +232,12 @@ async function signIn<P extends SignInPath>(
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
-  // A login never resumes a sign-up flow: a marker that a failed delete left on the device goes
-  // now, before a relaunch could read it.
-  if (!onboarding) void onboardingMarkerStorage.clear();
+  // A login never starts a sign-up flow: a marker that a failed delete left on the device goes
+  // now, before a relaunch could read it. The account this device is signing up keeps its own
+  // (`applyAuth` kept it on its flow): it left the flow for Welcome and logged in again (#292).
+  if (!onboarding && sessionStore.getState().onboardingUserId === null) {
+    void onboardingMarkerStorage.clear();
+  }
 }
 
 /**

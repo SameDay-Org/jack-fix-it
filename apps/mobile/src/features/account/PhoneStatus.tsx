@@ -3,7 +3,6 @@ import { Text, View } from "react-native";
 
 import type { SessionUser } from "@/api";
 import { StatusBadge } from "@/components/ui";
-import { phoneConfig } from "@/features/phone/config";
 import { formatE164 } from "@/features/phone/phoneNumber";
 
 type PhoneStatusProps = {
@@ -20,9 +19,7 @@ export function PhoneStatus({ user, testID }: PhoneStatusProps) {
     <View className="gap-2" testID={testID}>
       <Text className="text-callout font-semibold text-navy-900">{t("home.phone")}</Text>
       <View className="flex-row flex-wrap items-center gap-x-3 gap-y-2">
-        <Text className="text-body text-navy-900">
-          {formatE164(user.phone, phoneConfig.countryCode)}
-        </Text>
+        <Text className="text-body text-navy-900">{formatE164(user.phone)}</Text>
         <StatusBadge label={t("home.phoneVerified")} tone="success" />
       </View>
     </View>

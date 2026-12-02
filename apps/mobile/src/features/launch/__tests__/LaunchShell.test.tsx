@@ -101,7 +101,7 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe("LaunchShell: the intro over the gate", () => {
-  it("draws the hero with the headline and the first word, Skip reachable, the rolling words hidden", async () => {
+  it("draws the hero with the headline and the first word, no Skip button, the rolling words hidden", async () => {
     await renderRouter(routes);
 
     const intro = screen.getByTestId("launch-intro");
@@ -113,13 +113,9 @@ describe("LaunchShell: the intro over the gate", () => {
     expect(screen.getByTestId("launch-rotator", HIDDEN).props.importantForAccessibility).toBe(
       "no-hide-descendants",
     );
-    expect(screen.getByRole("button", { name: "Skip intro" })).toBeTruthy();
     expect(screen.getByText("John Got It")).toBeTruthy();
-    // Skip floats over the frame: the hero under the intro has none, and the sentence must not
-    // move when the intro lifts.
-    const skipRow = screen.getByTestId("launch-hero-skip-row");
-    expect(skipRow.props.className).toContain("absolute");
-    expect(skipRow.props.style).toEqual({ bottom: METRICS.insets.bottom });
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByTestId("launch-hero-skip-row", HIDDEN)).toBeNull();
   });
 
   it("while the intro shows, what it covers is hidden from assistive technology; after, it is reachable", async () => {
@@ -127,7 +123,7 @@ describe("LaunchShell: the intro over the gate", () => {
     await measureWords();
 
     expect(screen.getAllByRole("header")).toHaveLength(1); // the intro's sentence only
-    expect(screen.getByRole("button", { name: "Skip intro" })).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.getByTestId("launch-intro-tap").props.importantForAccessibility).toBe("no");
     expect(screen.queryByText("welcome stub")).toBeNull(); // there, but not for a screen reader
     expect(screen.getByText("welcome stub", HIDDEN)).toBeTruthy();
@@ -223,7 +219,7 @@ describe("LaunchShell: the intro over the gate", () => {
     await renderRouter(routes);
     expect(screen.getByTestId("launch-intro")).toBeTruthy();
 
-    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Skip intro" })));
+    await act(async () => fireEvent.press(screen.getByTestId("launch-intro-tap")));
 
     expect(screen.queryByTestId("launch-intro")).toBeNull();
     expect(screen.getByTestId("restoring-hero")).toBeTruthy(); // the gate's own frame remains

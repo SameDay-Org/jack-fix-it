@@ -8,13 +8,15 @@ import { useSession } from "@/api";
 import { Button, Input, Screen } from "@/components/ui";
 import { BackButton } from "@/features/auth/components/BackButton";
 
-import { CODE_LENGTH, phoneConfig } from "./config";
+import { CallingCodePicker } from "./CallingCodePicker";
+import { CODE_LENGTH } from "./config";
 import { forgetPendingNumber } from "./phoneFlow";
 import { usePhoneEntry } from "./usePhoneEntry";
 
 /**
- * The phone step for an account that has none verified (from Account): a US number behind the
- * fixed calling code, then "Send code". A sign-up verifies its phone inside its own flow (#295).
+ * The phone step for an account that has none verified (from Account): the calling code (+1 or
+ * +55), the number behind it, then "Send code". A sign-up verifies its phone inside its own flow
+ * (#295).
  */
 export function PhoneEntryScreen() {
   // The number typed belongs to the account it was typed for: another account signing in while
@@ -57,24 +59,32 @@ function PhoneEntry() {
               {t("phone.subtitle", { length: CODE_LENGTH })}
             </Text>
           </View>
-          <Input
-            label={t("phone.numberLabel")}
-            prefix={phoneConfig.countryCode}
-            value={entry.text}
-            onChangeText={entry.setText}
-            error={entry.error ?? undefined}
-            disabled={entry.sending}
-            keyboardType="phone-pad"
-            inputMode="tel"
-            textContentType="telephoneNumber"
-            autoComplete="tel"
-            importantForAutofill="yes"
-            autoFocus
-            returnKeyType="send"
-            submitBehavior="blurAndSubmit"
-            onSubmitEditing={() => void entry.submit()}
-            testID="phone-number"
-          />
+          <View className="gap-4">
+            <CallingCodePicker
+              value={entry.countryCode}
+              onChange={entry.setCountryCode}
+              disabled={entry.sending}
+              testID="phone-country"
+            />
+            <Input
+              label={t("phone.numberLabel")}
+              prefix={entry.countryCode}
+              value={entry.text}
+              onChangeText={entry.setText}
+              error={entry.error ?? undefined}
+              disabled={entry.sending}
+              keyboardType="phone-pad"
+              inputMode="tel"
+              textContentType="telephoneNumber"
+              autoComplete="tel"
+              importantForAutofill="yes"
+              autoFocus
+              returnKeyType="send"
+              submitBehavior="blurAndSubmit"
+              onSubmitEditing={() => void entry.submit()}
+              testID="phone-number"
+            />
+          </View>
           <View className="flex-1" />
           <Button
             label={t("phone.send")}

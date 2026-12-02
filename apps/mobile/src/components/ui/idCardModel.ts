@@ -238,24 +238,56 @@ export function cardScale(lift: number, turn: number): number {
   return lift + Math.sin(Math.abs(turn) * RADIANS) * FLIP_LIFT;
 }
 
+/** The ground shadow's soft edge, in design dp. */
+const SHADOW_EDGE = {
+  /** How dark it is at the card's edge: the layers add up to this. */
+  peak: 0.24,
+  /** How far past the card's sides it fades out; below the card it reaches about twice as far. */
+  reach: 10,
+  /**
+   * Each layer's opacity: two levels of an 8-bit alpha channel. Android's paint alpha is 8-bit,
+   * so this step draws the same stack there as on iOS, and a step this small never shows.
+   */
+  step: 2 / 255,
+  /** A layer `spread` dp larger than the card also sits `dropBase + dropSlope * spread` dp lower. */
+  dropBase: 0.8,
+  dropSlope: 1.1,
+} as const;
+
+export type ShadowLayer = { spread: number; drop: number; opacity: number };
+
 /**
- * Room around the card for its shadow, in design dp. The shadow is drawn in a frame this much
- * larger than the card on every side. At the full lean and a lift of 1.08 the shadow's far edge
- * reaches about 72 dp past the card's bottom (drop + drift + lift sink, then the lift's spread),
- * so the frame must hold that: a smaller room cut the shadow off at the frame's edge. The test in
- * idCardModel.test.ts checks this against the same formulas.
+ * The ground shadow as a stack of equal rounded rects, each a little larger and lower than the
+ * one inside it: drawn once, it reads as a blur. Their edges are spaced so the shade falls off as
+ * `(1 - distance / reach)²` and fades to nothing; the seven layers it replaces stepped by up to
+ * 2.5 dp and 7 %, which a 3x screen draws as crisp rings and a hard outer line, a shadow that
+ * looks cut off.
  */
-export const SHADOW_ROOM = 76;
-/** The ground shadow's layers: spread and drop in design dp, opacity each (they add up). */
-export const SHADOW_LAYERS = [
-  { spread: 0.5, drop: 1, opacity: 0.07 },
-  { spread: 1, drop: 2, opacity: 0.05 },
-  { spread: 2, drop: 3, opacity: 0.04 },
-  { spread: 3, drop: 4.5, opacity: 0.032 },
-  { spread: 4.5, drop: 6, opacity: 0.025 },
-  { spread: 6.5, drop: 8, opacity: 0.018 },
-  { spread: 9, drop: 10.5, opacity: 0.012 },
-] as const;
+function shadowLayers(): ShadowLayer[] {
+  const { peak, reach, step, dropBase, dropSlope } = SHADOW_EDGE;
+  const count = Math.round(Math.log(1 - peak) / Math.log(1 - step));
+  const opacity = 1 - (1 - peak) ** (1 / count);
+  return Array.from({ length: count }, (_, index) => {
+    // Under the k-th layer from the outside, k layers overlap: their shade, as a share of the
+    // peak, is where the falloff curve puts that layer's edge.
+    const shade = (1 - (1 - opacity) ** (index + 0.5)) / peak;
+    const spread = reach * (1 - Math.sqrt(shade));
+    return { spread, drop: dropBase + dropSlope * spread, opacity };
+  });
+}
+
+/** The ground shadow's layers, outermost first (equal layers: the order changes nothing). */
+export const SHADOW_LAYERS: readonly ShadowLayer[] = shadowLayers();
+
+/**
+ * Room around the card for its shadow, in design dp: the frame the layers are drawn in is this much
+ * larger than the card on every side, enough for the lowest layer's edge. The shadow's motion
+ * (drift, lift, scale) is a transform of that frame, so it moves the frame and its drawing
+ * together: it never needs more room.
+ */
+export const SHADOW_ROOM = Math.ceil(
+  Math.max(...SHADOW_LAYERS.map(({ spread, drop }) => spread + drop)),
+);
 
 /** The ground shadow, in design dp (scaled by `unit` on screen). */
 const SHADOW = {

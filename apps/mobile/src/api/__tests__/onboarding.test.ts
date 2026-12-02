@@ -95,6 +95,37 @@ describe("the sign-up flow's marker (#292)", () => {
     expect(storedOnboardingMarker()).toBeNull();
   });
 
+  it("the account that left its flow for Welcome and logs in again keeps it, on the device too", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, authResponse(1)));
+    await register(SIGN_UP, { onboarding: true });
+    await settle();
+    fetchMock.mockResolvedValue(jsonResponse(200, authResponse(2)));
+
+    await login({ email: user.email, password: "correct horse battery" });
+    await settle();
+
+    expect(sessionStore.getState()).toMatchObject({
+      status: "signedIn",
+      onboardingUserId: user.id,
+    });
+    expect(storedOnboardingMarker()).toBe(user.id); // a relaunch resumes the flow as well
+    expect(storedRefreshToken()).toBe("refresh-2");
+  });
+
+  it("another account's login ends the flow and its marker", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, authResponse(1)));
+    await register(SIGN_UP, { onboarding: true });
+    await settle();
+    const other = { ...user, id: "22222222-2222-4222-8222-222222222222" };
+    fetchMock.mockResolvedValue(jsonResponse(200, { ...authResponse(2), user: other }));
+
+    await login({ email: "other@example.com", password: "correct horse battery" });
+    await settle();
+
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", onboardingUserId: null });
+    expect(storedOnboardingMarker()).toBeNull();
+  });
+
   it("a relaunch restores the account onto its flow from its first signed-in update", async () => {
     seedRefreshToken("refresh-1");
     seedOnboardingMarker(user.id);

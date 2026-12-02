@@ -562,6 +562,11 @@
     "title": "Verify your phone",
     "subtitle": "We'll text a {{length}}-digit code to this number.",
     "numberLabel": "Phone number",
+    "countryCode": "Country code",
+    "callingCodes": {
+      "us": "US +1",
+      "br": "Brazil +55"
+    },
     "send": "Send code",
     "codeTitle": "Enter the code",
     "codeSubtitle": "We sent it to {{phone}}.",
@@ -574,6 +579,7 @@
     "verified": "Phone verified",
     "errors": {
       "invalidNumber": "Enter a valid 10-digit US phone number.",
+      "invalidNumberBr": "Enter a valid Brazilian number: the area code, then 8 or 9 digits.",
       "invalidCode": "That code isn't right. Check it and try again.",
       "numberUnavailable": "This number can't be used. Try another one.",
       "serviceUnavailable": "We couldn't send or check the code right now. Try again soon."
@@ -587,8 +593,7 @@
   },
   "launch": {
     "headline": "Whatever happens at home, we {{word}} it.",
-    "words": ["fix", "clean", "paint", "mow", "move"],
-    "skip": "Skip intro"
+    "words": ["fix", "clean", "paint", "mow", "move"]
   },
   "media": {
     "add": "Add photos",

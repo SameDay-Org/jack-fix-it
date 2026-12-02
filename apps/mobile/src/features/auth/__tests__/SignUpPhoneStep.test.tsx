@@ -222,6 +222,31 @@ describe("SignUpScreen: the phone step", () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
+  it("+55 picked: the card, the code request and its check carry the Brazilian number", async () => {
+    onFlow();
+    const brazil: SessionUser = { ...VERIFIED, phone: "+5511912345678" };
+    answer({ [SEND]: [accepted], [VERIFY]: [() => Promise.resolve(brazil)] });
+    await renderFlow();
+
+    await fireEvent.press(screen.getByRole("radio", { name: "Brazil +55" }));
+    await fireEvent.changeText(numberField(), "11912345678");
+    expect(numberField().props.value).toBe("(11) 91234-5678");
+    expect(card()).toBe("Ana Cruz|+55 (11) 91234-5678");
+    await act(async () => fireEvent.press(button("Send code")));
+    await arrive("Enter the code we sent");
+
+    expect(calls(SEND)).toEqual([
+      [SEND, { phone: "+5511912345678" }, expect.objectContaining({ auth: true })],
+    ]);
+    expect(screen.getByText("We sent it to +55 (11) 91234-5678.")).toBeTruthy();
+    await act(async () => fireEvent.changeText(codeField(), CODE));
+    expect(calls(VERIFY)).toEqual([
+      [VERIFY, { phone: "+5511912345678", code: CODE }, expect.objectContaining({ auth: true })],
+    ]);
+    expect(await screen.findByText("Account created! Here's your ID:")).toBeTruthy();
+    expect(card()).toBe("Ana Cruz|+55 (11) 91234-5678");
+  });
+
   it("a number that is not a valid US one is caught before any request", async () => {
     onFlow();
     await renderFlow();

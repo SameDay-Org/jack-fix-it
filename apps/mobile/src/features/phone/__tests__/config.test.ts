@@ -17,8 +17,14 @@ describe("readPhoneConfig", () => {
     });
   });
 
-  it("refuses a calling code that is not one", () => {
-    for (const countryCode of ["1", "+0", "+1234", "+1a"]) {
+  it("takes +55 as the default code: a build for Brazil starts there", () => {
+    expect(readPhoneConfig({ countryCode: "+55", resendSeconds: undefined }).countryCode).toBe(
+      "+55",
+    );
+  });
+
+  it("refuses a code the app cannot format, or one that is not a calling code", () => {
+    for (const countryCode of ["1", "+0", "+1234", "+1a", "+44"]) {
       expect(() => readPhoneConfig({ countryCode, resendSeconds: undefined })).toThrow(
         "EXPO_PUBLIC_PHONE_COUNTRY_CODE",
       );

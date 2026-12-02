@@ -14,7 +14,6 @@ import { showToast } from "@/components/ui";
 import { sendCode, verifyCode } from "./api";
 import { CODE_LENGTH, phoneConfig } from "./config";
 import { describePhoneFailure } from "./errors";
-import { toE164 } from "./phoneNumber";
 import { useCountdown } from "./useCountdown";
 import { useUnmountSignal } from "./useUnmountSignal";
 
@@ -55,7 +54,7 @@ export type CodeEntryOptions = {
 const INVALID_CODE = "invalid_code";
 
 /**
- * The code step for the number a code was sent to (national digits): the code, sent as soon as it
+ * The code step for the number a code was sent to (E.164): the code, sent as soon as it
  * is complete, a resend that waits `phoneConfig.resendSeconds` between codes, and errors mapped to
  * catalog text and announced. A wrong code is cleared so the next one can be typed straight away.
  * Neither the number nor the code is ever logged. `onVerified` runs once the session holds the
@@ -69,13 +68,12 @@ const INVALID_CODE = "invalid_code";
  * called back, and a resend that ends that way never checks the digits held during it.
  */
 export function useCodeEntry(
-  digits: string,
+  phone: string,
   onVerified: () => void,
   { codeSent = true, generation }: CodeEntryOptions = {},
 ): CodeEntry {
   const { t } = useTranslation();
-  const { countryCode, resendSeconds } = phoneConfig;
-  const phone = toE164(countryCode, digits);
+  const { resendSeconds } = phoneConfig;
   const [code, setCodeState] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);

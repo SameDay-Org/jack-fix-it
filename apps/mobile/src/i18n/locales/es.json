@@ -562,6 +562,11 @@
     "title": "Verifica tu teléfono",
     "subtitle": "Te enviaremos un código de {{length}} dígitos por SMS a este número.",
     "numberLabel": "Número de teléfono",
+    "countryCode": "Código de país",
+    "callingCodes": {
+      "us": "EE. UU. +1",
+      "br": "Brasil +55"
+    },
     "send": "Enviar código",
     "codeTitle": "Escribe el código",
     "codeSubtitle": "Lo enviamos al {{phone}}.",
@@ -574,6 +579,7 @@
     "verified": "Teléfono verificado",
     "errors": {
       "invalidNumber": "Escribe un número de teléfono de EE. UU. válido, de 10 dígitos.",
+      "invalidNumberBr": "Escribe un número de Brasil válido: el código de área y luego 8 o 9 dígitos.",
       "invalidCode": "Ese código no es correcto. Revísalo y vuelve a intentarlo.",
       "numberUnavailable": "Este número no se puede usar. Prueba con otro.",
       "serviceUnavailable": "No pudimos enviar ni comprobar el código ahora. Vuelve a intentarlo pronto."
@@ -587,8 +593,7 @@
   },
   "launch": {
     "headline": "Pase lo que pase en casa, lo {{word}}.",
-    "words": ["arreglamos", "limpiamos", "pintamos", "podamos", "mudamos"],
-    "skip": "Saltar introducción"
+    "words": ["arreglamos", "limpiamos", "pintamos", "podamos", "mudamos"]
   },
   "media": {
     "add": "Añadir fotos",

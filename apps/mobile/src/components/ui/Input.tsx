@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ComponentRef, type ReactNode, type Ref } from "react";
-import { Platform, Text, TextInput, View, type TextInputProps } from "react-native";
+import { Platform, Text, TextInput, View, type TextInputProps, type TextStyle } from "react-native";
 
-import { bubbleShadow, continuousCorners } from "@/theme";
+import { bubbleShadow, continuousCorners, tokens } from "@/theme";
 
 import { cx } from "./cx";
 import { announce } from "./focus";
@@ -58,8 +58,6 @@ export type InputProps = PassthroughProps & {
    * row, so the text column is whatever width remains: nothing overlaps at any font scale.
    */
   accessory?: ReactNode;
-  /** Where the typed text sits in the field: at the start (the default) or centred. */
-  align?: "start" | "center";
   /** The native field, so a previous field's return key can move focus here. */
   ref?: Ref<InputHandle>;
   /** Layout-only classes for the wrapper (margins, width). */
@@ -71,6 +69,14 @@ export type InputProps = PassthroughProps & {
 // shadow, with no hairline at rest; the 2 px ring is always present so the size never changes:
 // transparent at rest, green-700 focused, danger on error.
 const RING = { rest: "border-transparent", focused: "border-green-700", error: "border-danger" };
+
+/**
+ * A one-line field's text: the body size without the body line height. iOS sets a text field's
+ * line height as a paragraph style and draws the glyphs at the bottom of that taller line, so the
+ * text sat about 2 pt under the bubble's centre; with the font's own line the field centres it.
+ * A multiline field keeps the body line height: there it spaces the lines.
+ */
+const ONE_LINE_TEXT = { fontSize: tokens.fontSize.body.size } as const satisfies TextStyle;
 
 export function Input({
   label,
@@ -84,7 +90,6 @@ export function Input({
   disabled = false,
   prefix,
   accessory,
-  align = "start",
   ref,
   className,
   testID,
@@ -135,11 +140,11 @@ export function Input({
           multiline={multiline}
           textAlignVertical={multiline ? "top" : undefined}
           testID={testID}
+          style={multiline ? undefined : ONE_LINE_TEXT}
           className={cx(
-            "min-h-12 flex-1 text-body text-navy-900",
-            multiline && "min-h-32 py-3",
+            "min-h-12 flex-1 text-navy-900",
+            multiline && "min-h-32 py-3 text-body",
             prefix ? "pl-2 pr-4" : "px-4",
-            align === "center" && "text-center",
           )}
         />
         {accessory ? <View className="pr-1">{accessory}</View> : null}
