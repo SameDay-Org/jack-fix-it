@@ -156,6 +156,14 @@ describe("Input", () => {
     expect(bubble().props.className).toContain("items-center");
   });
 
+  it("the text starts at the field's start by default, and centres with align=center", async () => {
+    const view = await render(<Input label="Email" value="" onChangeText={jest.fn()} />);
+    expect(field().props.className).not.toContain("text-center");
+
+    await view.rerender(<Input label="Email" value="" onChangeText={jest.fn()} align="center" />);
+    expect(field().props.className).toContain("text-center");
+  });
+
   it("shows the counter at the end of the message line, read politely, beside the hint", async () => {
     await render(
       <Input

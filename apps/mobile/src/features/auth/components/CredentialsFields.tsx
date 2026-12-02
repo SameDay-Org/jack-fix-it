@@ -12,6 +12,8 @@ export type CredentialsFieldsProps = {
   /** Autofill intent of the password field: a new password on sign-up, the current one on login. */
   passwordAutofill: Pick<TextInputProps, "textContentType" | "autoComplete">;
   passwordHint?: string;
+  /** Centres the text inside the email and password fields (sign-up only). */
+  centerText?: boolean;
   onLoginInstead?: () => void;
   /** Prefixes the fields' ids: `${testID}-email`, `${testID}-password`, `${testID}-error`. */
   testID: string;
@@ -26,11 +28,13 @@ export function CredentialsFields({
   form,
   passwordAutofill,
   passwordHint,
+  centerText = false,
   onLoginInstead,
   testID,
   ref: emailRef,
 }: CredentialsFieldsProps) {
   const { t } = useTranslation();
+  const align = centerText ? "center" : "start";
   const passwordRef = useRef<InputHandle>(null);
   const highlighted = (field: "email" | "password") =>
     form.failure?.highlight.includes(field) ?? false;
@@ -61,6 +65,7 @@ export function CredentialsFields({
           returnKeyType="next"
           submitBehavior="submit"
           onSubmitEditing={() => passwordRef.current?.focus()}
+          align={align}
           testID={`${testID}-email`}
         />
         <PasswordInput
@@ -77,6 +82,7 @@ export function CredentialsFields({
           returnKeyType="done"
           submitBehavior="blurAndSubmit"
           onSubmitEditing={() => void form.submitForm()}
+          align={align}
           testID={`${testID}-password`}
         />
       </View>
