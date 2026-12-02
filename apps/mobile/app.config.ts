@@ -8,6 +8,9 @@ import {
 } from "expo/config-plugins";
 import { appendFileSync } from "fs";
 import { join } from "path";
+import en from "./src/i18n/locales/en.json";
+import es from "./src/i18n/locales/es.json";
+import { colors } from "./src/theme/tokens.json";
 
 // Stripe's compileOnly push-provisioning dependency
 // needs play-services-tapandpay, which EAS cannot resolve for lint classpaths: keep it out of the lint configurations.
@@ -37,10 +40,6 @@ const withStripePushProvisioningDontWarn: ConfigPlugin = (config) =>
       return cfg;
     },
   ]);
-
-import en from "./src/i18n/locales/en.json";
-import es from "./src/i18n/locales/es.json";
-import { colors } from "./src/theme/tokens.json";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -135,119 +134,121 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const appId = `${BASE_APP_ID}${variant.idSuffix}`;
 
   // Keeps the pro's location fixes out of persisted Android jobs (#352): see withoutBootCompleted.
-  return withNoBootCompleted({
-    ...config,
-    name: `John Got It${variant.nameSuffix}`,
-    slug: "jack-fix-it",
-    icon: "./assets/icon.png",
-    owner: EAS_OWNER,
-    platforms: ["ios", "android"],
-    version: "0.1.0",
-    orientation: "portrait",
-    scheme: "jackfixit",
-    userInterfaceStyle: "light",
-    ios: {
-      bundleIdentifier: appId,
-      infoPlist: {
-        // Lets iOS use the Spanish InfoPlist strings below in an app whose base language is English.
-        CFBundleAllowMixedLocalizations: true,
-        // The app uses no encryption beyond the system's HTTPS, so App Store Connect and EAS ask
-        // nothing about export compliance at upload (a change here needs a new build).
-        ITSAppUsesNonExemptEncryption: false,
-      },
-    },
-    android: {
-      package: appId,
-      ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
-      // expo-sensors declares the step counter's permission; the ID card only reads the gyroscope.
-      blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
-    },
-    plugins: [
-      withTapAndPayLintExclusion,
-      withStripePushProvisioningDontWarn,
-      "expo-router",
-      "expo-secure-store",
-      "expo-localization",
-      "expo-font",
-      // The native splash is the intro's first frame (#147): plain navy-900, no image until the
-      // logo lands (#8). A change here needs a new dev build.
-      ["expo-splash-screen", { backgroundColor: colors["navy-900"] }],
-      "expo-status-bar",
-      // Camera for photos only (no microphone, so no RECORD_AUDIO on Android). The library goes
-      // through the system photo picker, which needs no permission; the string is iOS's own.
-      [
-        "expo-image-picker",
-        {
-          cameraPermission: en.permissions.camera,
-          photosPermission: en.permissions.photos,
-          microphonePermission: false,
+  return withStripePushProvisioningDontWarn(
+    withTapAndPayLintExclusion(
+      withNoBootCompleted({
+        ...config,
+        name: `John Got It${variant.nameSuffix}`,
+        slug: "jack-fix-it",
+        icon: "./assets/icon.png",
+        owner: EAS_OWNER,
+        platforms: ["ios", "android"],
+        version: "0.1.0",
+        orientation: "portrait",
+        scheme: "jackfixit",
+        userInterfaceStyle: "light",
+        ios: {
+          bundleIdentifier: appId,
+          infoPlist: {
+            // Lets iOS use the Spanish InfoPlist strings below in an app whose base language is English.
+            CFBundleAllowMixedLocalizations: true,
+            // The app uses no encryption beyond the system's HTTPS, so App Store Connect and EAS ask
+            // nothing about export compliance at upload (a change here needs a new build).
+            ITSAppUsesNonExemptEncryption: false,
+          },
         },
-      ],
-      // The ID card (#250, added in #251; each needs a new dev build). The in-screen selfie
-      // preview: the same camera string as the picker, photos only (no microphone string on iOS,
-      // no RECORD_AUDIO on Android) and no barcode scanner, which keeps ML Kit out of the build.
-      [
-        "expo-camera",
-        {
-          cameraPermission: en.permissions.camera,
-          microphonePermission: false,
-          recordAudioAndroid: false,
-          barcodeScannerEnabled: false,
+        android: {
+          package: appId,
+          ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
+          // expo-sensors declares the step counter's permission; the ID card only reads the gyroscope.
+          blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
         },
-      ],
-      // The gyroscope behind the card's tilt and sheen; iOS wants the motion string in Info.plist.
-      ["expo-sensors", { motionPermission: en.permissions.motion }],
-      // The share sheet for the card's PNG. Without options the app receives no shares.
-      "expo-sharing",
-      // The pro's location (a change here needs a new dev build): read once at check-in (#63), and
-      // sent every few seconds while on the way to a job (#352), on the "while using" permission
-      // alone. Sharing starts with the app in front, so it goes on in the background and with the
-      // phone locked: iOS through the location background mode (the system shows its location
-      // indicator), Android through a foreground service with its notification (no
-      // ACCESS_BACKGROUND_LOCATION). Never "always", and no temporary full-accuracy prompt. Motion
-      // activity stays off on Android; the iOS motion string is the ID card's, set above.
-      [
-        "expo-location",
-        {
-          locationWhenInUsePermission: en.permissions.location,
-          locationAlwaysAndWhenInUsePermission: false,
-          locationAlwaysPermission: false,
-          locationFullAccuracyPermission: false,
-          isIosBackgroundLocationEnabled: true,
-          isAndroidBackgroundLocationEnabled: false,
-          isAndroidForegroundServiceEnabled: true,
-          isAndroidMotionActivityEnabled: false,
+        plugins: [
+          "expo-router",
+          "expo-secure-store",
+          "expo-localization",
+          "expo-font",
+          // The native splash is the intro's first frame (#147): plain navy-900, no image until the
+          // logo lands (#8). A change here needs a new dev build.
+          ["expo-splash-screen", { backgroundColor: colors["navy-900"] }],
+          "expo-status-bar",
+          // Camera for photos only (no microphone, so no RECORD_AUDIO on Android). The library goes
+          // through the system photo picker, which needs no permission; the string is iOS's own.
+          [
+            "expo-image-picker",
+            {
+              cameraPermission: en.permissions.camera,
+              photosPermission: en.permissions.photos,
+              microphonePermission: false,
+            },
+          ],
+          // The ID card (#250, added in #251; each needs a new dev build). The in-screen selfie
+          // preview: the same camera string as the picker, photos only (no microphone string on iOS,
+          // no RECORD_AUDIO on Android) and no barcode scanner, which keeps ML Kit out of the build.
+          [
+            "expo-camera",
+            {
+              cameraPermission: en.permissions.camera,
+              microphonePermission: false,
+              recordAudioAndroid: false,
+              barcodeScannerEnabled: false,
+            },
+          ],
+          // The gyroscope behind the card's tilt and sheen; iOS wants the motion string in Info.plist.
+          ["expo-sensors", { motionPermission: en.permissions.motion }],
+          // The share sheet for the card's PNG. Without options the app receives no shares.
+          "expo-sharing",
+          // The pro's location (a change here needs a new dev build): read once at check-in (#63), and
+          // sent every few seconds while on the way to a job (#352), on the "while using" permission
+          // alone. Sharing starts with the app in front, so it goes on in the background and with the
+          // phone locked: iOS through the location background mode (the system shows its location
+          // indicator), Android through a foreground service with its notification (no
+          // ACCESS_BACKGROUND_LOCATION). Never "always", and no temporary full-accuracy prompt. Motion
+          // activity stays off on Android; the iOS motion string is the ID card's, set above.
+          [
+            "expo-location",
+            {
+              locationWhenInUsePermission: en.permissions.location,
+              locationAlwaysAndWhenInUsePermission: false,
+              locationAlwaysPermission: false,
+              locationFullAccuracyPermission: false,
+              isIosBackgroundLocationEnabled: true,
+              isAndroidBackgroundLocationEnabled: false,
+              isAndroidForegroundServiceEnabled: true,
+              isAndroidMotionActivityEnabled: false,
+            },
+          ],
+          // Stripe's hosted payout setup opens in the system's browser session (#277; added there,
+          // which needs a new dev build). No options: the launcher-activity experiment stays off.
+          "expo-web-browser",
+          // The Payment Sheet (#59; a change here needs a new dev build): Apple Pay's merchant id in
+          // the iOS entitlements, Google Pay's wallet flag in the Android manifest. iOS resolves the
+          // Stripe SDK through CocoaPods: Swift Package Manager would need dynamic frameworks for
+          // every pod (expo-build-properties), a stack change of its own.
+          [
+            "@stripe/stripe-react-native",
+            { merchantIdentifier: APPLE_MERCHANT_ID, enableGooglePay: true, disableSPM: true },
+          ],
+          // Notifications (#323; a change here needs a new dev build): the app opens a tapped push on
+          // its screen. The tray icon is tinted navy until the logo (#8) brings a monochrome icon.
+          // iOS uses production APNs: every device build is ad hoc (internal distribution: the dev
+          // client, preview) or the store's; only a simulator would use development. Registration and
+          // the credentials come in #334 and #335 (`googleServicesFile` above).
+          ["expo-notifications", { color: colors["navy-900"], mode: "production" }],
+          // The live map of the pro on the way (#353; a change here needs a new dev build): Mapbox
+          // Maps SDK v11, at the version @rnmapbox/maps pins. Mapbox's Maven and pods download
+          // without a secret token now; the public `pk.` token is read at runtime
+          // (EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN). It adds no permission the app does not hold already.
+          "@rnmapbox/maps",
+        ],
+        locales: {
+          en: { ios: PERMISSION_PROMPTS.en },
+          es: { ios: PERMISSION_PROMPTS.es },
         },
-      ],
-      // Stripe's hosted payout setup opens in the system's browser session (#277; added there,
-      // which needs a new dev build). No options: the launcher-activity experiment stays off.
-      "expo-web-browser",
-      // The Payment Sheet (#59; a change here needs a new dev build): Apple Pay's merchant id in
-      // the iOS entitlements, Google Pay's wallet flag in the Android manifest. iOS resolves the
-      // Stripe SDK through CocoaPods: Swift Package Manager would need dynamic frameworks for
-      // every pod (expo-build-properties), a stack change of its own.
-      [
-        "@stripe/stripe-react-native",
-        { merchantIdentifier: APPLE_MERCHANT_ID, enableGooglePay: true, disableSPM: true },
-      ],
-      // Notifications (#323; a change here needs a new dev build): the app opens a tapped push on
-      // its screen. The tray icon is tinted navy until the logo (#8) brings a monochrome icon.
-      // iOS uses production APNs: every device build is ad hoc (internal distribution: the dev
-      // client, preview) or the store's; only a simulator would use development. Registration and
-      // the credentials come in #334 and #335 (`googleServicesFile` above).
-      ["expo-notifications", { color: colors["navy-900"], mode: "production" }],
-      // The live map of the pro on the way (#353; a change here needs a new dev build): Mapbox
-      // Maps SDK v11, at the version @rnmapbox/maps pins. Mapbox's Maven and pods download
-      // without a secret token now; the public `pk.` token is read at runtime
-      // (EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN). It adds no permission the app does not hold already.
-      "@rnmapbox/maps",
-    ],
-    locales: {
-      en: { ios: PERMISSION_PROMPTS.en },
-      es: { ios: PERMISSION_PROMPTS.es },
-    },
-    experiments: { typedRoutes: true },
-    // `appleMerchantId` reaches the Payment Sheet through expo-constants (src/features/payments).
-    extra: { eas: { projectId: EAS_PROJECT_ID }, appleMerchantId: APPLE_MERCHANT_ID },
-  });
+        experiments: { typedRoutes: true },
+        // `appleMerchantId` reaches the Payment Sheet through expo-constants (src/features/payments).
+        extra: { eas: { projectId: EAS_PROJECT_ID }, appleMerchantId: APPLE_MERCHANT_ID },
+      }),
+    ),
+  );
 };
