@@ -102,6 +102,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...config,
     name: `John Got It${variant.nameSuffix}`,
     slug: "jack-fix-it",
+    icon: "./assets/icon.png",
     owner: EAS_OWNER,
     platforms: ["ios", "android"],
     version: "0.1.0",
