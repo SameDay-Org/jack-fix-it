@@ -66,6 +66,10 @@ describe("phone number formatter: +1 (US), unchanged", () => {
     expect(editNationalDigits("(415) 555-0123", "4155550123", "+1")).toBe("4155550123");
   });
 
+  it("an 11th digit typed into a full US number leaves it as it was", () => {
+    expect(editNationalDigits("(415) 555-0123", "(415) 555-01239", "+1")).toBe("4155550123");
+  });
+
   it("builds E.164 from the calling code and the ten digits", () => {
     expect(toE164("+1", "4155550123")).toBe("+14155550123");
   });
@@ -115,6 +119,15 @@ describe("phone number formatter: +55 (Brazil)", () => {
   it("a 12th digit is not taken: the number stops at 11 digits", () => {
     expect(nationalDigits("119123456789", "+55")).toBe("11912345678");
     expect(editNationalDigits("(11) 91234-5678", "(11) 91234-56789", "+55")).toBe("11912345678");
+  });
+
+  it("a 12th digit typed after area code 55 keeps the number: that 55 is the area code (#651 B1)", () => {
+    // At the end of the number or anywhere in it, the key is dropped and the 11 digits stay.
+    expect(editNationalDigits("(55) 91234-5678", "(55) 91234-56789", "+55")).toBe("55912345678");
+    expect(editNationalDigits("(55) 91234-5678", "(55) 912394-5678", "+55")).toBe("55912345678");
+    // A paste or an autofill still drops the calling code it brings along.
+    expect(editNationalDigits("(55) 91234-5678", "+55 55 91234-5678", "+55")).toBe("55912345678");
+    expect(editNationalDigits("", "5555912345678", "+55")).toBe("55912345678");
   });
 
   it("drops +55 when an autofill or a paste brings it along", () => {

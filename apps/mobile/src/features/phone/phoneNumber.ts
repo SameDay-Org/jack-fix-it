@@ -65,9 +65,11 @@ const maxLength = (countryCode: CallingCode): number => {
 const digitsOf = (text: string): string => text.replace(/[^0-9]/g, "");
 
 /**
- * The national digits in what was typed, pasted or autofilled: separators dropped, the calling
- * code removed when the text carries it (`+1 555…`, or more digits than a number has, starting
- * with it), at most a full number's digits.
+ * The national digits in a text that replaces the field's (a paste or an autofill, or what is typed
+ * into an empty field): separators dropped, the calling code removed when the text carries it
+ * (`+1 555…`, or more digits than a number has, starting with it), at most a full number's digits.
+ * A key typed into the number already in the field goes through `editNationalDigits`, which never
+ * reads a calling code into it.
  */
 export function nationalDigits(text: string, countryCode: CallingCode): string {
   const longest = maxLength(countryCode);
@@ -83,10 +85,27 @@ export const formatNational = (digits: string, countryCode: CallingCode): string
   PLANS[countryCode].format(digits);
 
 /**
- * The digits after an edit of the formatted field. Deleting only a separator (a parenthesis, the
- * space or the dash: one character fewer, the same digits) would re-format to the same text and
- * trap the cursor, so it deletes the digit before that separator instead. Any other edit, an
- * autofill or a paste included, is taken as it is.
+ * Whether `next` is `previous` with text put in and nothing taken out, and no `+`: a key typed
+ * into the number already in the field (at its end or anywhere in it).
+ */
+function typedIntoNumber(previous: string, next: string): boolean {
+  if (previous === "" || next.length <= previous.length || next.includes("+")) return false;
+  let start = 0; // where the new text begins
+  while (start < previous.length && previous[start] === next[start]) start += 1;
+  return next.endsWith(previous.slice(start));
+}
+
+/**
+ * The digits after an edit of the formatted field.
+ * - A key typed into the number on screen adds national digits only: a calling code is never read
+ *   out of them, and past a full number the key is dropped, so the number stays as it was (with
+ *   area code 55, `(55) 91234-5678` and one more digit must not lose its `55` and become another
+ *   number).
+ * - Deleting only a separator (a parenthesis, the space or the dash: one character fewer, the same
+ *   digits) would re-format to the same text and trap the cursor, so it deletes the digit before
+ *   that separator instead.
+ * - Any other edit, an autofill or a paste included, is read by `nationalDigits`, which drops a
+ *   calling code the text brings along.
  */
 export function editNationalDigits(
   previous: string,
@@ -94,6 +113,10 @@ export function editNationalDigits(
   countryCode: CallingCode,
 ): string {
   const before = digitsOf(previous);
+  if (typedIntoNumber(previous, next)) {
+    const typed = digitsOf(next);
+    return typed.length > maxLength(countryCode) ? before : typed;
+  }
   const after = nationalDigits(next, countryCode);
   const deletedSeparator = next.length === previous.length - 1 && after === before;
   if (!deletedSeparator) return after;

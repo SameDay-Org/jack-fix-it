@@ -125,6 +125,22 @@ describe("PhoneEntryScreen", () => {
     expect(phoneFlowStore.getState().pendingNumber).toBe("+5511912345678");
   });
 
+  it("+55 with area code 55: a typed 12th digit changes nothing, the same number is sent (#651 B1)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(202));
+    await renderScreen(<PhoneEntryScreen />);
+    await fireEvent.press(screen.getByRole("radio", { name: "Brazil +55" }));
+    await fireEvent.changeText(field(), "55912345678");
+    expect(field().props.value).toBe("(55) 91234-5678");
+
+    await fireEvent.changeText(field(), "(55) 91234-56789");
+
+    expect(field().props.value).toBe("(55) 91234-5678");
+    await fireEvent.press(sendButton());
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/verify-phone/code"));
+    expect(callBody(fetchMock.mock.calls[0])).toEqual({ phone: "+5555912345678" });
+    expect(phoneFlowStore.getState().pendingNumber).toBe("+5555912345678");
+  });
+
   it("+55: an 8-digit landline is sent; an incomplete number gets Brazil's message", async () => {
     fetchMock.mockResolvedValue(jsonResponse(202));
     await renderScreen(<PhoneEntryScreen />);
