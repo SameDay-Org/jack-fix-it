@@ -15,7 +15,13 @@ import {
   REDUCED_MOTION_MS,
 } from "../camera";
 import { distanceM, type LngLat } from "../geo";
-import { LiveMap, ROUTE_TRIM_MS, STANDARD_STYLE_URL, type LiveMapProps } from "../LiveMap";
+import {
+  LIGHT_PRESET,
+  LiveMap,
+  ROUTE_TRIM_MS,
+  STANDARD_STYLE_URL,
+  type LiveMapProps,
+} from "../LiveMap";
 import type { Fix } from "../motion";
 
 import { at, DOOR, L_ROUTE } from "./helpers";
@@ -144,6 +150,8 @@ describe("LiveMap's style", () => {
     const map = screen.getByTestId("live-map-view");
     expect(map.props.styleURL).toBe(STANDARD_STYLE_URL);
     expect(STANDARD_STYLE_URL).toBe("mapbox://styles/mapbox/standard");
+    // Never the night preset: the dark mode of the phone must not darken the map.
+    expect(LIGHT_PRESET).toBe("day");
     const { config } = screen.getByTestId("mapbox-StyleImport-basemap").props;
     expect(config).toMatchObject({
       showRoadLabels: true,

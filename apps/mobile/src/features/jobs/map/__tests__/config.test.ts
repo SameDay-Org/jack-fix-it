@@ -61,43 +61,54 @@ describe("trackingText", () => {
   });
 
   it("says the route's minutes, miles and street, and one sentence for screen readers", () => {
-    expect(trackingText(t, { name: "Dan", route, etaMinutes: 40, waiting: false })).toEqual({
+    expect(trackingText(t, { name: "Dan", route, etaMinutes: 40, lastSeenAt: null })).toEqual({
       eta: "6 min",
       distance: "1.2 mi",
       street: "Oak Street",
-      waiting: false,
+      lastSeen: null,
       summary: "Dan is 6 min away, on Oak Street",
     });
   });
 
   it("never says less than a minute, nor a street on an unnamed road", () => {
     const close = { ...route, duration_s: 10, steps: [{ ...route.steps[0], street_name: null }] };
-    const text = trackingText(t, { name: "Dan", route: close, etaMinutes: null, waiting: false });
+    const text = trackingText(t, { name: "Dan", route: close, etaMinutes: null, lastSeenAt: null });
     expect(text.eta).toBe("1 min");
     expect(text.street).toBeNull();
     expect(text.summary).toBe("Dan is 1 min away");
   });
 
   it("without a route, falls back to the pro's own arrival time, or says they are on the way", () => {
-    expect(trackingText(t, { name: "Dan", route: null, etaMinutes: 12, waiting: false })).toEqual(
+    expect(trackingText(t, { name: "Dan", route: null, etaMinutes: 12, lastSeenAt: null })).toEqual(
       expect.objectContaining({ eta: "12 min", distance: null, street: null }),
     );
     expect(
-      trackingText(t, { name: "Dan", route: null, etaMinutes: null, waiting: false }).summary,
+      trackingText(t, { name: "Dan", route: null, etaMinutes: null, lastSeenAt: null }).summary,
     ).toBe("Dan is on the way");
   });
 
-  it("says it waits for the location while the position is old", () => {
-    expect(trackingText(t, { name: "Dan", route, etaMinutes: null, waiting: true }).summary).toBe(
-      "Waiting for Dan's location",
-    );
+  it("keeps the last position's time in the cards, old or not, and never says waiting", () => {
+    const text = trackingText(t, {
+      name: "Dan",
+      route,
+      etaMinutes: null,
+      lastSeenAt: "2026-11-14T12:00:00Z",
+    });
+    expect(text.lastSeen).toMatch(/\d{1,2}:\d{2}/);
+    expect(text.summary).not.toMatch(/Waiting/);
+  });
+
+  it("has no time to show with no position at all", () => {
+    expect(
+      trackingText(t, { name: "Dan", route, etaMinutes: null, lastSeenAt: null }).lastSeen,
+    ).toBeNull();
   });
 
   it("reads in Spanish", async () => {
     await i18n.changeLanguage("es");
-    expect(trackingText(t, { name: "Dan", route, etaMinutes: null, waiting: false }).summary).toBe(
-      "Dan está a 6 min, en Oak Street",
-    );
+    expect(
+      trackingText(t, { name: "Dan", route, etaMinutes: null, lastSeenAt: null }).summary,
+    ).toBe("Dan está a 6 min, en Oak Street");
   });
 
   it("writes whole miles from ten on", () => {
