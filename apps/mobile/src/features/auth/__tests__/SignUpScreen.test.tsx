@@ -22,6 +22,7 @@ import { deferred, user } from "../../../api/__tests__/helpers";
 import { sessionStore } from "../../../api/session";
 import { phoneFlowStore } from "../../phone/phoneFlow";
 import { SignUpScreen } from "../SignUpScreen";
+import { SIGN_UP_STEPS } from "../signUpSteps";
 import { renderInSafeArea, SIGNED_OUT } from "./helpers";
 
 jest.mock(
@@ -306,6 +307,16 @@ describe("SignUpScreen: the name step", () => {
     );
     expect(await arrive("Where do you live?")).toBeTruthy();
     expect(sessionStore.getState().user?.first_name).toBe("Ana");
+  });
+
+  it("shows progress as the flat segmented bar the request flow uses, on the step's number", async () => {
+    await reachName();
+
+    expect(screen.getByRole("progressbar").props.accessibilityValue).toEqual({
+      min: 0,
+      max: SIGN_UP_STEPS.length,
+      now: 2,
+    });
   });
 
   it("asks for both names before any request", async () => {
