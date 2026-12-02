@@ -97,7 +97,62 @@ describe("PhoneEntryScreen", () => {
     expect(callPath(call)).toBe(SEND);
     expect(callBody(call)).toEqual({ phone: E164 });
     expect(callHeader(call, "Authorization")).toBe("Bearer access-1");
-    expect(phoneFlowStore.getState().pendingNumber).toBe(DIGITS);
+    expect(phoneFlowStore.getState().pendingNumber).toBe(E164);
+  });
+
+  it("+55 picked: 11912345678 shows (11) 91234-5678, stops at 11 digits, sends +5511912345678", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(202));
+    await renderScreen(<PhoneEntryScreen />);
+    const code = (name: string) => screen.getByRole("radio", { name });
+    expect(code("US +1").props.accessibilityState).toMatchObject({ checked: true }); // the default
+    expect(code("Brazil +55").props.accessibilityState).toMatchObject({ checked: false });
+
+    await fireEvent.press(code("Brazil +55"));
+
+    expect(code("Brazil +55").props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.getByTestId("phone-number-prefix")).toHaveTextContent("+55");
+    await fireEvent.changeText(field(), "11912345678");
+    expect(field().props.value).toBe("(11) 91234-5678");
+    await fireEvent.changeText(field(), "(11) 91234-56789"); // a 12th digit is not taken
+    expect(field().props.value).toBe("(11) 91234-5678");
+
+    await fireEvent.press(sendButton());
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/verify-phone/code"));
+    const [call] = fetchMock.mock.calls;
+    expect(callPath(call)).toBe(SEND);
+    expect(callBody(call)).toEqual({ phone: "+5511912345678" });
+    expect(phoneFlowStore.getState().pendingNumber).toBe("+5511912345678");
+  });
+
+  it("+55: an 8-digit landline is sent; an incomplete number gets Brazil's message", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(202));
+    await renderScreen(<PhoneEntryScreen />);
+    await fireEvent.press(screen.getByRole("radio", { name: "Brazil +55" }));
+
+    await fireEvent.changeText(field(), "119123");
+    await fireEvent.press(sendButton());
+    const message = "Enter a valid Brazilian number: the area code, then 8 or 9 digits.";
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith(message);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(field(), "1131234567");
+    expect(field().props.value).toBe("(11) 3123-4567");
+    await fireEvent.press(sendButton());
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/verify-phone/code"));
+    expect(callBody(fetchMock.mock.calls[0])).toEqual({ phone: "+551131234567" });
+  });
+
+  it("switching back to +1 keeps the digits that fit a US number, in its format", async () => {
+    await renderScreen(<PhoneEntryScreen />);
+    await fireEvent.press(screen.getByRole("radio", { name: "Brazil +55" }));
+    await fireEvent.changeText(field(), "41555501239");
+
+    await fireEvent.press(screen.getByRole("radio", { name: "US +1" }));
+
+    expect(screen.getByTestId("phone-number-prefix")).toHaveTextContent("+1");
+    expect(field().props.value).toBe("(415) 555-0123");
   });
 
   it("a short number gets the validation message and sends nothing", async () => {
@@ -171,7 +226,7 @@ describe("the number a code was sent to ends with the flow (#178 Vault round 1)"
     const { unmount } = await renderScreen(<PhoneEntryScreen />);
     await fireEvent.changeText(field(), DIGITS);
     await fireEvent.press(sendButton());
-    await waitFor(() => expect(phoneFlowStore.getState().pendingNumber).toBe(DIGITS));
+    await waitFor(() => expect(phoneFlowStore.getState().pendingNumber).toBe(E164));
 
     await unmount(); // Back out of the flow, or a sign-out taking the signed-in screens away
 
@@ -190,11 +245,11 @@ describe("a response that arrives after the user left (#178 round 1)", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "Back" }));
     await unmount();
-    phoneFlowStore.setState({ pendingNumber: "3055550123" }); // a newer flow's number
+    phoneFlowStore.setState({ pendingNumber: "+13055550123" }); // a newer flow's number
     await act(async () => answer.resolve(jsonResponse(202)));
 
     expect(router.push).not.toHaveBeenCalled();
-    expect(phoneFlowStore.getState().pendingNumber).toBe("3055550123");
+    expect(phoneFlowStore.getState().pendingNumber).toBe("+13055550123");
     expect(announce).not.toHaveBeenCalled();
   });
 

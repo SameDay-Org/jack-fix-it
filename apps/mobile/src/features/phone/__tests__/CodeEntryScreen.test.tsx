@@ -20,7 +20,7 @@ import { sessionGeneration, sessionStore } from "../../../api/session";
 import { CodeEntryScreen } from "../CodeEntryScreen";
 import { phoneConfig } from "../config";
 import { phoneFlowStore, startCodeStep } from "../phoneFlow";
-import { CODE, DIGITS, E164, renderScreen, signIn, watchConsoleForPii } from "./helpers";
+import { CODE, E164, renderScreen, signIn, watchConsoleForPii } from "./helpers";
 
 jest.mock(
   "../../../api/config",
@@ -68,7 +68,7 @@ beforeEach(() => {
   announce = jest
     .spyOn(AccessibilityInfo, "announceForAccessibility")
     .mockImplementation(() => undefined);
-  startCodeStep(DIGITS, sessionGeneration());
+  startCodeStep(E164, sessionGeneration());
   jest.mocked(router.back).mockClear();
   jest.mocked(router.dismissTo).mockClear();
   jest.mocked(Redirect).mockClear();

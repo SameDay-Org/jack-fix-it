@@ -1,7 +1,9 @@
+import { CALLING_CODES, isCallingCode, type CallingCode } from "./phoneNumber";
+
 /** Phone verification settings, read once at startup. The server stays the authority on both. */
 export type PhoneConfig = {
-  /** The calling code shown before the number and prefixed to it, like `+1`. */
-  readonly countryCode: string;
+  /** The calling code the phone step starts on, like `+1`; the person can pick another one. */
+  readonly countryCode: CallingCode;
   /** How long "Resend code" waits after a code was sent, in seconds. */
   readonly resendSeconds: number;
 };
@@ -9,19 +11,18 @@ export type PhoneConfig = {
 /** Digits in an SMS code: Twilio Verify's default length, which the server's service uses. */
 export const CODE_LENGTH = 6;
 
-export const DEFAULT_COUNTRY_CODE = "+1";
+export const DEFAULT_COUNTRY_CODE: CallingCode = "+1";
 export const DEFAULT_RESEND_SECONDS = 30;
-
-// A plus and one to three digits, never starting with 0 (ITU-T E.164 calling codes).
-const CALLING_CODE = /^\+[1-9][0-9]{0,2}$/;
 
 type RawConfig = { countryCode: string | undefined; resendSeconds: string | undefined };
 
 /** Validates the raw environment values. Pure, so tests can cover every branch. */
 export function readPhoneConfig({ countryCode, resendSeconds }: RawConfig): PhoneConfig {
   const code = countryCode || DEFAULT_COUNTRY_CODE;
-  if (!CALLING_CODE.test(code)) {
-    throw new Error("EXPO_PUBLIC_PHONE_COUNTRY_CODE must be a calling code such as +1");
+  if (!isCallingCode(code)) {
+    throw new Error(
+      `EXPO_PUBLIC_PHONE_COUNTRY_CODE must be one of the calling codes the app formats: ${CALLING_CODES.join(", ")}`,
+    );
   }
   const seconds = resendSeconds ? Number(resendSeconds) : DEFAULT_RESEND_SECONDS;
   if (!Number.isInteger(seconds) || seconds <= 0) {

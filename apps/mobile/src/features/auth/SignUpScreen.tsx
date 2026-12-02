@@ -35,7 +35,8 @@ import {
   type InputHandle,
 } from "@/components/ui";
 import { AddressForm } from "@/features/addresses/AddressForm";
-import { CODE_LENGTH, phoneConfig } from "@/features/phone/config";
+import { CallingCodePicker } from "@/features/phone/CallingCodePicker";
+import { CODE_LENGTH } from "@/features/phone/config";
 import { formatE164 } from "@/features/phone/phoneNumber";
 
 import { BackButton } from "./components/BackButton";
@@ -399,26 +400,35 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
               t("signUp.phone.title"),
               t("signUp.phone.support", { length: CODE_LENGTH }),
             )}
-            <Input
-              ref={(node) => {
-                firstFields.current.phone = node;
-              }}
-              label={t("phone.numberLabel")}
-              prefix={phoneConfig.countryCode}
-              value={phone.number.text}
-              onChangeText={phone.number.setText}
-              error={phone.number.error ?? undefined}
-              disabled={phone.number.sending}
-              keyboardType="phone-pad"
-              inputMode="tel"
-              textContentType="telephoneNumber"
-              autoComplete="tel"
-              importantForAutofill="yes"
-              returnKeyType="send"
-              submitBehavior="blurAndSubmit"
-              onSubmitEditing={() => void phone.number.submit()}
-              testID="sign-up-phone"
-            />
+            {/* The calling code and the number: one field group, as the name step's two. */}
+            <View className="gap-4">
+              <CallingCodePicker
+                value={phone.number.countryCode}
+                onChange={phone.number.setCountryCode}
+                disabled={phone.number.sending}
+                testID="sign-up-phone-country"
+              />
+              <Input
+                ref={(node) => {
+                  firstFields.current.phone = node;
+                }}
+                label={t("phone.numberLabel")}
+                prefix={phone.number.countryCode}
+                value={phone.number.text}
+                onChangeText={phone.number.setText}
+                error={phone.number.error ?? undefined}
+                disabled={phone.number.sending}
+                keyboardType="phone-pad"
+                inputMode="tel"
+                textContentType="telephoneNumber"
+                autoComplete="tel"
+                importantForAutofill="yes"
+                returnKeyType="send"
+                submitBehavior="blurAndSubmit"
+                onSubmitEditing={() => void phone.number.submit()}
+                testID="sign-up-phone"
+              />
+            </View>
           </View>
         );
       case "code":
@@ -478,8 +488,7 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
       : "";
   // The number as it is typed; a flow reopened on the finished card shows the one verified.
   const cardPhone =
-    phone.cardPhone ||
-    (user?.phone_verified && user.phone ? formatE164(user.phone, phoneConfig.countryCode) : "");
+    phone.cardPhone || (user?.phone_verified && user.phone ? formatE164(user.phone) : "");
   const onSteps = stage === "steps";
   const actionLabel = !onSteps
     ? t("signUp.finish.continue")
