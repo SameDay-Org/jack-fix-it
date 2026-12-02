@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { createRef } from "react";
 import { AccessibilityInfo, Platform, StyleSheet, Text } from "react-native";
 
-import { bubbleShadow } from "@/theme";
+import { bubbleShadow, tokens } from "@/theme";
 
 import { Input, type InputHandle } from "../Input";
 
@@ -146,6 +146,9 @@ describe("Input", () => {
     expect(field().props.textAlignVertical).toBe("top");
     expect(field().props.className).toContain("min-h-32");
     expect(bubble().props.className).toContain("items-start");
+    // Its lines keep the body line height.
+    expect(field().props.className.split(" ")).toContain("text-body");
+    expect(field().props.style).toBeUndefined();
   });
 
   it("a single-line field stays centered in its bubble", async () => {
@@ -154,6 +157,11 @@ describe("Input", () => {
     expect(field().props.multiline).toBe(false);
     expect(field().props.textAlignVertical).toBeUndefined();
     expect(bubble().props.className).toContain("items-center");
+    // The body size without the body line height: iOS would draw the text at the bottom of the
+    // taller line, under the bubble's centre.
+    expect(field().props.className.split(" ")).not.toContain("text-body");
+    expect(field().props.style).toEqual({ fontSize: tokens.fontSize.body.size });
+    expect(StyleSheet.flatten(field().props.style).lineHeight).toBeUndefined();
   });
 
   it("shows the counter at the end of the message line, read politely, beside the hint", async () => {

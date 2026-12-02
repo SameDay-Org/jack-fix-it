@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ComponentRef, type ReactNode, type Ref } from "react";
-import { Platform, Text, TextInput, View, type TextInputProps } from "react-native";
+import { Platform, Text, TextInput, View, type TextInputProps, type TextStyle } from "react-native";
 
-import { bubbleShadow, continuousCorners } from "@/theme";
+import { bubbleShadow, continuousCorners, tokens } from "@/theme";
 
 import { cx } from "./cx";
 import { announce } from "./focus";
@@ -70,6 +70,14 @@ export type InputProps = PassthroughProps & {
 // transparent at rest, green-700 focused, danger on error.
 const RING = { rest: "border-transparent", focused: "border-green-700", error: "border-danger" };
 
+/**
+ * A one-line field's text: the body size without the body line height. iOS sets a text field's
+ * line height as a paragraph style and draws the glyphs at the bottom of that taller line, so the
+ * text sat about 2 pt under the bubble's centre; with the font's own line the field centres it.
+ * A multiline field keeps the body line height: there it spaces the lines.
+ */
+const ONE_LINE_TEXT = { fontSize: tokens.fontSize.body.size } as const satisfies TextStyle;
+
 export function Input({
   label,
   value,
@@ -132,9 +140,10 @@ export function Input({
           multiline={multiline}
           textAlignVertical={multiline ? "top" : undefined}
           testID={testID}
+          style={multiline ? undefined : ONE_LINE_TEXT}
           className={cx(
-            "min-h-12 flex-1 text-body text-navy-900",
-            multiline && "min-h-32 py-3",
+            "min-h-12 flex-1 text-navy-900",
+            multiline && "min-h-32 py-3 text-body",
             prefix ? "pl-2 pr-4" : "px-4",
           )}
         />
