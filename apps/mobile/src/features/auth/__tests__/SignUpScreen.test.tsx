@@ -289,13 +289,6 @@ describe("SignUpScreen: the name step", () => {
     await arrive("Tell us your name!");
   }
 
-  it("centres the text inside the name fields", async () => {
-    await reachName();
-
-    expect(field("First name").props.className).toContain("text-center");
-    expect(field("Last name").props.className).toContain("text-center");
-  });
-
   it("types the name into the card live and saves it, tidied, with PATCH /v1/auth/me", async () => {
     patchesMe();
     await reachName();

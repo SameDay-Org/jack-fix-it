@@ -58,8 +58,6 @@ export type InputProps = PassthroughProps & {
    * row, so the text column is whatever width remains: nothing overlaps at any font scale.
    */
   accessory?: ReactNode;
-  /** Where the typed text sits in the field: at the start (the default) or centred. */
-  align?: "start" | "center";
   /** The native field, so a previous field's return key can move focus here. */
   ref?: Ref<InputHandle>;
   /** Layout-only classes for the wrapper (margins, width). */
@@ -84,7 +82,6 @@ export function Input({
   disabled = false,
   prefix,
   accessory,
-  align = "start",
   ref,
   className,
   testID,
@@ -139,7 +136,6 @@ export function Input({
             "min-h-12 flex-1 text-body text-navy-900",
             multiline && "min-h-32 py-3",
             prefix ? "pl-2 pr-4" : "px-4",
-            align === "center" && "text-center",
           )}
         />
         {accessory ? <View className="pr-1">{accessory}</View> : null}

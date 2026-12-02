@@ -293,7 +293,6 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
               passwordAutofill={{ textContentType: "newPassword", autoComplete: "new-password" }}
               passwordHint={t("fields.passwordHint", { min: account.passwordMinLength })}
               onLoginInstead={() => router.replace("/(auth)/login")}
-              centerText
               testID="sign-up-screen"
             />
           </View>
@@ -321,7 +320,6 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
                 returnKeyType="next"
                 submitBehavior="submit"
                 onSubmitEditing={() => lastName.current?.focus()}
-                align="center"
                 testID="sign-up-first-name"
               />
               <Input
@@ -339,7 +337,6 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
                 returnKeyType="done"
                 submitBehavior="blurAndSubmit"
                 onSubmitEditing={() => void name.submit()}
-                align="center"
                 testID="sign-up-last-name"
               />
             </View>
@@ -365,7 +362,6 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
               placeOnly={role === "pro"}
               cityMax={HOME_CITY_MAX}
               onSubmitEditing={() => void home.submit()}
-              centerText
               testID="sign-up-home"
             />
           </View>
@@ -409,7 +405,6 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
               returnKeyType="send"
               submitBehavior="blurAndSubmit"
               onSubmitEditing={() => void phone.number.submit()}
-              align="center"
               testID="sign-up-phone"
             />
           </View>
