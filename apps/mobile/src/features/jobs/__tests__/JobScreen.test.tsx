@@ -92,7 +92,7 @@ jest.mock("react-native-reanimated", () => {
     withTiming: jest.fn(actual.withTiming),
   };
 });
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 // No Mapbox token: the live map's own tests (map/__tests__) cover it; here it is its placeholder.
 jest.mock("../map/config", () => ({
   liveMapConfig: { accessToken: null, pollMs: 10_000, staleMs: 60_000 },

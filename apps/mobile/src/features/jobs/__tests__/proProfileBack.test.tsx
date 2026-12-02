@@ -23,7 +23,7 @@ jest.mock("@/api", () => ({
   apiPost: jest.fn(),
 }));
 jest.mock("expo-router", () => jest.requireActual("../../quotes/__tests__/helpers").routerMock);
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 // The reviews section reads its own pages (`quotes/__tests__/ProReviews.test.tsx`): not this test's.
 jest.mock("../../quotes/ProReviews", () => ({ ProReviews: () => null }));
 jest.mock(

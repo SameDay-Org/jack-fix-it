@@ -69,7 +69,7 @@ jest.mock("@/api", () => {
 jest.mock("expo-router", () => jest.requireActual("../../quotes/__tests__/helpers").routerMock);
 // The job notice over the list (#64) has its own tests (features/jobs); here the card pays alone.
 jest.mock("@/features/jobs/JobBookedNotice", () => ({ JobBookedNotice: () => null }));
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,

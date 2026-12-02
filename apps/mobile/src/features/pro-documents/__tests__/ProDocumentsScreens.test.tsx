@@ -43,7 +43,7 @@ jest.mock("expo-router", () => ({
 }));
 // Root manual mock (apps/mobile/__mocks__): named here so the test and the screen share one instance.
 jest.mock("expo-haptics");
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
