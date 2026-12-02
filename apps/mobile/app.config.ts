@@ -1,5 +1,11 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
-import { AndroidConfig, withAndroidManifest, withDangerousMod, withProjectBuildGradle, type ConfigPlugin } from "expo/config-plugins";
+import {
+  AndroidConfig,
+  withAndroidManifest,
+  withDangerousMod,
+  withProjectBuildGradle,
+  type ConfigPlugin,
+} from "expo/config-plugins";
 import { appendFileSync } from "fs";
 import { join } from "path";
 
