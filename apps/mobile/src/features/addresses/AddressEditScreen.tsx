@@ -176,6 +176,7 @@ function Editor({
             onChange={editor.setField}
             disabled={editor.saving}
             onSubmitEditing={submit}
+            centerText
             testID="address-form"
           />
           {editor.failure ? (

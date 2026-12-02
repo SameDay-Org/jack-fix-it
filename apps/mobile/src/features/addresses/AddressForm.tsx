@@ -28,6 +28,8 @@ export type AddressFormProps = {
   cityMax?: number;
   /** The last field's return key: the form's one action. */
   onSubmitEditing?: () => void;
+  /** Centres the text inside every field (the sign-up and address screens). */
+  centerText?: boolean;
   /** Prefixes every field's id: `${testID}-line1` and so on. */
   testID: string;
   /** The first field (the street, or the city with `placeOnly`), for a parent that focuses it. */
@@ -55,10 +57,12 @@ export function AddressForm({
   placeOnly = false,
   cityMax = ADDRESS_MAX.city,
   onSubmitEditing,
+  centerText = false,
   testID,
   ref,
 }: AddressFormProps) {
   const { t } = useTranslation();
+  const align = centerText ? "center" : "start";
   const line2 = useRef<InputHandle>(null);
   const city = useRef<InputHandle>(null);
   const state = useRef<InputHandle>(null);
@@ -88,6 +92,7 @@ export function AddressForm({
             returnKeyType="next"
             submitBehavior="submit"
             onSubmitEditing={() => line2.current?.focus()}
+            align={align}
             testID={`${testID}-line1`}
           />
           <Input
@@ -103,6 +108,7 @@ export function AddressForm({
             returnKeyType="next"
             submitBehavior="submit"
             onSubmitEditing={() => city.current?.focus()}
+            align={align}
             testID={`${testID}-line2`}
           />
         </>
@@ -122,6 +128,7 @@ export function AddressForm({
         returnKeyType="next"
         submitBehavior="submit"
         onSubmitEditing={() => state.current?.focus()}
+        align={align}
         testID={`${testID}-city`}
       />
       <View className="flex-row gap-3">
@@ -140,6 +147,7 @@ export function AddressForm({
           submitBehavior={placeOnly && !onSubmitEditing ? undefined : "submit"}
           onSubmitEditing={placeOnly ? onSubmitEditing : () => zip.current?.focus()}
           className="flex-1"
+          align={align}
           testID={`${testID}-state`}
         />
         {placeOnly ? (
@@ -161,6 +169,7 @@ export function AddressForm({
             submitBehavior={onSubmitEditing ? "submit" : undefined}
             onSubmitEditing={onSubmitEditing}
             className="flex-1"
+            align={align}
             testID={`${testID}-zip`}
           />
         )}
