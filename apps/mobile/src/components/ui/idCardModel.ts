@@ -238,6 +238,25 @@ export function cardScale(lift: number, turn: number): number {
   return lift + Math.sin(Math.abs(turn) * RADIANS) * FLIP_LIFT;
 }
 
+/**
+ * Room around the card for its shadow, in design dp. The shadow is drawn in a frame this much
+ * larger than the card on every side. At the full lean and a lift of 1.08 the shadow's far edge
+ * reaches about 72 dp past the card's bottom (drop + drift + lift sink, then the lift's spread),
+ * so the frame must hold that: a smaller room cut the shadow off at the frame's edge. The test in
+ * idCardModel.test.ts checks this against the same formulas.
+ */
+export const SHADOW_ROOM = 76;
+/** The ground shadow's layers: spread and drop in design dp, opacity each (they add up). */
+export const SHADOW_LAYERS = [
+  { spread: 0.5, drop: 1, opacity: 0.07 },
+  { spread: 1, drop: 2, opacity: 0.05 },
+  { spread: 2, drop: 3, opacity: 0.04 },
+  { spread: 3, drop: 4.5, opacity: 0.032 },
+  { spread: 4.5, drop: 6, opacity: 0.025 },
+  { spread: 6.5, drop: 8, opacity: 0.018 },
+  { spread: 9, drop: 10.5, opacity: 0.012 },
+] as const;
+
 /** The ground shadow, in design dp (scaled by `unit` on screen). */
 const SHADOW = {
   /** Its drop under the card at rest, and how far it slides at the full lean. */
