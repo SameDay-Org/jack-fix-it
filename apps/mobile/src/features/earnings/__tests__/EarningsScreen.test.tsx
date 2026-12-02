@@ -28,7 +28,7 @@ import {
 
 jest.mock("@/api", () => jest.requireActual("./helpers").apiMock());
 jest.mock("expo-router", () => jest.requireActual("./helpers").routerMock);
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,

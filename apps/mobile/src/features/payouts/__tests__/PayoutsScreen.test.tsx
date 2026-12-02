@@ -43,7 +43,7 @@ jest.mock("expo-router", () => {
   const own = { setParams: jest.fn((_params: Record<string, unknown>) => nav.setParams({})) };
   return { ...routerMock, useNavigation: () => own, mockOwnNavigation: own };
 });
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,

@@ -906,8 +906,9 @@ describe("uploadMedia", () => {
     );
     expect(androidTask).toMatch(/fun cancel\(\) \{\s*cancelled = true\s*call\?\.cancel\(\)\s*\}/);
 
-    // iOS: start clears the flag, creates the task, checks the flag and resumes, all in the queued
-    // block with no hop to another queue; cancel cancels the task once it exists.
+    // iOS: start clears the flag, creates the task (the local `task`, stored once it exists), checks
+    // the flag and resumes, all in the queued block with no hop to another queue; cancel cancels the
+    // task once it exists.
     const iosTask = read(`${fs}ios/FileSystemUploadTask.swift`);
     const iosStart =
       /func start\(url: URL, file: FileSystemFile, options: UploadTaskOptions, promise: Promise\) \{[\s\S]*?\n {2}func cancel\(\)/.exec(
@@ -915,11 +916,11 @@ describe("uploadMedia", () => {
       )?.[0] ?? "";
     expect(iosStart).not.toBe("");
     expect(iosStart).toMatch(
-      /cancelled = false[\s\S]*?uploadTask = session\.uploadTask\(with: request, fromFile: sourceUrl\)[\s\S]*?guard !cancelled else[\s\S]*?uploadTask\.resume\(\)/,
+      /cancelled = false[\s\S]*?task = session\.uploadTask\(with: request, fromFile: sourceUrl\)[\s\S]*?guard !cancelled else[\s\S]*?task\.resume\(\)/,
     );
     expect(iosStart).not.toMatch(/Task \{|\.async\s*\{|\.asyncAfter|await /);
     expect(iosTask).toMatch(
-      /func cancel\(\) \{\s*cancelled = true\s*uploadTask\?\.cancel\(\)\s*\}/,
+      /func cancel\(\) \{\s*cancelled = true\s*takeUploadTask\(\)\?\.cancel\(\)\s*\}/,
     );
 
     // nativeUploadTask.ts drives the handle the public `UploadTask` wraps, with the wrapper's own
