@@ -6,7 +6,6 @@ import {
   groundShadow,
   guillochePath,
   ID_CARD_ASPECT,
-  ID_CARD_BASE_HEIGHT,
   ID_CARD_BASE_WIDTH,
   idCardGeometry,
   MAX_TILT,
@@ -98,30 +97,29 @@ describe("cardScale", () => {
 });
 
 describe("groundShadow", () => {
-  it("stays inside its frame at the full lean, lifted and mid-flip, on every layer", () => {
-    // The frame is the card plus SHADOW_ROOM on each side. Each layer is a rect centred `drop`
-    // below the card's centre, grown by `spread`; the view scales about its centre, then moves.
-    // Worst case per axis: the far edge scaled, plus the full translation.
-    const halfWidth = ID_CARD_BASE_WIDTH / 2;
-    const halfHeight = ID_CARD_BASE_HEIGHT / 2;
-    for (const tiltX of [-MAX_TILT, 0, MAX_TILT]) {
-      for (const tiltY of [-MAX_TILT, 0, MAX_TILT]) {
-        for (const lift of [1, 1.03, 1.08]) {
-          for (const turn of [0, 45, 90]) {
-            const shadow = groundShadow(tiltX, tiltY, lift, turn, 1);
-            for (const layer of SHADOW_LAYERS) {
-              const reachX =
-                (halfWidth + layer.spread) * Math.abs(shadow.scaleX) + Math.abs(shadow.translateX);
-              const reachY =
-                (halfHeight + layer.spread + Math.abs(layer.drop)) * Math.abs(shadow.scaleY) +
-                Math.abs(shadow.translateY);
-              expect(reachX).toBeLessThanOrEqual(halfWidth + SHADOW_ROOM);
-              expect(reachY).toBeLessThanOrEqual(halfHeight + SHADOW_ROOM);
-            }
-          }
-        }
-      }
+  it("draws every layer inside its frame, and none above the card", () => {
+    // The frame is the card plus SHADOW_ROOM on each side; the motion transforms the frame with
+    // its drawing, so only the drawing itself has to fit.
+    for (const { spread, drop } of SHADOW_LAYERS) {
+      expect(spread).toBeGreaterThan(0);
+      expect(spread + drop).toBeLessThanOrEqual(SHADOW_ROOM);
+      // The light is above the phone: at rest each layer's top edge stays under the card.
+      expect(drop).toBeGreaterThan(spread);
     }
+  });
+
+  it("fades out in steps too small to see, to the shade it had", () => {
+    // Every layer is two levels of an 8-bit alpha channel, the same on Android and iOS.
+    for (const { opacity } of SHADOW_LAYERS) expect(opacity * 255).toBeCloseTo(2, 1);
+    const peak = 1 - SHADOW_LAYERS.reduce((clear, { opacity }) => clear * (1 - opacity), 1);
+    expect(peak).toBeCloseTo(0.24, 3);
+    // The layers' edges are at most 1 dp apart, outermost first (the seven layers it replaced
+    // were up to 2.5 dp apart: rings on a 3x screen).
+    const spreads = SHADOW_LAYERS.map(({ spread }) => spread);
+    spreads.slice(1).forEach((spread, index) => {
+      expect(spread).toBeLessThan(spreads[index]);
+      expect(spreads[index] - spread).toBeLessThanOrEqual(1);
+    });
   });
 
   it("sits under the card at rest, a little below it", () => {
