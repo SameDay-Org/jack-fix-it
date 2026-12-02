@@ -25,12 +25,12 @@ import { endOnboarding, isCurrentGeneration, register, sessionGeneration, useSes
 import {
   Button,
   CodeInput,
-  FlowProgress,
   ID_CARD_BASE_WIDTH,
   IdCard,
   Input,
   moveAccessibilityFocus,
   Screen,
+  StepProgress,
   StepSlider,
   type InputHandle,
 } from "@/components/ui";
@@ -524,8 +524,8 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
             </View>
           </Animated.View>
           <Animated.View style={finishMoment.stepsStyle} {...hiddenProps(!onSteps)}>
-            <FlowProgress
-              completed={onSteps ? index : SIGN_UP_STEPS.length}
+            <StepProgress
+              current={onSteps ? index + 1 : SIGN_UP_STEPS.length}
               total={SIGN_UP_STEPS.length}
               label={t("signUp.progress", { step: index + 1, total: SIGN_UP_STEPS.length })}
               testID="sign-up-progress"
