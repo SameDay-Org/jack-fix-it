@@ -1548,13 +1548,12 @@
       "recenter": "Volver a centrar el mapa",
       "miles": "{{miles}} mi",
       "onStreet": "En {{street}}",
-      "waiting": "Esperando la ubicación",
+      "lastSeen": "Última posición a las {{time}}",
       "summary": {
         "etaStreet": "{{name}} está a {{span}}, en {{street}}",
         "eta": "{{name}} está a {{span}}",
         "street": "{{name}} está en {{street}}",
-        "moving": "{{name}} va en camino",
-        "waiting": "Esperando la ubicación de {{name}}"
+        "moving": "{{name}} va en camino"
       },
       "placeholder": {
         "loading": {

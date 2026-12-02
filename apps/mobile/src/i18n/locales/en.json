@@ -1548,13 +1548,12 @@
       "recenter": "Recenter the map",
       "miles": "{{miles}} mi",
       "onStreet": "On {{street}}",
-      "waiting": "Waiting for location",
+      "lastSeen": "Last position at {{time}}",
       "summary": {
         "etaStreet": "{{name}} is {{span}} away, on {{street}}",
         "eta": "{{name}} is {{span}} away",
         "street": "{{name}} is on {{street}}",
-        "moving": "{{name}} is on the way",
-        "waiting": "Waiting for {{name}}'s location"
+        "moving": "{{name}} is on the way"
       },
       "placeholder": {
         "loading": {

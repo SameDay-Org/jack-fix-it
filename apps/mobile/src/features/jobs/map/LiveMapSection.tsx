@@ -148,6 +148,7 @@ function LiveMapSection({
     setFix({ point: [latest.lng, latest.lat], heading: latest.heading_deg, at: latest.updated_at });
   }
   const lost = fix !== null && position.isSuccess && latest === null;
+  // Old is dimmed, not waiting: the map keeps the last position and says when it was.
   const old = useIsOld(fix?.at ?? null, liveMapConfig.staleMs);
   // The pro stopped sharing, or the API refused: the job has likely moved on.
   const gone = lost || refused;
@@ -161,7 +162,7 @@ function LiveMapSection({
     name,
     route: route.data ?? null,
     etaMinutes: eta?.kind === "close" ? eta.minutes : null,
-    waiting: lost || old,
+    lastSeenAt: fix?.at ?? null,
   });
 
   if (!usable || refused) {
@@ -226,10 +227,12 @@ function MapCards({ text }: { text: TrackingText }) {
   const { t } = useTranslation();
   const facts = [text.distance, text.street && t("jobs.liveMap.onStreet", { street: text.street })];
   const line = facts.filter((fact): fact is string => Boolean(fact)).join(" · ");
+  const lastSeen =
+    text.lastSeen === null ? null : t("jobs.liveMap.lastSeen", { time: text.lastSeen });
   return (
     <View
       accessible
-      accessibilityLabel={text.summary}
+      accessibilityLabel={lastSeen === null ? text.summary : `${text.summary}. ${lastSeen}`}
       className="self-start rounded-lg bg-white px-4 py-3"
       style={CARD_STYLE}
       testID="live-map-cards"
@@ -244,12 +247,11 @@ function MapCards({ text }: { text: TrackingText }) {
           {line}
         </Text>
       ) : null}
-      {text.waiting ? (
-        <View className="mt-1 flex-row items-center gap-2" testID="live-map-waiting">
-          <View className="h-2 w-2 rounded-pill bg-warning" />
-          <Text className="shrink text-footnote text-navy-900">{t("jobs.liveMap.waiting")}</Text>
-        </View>
-      ) : null}
+      {lastSeen === null ? null : (
+        <Text className="text-footnote text-gray-500" testID="live-map-last-seen">
+          {lastSeen}
+        </Text>
+      )}
     </View>
   );
 }
