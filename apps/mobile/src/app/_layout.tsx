@@ -24,7 +24,7 @@ void SplashScreen.preventAutoHideAsync();
 
 // Dev builds only (LogBox is a no-op in release): NativeWind's css-interop registers every React
 // Native component at start-up, which trips RN 0.88's ImageBackground deprecation warning; the
-// LogBox bar it opens would sit over the launch intro's Skip control. Not ours to fix.
+// LogBox bar it opens would sit over the bottom of the launch intro. Not ours to fix.
 if (__DEV__) LogBox.ignoreLogs(["ImageBackground is deprecated"]);
 
 // The status bar is owned per screen by `Screen` (src/components/ui); the root mounts none.

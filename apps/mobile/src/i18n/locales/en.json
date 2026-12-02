@@ -587,8 +587,7 @@
   },
   "launch": {
     "headline": "Whatever happens at home, we {{word}} it.",
-    "words": ["fix", "clean", "paint", "mow", "move"],
-    "skip": "Skip intro"
+    "words": ["fix", "clean", "paint", "mow", "move"]
   },
   "media": {
     "add": "Add photos",

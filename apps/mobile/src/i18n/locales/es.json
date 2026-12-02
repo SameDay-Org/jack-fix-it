@@ -587,8 +587,7 @@
   },
   "launch": {
     "headline": "Pase lo que pase en casa, lo {{word}}.",
-    "words": ["arreglamos", "limpiamos", "pintamos", "podamos", "mudamos"],
-    "skip": "Saltar introducción"
+    "words": ["arreglamos", "limpiamos", "pintamos", "podamos", "mudamos"]
   },
   "media": {
     "add": "Añadir fotos",
