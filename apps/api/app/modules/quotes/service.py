@@ -510,9 +510,10 @@ class QuoteReader:
 
 
 class QuoteSettlement:
-    """What a payment's outcome (#61) does to a request's quotes, under the request's lock (the
-    caller takes it first, through RequestStateMachine.lock). The caller owns the transaction:
-    every method flushes and never commits."""
+    """What a payment's outcome (#61), or the customer's cancel of the request, does to a
+    request's quotes, under the request's lock (the caller takes it first, through
+    RequestStateMachine.lock). The caller owns the transaction: every method flushes and never
+    commits."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._quotes = QuoteRepository(session)
@@ -528,6 +529,11 @@ class QuoteSettlement:
         """The payment was canceled: the accepted quote goes back to pending while it is before
         its expires_at, else to expired. The new status; None when it was not accepted."""
         return await self._quotes.unaccept(quote_id, now)
+
+    async def expire_pending(self, request_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
+        """The customer cancelled the request before accepting a quote: every pending quote
+        expires, due or not. The pros of the quotes it expired, in quote id order."""
+        return tuple(pro_id for _, pro_id in await self._quotes.expire_pending(request_id))
 
     async def has_live(self, request_id: uuid.UUID) -> bool:
         """Whether the request still has a pending or an accepted quote, due or not: with none,

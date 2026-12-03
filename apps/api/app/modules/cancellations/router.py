@@ -10,12 +10,17 @@ from app.errors import ErrorResponse
 from app.middleware import NoStoreRoute
 from app.modules.auth.permissions import CustomerUser, ProUser
 from app.modules.cancellations.models import NOTE_MAX_LENGTH
+from app.modules.cancellations.request_cancel import (
+    RequestCancelConfig,
+    RequestCancellationService,
+)
 from app.modules.cancellations.schemas import (
     CancellationOut,
     CancelPreviewOut,
     CustomerCancelIn,
     ProCancelIn,
     ProCancellationOut,
+    RequestCancellationOut,
 )
 from app.modules.cancellations.service import CancelConfig, CancellationService
 from app.modules.jobs.location import JobLocationStore, get_job_location_store
@@ -31,6 +36,10 @@ customer_router = APIRouter(
 pro_router = APIRouter(
     prefix="/pros/me/jobs/{job_id}", tags=["cancellations"], route_class=NoStoreRoute
 )
+# The customer cancels their request before accepting a quote: free, nothing was paid.
+request_router = APIRouter(
+    prefix="/requests/{request_id}", tags=["cancellations"], route_class=NoStoreRoute
+)
 
 
 def _error(description: str) -> dict[str, Any]:
@@ -43,6 +52,13 @@ def get_cancellation_service(
     locations: Annotated[JobLocationStore, Depends(get_job_location_store)],
 ) -> CancellationService:
     return CancellationService(session, CancelConfig.from_settings(settings), locations)
+
+
+def get_request_cancellation_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> RequestCancellationService:
+    return RequestCancellationService(session, RequestCancelConfig.from_settings(settings))
 
 
 async def limit_cancel_previews(
@@ -67,8 +83,8 @@ async def limit_cancels(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
     """CANCEL_WRITE_LIMIT cancels per customer per CANCEL_WRITE_WINDOW_SECONDS, whatever
-    the job and the answer: a retry with the same Idempotency-Key counts too (it reads
-    and locks like the first)."""
+    the job or request and the answer: a retry counts too (it reads and locks like the
+    first)."""
     await enforce_limit(
         limiter,
         "cancel_write",
@@ -232,3 +248,36 @@ async def pro_cancel_job(
     customer cancelled, returns that cancellation (200)."""
     cancellation, _ = await cancellations.cancel_as_pro(user, job_id, data, queue, idempotency_key)
     return cancellation
+
+
+@request_router.post(
+    "/cancel",
+    response_model=RequestCancellationOut,
+    summary="Cancel my request before accepting a quote",
+    dependencies=[Depends(limit_cancels)],
+    responses={
+        401: _UNAUTHORIZED,
+        403: _error("forbidden: only customers cancel their requests."),
+        404: _error("not_found: no request of the caller with this id."),
+        409: _error(
+            "cancel_not_allowed (the job cancel's code): a quote was accepted, and either the "
+            "request has a job (the message names POST /v1/jobs/{job_id}/cancel, where the fee "
+            "rule applies) or its payment is in progress; or the request expired. Nothing was "
+            "changed."
+        ),
+        422: _error("validation_error: a request_id that is not a UUID."),
+        429: _RATE_LIMITED,
+    },
+)
+async def cancel_request(
+    request_id: uuid.UUID,
+    user: CustomerUser,
+    cancellations: Annotated[RequestCancellationService, Depends(get_request_cancellation_service)],
+    queue: Annotated[JobQueue, Depends(get_job_queue)],
+) -> RequestCancellationOut:
+    """The customer cancels their request while it is received, reviewing, finding a pro or
+    has quotes waiting (none accepted yet). It is free: nothing was paid, so there is no fee
+    and no refund. The request is cancelled, no pro can quote on it any more, its pending
+    quotes expire, and the pros it was offered to are notified. Cancelling a request already
+    cancelled returns the same answer (200) and changes nothing."""
+    return await cancellations.cancel(user, request_id, queue)

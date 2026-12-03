@@ -130,6 +130,30 @@ class DispatchRepository:
         )
         return (await self._session.scalars(statement)).one_or_none()
 
+    async def expire_active(self, request_id: uuid.UUID) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """sent or viewed -> expired for the request's dispatches; a conditional UPDATE, so a
+        dispatch quoted or expired meanwhile is left as it is. Take the request's lock first.
+        The (id, pro_id) of each one it expired."""
+        statement = (
+            update(RequestDispatch)
+            .where(RequestDispatch.request_id == request_id, RequestDispatch.status.in_(ACTIVE))
+            .values(status=DispatchStatus.EXPIRED)
+            .returning(RequestDispatch.id, RequestDispatch.pro_id)
+            .execution_options(synchronize_session=False)
+        )
+        return [(row.id, row.pro_id) for row in (await self._session.execute(statement)).all()]
+
+    async def of_pros(
+        self, request_id: uuid.UUID, pro_ids: Collection[uuid.UUID]
+    ) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """The (id, pro_id) of the request's dispatches to these pros, whatever their status."""
+        if not pro_ids:
+            return []
+        statement = select(RequestDispatch.id, RequestDispatch.pro_id).where(
+            RequestDispatch.request_id == request_id, RequestDispatch.pro_id.in_(pro_ids)
+        )
+        return [(row.id, row.pro_id) for row in (await self._session.execute(statement)).all()]
+
     async def mark_quoted(self, dispatch_id: uuid.UUID, now: datetime) -> bool:
         """sent or viewed -> quoted, with the pro's answer time; a conditional UPDATE, so it
         happens once. False when the dispatch was no longer active."""
