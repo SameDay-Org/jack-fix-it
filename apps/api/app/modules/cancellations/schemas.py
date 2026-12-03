@@ -1,5 +1,6 @@
 """A job's cancellation as its customer sends it, previews it and reads it back, and as its
-pro sends it and reads it back (#69).
+pro sends it and reads it back (#69); and a request its customer cancelled before accepting a
+quote.
 
 Every amount is computed on the server from the job's payment, never taken from the body:
 expected_fee_cents only guards against cancelling at a fee the customer was not shown. No
@@ -18,6 +19,7 @@ from app.modules.cancellations.models import NOTE_MAX_LENGTH, CancelParty, Cance
 from app.modules.cancellations.views import ProJobCancellation
 from app.modules.jobs.service import JobStatus
 from app.modules.payments.cancel_refunds import CancelRefundState
+from app.modules.requests.state_machine import RequestStatus
 
 Note = Annotated[
     str,
@@ -118,3 +120,15 @@ class CancellationOut(_Out):
         "it did not go through; our team looks into it."
     )
     cancelled_at: datetime
+
+
+class RequestCancellationOut(_Out):
+    """A request its customer cancelled before accepting a quote: free, since nothing was
+    paid, so there is no fee and no refund. Every cancel of the request answers the same."""
+
+    request_id: uuid.UUID
+    public_code: str = Field(description="The code shown to the customer, e.g. JF-000124.")
+    request_status: RequestStatus = Field(description="cancelled.")
+    customer_status: str = Field(
+        description="The glossary i18n key the customer sees: customerStatus.cancelled."
+    )

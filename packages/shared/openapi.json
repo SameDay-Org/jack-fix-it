@@ -9440,6 +9440,105 @@
         }
       }
     },
+    "/v1/requests/{request_id}/cancel": {
+      "post": {
+        "tags": [
+          "cancellations"
+        ],
+        "summary": "Cancel my request before accepting a quote",
+        "description": "The customer cancels their request while it is received, reviewing, finding a pro or\nhas quotes waiting (none accepted yet). It is free: nothing was paid, so there is no fee\nand no refund. The request is cancelled, no pro can quote on it any more, its pending\nquotes expire, and the pros it was offered to are notified. Cancelling a request already\ncancelled returns the same answer (200) and changes nothing.",
+        "operationId": "cancel_request_v1_requests__request_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestCancellationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a request_id that is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only customers cancel their requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no request of the caller with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "cancel_not_allowed (the job cancel's code): a quote was accepted, and either the request has a job (the message names POST /v1/jobs/{job_id}/cancel, where the fee rule applies) or its payment is in progress; or the request expired. Nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited: too many previews or cancels by this customer in the window; Retry-After says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/pros/me/jobs/{job_id}/dispute": {
       "get": {
         "tags": [
@@ -17995,6 +18094,39 @@
           "role"
         ],
         "title": "RegisterRequest"
+      },
+      "RequestCancellationOut": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
+          "public_code": {
+            "type": "string",
+            "title": "Public Code",
+            "description": "The code shown to the customer, e.g. JF-000124."
+          },
+          "request_status": {
+            "$ref": "#/components/schemas/RequestStatus",
+            "description": "cancelled."
+          },
+          "customer_status": {
+            "type": "string",
+            "title": "Customer Status",
+            "description": "The glossary i18n key the customer sees: customerStatus.cancelled."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "public_code",
+          "request_status",
+          "customer_status"
+        ],
+        "title": "RequestCancellationOut",
+        "description": "A request its customer cancelled before accepting a quote: free, since nothing was\npaid, so there is no fee and no refund. Every cancel of the request answers the same."
       },
       "RequestCard": {
         "properties": {

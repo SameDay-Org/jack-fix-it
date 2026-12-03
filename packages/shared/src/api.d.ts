@@ -2172,6 +2172,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/requests/{request_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel my request before accepting a quote
+         * @description The customer cancels their request while it is received, reviewing, finding a pro or
+         *     has quotes waiting (none accepted yet). It is free: nothing was paid, so there is no fee
+         *     and no refund. The request is cancelled, no pro can quote on it any more, its pending
+         *     quotes expire, and the pros it was offered to are notified. Cancelling a request already
+         *     cancelled returns the same answer (200) and changes nothing.
+         */
+        post: operations["cancel_request_v1_requests__request_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pros/me/jobs/{job_id}/dispute": {
         parameters: {
             query?: never;
@@ -6051,6 +6075,30 @@ export interface components {
              * @description 1 to 60 characters after trimming (inner spaces collapsed): letters, spaces, hyphens, apostrophes and periods. No contact details (an email, phone number, website or handle, even spelled out). Both or neither.
              */
             last_name?: string | null;
+        };
+        /**
+         * RequestCancellationOut
+         * @description A request its customer cancelled before accepting a quote: free, since nothing was
+         *     paid, so there is no fee and no refund. Every cancel of the request answers the same.
+         */
+        RequestCancellationOut: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /**
+             * Public Code
+             * @description The code shown to the customer, e.g. JF-000124.
+             */
+            public_code: string;
+            /** @description cancelled. */
+            request_status: components["schemas"]["RequestStatus"];
+            /**
+             * Customer Status
+             * @description The glossary i18n key the customer sees: customerStatus.cancelled.
+             */
+            customer_status: string;
         };
         /**
          * RequestCard
@@ -14622,6 +14670,82 @@ export interface operations {
                 };
             };
             /** @description rate_limited: too many cancels by this pro in the window; Retry-After says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_request_v1_requests__request_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestCancellationOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers cancel their requests. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no request of the caller with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description cancel_not_allowed (the job cancel's code): a quote was accepted, and either the request has a job (the message names POST /v1/jobs/{job_id}/cancel, where the fee rule applies) or its payment is in progress; or the request expired. Nothing was changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a request_id that is not a UUID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many previews or cancels by this customer in the window; Retry-After says when to try again. */
             429: {
                 headers: {
                     [name: string]: unknown;

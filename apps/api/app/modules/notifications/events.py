@@ -40,6 +40,28 @@ async def push_new_request(
     )
 
 
+async def push_request_cancelled(
+    queue: JobQueue,
+    *,
+    pro_user_id: uuid.UUID,
+    dispatch_id: uuid.UUID,
+    public_code: str,
+    timeout_seconds: float,
+) -> None:
+    """To a pro whose offer or pending quote closed because the customer cancelled the
+    request before accepting a quote: one per offer, so the dispatch names the message. Opens
+    their home: the opportunity answers 404 now."""
+    await _push(
+        queue,
+        pro_user_id,
+        message_id=f"request_cancelled:{dispatch_id}",
+        kind="request_cancelled",
+        params={"public_code": public_code},
+        deep_link="/",
+        timeout_seconds=timeout_seconds,
+    )
+
+
 async def push_new_quote(
     queue: JobQueue,
     *,

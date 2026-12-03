@@ -51,7 +51,7 @@ Logs carry ids, statuses and counts only.
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -195,6 +195,36 @@ class AssignablePro:
     pro_id: uuid.UUID
     payouts_enabled: bool
     already_offered: bool
+
+
+@dataclass(frozen=True)
+class ClosedOffer:
+    """An offer of a request its customer cancelled: the pro to tell, once the caller
+    commits."""
+
+    dispatch_id: uuid.UUID
+    pro_id: uuid.UUID
+
+
+class RequestOffers:
+    """A request's offers to pros, closed when its customer cancels it (cancellations). The
+    caller holds the request's row lock (RequestStateMachine.lock), the one dispatch, quoting
+    and a manual assignment take, and owns the transaction: nothing here commits."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._dispatches = DispatchRepository(session)
+
+    async def close(
+        self, request_id: uuid.UUID, quoted_pro_ids: Collection[uuid.UUID]
+    ) -> list[ClosedOffer]:
+        """Expires the request's offers still open (sent, viewed): it leaves those pros'
+        opportunities. Returns, in dispatch id order, the offers whose pros must hear of it:
+        those it expired, and those of `quoted_pro_ids` (the pros whose pending quote the
+        caller expired)."""
+        expired = await self._dispatches.expire_active(request_id)
+        quoted = await self._dispatches.of_pros(request_id, quoted_pro_ids)
+        offers = {ClosedOffer(dispatch_id, pro_id) for dispatch_id, pro_id in [*expired, *quoted]}
+        return sorted(offers, key=lambda offer: offer.dispatch_id)
 
 
 def _unfit(candidate: AssignCandidate) -> AssignRefusal | None:
