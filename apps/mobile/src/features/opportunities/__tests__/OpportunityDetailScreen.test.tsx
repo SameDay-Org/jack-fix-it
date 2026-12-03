@@ -113,18 +113,40 @@ describe("OpportunityDetailScreen", () => {
     expect(screen.getByText(detail().description)).toBeTruthy();
     expect(screen.queryByTestId("opportunity-redacted")).toBeNull();
 
-    // Two thumbnails and a video tile with a play glyph, read as one group with the pending count.
+    // Two thumbnails and a video tile with a play glyph; the heading reads them with the pending
+    // count (each photo is its own button: the next test).
     expect(image(0)?.props.source).toEqual({ uri: mediaItem(1).url });
     expect(image(1)?.props.source).toEqual({ uri: mediaItem(2).url });
     expect(image(2)).toBeNull();
     expect(
       within(screen.getByTestId("opportunity-media-2", HIDDEN)).getByTestId("media-play", HIDDEN),
     ).toBeTruthy();
-    expect(screen.getByLabelText("2 photos, 1 video, 2 more being prepared")).toBeTruthy();
+    expect(
+      screen.getByRole("header", {
+        name: "Photos and videos, 2 photos, 1 video, 2 more being prepared",
+      }),
+    ).toBeTruthy();
     expect(screen.getByText("2 more being prepared")).toBeTruthy();
     expect(frames()).toHaveLength(0);
 
     expect(cachedList(client).map((item) => item.viewed)).toEqual([true, false]);
+  });
+
+  it("a photo opens full screen at its place among the photos; a video is not a button (#2)", async () => {
+    await renderWithQuery(<OpportunityDetailScreen />, seededClient());
+    await screen.findByText("JF-000124");
+
+    const second = screen.getByRole("imagebutton", { name: "Photo 2 of 2" });
+    expect(second.props.accessibilityHint).toBe("Opens it full screen");
+    expect(screen.getByRole("imagebutton", { name: "Photo 1 of 2" })).toBeTruthy();
+    expect(screen.getByRole("image", { name: "Video 1 of 1" })).toBeTruthy();
+    expect(screen.queryByTestId("opportunity-media-2-open")).toBeNull();
+
+    await fireEvent.press(second);
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/opportunities/[id]/photos",
+      params: { id: DISPATCH_ID, index: "1" },
+    });
   });
 
   it("offers Send a quote once loaded, which opens the quote form over it", async () => {
