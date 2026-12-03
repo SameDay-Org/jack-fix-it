@@ -79,6 +79,21 @@ const isRefusal = (error: unknown): boolean =>
  * `refused` turns true, nothing more is asked for, and what the cache held of the pro's position
  * and route is removed, so no screen can draw them again. A map mounted later asks once more.
  */
+/**
+ * The live route's time left (`duration_s`) as the map last fetched it, for words that must agree
+ * with the map's card; null without one. It only reads the map's cache, never asks itself, so it
+ * follows the map: nothing while there is no route, and gone once a refusal removes it.
+ */
+export function useRouteSeconds(jobId: string, enabled: boolean): number | null {
+  const generation = useSessionGeneration();
+  const { data } = useQuery({
+    ...jobRouteQueryOptions(jobId, generation),
+    enabled: false,
+    select: (route) => route?.duration_s ?? null,
+  });
+  return enabled ? (data ?? null) : null;
+}
+
 export function useLiveTracking(jobId: string, enabled: boolean) {
   const client = useQueryClient();
   const generation = useSessionGeneration();

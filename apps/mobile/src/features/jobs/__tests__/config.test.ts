@@ -1,5 +1,6 @@
 import {
   DEFAULT_ETA_CLOSE_MINUTES,
+  DEFAULT_ETA_DUE_MINUTES,
   DEFAULT_POLL_SECONDS,
   MAX_POLL_SECONDS,
   pollIntervalMs,
@@ -13,6 +14,7 @@ describe("readJobsConfig", () => {
     expect(readJobsConfig({ pollSeconds: undefined, etaCloseMinutes: undefined })).toEqual({
       pollMs: 15_000,
       etaCloseMinutes: 60,
+      etaDueMinutes: 5,
     });
   });
 
@@ -20,6 +22,7 @@ describe("readJobsConfig", () => {
     expect(readJobsConfig({ pollSeconds: "", etaCloseMinutes: "" })).toEqual({
       pollMs: 15_000,
       etaCloseMinutes: 60,
+      etaDueMinutes: 5,
     });
   });
 
@@ -27,10 +30,12 @@ describe("readJobsConfig", () => {
     expect(readJobsConfig({ pollSeconds: "30", etaCloseMinutes: "45" })).toEqual({
       pollMs: 30_000,
       etaCloseMinutes: 45,
+      etaDueMinutes: 5,
     });
     expect(readJobsConfig({ pollSeconds: "1", etaCloseMinutes: undefined })).toEqual({
       pollMs: 1_000,
       etaCloseMinutes: 60,
+      etaDueMinutes: 5,
     });
   });
 
@@ -41,9 +46,21 @@ describe("readJobsConfig", () => {
       expect(readJobsConfig({ pollSeconds, etaCloseMinutes: undefined })).toEqual({
         pollMs: 15_000,
         etaCloseMinutes: 60,
+        etaDueMinutes: 5,
       });
     },
   );
+
+  it("reads the 'any minute now' window, 5 min by default, and refuses a bad one", () => {
+    expect(DEFAULT_ETA_DUE_MINUTES).toBe(5);
+    expect(
+      readJobsConfig({ pollSeconds: undefined, etaCloseMinutes: undefined, etaDueMinutes: "3" })
+        .etaDueMinutes,
+    ).toBe(3);
+    expect(() =>
+      readJobsConfig({ pollSeconds: undefined, etaCloseMinutes: undefined, etaDueMinutes: "0" }),
+    ).toThrow("EXPO_PUBLIC_JOB_ETA_DUE_MINUTES");
+  });
 
   it("takes a poll up to an hour, and falls back above it", () => {
     expect(pollIntervalMs(String(MAX_POLL_SECONDS), 15)).toBe(3_600_000);
