@@ -105,7 +105,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         else StripeTransfersClient.from_settings(settings)
     )
     # The live updates (#596): the positions' Redis (as the API's), Mapbox for the ETA, and
-    # the senders (APNs not configured until #335; Expo's data-only path for Android).
+    # the senders (APNs with the APNS_* settings, #597; Expo's data-only path for Android).
     ctx["live_updates"] = live_update_deps(
         settings, ctx["session_factory"], ctx.get("redis"), ctx["push_sender"]
     )

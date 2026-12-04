@@ -201,14 +201,22 @@ the ETA, and keep in `redis-location` what each job was last sent: its stage, ET
 time, for `LIVE_UPDATE_STATE_TTL_SECONDS`. That needs `LOCATION_REDIS_URL` and
 `MAPBOX_ACCESS_TOKEN` on the worker too:
 
-| On the worker                                    | Live updates  | Log, per update (a stage change; each job on the way, each minute)                |
-| ------------------------------------------------ | ------------- | --------------------------------------------------------------------------------- |
-| `LOCATION_REDIS_URL` unset (staging, production) | none are sent | ERROR `live_update_guard_refused` (`not_configured`) and `job_live_store_refused` |
-| that Redis refused by the check above            | none are sent | ERROR `live_update_guard_refused` and `job_live_store_refused`, with the reason   |
-| `MAPBOX_ACCESS_TOKEN` unset                      | stages only   | WARNING `mapbox_not_configured`; the updates carry no ETA                         |
+| On the worker                                    | Live updates  | Log, per update (a stage change; each job on the way, each minute)                                             |
+| ------------------------------------------------ | ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `LOCATION_REDIS_URL` unset (staging, production) | none are sent | ERROR `live_update_guard_refused` (`not_configured`) and `job_live_store_refused`                              |
+| that Redis refused by the check above            | none are sent | ERROR `live_update_guard_refused` and `job_live_store_refused`, with the reason                                |
+| `MAPBOX_ACCESS_TOKEN` unset                      | stages only   | WARNING `mapbox_not_configured`; the updates carry no ETA                                                      |
+| any of the four `APNS_*` credentials unset       | Android only  | INFO `live_update_apns_not_configured` (WARNING `apns_partially_configured` at startup when only some are set) |
 
 A guard that cannot answer sends nothing, by design: an update is never worth a flood. The job
 steps and the app's own live view are not affected.
+
+The iPhone Live Activities get their updates from APNs (#597), with the `APNS_*` variables on the
+**worker** (the api sends none). The topic is per activity: the app sends its build with the
+activity's token (`app_variant`), and the worker adds that build's suffix to `APNS_BUNDLE_ID`
+(`.dev`, `.preview`, none for production; `apps/mobile/app.config.ts`). When a job is confirmed,
+cancelled or disputed, the minute's cron sends its activities an `end` (dismissed at once), then
+deletes their tokens. A token APNs answers 410 is deleted at once.
 
 Verify after the first deploy, from a shell in `redis-location` (`railway ssh --service
 redis-location`; the image has `redis-cli`, and the shell has the service's `REDIS_PASSWORD`):
@@ -337,6 +345,11 @@ never logs `worker_started`. Use the same values as api.
 | `GEOCODE_ON_SAVE`                  | same as api (shared variable); see "Geocode on save"                                    | no              | #384        |
 | `LOCATION_REDIS_URL`               | same as api; without it no live update is sent (see "Live positions")                   | yes (reference) | #596        |
 | `MAPBOX_ACCESS_TOKEN`              | same as api; for the live updates' ETA, and for `GEOCODE_ON_SAVE=true`                  | yes             | #384, #596  |
+| `APNS_KEY_ID`                      | the APNs key's id (Apple developer account, Keys); worker only                          | no              | #597        |
+| `APNS_TEAM_ID`                     | the Apple team's id; worker only                                                        | no              | #597        |
+| `APNS_BUNDLE_ID`                   | `com.jackfixit.app`, the production build's; worker only (see "Live positions")         | no              | #597        |
+| `APNS_PRIVATE_KEY`                 | the .p8 key's contents; worker only; never in chat, a PR or a log                       | yes             | #597        |
+| `APNS_USE_SANDBOX`                 | optional, `false`; `true` only for builds signed for development (run from Xcode)       | no              | #597        |
 
 `ORPHAN_UPLOAD_MIN_AGE_HOURS` and `JOB_PHOTO_ATTACH_MAX_AGE_MINUTES` must hold the same values
 on api and worker: the api refuses job photo uploads older than the window, and the worker's
