@@ -141,6 +141,18 @@ class QuoteRepository:
         )
         return sorted((await self._session.scalars(statement)).all())
 
+    async def expire_pending(self, request_id: uuid.UUID) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """pending -> expired for every quote of the request, due or not; a conditional
+        UPDATE. Take the request's lock first. The (id, pro_id) of each, in id order."""
+        statement = (
+            update(Quote)
+            .where(Quote.request_id == request_id, Quote.status == QuoteStatus.PENDING)
+            .values(status=QuoteStatus.EXPIRED)
+            .returning(Quote.id, Quote.pro_id)
+        )
+        rows = (await self._session.execute(statement)).all()
+        return sorted((row.id, row.pro_id) for row in rows)
+
     async def has_live(self, request_id: uuid.UUID) -> bool:
         """Whether the request still has a pending or an accepted quote."""
         statement = select(
