@@ -623,7 +623,8 @@
       "camera": "Take a photo",
       "library": "Choose from library",
       "titleMedia": "Add photos or videos",
-      "bodyMedia": "Use the camera, or pick photos and videos from this phone."
+      "bodyMedia": "Use the camera, or pick photos and videos from this phone.",
+      "cancel": "Cancel"
     },
     "permission": {
       "cameraTitle": "Camera access is off",
