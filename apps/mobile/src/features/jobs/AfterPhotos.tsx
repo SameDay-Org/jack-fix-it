@@ -23,6 +23,9 @@ import type { CustomerJob } from "./phase";
 
 export type JobPhoto = CustomerJob["photos"]["after"][number];
 
+/** What a photo needs to be drawn: its short-lived URL and when that URL expires. */
+export type ShownPhoto = Pick<JobPhoto, "url" | "expires_at">;
+
 // The photo hero: the screen's width at 4:3, never taller than this.
 const HERO_RATIO = 3 / 4;
 const HERO_MAX_HEIGHT = 360;
@@ -74,7 +77,7 @@ export function PhotoImage({
   tone,
   testID,
 }: {
-  photo: JobPhoto;
+  photo: ShownPhoto;
   now: number;
   fit: "cover" | "contain";
   /** The surface the frame sits on: the glyph stays readable on both. */

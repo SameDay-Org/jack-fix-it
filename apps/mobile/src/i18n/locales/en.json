@@ -862,7 +862,12 @@
       "pending_one": "{{count}} more being prepared",
       "pending_other": "{{count}} more being prepared",
       "refreshFailed": "We couldn't refresh the photos and videos.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "photo": "Photo {{number}} of {{total}}",
+      "video": "Video {{number}} of {{total}}",
+      "openHint": "Opens it full screen",
+      "page": "{{number}} of {{total}}",
+      "close": "Close photos"
     },
     "gone": {
       "title": "This request is no longer available",

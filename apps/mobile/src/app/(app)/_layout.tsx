@@ -39,6 +39,11 @@ export default function AppLayout() {
       {sharingConfig.enabled ? <LocationSharing /> : null}
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="request/(flow)" options={requestFlowOptions} />
+        {/* A request's photos full screen for the pro, over the request (as a job's photos). */}
+        <Stack.Screen
+          name="opportunities/[id]/photos"
+          options={{ presentation: "fullScreenModal" }}
+        />
       </Stack>
     </PanelHandoffProvider>
   );
