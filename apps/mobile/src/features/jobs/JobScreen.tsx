@@ -21,6 +21,7 @@ import { CancelEntry } from "@/features/cancellation/CancelEntry";
 import { CancellationStatus, NewRequestAction } from "@/features/cancellation/CancellationStatus";
 import { hasReport, ReportStatus } from "@/features/disputes/ReportStatus";
 import { useRefreshExpiredMedia } from "@/features/opportunities/useOpportunity";
+import { formatLocale } from "@/features/quotes/format";
 import { isUuid, useGuardedPush } from "@/features/quotes/navigation";
 import { useSettledError } from "@/features/quotes/useRequestQuotes";
 import { tokens } from "@/theme";
@@ -36,6 +37,7 @@ import { JobMap } from "./JobMap";
 import { JobPhotos } from "./JobPhotos";
 import { PaidRow, ProRow } from "./JobDetails";
 import { JobTimeline } from "./JobTimeline";
+import { useRouteSeconds } from "./map/api";
 import { JobHero } from "./map/LiveMapSection";
 import {
   jobPhase,
@@ -234,7 +236,12 @@ function JobView({ job, requestId, updatedAt, refetch, push }: JobViewProps) {
   const justConfirmed = useJustConfirmed(phase, () =>
     wasConfirmedHere(client, requestId, generation),
   );
-  const text = jobText(t, job, ticking, jobsConfig.etaCloseMinutes);
+  // On the way, the arrival line follows the live route's time left, as the map's card does.
+  const routeSeconds = useRouteSeconds(job.id, phase === "onTheWay");
+  const text = jobText(t, job, ticking, jobsConfig.etaCloseMinutes, formatLocale(), {
+    routeSeconds,
+    dueMinutes: jobsConfig.etaDueMinutes,
+  });
   const shown = justConfirmed ? { ...text, headline: t("jobs.headline.thanks") } : text;
   useAnnounceChange(phase, shown.headline);
 
