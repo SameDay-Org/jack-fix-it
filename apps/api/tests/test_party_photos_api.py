@@ -1,33 +1,48 @@
 """The other party's photo on the job screens and in the chat (Cesar, 2026-12-03, client-pro
 fixes item 5): QuotePro.photo_url on the customer's job, ProJob.customer_photo_url on the pro's,
-ChatMessageOut.sender_photo_url in the thread. Each is a presigned GET URL of the stored photo,
-signed as UserOut.photo and ProProfileOut.photo are: the pro's profile photo, the customer's ID
-photo.
+ChatMessageOut.sender_photo_url in the thread. Each is a presigned GET URL of the photo's
+privacy-safe copy (#655, Cesar 2026-12-04: no user id in the URL): the pro's profile photo, the
+customer's ID photo. Null until the copy is ready.
 
 Who sees what does not change: only the job's two parties get a URL, and before payment (the
 quote list, the pro's public profile) the pro's photo stays null.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import httpx
 import pytest
+from botocore.exceptions import NoCredentialsError
 from fastapi import FastAPI
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.integrations.storage import PresignedUpload
+from app.integrations.storage import PresignedUpload, Storage
 from app.modules.addresses.models import Address
 from app.modules.chat.models import JobMessage
-from app.modules.pros.models import ProProfile
+from app.modules.jobs.models import JobStatus
+from app.modules.media.safe_status import MediaSafeStatus
+from app.modules.requests.media_copies import safe_key_for
+from app.modules.uploads.party_photos import PartyPhotoSigner
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
 from tests.conftest import make_settings
-from tests.job_world import JobWorld, Party, Pro, build_world, make_accepted_request, make_job
+from tests.job_world import (
+    JobWorld,
+    Party,
+    Pro,
+    build_world,
+    job_row,
+    make_accepted_request,
+    make_job,
+)
 from tests.job_world import record_pushes as record_job_pushes
+from tests.test_profile_photo_copies import add_copy, set_account_photo, set_profile_photo
 from tests.test_requests_api import RecordingQueue
 
 TTL = 321
@@ -75,24 +90,30 @@ async def world(db_session: AsyncSession) -> JobWorld:
     return await build_world(db_session)
 
 
-def _key(user_id: uuid.UUID) -> str:
-    return f"u/{user_id}/profile_photo/{uuid.uuid4().hex}.jpg"
+async def profile_photo(
+    session: AsyncSession, pro: Pro, copy: MediaSafeStatus | None = MediaSafeStatus.READY
+) -> str:
+    """The pro's public profile photo (ProProfileOut.photo) with its copy in `copy` (None: no
+    copy yet); the key the other party is signed, its safe copy's once ready."""
+    key = await set_profile_photo(session, pro)
+    return await _copied(session, pro.id, key, copy)
 
 
-async def profile_photo(session: AsyncSession, pro: Pro) -> str:
-    """The pro's public profile photo (ProProfileOut.photo)."""
-    key = _key(pro.id)
-    await session.execute(
-        update(ProProfile).where(ProProfile.id == pro.profile_id).values(photo_key=key)
-    )
-    return key
+async def account_photo(
+    session: AsyncSession, party: Party, copy: MediaSafeStatus | None = MediaSafeStatus.READY
+) -> str:
+    """The account's ID photo (UserOut.photo, #250), as profile_photo."""
+    key = await set_account_photo(session, party.id)
+    return await _copied(session, party.id, key, copy)
 
 
-async def account_photo(session: AsyncSession, party: Party) -> str:
-    """The account's ID photo (UserOut.photo, #250)."""
-    key = _key(party.id)
-    await session.execute(update(User).where(User.id == party.id).values(photo_key=key))
-    return key
+async def _copied(
+    session: AsyncSession, owner_id: uuid.UUID, key: str, copy: MediaSafeStatus | None
+) -> str:
+    if copy is None:
+        return key
+    row = await add_copy(session, owner_id, copy, key)
+    return row.safe_key or key
 
 
 async def delete_account(session: AsyncSession, party: Party) -> None:
@@ -356,6 +377,210 @@ async def test_photo_url_stays_null_before_payment(
     assert storage.gets == []
 
 
+# 7. A photo the storage cannot sign is left out, never a failed answer (#655 round 1, B1): the
+# job views are also the answers of actions that have already committed.
+
+
+@pytest.fixture
+def unconfigured_storage(app: FastAPI) -> None:
+    """The real lazy provider with the test settings' missing S3_* configuration: get_storage
+    raises StorageNotConfiguredError at the first photo to sign."""
+    app.state.storage = None
+
+
+def unsigned(caplog: pytest.LogCaptureFixture, *keys: str) -> list[str]:
+    """The error types of the party_photo_unsigned records, each an ERROR naming no key."""
+    records = [record for record in caplog.records if record.getMessage() == "party_photo_unsigned"]
+    for record in records:
+        assert record.levelno == logging.ERROR
+        for key in keys:
+            assert key not in str(vars(record))
+    return [vars(record)["error"] for record in records]
+
+
+@pytest.mark.usefixtures("unconfigured_storage")
+async def test_start_with_an_unsignable_photo_answers_200_and_stays_committed(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    job = await make_job(db_session, world, JobStatus.ON_THE_WAY, checked_in_at=datetime.now(UTC))
+    job_id = job.id
+    key = await account_photo(db_session, world.customer)
+    await db_session.commit()  # the setup, released into the fixture's outer transaction
+
+    with caplog.at_level(logging.ERROR):
+        response = await db_client.post(
+            f"/v1/pros/me/jobs/{job_id}/start", headers=world.pro.headers
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["status"], body["customer_photo_url"]) == ("in_progress", None)
+    await db_session.rollback()  # what the action committed, nothing it left pending
+    assert (await job_row(db_session, job_id)).status is JobStatus.IN_PROGRESS
+    assert unsigned(caplog, key) == ["StorageNotConfiguredError"]
+
+
+@pytest.mark.usefixtures("unconfigured_storage")
+async def test_confirm_with_an_unsignable_photo_answers_200_and_stays_committed(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    job = await make_job(db_session, world, JobStatus.COMPLETED, completed_at=datetime.now(UTC))
+    job_id, request_id = job.id, job.request_id
+    key = await profile_photo(db_session, world.pro)
+    await db_session.commit()
+
+    with caplog.at_level(logging.ERROR):
+        response = await db_client.post(
+            f"/v1/requests/{request_id}/job/confirm", headers=world.customer.headers
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["status"], body["pro"]["photo_url"]) == ("confirmed", None)
+    await db_session.rollback()
+    assert (await job_row(db_session, job_id)).status is JobStatus.CONFIRMED
+    assert unsigned(caplog, key) == ["StorageNotConfiguredError"]
+
+
+@pytest.mark.usefixtures("unconfigured_storage")
+async def test_reads_leave_an_unsignable_photo_out(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    job = await make_job(db_session, world)
+    job_id, request_id = job.id, job.request_id
+    pro_key = await profile_photo(db_session, world.pro)
+    customer_key = await account_photo(db_session, world.customer)
+    await seed(db_session, job_id, world.pro, T0)
+
+    with caplog.at_level(logging.ERROR):
+        as_customer = await db_client.get(customer_job(request_id), headers=world.customer.headers)
+        as_pro = await db_client.get(pro_job(job_id), headers=world.pro.headers)
+        chat = await db_client.get(messages(job_id), headers=world.customer.headers)
+
+    assert as_customer.status_code == as_pro.status_code == chat.status_code == 200
+    assert as_customer.json()["pro"]["photo_url"] is None
+    assert as_pro.json()["customer_photo_url"] is None
+    assert [(m["sender"], m["sender_photo_url"]) for m in chat.json()["items"]] == [("pro", None)]
+    assert unsigned(caplog, pro_key, customer_key) == ["StorageNotConfiguredError"] * 3
+
+
+@dataclass
+class RefusingStorage(FakeStorage):
+    """Signs nothing: presign_get raises `error`."""
+
+    error: Exception = field(default_factory=NoCredentialsError)
+
+    def presign_get(self, key: str, expires_in: int) -> str:
+        raise self.error
+
+
+def test_botocore_refusing_to_sign_leaves_the_photo_out(caplog: pytest.LogCaptureFixture) -> None:
+    key = safe_key_for(uuid.uuid4(), ".jpg")
+    signer = PartyPhotoSigner(lambda: cast(Storage, RefusingStorage()), TTL)
+
+    with caplog.at_level(logging.ERROR):
+        assert signer.url(key) is None
+
+    assert unsigned(caplog, key) == ["NoCredentialsError"]
+
+
+def test_any_other_error_still_raises() -> None:
+    """Only the storage's own failures make an absent photo: a bug is never hidden as one."""
+    signer = PartyPhotoSigner(lambda: cast(Storage, RefusingStorage(error=KeyError("probe"))), TTL)
+
+    with pytest.raises(KeyError):
+        signer.url(safe_key_for(uuid.uuid4(), ".jpg"))
+
+
+# 8. The URL names no account (#655, Cesar 2026-12-04): only the photo's privacy-safe copy is
+# signed, under an opaque key, and only once it is ready.
+
+
+def names_an_account(url: str, *parties: Party) -> bool:
+    return any(str(party.id) in url or party.id.hex in url for party in parties)
+
+
+async def test_the_url_the_other_party_receives_names_no_user_id(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, storage: FakeStorage
+) -> None:
+    job = await make_job(db_session, world)
+    job_id, request_id = job.id, job.request_id
+    pro_key = await profile_photo(db_session, world.pro)
+    customer_key = await account_photo(db_session, world.customer)
+    await seed(db_session, job_id, world.customer, T0)
+    await seed(db_session, job_id, world.pro, T0 + timedelta(minutes=1))
+
+    card = await db_client.get(customer_job(request_id), headers=world.customer.headers)
+    pro_view = await db_client.get(pro_job(job_id), headers=world.pro.headers)
+    to_customer = await db_client.get(messages(job_id), headers=world.customer.headers)
+    to_pro = await db_client.get(messages(job_id), headers=world.pro.headers)
+
+    urls = [
+        card.json()["pro"]["photo_url"],
+        to_customer.json()["items"][0]["sender_photo_url"],
+        pro_view.json()["customer_photo_url"],
+        to_pro.json()["items"][1]["sender_photo_url"],
+    ]
+    assert urls == [signed(pro_key)] * 2 + [signed(customer_key)] * 2
+    for url in urls:
+        assert not names_an_account(url, world.customer, world.pro), url
+    # Only safe copies were signed, never an original (u/<user_id>/...).
+    assert {key for key, _ in storage.gets} == {pro_key, customer_key}
+    assert all(key.startswith("m/") for key, _ in storage.gets)
+
+
+@pytest.mark.parametrize(
+    "copy",
+    [None, MediaSafeStatus.PENDING, MediaSafeStatus.FAILED],
+    ids=["no_copy_yet", "copy_pending", "copy_failed"],
+)
+async def test_a_photo_without_a_ready_copy_is_null(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    storage: FakeStorage,
+    copy: MediaSafeStatus | None,
+) -> None:
+    job = await make_job(db_session, world)
+    job_id, request_id = job.id, job.request_id
+    await profile_photo(db_session, world.pro, copy)
+    await account_photo(db_session, world.customer, copy)
+    await seed(db_session, job_id, world.pro, T0)
+
+    card = await db_client.get(customer_job(request_id), headers=world.customer.headers)
+    pro_view = await db_client.get(pro_job(job_id), headers=world.pro.headers)
+    chat = await db_client.get(messages(job_id), headers=world.customer.headers)
+
+    assert card.json()["pro"]["photo_url"] is None
+    assert pro_view.json()["customer_photo_url"] is None
+    assert [m["sender_photo_url"] for m in chat.json()["items"]] == [None]
+    assert storage.gets == []
+
+
+def test_the_signer_never_signs_an_original(caplog: pytest.LogCaptureFixture) -> None:
+    storage = FakeStorage()
+    signer = PartyPhotoSigner(lambda: cast(Storage, storage), TTL)
+    owner = uuid.uuid4()
+    key = f"u/{owner}/profile_photo/{uuid.uuid4().hex}.jpg"
+
+    with caplog.at_level(logging.ERROR):
+        assert signer.url(key) is None
+
+    assert storage.gets == []
+    [refused] = [r for r in caplog.records if r.getMessage() == "party_photo_key_refused"]
+    assert refused.levelno == logging.ERROR
+    assert str(owner) not in str(vars(refused))
+
+
 def test_openapi_documents_the_photo_fields(app: FastAPI) -> None:
     schemas = app.openapi()["components"]["schemas"]
     for schema, name in (
@@ -368,3 +593,4 @@ def test_openapi_documents_the_photo_fields(app: FastAPI) -> None:
         assert prop["anyOf"] == [{"type": "string"}, {"type": "null"}], schema
         assert name not in schemas[schema].get("required", []), schema
         assert "DOWNLOAD_URL_TTL_SECONDS" in prop["description"], schema
+        assert "privacy-safe copy" in prop["description"], schema

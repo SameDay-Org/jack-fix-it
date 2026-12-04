@@ -203,9 +203,10 @@ class ProJob(_Out):
     customer_photo_url: str | None = Field(
         default=None,
         description="The customer's photo (the ID photo of their account) as a presigned GET "
-        "URL, valid DOWNLOAD_URL_TTL_SECONDS; null when they have none or their account was "
-        "deleted. Always sent; optional in the schema so clients built before it keep "
-        "compiling.",
+        "URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy: an opaque key, metadata "
+        "stripped. Null when they have none, until the copy is ready (minutes after the photo is "
+        "set), when their account was deleted, and when the storage cannot sign it (logged). "
+        "Always sent; optional in the schema so clients built before it keep compiling.",
     )
     eta_at: datetime | None = Field(description="The ETA the pro gave at On my way.")
     checked_in_at: datetime | None = Field(

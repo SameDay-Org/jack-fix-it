@@ -199,11 +199,14 @@ class UserService:
             ),
         )
 
-    async def photo_keys(self, user_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
-        """The ID photo key (#250) of each user among `user_ids` who has one, in one query, for
-        the other party of their job to see signed (uploads.party_photos): never a deleted
-        account's (#97). The caller decides who may see it."""
-        return await self._users.photo_keys(user_ids)
+    @staticmethod
+    def customer_photos(
+        user_ids: Collection[uuid.UUID] | None = None,
+    ) -> Select[uuid.UUID, str | None]:
+        """(owner_id, file_key) of the customers with an ID photo (#250) among `user_ids` (None:
+        all), never a deleted account's (#97), as a statement: what their pros may be shown, as
+        its safe copy (profile_photos). The caller decides who may see it."""
+        return UserRepository.customer_photos(user_ids)
 
     async def get_by_id(self, user_id: uuid.UUID) -> UserAccount | None:
         user = await self._users.get_by_id(user_id)

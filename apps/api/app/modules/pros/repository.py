@@ -201,23 +201,16 @@ class ProProfileRepository:
             for row in (await self._session.execute(statement)).all()
         ]
 
-    async def photo_keys(
-        self, user_ids: Collection[uuid.UUID], deleted_users: Select[uuid.UUID]
-    ) -> dict[uuid.UUID, str]:
-        """user_id -> photo_key of the profiles of `user_ids` with a photo, leaving out the
-        accounts among `deleted_users`."""
-        if not user_ids:
-            return {}
-        statement = select(ProProfile.user_id, ProProfile.photo_key).where(
-            ProProfile.user_id.in_(user_ids),
-            ProProfile.photo_key.is_not(None),
-            ProProfile.user_id.not_in(deleted_users),
-        )
-        return {
-            user_id: key
-            for user_id, key in (await self._session.execute(statement)).all()
-            if key is not None
-        }
+    @staticmethod
+    def photos(
+        user_ids: Collection[uuid.UUID] | None, deleted_users: Select[uuid.UUID]
+    ) -> Select[uuid.UUID, str | None]:
+        """(owner_id, file_key) of the profiles with a photo among `user_ids` (None: all),
+        leaving out the accounts among `deleted_users`, as a statement."""
+        statement = select(
+            ProProfile.user_id.label("owner_id"), ProProfile.photo_key.label("file_key")
+        ).where(ProProfile.photo_key.is_not(None), ProProfile.user_id.not_in(deleted_users))
+        return statement if user_ids is None else statement.where(ProProfile.user_id.in_(user_ids))
 
     async def visible_profile(
         self, pro_id: uuid.UUID, active_users: Select[uuid.UUID]

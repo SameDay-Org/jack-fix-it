@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
 import boto3
 from boto3.exceptions import Boto3Error
@@ -111,6 +111,11 @@ class StorageObjectMissingError(LookupError):
 class StorageUnavailableError(RuntimeError):
     """The storage failed or could not be reached: worth a retry. Never holds the key."""
 
+
+# What resolving the requests' storage (get_storage) and signing a GET URL can raise: no S3_*
+# configuration, or botocore refusing to sign (a presign is computed locally: no network call).
+# A view that shows an optional image catches these to leave it out (uploads.party_photos).
+PRESIGN_GET_ERRORS: Final = (StorageNotConfiguredError, BotoCoreError)
 
 # What S3 answers for a missing object: get_object says NoSuchKey, a HEAD (which download_file
 # sends first) says 404.

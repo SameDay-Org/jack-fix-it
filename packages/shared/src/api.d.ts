@@ -3020,7 +3020,7 @@ export interface components {
             receipt: components["schemas"]["Receipt"] | null;
             /**
              * Sender Photo Url
-             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo); null when they have none or their account was deleted. Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
+             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
              */
             sender_photo_url?: string | null;
         };
@@ -5121,7 +5121,7 @@ export interface components {
             customer_deleted?: boolean;
             /**
              * Customer Photo Url
-             * @description The customer's photo (the ID photo of their account) as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS; null when they have none or their account was deleted. Always sent; optional in the schema so clients built before it keep compiling.
+             * @description The customer's photo (the ID photo of their account) as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
              */
             customer_photo_url?: string | null;
             /**
@@ -5346,7 +5346,7 @@ export interface components {
             verified: boolean;
             /**
              * Photo Url
-             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, and for a deleted pro. Always sent; optional in the schema so clients built before it keep compiling.
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
              */
             photo_url?: string | null;
             /**
@@ -5445,7 +5445,7 @@ export interface components {
             verified: boolean;
             /**
              * Photo Url
-             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, and for a deleted pro. Always sent; optional in the schema so clients built before it keep compiling.
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
              */
             photo_url?: string | null;
             /**
@@ -5785,7 +5785,7 @@ export interface components {
             verified: boolean;
             /**
              * Photo Url
-             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, and for a deleted pro. Always sent; optional in the schema so clients built before it keep compiling.
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
              */
             photo_url?: string | null;
         };
@@ -6695,7 +6695,7 @@ export interface components {
             receipt: components["schemas"]["Receipt"] | null;
             /**
              * Sender Photo Url
-             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo); null when they have none or their account was deleted. Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
+             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
              */
             sender_photo_url?: string | null;
             /** @description contact_details_hidden when something in the text was masked (redacted is true): the app tells the sender that contact details are not shared in the chat. Null otherwise. */

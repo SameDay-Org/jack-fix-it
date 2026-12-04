@@ -128,21 +128,18 @@ class UserRepository:
             for row in (await self._session.execute(statement)).all()
         ]
 
-    async def photo_keys(self, user_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
-        """id -> photo_key of the accounts among `user_ids` with an ID photo, deleted ones left
-        out (#97)."""
-        if not user_ids:
-            return {}
-        statement = select(User.id, User.photo_key).where(
-            User.id.in_(user_ids),
+    @staticmethod
+    def customer_photos(
+        user_ids: Collection[uuid.UUID] | None,
+    ) -> Select[uuid.UUID, str | None]:
+        """(owner_id, file_key) of the customers with an ID photo among `user_ids` (None: all),
+        deleted accounts left out (#97), as a statement."""
+        statement = select(User.id.label("owner_id"), User.photo_key.label("file_key")).where(
+            User.role == UserRole.CUSTOMER,
             User.photo_key.is_not(None),
             User.status != UserStatus.DELETED,
         )
-        return {
-            user_id: key
-            for user_id, key in (await self._session.execute(statement)).all()
-            if key is not None
-        }
+        return statement if user_ids is None else statement.where(User.id.in_(user_ids))
 
     async def get_by_id_for_deletion(self, user_id: uuid.UUID) -> User | None:
         """FOR UPDATE, not FOR NO KEY UPDATE (#97): until the deletion commits, a row that

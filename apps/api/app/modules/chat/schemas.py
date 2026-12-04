@@ -55,8 +55,10 @@ class ChatMessageOut(_Out):
     sender_photo_url: str | None = Field(
         default=None,
         description="On the other side's messages: their photo as a presigned GET URL, valid "
-        "DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo); null when "
-        "they have none or their account was deleted. Null on the caller's own messages "
+        "DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its "
+        "privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until "
+        "the copy is ready (minutes after the photo is set), when their account was deleted, and "
+        "when the storage cannot sign it (logged). Null on the caller's own messages "
         "(sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; "
         "optional in the schema so clients built before it keep compiling.",
     )

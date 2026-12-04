@@ -33,8 +33,10 @@ any exchange (Cesar, 2026-10-28). Text only here; photos are part 2.
   ids only.
 - Reading: newest first by (created_at, id), with a cursor; plus the caller's unread count. The
   other side's messages carry their photo (Cesar, 2026-12-03): the pro's profile photo for the
-  customer, the customer's ID photo for the pro, signed (uploads.party_photos) before anything
-  commits; null without one and for a deleted account. The caller's own carry none.
+  customer, the customer's ID photo for the pro, as its privacy-safe copy (profile_photos),
+  signed (uploads.party_photos) before anything commits; null without one, until the copy is
+  ready, for a deleted account, and (logged) when the storage cannot sign it. The caller's own
+  carry none.
 - Read markers: one per participant per job, moved forward only (never back), idempotent.
 - Receipts (#331, Cesar 2026-11-07: one tick sent, two received, blue seen): a message of the
   other side is delivered to a participant when a page their app lists returns it, recorded
@@ -88,10 +90,10 @@ from app.modules.chat.schemas import (
     StaffChatPage,
 )
 from app.modules.jobs.service import JobParties, JobPartiesReader
+from app.modules.profile_photos.service import ProfilePhotoCopies
 from app.modules.pros.service import ProService
 from app.modules.requests.service import CustomerRequestReader
 from app.modules.uploads.party_photos import PartyPhotoSigner
-from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount
 from app.redaction import redact_contacts
 
@@ -153,9 +155,8 @@ class ChatService:
         self._notifier = notifier
         self._photos = photos
         self._chat = ChatRepository(session)
-        self._pros = ProService(session)
-        self._users = UserService(session)
-        self._jobs = JobPartiesReader(session, self._pros)
+        self._profile_photos = ProfilePhotoCopies(session)
+        self._jobs = JobPartiesReader(session, ProService(session))
         self._requests = CustomerRequestReader(session)
         self._unread = ChatUnreadReader(session)
 
@@ -164,7 +165,8 @@ class ChatService:
     ) -> ChatPage:
         before = _decode_cursor(cursor) if cursor else None
         parties = await self._participant(user, job_id)
-        # Signed first: the one step that can fail must not follow the deliveries' commit.
+        # Read before anything commits; a photo the storage cannot sign is left out, never an
+        # error (uploads.party_photos).
         peer_photo = await self._peer_photo(parties, viewer=user.id)
         # The app lists the thread only while the chat is on screen: no push to them meanwhile.
         await self._notifier.seen(job_id, user.id)
@@ -436,12 +438,13 @@ class ChatService:
         return parties
 
     async def _peer_photo(self, parties: JobParties, *, viewer: uuid.UUID) -> str | None:
-        """The other side's photo, signed: the pro's profile photo for the customer, the
-        customer's ID photo for the pro. None without one, and for a deleted account."""
+        """The other side's photo as its safe copy, signed: the pro's profile photo for the
+        customer, the customer's ID photo for the pro. None without one, until the copy is
+        ready, and for a deleted account."""
         if viewer == parties.customer_id:
-            pro_photos = await self._pros.photo_keys([parties.pro_user_id])
+            pro_photos = await self._profile_photos.of_pros([parties.pro_user_id])
             return self._photos.url(pro_photos.get(parties.pro_user_id))
-        customer_photos = await self._users.photo_keys([parties.customer_id])
+        customer_photos = await self._profile_photos.of_customers([parties.customer_id])
         return self._photos.url(customer_photos.get(parties.customer_id))
 
     async def _page(

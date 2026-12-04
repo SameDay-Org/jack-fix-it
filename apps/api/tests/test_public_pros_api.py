@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.storage import get_storage
 from app.modules.jobs.models import Job, JobStatus
+from app.modules.media.safe_status import MediaSafeStatus
 from app.modules.pros.models import (
     ProCategory,
     ProDocument,
@@ -42,6 +43,7 @@ from tests.job_world import (
     record_pushes,
 )
 from tests.ratings_seed import confirmed_job, rate
+from tests.test_profile_photo_copies import add_copy
 from tests.test_pros_profile_api import FakeStorage
 
 NOW: Final = datetime(2030, 2, 1, 12, 0, tzinfo=UTC)
@@ -422,9 +424,11 @@ async def test_nothing_private_about_anyone_is_in_either_answer(
 async def test_the_job_s_pro_card_carries_the_computed_rating(
     app: FastAPI, db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
-    # The paid job's card signs the pro's photo (item 5); the public profile never shows it.
+    # The paid job's card signs the pro's photo (item 5), as its privacy-safe copy (#655); the
+    # public profile never shows it.
     storage = FakeStorage()
     app.state.storage = storage  # what get_storage, behind the lazy provider, hands out
+    copy = await add_copy(db_session, world.pro.id, MediaSafeStatus.READY, PHOTO)
     job = await make_job(db_session, world, JobStatus.SCHEDULED)
     await rate(db_session, world.pro.profile_id, 5, 4)
 
@@ -435,7 +439,7 @@ async def test_the_job_s_pro_card_carries_the_computed_rating(
     assert response.status_code == 200, response.text
     card = response.json()["pro"]
     assert (card["rating_avg"], card["rating_count"], card["jobs_count"]) == ("4.5", 2, 2)
-    assert card["photo_url"] == f"https://storage.example.invalid/get/{PHOTO}?sig=fake"
+    assert card["photo_url"] == f"https://storage.example.invalid/get/{copy.safe_key}?sig=fake"
 
 
 # --- Rate limit -------------------------------------------------------------------------------

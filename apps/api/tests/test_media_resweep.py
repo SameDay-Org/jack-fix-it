@@ -754,6 +754,7 @@ async def test_a_history_that_cannot_be_written_or_read_ends_the_run(
         "requests": len(expected),
         "jobs": 0,
         "disputes": 0,
+        "profile_photos": 0,
         "failed": 0,
     }
 

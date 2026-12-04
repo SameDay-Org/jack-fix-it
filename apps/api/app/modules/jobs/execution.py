@@ -6,11 +6,12 @@ Reads:
   itself; 404 too while it has no job). The arrival code shows only while the job is on the way
   and the pro has not checked in. The timeline has event types and times: no actor, no location.
   The amounts are what the customer paid, never the payout or the fee. The pro's card carries
-  their profile photo, signed (uploads.party_photos); null without one and for a deleted pro.
+  their profile photo as its privacy-safe copy (profile_photos), signed (uploads.party_photos);
+  null without one, until the copy is ready, and for a deleted pro.
 - The pro reads their own jobs (another pro's, or a pro without a profile: 404). They see the
   request as the opportunity showed it (category, the description with contacts masked) plus the
   whole address, which they need to get there, and the customer's first name and ID photo
-  (signed, as the customer's view signs the pro's) only. Never the arrival code or a contact:
+  (its safe copy, as the customer's view shows the pro's) only. Never the arrival code or a contact:
   contacts typed into the address are masked too, the address kept. The address is withheld
   again once the job is cancelled or refunded. The list is newest scheduled start first (the
   accepted quote's proposed start, then the job id), with an `active` filter (scheduled, on the
@@ -155,6 +156,7 @@ from app.modules.notifications.events import (
 from app.modules.payments.payout_status import PayoutStatus
 from app.modules.payments.transfer_queue import enqueue_transfer_release
 from app.modules.payments.transfer_reader import TransferReader
+from app.modules.profile_photos.service import ProfilePhotoCopies
 from app.modules.pros.service import ProService
 from app.modules.quotes.schemas import QuotePro
 from app.modules.quotes.service import QuoteReader
@@ -238,6 +240,7 @@ class JobExecutionService:
         self._photos = JobPhotoRepository(session)
         self._signer = JobPhotoSigner(storage, config.photo_url_ttl_seconds)
         self._party_photos = PartyPhotoSigner(storage, config.photo_url_ttl_seconds)
+        self._profile_photos = ProfilePhotoCopies(session)
         self._pros = ProService(session)
         self._ratings = ProRatings(session, config.review_publish_after)
         self._locations = locations
@@ -264,7 +267,7 @@ class JobExecutionService:
         if card is None:  # pragma: no cover - jobs.pro_id is a foreign key
             raise NotFoundError
         rating = (await self._ratings.of({card.pro_id: card.user_id}))[card.pro_id]
-        pro_photo = (await self._pros.photo_keys([card.user_id])).get(card.user_id)
+        pro_photo = (await self._profile_photos.of_pros([card.user_id])).get(card.user_id)
         events = await self._jobs.events_of(job.id)
         photos = await self._photos.of_jobs([job.id])
         unread = await self._chat.unread_counts([job.id], user.id)
@@ -629,7 +632,7 @@ class JobExecutionService:
         customer_photos = {
             user_id: self._party_photos.url(key)
             for user_id, key in (
-                await self._users.photo_keys({job.customer_id for job in jobs})
+                await self._profile_photos.of_customers({job.customer_id for job in jobs})
             ).items()
         }
         unread = await self._chat.unread_counts([job.id for job in jobs], user.id)

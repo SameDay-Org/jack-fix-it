@@ -140,10 +140,12 @@ class QuotePro(BaseModel):
     photo_url: str | None = Field(
         default=None,
         description="The pro's profile photo as a presigned GET URL, valid "
-        "DOWNLOAD_URL_TTL_SECONDS, on the card of a paid job only (GET /v1/requests/{id}/job). "
-        "Null before payment (the quotes, the public profile), when the pro has no photo, and "
-        "for a deleted pro. Always sent; optional in the schema so clients built before it "
-        "keep compiling.",
+        "DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), "
+        "on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the "
+        "quotes, the public profile), when the pro has no photo, until the copy is ready "
+        "(minutes after the photo is set), for a deleted pro, and when the storage cannot sign "
+        "it (logged). Always sent; optional in the schema so clients built before it keep "
+        "compiling.",
     )
 
 

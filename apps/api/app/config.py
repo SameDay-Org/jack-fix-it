@@ -37,6 +37,9 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
     "redispatch_max_age_days": None,
     "redispatch_batch_size": None,
     "redispatch_retry_minutes": None,
+    "profile_photo_copy_minutes": 60,
+    "profile_photo_copy_batch_size": None,
+    "profile_photo_copy_timeout_seconds": None,
 }
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
@@ -362,6 +365,15 @@ class Settings(BaseSettings):
     media_sanitize_resweep_after_minutes: int = Field(default=60, gt=0)
     media_sanitize_resweep_batch_size: int = Field(default=100, gt=0)
     media_sanitize_resweep_timeout_seconds: int = Field(default=120, gt=0)
+    # Profile photos' safe copies (#655): the other party of a job is shown a profile photo only
+    # as its safe copy. Every PROFILE_PHOTO_COPY_MINUTES (a cron, minutes of the hour) the
+    # worker adds the copy of up to PROFILE_PHOTO_COPY_BATCH_SIZE photos that have none (the
+    # backfill of existing photos, then each new one) and queues it, then deletes up to as many
+    # copies of photos no longer shown, in at most PROFILE_PHOTO_COPY_TIMEOUT_SECONDS. An
+    # invalid value is the default (_FALLBACK_INT_SETTINGS).
+    profile_photo_copy_minutes: int = Field(default=5, ge=1, le=60)
+    profile_photo_copy_batch_size: int = Field(default=100, gt=0)
+    profile_photo_copy_timeout_seconds: int = Field(default=240, gt=0)
     # Characters of a request's description shown in a pro's opportunities list (#49).
     opportunity_excerpt_chars: int = Field(default=160, gt=0)
     # Pro profile (D6.1, #36): the most categories and service areas one pro may list.
