@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 // Deep paths, not the jobs barrel: the job screen imports this feature.
 import { PhotoPages, startPage } from "@/features/jobs/PhotoPages";
+import { useOpportunityDenied } from "@/features/pro-home/useOpportunities";
 
 import { opportunityQueryOptions, useRefreshExpiredMedia } from "./useOpportunity";
 
@@ -14,7 +15,9 @@ import { opportunityQueryOptions, useRefreshExpiredMedia } from "./useOpportunit
  * "2 of 3" at the top, as the job's photos open for the customer. Videos stay tiles on the
  * request (no player yet). It reads the request the screen under it already holds (never fetched
  * here; a link without it on screen closes again) and asks for it again when a photo's signed URL
- * expires.
+ * expires. Once the request is denied to this pro (its detail answered 404, on any screen), it
+ * shows no photo, asks for nothing more and closes: removing the cached request alone would not
+ * tell this screen, which keeps what it last read.
  */
 export function OpportunityPhotosScreen() {
   const { t } = useTranslation();
@@ -23,7 +26,11 @@ export function OpportunityPhotosScreen() {
     ...opportunityQueryOptions(id),
     enabled: false,
   });
-  const photos = useMemo(() => data?.media.filter((item) => item.kind === "photo") ?? [], [data]);
+  const denied = useOpportunityDenied(id);
+  const photos = useMemo(
+    () => (denied ? [] : (data?.media.filter((item) => item.kind === "photo") ?? [])),
+    [data, denied],
+  );
   const [start] = useState(() => startPage(index, photos.length));
   const now = useRefreshExpiredMedia(photos, dataUpdatedAt, refetch);
 

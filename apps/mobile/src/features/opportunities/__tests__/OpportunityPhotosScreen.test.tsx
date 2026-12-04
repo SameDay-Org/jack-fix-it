@@ -1,14 +1,19 @@
 import "@/i18n";
 
 import type { QueryClient } from "@tanstack/react-query";
-import { fireEvent, screen } from "@testing-library/react-native";
+import { act, fireEvent, screen } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Dimensions } from "react-native";
 
-import { apiGet } from "@/api";
+import { ApiError, apiGet } from "@/api";
 
+import { OpportunityDetailScreen } from "../OpportunityDetailScreen";
 import { OpportunityPhotosScreen } from "../OpportunityPhotosScreen";
-import { opportunityQueryKey, type OpportunityDetail } from "../useOpportunity";
+import {
+  opportunityQueryKey,
+  opportunityQueryOptions,
+  type OpportunityDetail,
+} from "../useOpportunity";
 import {
   detail,
   DISPATCH_ID,
@@ -112,5 +117,37 @@ describe("OpportunityPhotosScreen (#2)", () => {
 
     expect(router.back).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("opportunity-photos-screen")).toBeNull();
+  });
+
+  it("closes and shows no photo once the request is denied under it (404), and asks for it no more", async () => {
+    const client = newQueryClient();
+    client.setQueryData(opportunityQueryKey(DISPATCH_ID), REQUEST);
+    await renderWithQuery(
+      <>
+        <OpportunityDetailScreen />
+        <OpportunityPhotosScreen />
+      </>,
+      client,
+    );
+    expect(screen.getByTestId("opportunity-photos-page-0-image", HIDDEN)).toBeTruthy();
+
+    // The request is no longer open for this pro: a refresh of the detail answers 404 while the
+    // photo's signed URL is still fresh.
+    jest.mocked(apiGet).mockRejectedValue(new ApiError(404, "not_found"));
+    await act(async () => {
+      await client.fetchQuery(opportunityQueryOptions(DISPATCH_ID)).catch(() => undefined);
+    });
+    await screen.findByText("This request is no longer available");
+
+    expect(screen.queryByTestId("opportunity-photos-page-0-image", HIDDEN)).toBeNull();
+    expect(router.back).toHaveBeenCalledTimes(1);
+
+    // Past every photo's expiry, then a blur and a focus: the denied request is not asked for again.
+    const asked = jest.mocked(apiGet).mock.calls.length;
+    await act(async () => jest.setSystemTime(Date.now() + 60 * 60_000));
+    await act(async () => navigation.setFocused(false));
+    await act(async () => navigation.setFocused(true));
+    expect(jest.mocked(apiGet).mock.calls.length).toBe(asked);
+    expect(screen.queryByTestId("opportunity-photos-page-0-image", HIDDEN)).toBeNull();
   });
 });
