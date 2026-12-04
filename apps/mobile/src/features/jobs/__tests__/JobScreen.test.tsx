@@ -563,6 +563,14 @@ describe("JobScreen", () => {
     await renderWithQuery(<JobScreen />);
     await loaded("Dan is on the way");
     const cancel = await screen.findByRole("button", { name: "Cancel job" });
+    // Message's twin: the same kit button classes (height, width, no self-start) and label style.
+    const message = screen.getByTestId("chat-entry");
+    expect(cancel.props.className).toBe(message.props.className);
+    expect(cancel.props.className).toContain("min-h-12");
+    expect(cancel.props.className).not.toContain("self-start");
+    expect(within(cancel).getByText("Cancel job").props.className).toBe(
+      within(message).getByText(/^Message /).props.className,
+    );
     await act(async () => fireEvent.press(cancel));
     expect(router.push).toHaveBeenCalledWith({
       pathname: "/requests/[id]/cancel",
