@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import URL, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.integrations.storage import Storage
 from app.modules.addresses.models import Address
 from app.modules.chat.errors import ChatClosedError
 from app.modules.chat.models import JobChatRead, JobMessage, JobMessageDelivery
@@ -24,6 +25,7 @@ from app.modules.pros.models import ProProfile
 from app.modules.pros.service import ProService
 from app.modules.quotes.models import Quote
 from app.modules.requests.models import RequestOrigin, ServiceRequest
+from app.modules.uploads.party_photos import PartyPhotoSigner
 from app.modules.users.models import User
 from app.modules.users.types import UserAccount, UserRole
 from tests.conftest import backend_pid, quiet_chat_notifier, wait_until_blocked
@@ -38,6 +40,13 @@ CONFIG = ChatConfig(
     offender_threshold=3,
     offender_window_seconds=7 * 24 * 60 * 60,
 )
+
+
+def _no_storage() -> Storage:  # pragma: no cover - a send signs no photo
+    raise AssertionError("a send signs no photo")
+
+
+NO_PHOTOS = PartyPhotoSigner(_no_storage, ttl_seconds=60)
 
 
 @dataclass(frozen=True)
@@ -167,7 +176,7 @@ async def test_a_message_waiting_on_a_closing_job_is_refused(
         holder = await backend_pid(closing)
         waiter = await backend_pid(chatting)
         send = asyncio.create_task(
-            ChatService(chatting, CONFIG, quiet_chat_notifier()).send(
+            ChatService(chatting, CONFIG, quiet_chat_notifier(), NO_PHOTOS).send(
                 world.pro, world.job_id, "on my way back"
             )
         )
@@ -225,7 +234,7 @@ async def test_concurrent_messages_commit_in_created_at_order(
         holder = await backend_pid(first)
         waiter = await backend_pid(second)
         send = asyncio.create_task(
-            ChatService(second, CONFIG, quiet_chat_notifier()).send(
+            ChatService(second, CONFIG, quiet_chat_notifier(), NO_PHOTOS).send(
                 world.customer, world.job_id, "second"
             )
         )

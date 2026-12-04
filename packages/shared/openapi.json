@@ -11891,6 +11891,18 @@
               }
             ],
             "description": "On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered."
+          },
+          "sender_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Photo Url",
+            "description": "On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo); null when they have none or their account was deleted. Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling."
           }
         },
         "additionalProperties": false,
@@ -12501,7 +12513,7 @@
           },
           "pro": {
             "$ref": "#/components/schemas/QuotePro",
-            "description": "The pro's public card, as the quote list shows it."
+            "description": "The pro's public card, as the quote list shows it, plus their profile photo (photo_url)."
           },
           "eta_at": {
             "anyOf": [
@@ -16064,6 +16076,18 @@
             "title": "Customer Deleted",
             "description": "True when the customer's account was deleted (#97): the name is then null and the app shows its own words for it (\"Deleted user\", \"Usuario eliminado\"). Absent from an API older than #590: read it as false."
           },
+          "customer_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Photo Url",
+            "description": "The customer's photo (the ID photo of their account) as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS; null when they have none or their account was deleted. Always sent; optional in the schema so clients built before it keep compiling."
+          },
           "eta_at": {
             "anyOf": [
               {
@@ -16578,6 +16602,18 @@
             "title": "Verified",
             "description": "The platform approved the pro's verification."
           },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url",
+            "description": "The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, and for a deleted pro. Always sent; optional in the schema so clients built before it keep compiling."
+          },
           "bio": {
             "anyOf": [
               {
@@ -16755,6 +16791,18 @@
             "title": "Verified",
             "description": "The platform approved the pro's verification."
           },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url",
+            "description": "The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, and for a deleted pro. Always sent; optional in the schema so clients built before it keep compiling."
+          },
           "bio": {
             "anyOf": [
               {
@@ -16799,7 +16847,7 @@
           "member_since"
         ],
         "title": "ProPublicProfile",
-        "description": "The public profile of the pro behind a quote the customer can choose (#53), before\npaying: the card's fields, the bio, the categories and the month the pro joined. Never a\ncontact, a document, the photo, the service areas, payouts or an internal id (the account,\nStripe)."
+        "description": "The public profile of the pro behind a quote the customer can choose (#53), before\npaying: the card's fields, the bio, the categories and the month the pro joined. Never a\ncontact, a document, the photo (photo_url is null), the service areas, payouts or an\ninternal id (the account, Stripe)."
       },
       "ProReviewIn": {
         "properties": {
@@ -17386,6 +17434,18 @@
             "type": "boolean",
             "title": "Verified",
             "description": "The platform approved the pro's verification."
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url",
+            "description": "The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, and for a deleted pro. Always sent; optional in the schema so clients built before it keep compiling."
           }
         },
         "additionalProperties": false,
@@ -17399,7 +17459,7 @@
           "verified"
         ],
         "title": "QuotePro",
-        "description": "The pro behind a quote, as the customer sees them before paying: never a contact, a\ndocument, the photo or an internal id (the account, Stripe)."
+        "description": "The pro behind a quote, as the customer sees them before paying: never a contact, a\ndocument or an internal id (the account, Stripe). The photo only once paid: photo_url is\nset on the job's card alone (GET /v1/requests/{id}/job)."
       },
       "QuoteStatus": {
         "type": "string",
@@ -19478,6 +19538,18 @@
               }
             ],
             "description": "On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered."
+          },
+          "sender_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Photo Url",
+            "description": "On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo); null when they have none or their account was deleted. Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling."
           },
           "warning": {
             "anyOf": [

@@ -287,6 +287,12 @@ class ProService:
         current verification. Two queries, whatever the count."""
         return await self._cards(pro_ids, hireable_only=False)
 
+    async def photo_keys(self, user_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The profile photo key of each pro among `user_ids` (their user ids) who has one, in
+        one query, for the other party of their job to see signed (uploads.party_photos):
+        never a deleted pro's (#97). The caller decides who may see it."""
+        return await self._profiles.photo_keys(user_ids, UserService.deleted_ids())
+
     async def details_of(self, card: ProCard) -> ProPublicDetails | None:
         """The public profile behind a card the caller took from `hireable_cards` (#53): the
         caller resolves who may be shown first, so the reads here happen only for a shown pro.

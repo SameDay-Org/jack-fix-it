@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
+from app.integrations.storage import StorageProvider, get_storage_provider
 from app.modules.auth.permissions import AppUser, PanelUser
 from app.modules.chat.notify import ChatNotifier, get_chat_notifier
 from app.modules.chat.schemas import (
@@ -19,6 +20,7 @@ from app.modules.chat.schemas import (
     StaffChatPage,
 )
 from app.modules.chat.service import ChatConfig, ChatService
+from app.modules.uploads.party_photos import PartyPhotoSigner
 from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 
 # The job's customer and pro (#71).
@@ -37,8 +39,11 @@ def get_chat_service(
     session: Annotated[AsyncSession, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     notifier: Annotated[ChatNotifier, Depends(get_chat_notifier)],
+    storage: Annotated[StorageProvider, Depends(get_storage_provider)],
 ) -> ChatService:
-    return ChatService(session, ChatConfig.from_settings(settings), notifier)
+    # The storage is reached only when the other side has a photo to sign.
+    photos = PartyPhotoSigner(storage, settings.download_url_ttl_seconds)
+    return ChatService(session, ChatConfig.from_settings(settings), notifier, photos)
 
 
 Chat = Annotated[ChatService, Depends(get_chat_service)]

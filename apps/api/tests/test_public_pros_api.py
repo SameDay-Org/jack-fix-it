@@ -166,6 +166,7 @@ async def test_a_pro_s_profile_counts_published_reviews_and_confirmed_jobs_only(
         "years_of_experience": 7,
         "verified": True,
         "pro_deleted": False,
+        "photo_url": None,
         "bio": body["bio"],
         "member_since": "2025-03-01",
     }

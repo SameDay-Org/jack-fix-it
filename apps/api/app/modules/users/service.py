@@ -92,6 +92,11 @@ class UserService:
         raise PublicCodeExhaustedError
 
     @staticmethod
+    def deleted_ids() -> Select[uuid.UUID]:
+        """The ids of the deleted accounts (#97), as a statement for another module's query."""
+        return UserRepository.deleted_ids()
+
+    @staticmethod
     def active_ids_of_role(role: UserRole) -> Select[uuid.UUID]:
         """The ids of the active (not suspended) accounts with `role`, as a statement for
         another module's query: one statement then decides who may be shown (#78)."""
@@ -193,6 +198,12 @@ class UserService:
                 user_id for user_id, *_, status in rows if status is UserStatus.DELETED
             ),
         )
+
+    async def photo_keys(self, user_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The ID photo key (#250) of each user among `user_ids` who has one, in one query, for
+        the other party of their job to see signed (uploads.party_photos): never a deleted
+        account's (#97). The caller decides who may see it."""
+        return await self._users.photo_keys(user_ids)
 
     async def get_by_id(self, user_id: uuid.UUID) -> UserAccount | None:
         user = await self._users.get_by_id(user_id)
