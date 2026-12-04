@@ -1332,6 +1332,7 @@
     }
   },
   "support": {
+    "entry": "Contact support",
     "title": "Talk to John",
     "intro": "Tell us what's going on. The John Got It team reads every message.",
     "topic": {
@@ -1348,7 +1349,8 @@
       "none": "Not about a job",
       "withPro": "My job with {{name}}",
       "forCustomer": "My job for {{name}}",
-      "own": "My current job"
+      "own": "My current job",
+      "code": "Request {{code}}"
     },
     "message": {
       "label": "Your message",
