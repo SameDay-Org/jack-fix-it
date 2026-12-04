@@ -2137,10 +2137,10 @@
       "confirm": "Cancel request",
       "done": "Your request was cancelled.",
       "failure": {
-        "offline": "No connection. Nothing was cancelled. Try again when you're back online.",
-        "closed": "This request can't be cancelled anymore. What you see now is up to date.",
+        "offline": "We couldn't confirm the cancel: the connection dropped. Try again when you're back online.",
+        "closed": "This request can't be cancelled anymore.",
         "rateLimited": "That's a lot of tries at once. Nothing was cancelled. Try again a little later.",
-        "failed": "That didn't go through. Nothing was cancelled. Try again in a moment."
+        "failed": "We couldn't confirm the cancel. Try again in a moment."
       }
     }
   },

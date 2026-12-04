@@ -1,24 +1,56 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { router } from "expo-router";
-import { useRef, useState } from "react";
+import { router, useIsFocused } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityIndicator, Alert, Pressable, Text } from "react-native";
 
 import { useSession, useSessionGeneration } from "@/api";
 import { showToast } from "@/components/ui";
 import { myRequestQueryOptions } from "@/features/quotes/useMyRequest";
+import {
+  quotesQueryOptions,
+  useRefetchOnReturn,
+  type CustomerQuoteList,
+} from "@/features/quotes/useRequestQuotes";
 import { tokens } from "@/theme";
 
-import { cancelRequest, mayCancelRequest, requestCancelFailureOf } from "./api";
+import {
+  cancelRequest,
+  mayCancelRequest,
+  requestCancelFailureOf,
+  rereadAfterUnansweredCancel,
+  type RequestCancelFailure,
+} from "./api";
 
 type CancelRequestEntryProps = { requestId: string };
+
+const hasAccepted = (list: CustomerQuoteList): boolean =>
+  list.items.some((quote) => quote.status === "accepted");
+
+/** Whether the screen holding it is the one in front; true outside a navigator. */
+function useScreenFocused(): boolean {
+  // The kit's Notice does the same: useIsFocused reads the focus context first, then throws when
+  // there is none (a test, a screen outside a route), so the hook order never changes.
+  try {
+    return useIsFocused();
+  } catch {
+    return true;
+  }
+}
 
 /**
  * "Cancel request" on the request's screen (`/requests/[id]`), a quiet text action shown only while
  * the API's request status says it may be cancelled (sent, no quote accepted yet: #652). It asks
  * first, then cancels for free (nothing was paid) and goes back to where the customer came from.
- * Once a quote is accepted the job's own cancel takes over, with its fee rule. The status is read
- * fresh when the screen opens; a refusal (a quote accepted meanwhile) reads it again and says so.
+ * Once a quote is accepted the job's own cancel takes over, with its fee rule.
+ *
+ * The status is read on every visit, again whenever the screen comes back into focus or the app to
+ * the foreground, and after an accept; a quote accepted on this screen withdraws the action at once.
+ * A refusal (409/404) holds the action back until a read lands after it, so a failed read keeps it
+ * back. A cancel that got no answer may still have gone through: the request is read again before
+ * the customer is told anything, and they are never told that nothing was cancelled. Only the
+ * screen that sent the cancel goes back, and only while it is in front: a late answer leaves alone
+ * whatever the customer moved on to.
  */
 export function CancelRequestEntry({ requestId }: CancelRequestEntryProps) {
   const { t } = useTranslation();
@@ -31,23 +63,75 @@ export function CancelRequestEntry({ requestId }: CancelRequestEntryProps) {
     staleTime: 0,
     enabled: signedIn,
   });
+  useRefetchOnReturn(request.refetch, signedIn);
+  // The quote list's own cache, read without fetching: an accept writes its answer there first.
+  const accepted =
+    useQuery({ ...quotesQueryOptions(requestId), select: hasAccepted, enabled: false }).data ===
+    true;
   const [sending, setSending] = useState(false);
+  // When the API last refused the cancel: the action stays back until a read lands after it.
+  const [refusedAt, setRefusedAt] = useState<number | null>(null);
   const asking = useRef(false);
 
-  if (request.data === undefined || !mayCancelRequest(request.data.status)) return null;
+  // A cancel's answer navigates only this screen, while mounted, in front and on the request the
+  // cancel was sent for.
+  const mounted = useRef(false);
+  const focusedNow = useRef(true);
+  const requestNow = useRef(requestId);
+  const focused = useScreenFocused();
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    focusedNow.current = focused;
+    requestNow.current = requestId;
+  }, [focused, requestId]);
+
+  const held = refusedAt !== null && request.dataUpdatedAt < refusedAt;
+  if (request.data === undefined || !mayCancelRequest(request.data.status) || accepted || held) {
+    return null;
+  }
+
+  const cancelled = (sentFor: string) => {
+    showToast({ message: t("cancellation.request.done"), tone: "success" });
+    if (!mounted.current || !focusedNow.current || requestNow.current !== sentFor) return;
+    if (router.canGoBack()) router.back();
+    else router.dismissTo("/");
+  };
+
+  const closed = () =>
+    showToast({ message: t("cancellation.request.failure.closed"), tone: "danger" });
+
+  // No answer, or a 5xx: what the request reads now decides what the customer is told.
+  const unanswered = async (sentFor: string, failure: RequestCancelFailure) => {
+    const outcome = await rereadAfterUnansweredCancel(client, sentFor, generation);
+    if (outcome === "cancelled") cancelled(sentFor);
+    else if (outcome === "closed") closed();
+    else if (outcome === "unconfirmed") {
+      showToast({ message: t(`cancellation.request.failure.${failure}`), tone: "danger" });
+    }
+  };
 
   const send = async () => {
+    const sentFor = requestId;
     setSending(true);
     try {
-      await cancelRequest(client, requestId, generation);
-      showToast({ message: t("cancellation.request.done"), tone: "success" });
-      if (router.canGoBack()) router.back();
-      else router.dismissTo("/");
+      await cancelRequest(client, sentFor, generation);
+      cancelled(sentFor);
     } catch (error) {
       const failure = requestCancelFailureOf(error);
-      if (failure === null) return;
-      if (failure === "closed") void request.refetch();
-      showToast({ message: t(`cancellation.request.failure.${failure}`), tone: "danger" });
+      if (failure === "closed") {
+        setRefusedAt(Date.now());
+        void request.refetch();
+        closed();
+      } else if (failure === "rateLimited") {
+        showToast({ message: t("cancellation.request.failure.rateLimited"), tone: "danger" });
+      } else if (failure !== null) {
+        await unanswered(sentFor, failure);
+      }
     } finally {
       setSending(false);
     }

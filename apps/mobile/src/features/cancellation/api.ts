@@ -14,7 +14,7 @@ import {
 import { invalidateMyRequests } from "@/features/history/useMyRequests";
 import { refreshCustomerJob } from "@/features/jobs/api";
 import { refreshJob } from "@/features/pro-jobs/api";
-import { myRequestQueryKey } from "@/features/quotes/useMyRequest";
+import { myRequestQueryKey, myRequestQueryOptions } from "@/features/quotes/useMyRequest";
 import { quotesQueryKey } from "@/features/quotes/useRequestQuotes";
 
 export type CancelPreview = ApiSchema<"CancelPreviewOut">;
@@ -87,7 +87,13 @@ export async function cancelRequest(
   return answer;
 }
 
-/** Why a request's cancel did not go, as the toast says it (`null`: the session ended). */
+/**
+ * Why a request's cancel did not answer as a success, as the toast says it (`null`: the session
+ * ended). Only `closed` (409/404: a quote was accepted, the request expired or is not the caller's)
+ * and `rateLimited` (429, turned away before the cancel ran) are definite. `offline` (no answer, a
+ * timeout) and `failed` (a 5xx) are not: the cancel may have gone through before the answer was
+ * lost, so the request is read again (`rereadAfterUnansweredCancel`) before anything is said.
+ */
 export type RequestCancelFailure = "offline" | "closed" | "rateLimited" | "failed";
 
 export function requestCancelFailureOf(error: unknown): RequestCancelFailure | null {
@@ -97,6 +103,36 @@ export function requestCancelFailureOf(error: unknown): RequestCancelFailure | n
   // A quote was accepted, the request expired, or it is no longer the caller's: read it again.
   if (error instanceof ApiError && (error.status === 409 || error.status === 404)) return "closed";
   return "failed";
+}
+
+/**
+ * What a fresh read of the request says after a cancel that got no answer (`offline`, `failed`):
+ * `cancelled`, the cancel went through; `closed`, it can no longer be cancelled (a quote was
+ * accepted, it expired); `unconfirmed`, the request still reads as open or could not be read, and
+ * nothing says whether the cancel will land (a timed-out one may still), so trying again is the
+ * way to know: the API answers a repeat cancel with the same 200. `null`: the session ended. The
+ * request's quotes and the request lists are read again too, since they may have changed.
+ */
+export type UnansweredCancelOutcome = "cancelled" | "closed" | "unconfirmed";
+
+export async function rereadAfterUnansweredCancel(
+  client: QueryClient,
+  requestId: string,
+  generation: number,
+): Promise<UnansweredCancelOutcome | null> {
+  let status: RequestStatus | null;
+  try {
+    status = (await client.fetchQuery({ ...myRequestQueryOptions(requestId), staleTime: 0 }))
+      .status;
+  } catch (error) {
+    if (error instanceof SessionExpiredError) return null;
+    status = null;
+  }
+  if (!isCurrentGeneration(generation)) return null;
+  void client.invalidateQueries({ queryKey: quotesQueryKey(requestId) });
+  void invalidateMyRequests(client);
+  if (status === "cancelled") return "cancelled";
+  return status === null || mayCancelRequest(status) ? "unconfirmed" : "closed";
 }
 
 /** The cancel screen's route over the job. */

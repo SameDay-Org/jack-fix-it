@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect, useIsFocused } from "expo-router";
 import type { ReactNode } from "react";
-import { Alert, type AlertButton } from "react-native";
+import { Alert, Pressable, Text, type AlertButton } from "react-native";
 
 import i18n from "@/i18n";
 import { ApiError, NetworkError, SessionExpiredError } from "@/api";
@@ -21,7 +21,10 @@ import {
 } from "../../../api/__tests__/helpers";
 import { attachQueryClient, sessionStore } from "../../../api/session";
 import { SIGNED_OUT } from "../../auth/__tests__/helpers";
+import { quote } from "../../quotes/__tests__/helpers";
+import { useAcceptQuote } from "../../quotes/useAcceptQuote";
 import { myRequestQueryKey } from "../../quotes/useMyRequest";
+import { useRequestQuotes } from "../../quotes/useRequestQuotes";
 import { created } from "../../request/__tests__/helpers";
 import { mayCancelRequest, requestCancelFailureOf, type RequestStatus } from "../api";
 import { CancelRequestEntry } from "../CancelRequestEntry";
@@ -36,11 +39,17 @@ jest.mock(
 );
 jest.mock("expo-router", () => ({
   router: { back: jest.fn(), canGoBack: jest.fn(() => true), dismissTo: jest.fn() },
+  useFocusEffect: jest.fn(),
+  useIsFocused: jest.fn(() => true),
 }));
 
 const REQUEST = created();
 const DETAIL_PATH = `/v1/requests/${REQUEST.id}`;
 const CANCEL_PATH = `/v1/requests/${REQUEST.id}/cancel`;
+const QUOTES_PATH = `/v1/requests/${REQUEST.id}/quotes`;
+const QUOTE = quote(1);
+const ACCEPT_PATH = `${QUOTES_PATH}/${QUOTE.id}/accept`;
+const OTHER_REQUEST_ID = "00000000-0000-4000-8000-0000000009ff";
 const CANCELLED = {
   request_id: REQUEST.id,
   public_code: REQUEST.public_code,
@@ -53,22 +62,25 @@ const CLOSED: RequestStatus[] = ["accepted", "expired", "cancelled"];
 let fetchMock: FetchMock;
 let client: QueryClient;
 let status: RequestStatus;
+let detailFails: boolean;
 let posts: ReturnType<typeof deferred<Response>>[];
 let alert: jest.SpyInstance;
 
 const calls = (path: string) => fetchMock.mock.calls.filter((call) => callPath(call) === path);
 const toast = () => toastStore.getState().current;
+const detail = () => client.getQueryData<{ status: RequestStatus }>(myRequestQueryKey(REQUEST.id));
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={client}>{children}</QueryClientProvider>
 );
 
 /** Renders the entry once the request is read: its answer, not a tick count, decides the wait. */
 async function renderEntry() {
-  await render(<CancelRequestEntry requestId={REQUEST.id} />, { wrapper });
+  const view = await render(<CancelRequestEntry requestId={REQUEST.id} />, { wrapper });
   await waitFor(() =>
     expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.status).toBe("success"),
   );
   await act(settle);
+  return view;
 }
 
 /** Taps the entry and answers the confirmation with the button named `label`. */
@@ -82,11 +94,15 @@ async function tapAndAnswer(label: string) {
   await act(settle);
 }
 
-/** The API answers the cancel the entry sent; what it reads again lands before the test goes on. */
-async function answerCancel(response: Response) {
+/**
+ * The API answers the cancel the entry sent, or (an error) its answer is lost on the way; what it
+ * reads again lands before the test goes on.
+ */
+async function answerCancel(answer: Response | Error) {
   await waitFor(() => expect(posts).toHaveLength(1));
   await act(async () => {
-    posts[0]?.resolve(response);
+    if (answer instanceof Error) posts[0]?.reject(answer);
+    else posts[0]?.resolve(answer);
     await settle();
   });
   await waitFor(() => expect(client.isFetching()).toBe(0));
@@ -95,16 +111,32 @@ async function answerCancel(response: Response) {
 
 beforeEach(async () => {
   status = "received";
+  detailFails = false;
   posts = [];
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
   jest.mocked(router.back).mockClear();
   jest.mocked(router.dismissTo).mockClear();
   jest.mocked(router.canGoBack).mockReturnValue(true);
+  jest.mocked(useIsFocused).mockReturnValue(true);
+  jest.mocked(useFocusEffect).mockClear();
   toastStore.setState({ current: null });
   fetchMock = installFetchMock();
   fetchMock.mockImplementation(async (...call) => {
     const path = callPath(call);
-    if (path === DETAIL_PATH) return jsonResponse(200, created({ status }));
+    if (path === DETAIL_PATH) {
+      return detailFails
+        ? errorResponse(500, "internal_error")
+        : jsonResponse(200, created({ status }));
+    }
+    if (path === QUOTES_PATH) {
+      return jsonResponse(200, {
+        items: [{ ...QUOTE, status: status === "accepted" ? "accepted" : "pending" }],
+      });
+    }
+    if (path === ACCEPT_PATH) {
+      status = "accepted";
+      return jsonResponse(200, { ...QUOTE, status: "accepted" });
+    }
     if (path === CANCEL_PATH) {
       const post = deferred<Response>();
       posts.push(post);
@@ -113,7 +145,13 @@ beforeEach(async () => {
     return errorResponse(404, "not_found");
   });
   resetSecureStore();
-  client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+  // A settled accept leaves at once: no cache timer outlives the test.
+  client = new QueryClient({
+    defaultOptions: {
+      queries: { gcTime: Infinity, retry: false },
+      mutations: { gcTime: 0, retry: false },
+    },
+  });
   attachQueryClient(client);
   await i18n.changeLanguage("en");
   sessionStore.setState({
@@ -188,7 +226,7 @@ describe("Cancel request on the request's screen (item 1, #652)", () => {
     await tapAndAnswer("Cancel request");
     await answerCancel(errorResponse(409, "cancel_not_allowed"));
     expect(toast()).toMatchObject({
-      message: "This request can't be cancelled anymore. What you see now is up to date.",
+      message: "This request can't be cancelled anymore.",
       tone: "danger",
     });
     await waitFor(() => expect(calls(DETAIL_PATH).length).toBeGreaterThan(reads));
@@ -204,6 +242,185 @@ describe("Cancel request on the request's screen (item 1, #652)", () => {
     await fireEvent.press(entry);
     expect(alert.mock.calls[0][0]).toBe("¿Cancelar esta solicitud?");
     expect(alert.mock.calls[0][1]).toMatch(/^Es gratis/);
+  });
+});
+
+describe("the action follows the request's status (#654 review B1)", () => {
+  /** The request's screen in small: its quote list, the existing accept, and the entry. */
+  function WithAccept() {
+    useRequestQuotes(REQUEST.id);
+    const { accept } = useAcceptQuote(REQUEST.id);
+    return (
+      <>
+        <CancelRequestEntry requestId={REQUEST.id} />
+        <Pressable testID="accept" onPress={() => accept(QUOTE.id, () => undefined)}>
+          <Text>Accept</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+  async function acceptOnScreen(beforeAccept: () => void = () => undefined) {
+    status = "quote_ready";
+    await render(<WithAccept />, { wrapper });
+    await screen.findByTestId("request-cancel");
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await act(settle);
+    beforeAccept();
+    await fireEvent.press(screen.getByTestId("accept"));
+    await waitFor(() => expect(calls(ACCEPT_PATH)).toHaveLength(1));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await act(settle);
+  }
+
+  it("is withdrawn once a quote is accepted on this screen, and the request is read again", async () => {
+    await acceptOnScreen();
+    expect(screen.queryByTestId("request-cancel")).toBeNull();
+    expect(detail()?.status).toBe("accepted");
+  });
+
+  it("is withdrawn by the accept itself, even when the request can't be read again", async () => {
+    let reads = 0;
+    await acceptOnScreen(() => {
+      reads = calls(DETAIL_PATH).length;
+      detailFails = true;
+    });
+    expect(calls(DETAIL_PATH).length).toBeGreaterThan(reads);
+    expect(detail()?.status).toBe("quote_ready");
+    expect(screen.queryByTestId("request-cancel")).toBeNull();
+  });
+
+  it("reads the status again when the screen comes back into focus", async () => {
+    await renderEntry();
+    const [onFocus] = jest.mocked(useFocusEffect).mock.calls.at(-1) as [() => (() => void) | void];
+    const reads = calls(DETAIL_PATH).length;
+    status = "expired";
+    await act(async () => {
+      // The first focus is the mount, which already read it; the second is a return.
+      const cleanups = [onFocus(), onFocus()];
+      await settle();
+      cleanups.forEach((cleanup) => cleanup?.());
+    });
+    await waitFor(() => expect(calls(DETAIL_PATH).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByTestId("request-cancel")).toBeNull());
+  });
+
+  it("stays back after a refusal even when the request can't be read again, until a read lands", async () => {
+    status = "quote_ready";
+    await renderEntry();
+    await tapAndAnswer("Cancel request");
+    detailFails = true;
+    await answerCancel(errorResponse(409, "cancel_not_allowed"));
+    expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.status).toBe("error");
+    expect(detail()?.status).toBe("quote_ready");
+    expect(screen.queryByTestId("request-cancel")).toBeNull();
+    expect(toast()).toMatchObject({
+      message: "This request can't be cancelled anymore.",
+      tone: "danger",
+    });
+
+    // A read that lands after the refusal decides again, whatever it says.
+    detailFails = false;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: myRequestQueryKey(REQUEST.id) });
+    });
+    expect(await screen.findByTestId("request-cancel")).toBeTruthy();
+  });
+});
+
+describe("the cancel's answer moves only the screen that sent it (#654 review B2)", () => {
+  type View = Awaited<ReturnType<typeof renderEntry>>;
+
+  /** Sends a cancel, moves away with `leave` while it is on its way, then the API says 200. */
+  async function answeredAfter(leave: (view: View) => unknown) {
+    const view = await renderEntry();
+    await tapAndAnswer("Cancel request");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await leave(view);
+    status = "cancelled";
+    await answerCancel(jsonResponse(200, CANCELLED));
+    expect(toast()).toMatchObject({ message: "Your request was cancelled.", tone: "success" });
+    expect(router.back).not.toHaveBeenCalled();
+    expect(router.dismissTo).not.toHaveBeenCalled();
+  }
+
+  it("leaves the screen alone once the customer has left the request's screen", async () => {
+    await answeredAfter((view) => view.unmount());
+    expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.isInvalidated).toBe(true);
+  });
+
+  it("leaves the screen alone while another one is open over the request's screen", async () => {
+    await answeredAfter((view) => {
+      jest.mocked(useIsFocused).mockReturnValue(false);
+      return view.rerender(<CancelRequestEntry requestId={REQUEST.id} />);
+    });
+  });
+
+  it("leaves the screen alone once it shows another request", async () => {
+    jest.mocked(router.canGoBack).mockReturnValue(false);
+    await answeredAfter((view) =>
+      view.rerender(<CancelRequestEntry requestId={OTHER_REQUEST_ID} />),
+    );
+  });
+});
+
+describe("a cancel whose answer never came is read again before anything is said (#654 review B3)", () => {
+  type Unanswered = {
+    name: string;
+    answer: () => Response | Error;
+    reads: RequestStatus | "unreadable";
+    says: string;
+    offered: boolean;
+    back: boolean;
+  };
+  const lost = () => new TypeError("Network request failed");
+
+  it.each<Unanswered>([
+    {
+      name: "lost after the cancel went through: said as a cancel",
+      answer: lost,
+      reads: "cancelled",
+      says: "Your request was cancelled.",
+      offered: false,
+      back: true,
+    },
+    {
+      name: "lost while a quote was accepted: it can't be cancelled anymore",
+      answer: lost,
+      reads: "accepted",
+      says: "This request can't be cancelled anymore.",
+      offered: false,
+      back: false,
+    },
+    {
+      name: "lost, and the request can't be read either: unconfirmed, try again",
+      answer: lost,
+      reads: "unreadable",
+      says: "We couldn't confirm the cancel: the connection dropped. Try again when you're back online.",
+      offered: true,
+      back: false,
+    },
+    {
+      name: "a server error with the request still open: unconfirmed, try again",
+      answer: () => errorResponse(503, "unavailable"),
+      reads: "quote_ready",
+      says: "We couldn't confirm the cancel. Try again in a moment.",
+      offered: true,
+      back: false,
+    },
+  ])("$name", async ({ answer, reads, says, offered, back }) => {
+    status = "quote_ready";
+    await renderEntry();
+    const before = calls(DETAIL_PATH).length;
+    await tapAndAnswer("Cancel request");
+    if (reads === "unreadable") detailFails = true;
+    else status = reads;
+    await answerCancel(answer());
+    expect(calls(DETAIL_PATH).length).toBeGreaterThan(before);
+    expect(toast()?.message).toBe(says);
+    expect(toast()?.message).not.toMatch(/Nothing was cancelled/);
+    expect(screen.queryByTestId("request-cancel") !== null).toBe(offered);
+    expect(jest.mocked(router.back).mock.calls.length > 0).toBe(back);
   });
 });
 

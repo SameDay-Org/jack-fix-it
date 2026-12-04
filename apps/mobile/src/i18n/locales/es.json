@@ -2137,10 +2137,10 @@
       "confirm": "Cancelar solicitud",
       "done": "Tu solicitud fue cancelada.",
       "failure": {
-        "offline": "Sin conexión. No se canceló nada. Inténtalo de nuevo cuando vuelvas a tener conexión.",
-        "closed": "Esta solicitud ya no se puede cancelar. Lo que ves ahora está actualizado.",
+        "offline": "No pudimos confirmar la cancelación: se cortó la conexión. Inténtalo de nuevo cuando vuelvas a tener conexión.",
+        "closed": "Esta solicitud ya no se puede cancelar.",
         "rateLimited": "Son muchos intentos seguidos. No se canceló nada. Inténtalo de nuevo un poco más tarde.",
-        "failed": "No se pudo completar. No se canceló nada. Inténtalo de nuevo en un momento."
+        "failed": "No pudimos confirmar la cancelación. Inténtalo de nuevo en un momento."
       }
     }
   },
