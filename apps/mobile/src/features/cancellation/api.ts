@@ -1,5 +1,5 @@
 import type { ApiSchema } from "@jack/shared";
-import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, skipToken, useQuery, type QueryClient } from "@tanstack/react-query";
 
 import {
   ApiError,
@@ -64,6 +64,40 @@ const REQUEST_CANCELLABLE: ReadonlySet<RequestStatus> = new Set<RequestStatus>([
   "quote_ready",
 ]);
 export const mayCancelRequest = (status: RequestStatus): boolean => REQUEST_CANCELLABLE.has(status);
+
+/**
+ * When the API last refused this request's cancel in this session (409/404: a quote was accepted,
+ * it expired, it is not the caller's). It outlives the request's screen, so leaving and reopening
+ * the request never brings the action back from the status cached before the refusal: only a read
+ * of the request that lands after it decides again. Kept in the QueryClient under the session's
+ * generation, never fetched and never collected, so a sign-out's `clear()` takes it (as the job's
+ * own refusal, `isJobDenied`).
+ */
+const cancelRefusedKey = (requestId: string, generation: number) =>
+  ["request-cancel-refused", requestId, generation] as const;
+
+export function recordCancelRefused(
+  client: QueryClient,
+  requestId: string,
+  generation: number,
+): void {
+  const queryKey = cancelRefusedKey(requestId, generation);
+  // Built with its gcTime first: `setQueryData` alone would make a query that is collected.
+  client.getQueryCache().build<number>(client, { queryKey, gcTime: Infinity });
+  client.setQueryData<number>(queryKey, Date.now());
+}
+
+/** When this session last had the request's cancel refused (`recordCancelRefused`), if ever. */
+export function useCancelRefusedAt(requestId: string): number | null {
+  const generation = useSessionGeneration();
+  const { data } = useQuery<number>({
+    queryKey: cancelRefusedKey(requestId, generation),
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  return data ?? null;
+}
 
 /**
  * Cancels the customer's request before any quote is accepted. The API takes no body and answers

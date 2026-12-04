@@ -63,6 +63,7 @@ let fetchMock: FetchMock;
 let client: QueryClient;
 let status: RequestStatus;
 let detailFails: boolean;
+let detailHeld: ReturnType<typeof deferred<Response>> | null;
 let posts: ReturnType<typeof deferred<Response>>[];
 let alert: jest.SpyInstance;
 
@@ -112,6 +113,7 @@ async function answerCancel(answer: Response | Error) {
 beforeEach(async () => {
   status = "received";
   detailFails = false;
+  detailHeld = null;
   posts = [];
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
   jest.mocked(router.back).mockClear();
@@ -124,6 +126,7 @@ beforeEach(async () => {
   fetchMock.mockImplementation(async (...call) => {
     const path = callPath(call);
     if (path === DETAIL_PATH) {
+      if (detailHeld) return detailHeld.promise;
       return detailFails
         ? errorResponse(500, "internal_error")
         : jsonResponse(200, created({ status }));
@@ -167,6 +170,7 @@ afterEach(async () => {
   // A cancel still waiting for its answer ends inside act, as does what it reads again.
   await act(async () => {
     posts.forEach((post) => post.resolve(errorResponse(500, "internal_error")));
+    detailHeld?.resolve(jsonResponse(200, created({ status })));
     await settle();
   });
   alert.mockRestore();
@@ -328,6 +332,97 @@ describe("the action follows the request's status (#654 review B1)", () => {
   });
 });
 
+describe("a refusal outlives the request's screen (#654 Vault B1)", () => {
+  /** Reads the request again; what its observers are told lands before the test goes on. */
+  const readAgain = () =>
+    act(async () => {
+      await client.refetchQueries({ queryKey: myRequestQueryKey(REQUEST.id) });
+      await settle();
+    });
+
+  /** The request's screen opened again over the same QueryClient, once its read has settled. */
+  async function reopen() {
+    const before = calls(DETAIL_PATH).length;
+    const view = await render(<CancelRequestEntry requestId={REQUEST.id} />, { wrapper });
+    await waitFor(() => expect(calls(DETAIL_PATH).length).toBeGreaterThan(before));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await act(settle);
+    return view;
+  }
+
+  it.each([
+    [404, "not_found"],
+    [409, "cancel_not_allowed"],
+  ] as const)(
+    "keeps a %s refusal across leaving and reopening the request while reads fail: Cancel comes back only after a successful read",
+    async (code, error) => {
+      status = "quote_ready";
+      const first = await renderEntry();
+      await tapAndAnswer("Cancel request");
+      detailFails = true;
+      await answerCancel(errorResponse(code, error));
+      expect(screen.queryByTestId("request-cancel")).toBeNull();
+      // The status read before the refusal is still cached: it alone must not offer the action.
+      expect(detail()?.status).toBe("quote_ready");
+
+      await first.unmount();
+      const second = await reopen();
+      expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.status).toBe("error");
+      expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+      await second.unmount();
+      await reopen();
+      expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+      detailFails = false;
+      await readAgain();
+      expect(await screen.findByTestId("request-cancel")).toBeTruthy();
+    },
+  );
+
+  it("keeps a refusal whose read is still on its way when the request is reopened", async () => {
+    status = "quote_ready";
+    const first = await renderEntry();
+    await tapAndAnswer("Cancel request");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    const read = deferred<Response>();
+    detailHeld = read;
+    await act(async () => {
+      posts[0]?.resolve(errorResponse(409, "cancel_not_allowed"));
+      await settle();
+    });
+    expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.fetchStatus).toBe("fetching");
+    expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+    await first.unmount();
+    await render(<CancelRequestEntry requestId={REQUEST.id} />, { wrapper });
+    await act(settle);
+    expect(detail()?.status).toBe("quote_ready");
+    expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+    detailHeld = null;
+    await act(async () => {
+      read.resolve(jsonResponse(200, created({ status: "quote_ready" })));
+      await settle();
+    });
+    expect(await screen.findByTestId("request-cancel")).toBeTruthy();
+  });
+
+  it("is not offered while the request's latest read failed, until a read succeeds", async () => {
+    status = "quote_ready";
+    await renderEntry();
+    expect(screen.getByTestId("request-cancel")).toBeTruthy();
+    detailFails = true;
+    await readAgain();
+    expect(detail()?.status).toBe("quote_ready");
+    expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+    detailFails = false;
+    await readAgain();
+    expect(await screen.findByTestId("request-cancel")).toBeTruthy();
+  });
+});
+
 describe("the cancel's answer moves only the screen that sent it (#654 review B2)", () => {
   type View = Awaited<ReturnType<typeof renderEntry>>;
 
@@ -393,11 +488,11 @@ describe("a cancel whose answer never came is read again before anything is said
       back: false,
     },
     {
-      name: "lost, and the request can't be read either: unconfirmed, try again",
+      name: "lost, and the request can't be read either: unconfirmed, and the action waits for a read",
       answer: lost,
       reads: "unreadable",
       says: "We couldn't confirm the cancel: the connection dropped. Try again when you're back online.",
-      offered: true,
+      offered: false,
       back: false,
     },
     {
