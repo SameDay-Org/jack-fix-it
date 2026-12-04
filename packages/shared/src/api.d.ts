@@ -3018,6 +3018,11 @@ export interface components {
             created_at: string;
             /** @description On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered. */
             receipt: components["schemas"]["Receipt"] | null;
+            /**
+             * Sender Photo Url
+             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            sender_photo_url?: string | null;
         };
         /** ChatOffenderFlagOut */
         ChatOffenderFlagOut: {
@@ -3321,7 +3326,7 @@ export interface components {
              * @description The accepted quote's proposed start.
              */
             scheduled_start_at: string;
-            /** @description The pro's public card, as the quote list shows it. */
+            /** @description The pro's public card, as the quote list shows it, plus their profile photo (photo_url). */
             pro: components["schemas"]["QuotePro"];
             /**
              * Eta At
@@ -5115,6 +5120,11 @@ export interface components {
              */
             customer_deleted?: boolean;
             /**
+             * Customer Photo Url
+             * @description The customer's photo (the ID photo of their account) as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            customer_photo_url?: string | null;
+            /**
              * Eta At
              * @description The ETA the pro gave at On my way.
              */
@@ -5335,6 +5345,11 @@ export interface components {
              */
             verified: boolean;
             /**
+             * Photo Url
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            photo_url?: string | null;
+            /**
              * Bio
              * @description What the pro wrote about their work, with contact details masked (app.redaction), as in a quote's scope: the pro's own email and phone, then every contact pattern; null when the pro wrote none.
              */
@@ -5385,8 +5400,8 @@ export interface components {
          * ProPublicProfile
          * @description The public profile of the pro behind a quote the customer can choose (#53), before
          *     paying: the card's fields, the bio, the categories and the month the pro joined. Never a
-         *     contact, a document, the photo, the service areas, payouts or an internal id (the account,
-         *     Stripe).
+         *     contact, a document, the photo (photo_url is null), the service areas, payouts or an
+         *     internal id (the account, Stripe).
          */
         ProPublicProfile: {
             /**
@@ -5428,6 +5443,11 @@ export interface components {
              * @description The platform approved the pro's verification.
              */
             verified: boolean;
+            /**
+             * Photo Url
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            photo_url?: string | null;
             /**
              * Bio
              * @description What the pro wrote about their work, with contact details masked (app.redaction), as in a quote's scope: the pro's own email and phone, then every contact pattern; null when the pro wrote none.
@@ -5720,7 +5740,8 @@ export interface components {
         /**
          * QuotePro
          * @description The pro behind a quote, as the customer sees them before paying: never a contact, a
-         *     document, the photo or an internal id (the account, Stripe).
+         *     document or an internal id (the account, Stripe). The photo only once paid: photo_url is
+         *     set on the job's card alone (GET /v1/requests/{id}/job).
          */
         QuotePro: {
             /**
@@ -5762,6 +5783,11 @@ export interface components {
              * @description The platform approved the pro's verification.
              */
             verified: boolean;
+            /**
+             * Photo Url
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            photo_url?: string | null;
         };
         /**
          * QuoteStatus
@@ -6667,6 +6693,11 @@ export interface components {
             created_at: string;
             /** @description On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered. */
             receipt: components["schemas"]["Receipt"] | null;
+            /**
+             * Sender Photo Url
+             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            sender_photo_url?: string | null;
             /** @description contact_details_hidden when something in the text was masked (redacted is true): the app tells the sender that contact details are not shared in the chat. Null otherwise. */
             warning: components["schemas"]["ChatWarning"] | null;
         };

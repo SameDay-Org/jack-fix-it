@@ -29,6 +29,7 @@ from app.modules.notifications.push_tasks import check_push_receipts
 from app.modules.payments.cancel_refund_tasks import retry_cancel_refunds
 from app.modules.payments.tasks import cancel_unpaid_payments
 from app.modules.payments.transfer_tasks import check_transfer_reversals, release_confirmed_jobs
+from app.modules.profile_photos.tasks import copy_profile_photos
 from app.modules.quotes.tasks import expire_quotes
 from app.modules.requests.tasks import SANITIZE_SPARE_TRIES
 from app.modules.tips.tasks import cancel_unpaid_tips
@@ -103,6 +104,10 @@ def test_registration_keeps_names_tries_and_timeouts() -> None:
             get_settings().media_sanitize_max_tries + SANITIZE_SPARE_TRIES,
             get_settings().media_sanitize_job_timeout_seconds,
         ),
+        "sanitize_profile_photos": (
+            get_settings().media_sanitize_max_tries + SANITIZE_SPARE_TRIES,
+            get_settings().media_sanitize_job_timeout_seconds,
+        ),
         "process_stripe_event": (get_settings().stripe_webhook_max_attempts, None),
         # One try: each run that reaches Mapbox is a billed call (#384).
         "geocode_address": (1, None),
@@ -146,6 +151,13 @@ def test_cron_jobs_keep_names_cadences_and_timeouts() -> None:
             requeue_stale_media_copies,
             every(get_settings().media_sanitize_resweep_minutes),
             get_settings().media_sanitize_resweep_timeout_seconds,
+            1,
+        ),
+        # Profile photos' safe copies (#655): the backfill, each new photo, the unused ones.
+        "cron:copy_profile_photos": (
+            copy_profile_photos,
+            every(get_settings().profile_photo_copy_minutes),
+            get_settings().profile_photo_copy_timeout_seconds,
             1,
         ),
         "cron:sweep_orphan_uploads": (

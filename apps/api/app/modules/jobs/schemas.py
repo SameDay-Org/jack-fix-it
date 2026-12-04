@@ -104,7 +104,10 @@ class CustomerJob(_Out):
         description="The i18n key of the status the customer sees (docs/glossary.md).",
     )
     scheduled_start_at: datetime = Field(description="The accepted quote's proposed start.")
-    pro: QuotePro = Field(description="The pro's public card, as the quote list shows it.")
+    pro: QuotePro = Field(
+        description="The pro's public card, as the quote list shows it, plus their profile "
+        "photo (photo_url)."
+    )
     eta_at: datetime | None = Field(
         description="When the pro expects to arrive: set by On my way; null before."
     )
@@ -197,6 +200,14 @@ class ProJob(_Out):
         "contact detail."
     )
     customer_deleted: bool = deleted_party("customer")
+    customer_photo_url: str | None = Field(
+        default=None,
+        description="The customer's photo (the ID photo of their account) as a presigned GET "
+        "URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy: an opaque key, metadata "
+        "stripped. Null when they have none, until the copy is ready (minutes after the photo is "
+        "set), when their account was deleted, and when the storage cannot sign it (logged). "
+        "Always sent; optional in the schema so clients built before it keep compiling.",
+    )
     eta_at: datetime | None = Field(description="The ETA the pro gave at On my way.")
     checked_in_at: datetime | None = Field(
         description="When the pro checked in with the customer's arrival code (Arrived)."

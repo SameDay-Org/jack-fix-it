@@ -71,6 +71,7 @@ PRO_KEYS = {
     "years_of_experience",
     "verified",
     "pro_deleted",
+    "photo_url",
 }
 
 
@@ -622,6 +623,7 @@ async def test_pro_fields(
             "years_of_experience": 9,
             "verified": True,
             "pro_deleted": False,
+            "photo_url": None,
         },
         {
             "id": str(new.profile_id),
@@ -632,6 +634,7 @@ async def test_pro_fields(
             "years_of_experience": None,
             "verified": True,
             "pro_deleted": False,
+            "photo_url": None,
         },
         {
             "id": str(unnamed.profile_id),
@@ -642,6 +645,7 @@ async def test_pro_fields(
             "years_of_experience": None,
             "verified": True,
             "pro_deleted": False,
+            "photo_url": None,
         },
     ]
 
@@ -835,6 +839,7 @@ def test_response_models_forbid_extra_fields() -> None:
         "years_of_experience": None,
         "verified": True,
         "pro_deleted": False,
+        "photo_url": None,
     }
     item = {
         "id": str(uuid.uuid4()),

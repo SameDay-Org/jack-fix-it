@@ -5,14 +5,17 @@ Reads:
 - The customer reads the job of their own request (else 404, the same body as the request
   itself; 404 too while it has no job). The arrival code shows only while the job is on the way
   and the pro has not checked in. The timeline has event types and times: no actor, no location.
-  The amounts are what the customer paid, never the payout or the fee.
+  The amounts are what the customer paid, never the payout or the fee. The pro's card carries
+  their profile photo as its privacy-safe copy (profile_photos), signed (uploads.party_photos);
+  null without one, until the copy is ready, and for a deleted pro.
 - The pro reads their own jobs (another pro's, or a pro without a profile: 404). They see the
   request as the opportunity showed it (category, the description with contacts masked) plus the
-  whole address, which they need to get there, and the customer's first name only. Never the
-  arrival code or a contact: contacts typed into the address are masked too, the address
-  kept. The address is withheld again once the job is cancelled or refunded. The list is newest
-  scheduled start first (the accepted quote's proposed start, then the job id), with an
-  `active` filter (scheduled, on the way, working).
+  whole address, which they need to get there, and the customer's first name and ID photo
+  (its safe copy, as the customer's view shows the pro's) only. Never the arrival code or a contact:
+  contacts typed into the address are masked too, the address kept. The address is withheld
+  again once the job is cancelled or refunded. The list is newest scheduled start first (the
+  accepted quote's proposed start, then the job id), with an `active` filter (scheduled, on the
+  way, working).
 
 Actions, each on the job's row lock (JobRepository.get_for_update), in one transaction the
 service commits; every status change goes through JobStateMachine, which writes the job event:
@@ -153,6 +156,7 @@ from app.modules.notifications.events import (
 from app.modules.payments.payout_status import PayoutStatus
 from app.modules.payments.transfer_queue import enqueue_transfer_release
 from app.modules.payments.transfer_reader import TransferReader
+from app.modules.profile_photos.service import ProfilePhotoCopies
 from app.modules.pros.service import ProService
 from app.modules.quotes.schemas import QuotePro
 from app.modules.quotes.service import QuoteReader
@@ -161,6 +165,7 @@ from app.modules.requests.service import CustomerRequestReader, ProRequestReader
 from app.modules.reviews.ratings import ProRatings
 from app.modules.tips.service import TipConfig, TipReader
 from app.modules.uploads.keys import owned_upload, upload_issued_at
+from app.modules.uploads.party_photos import PartyPhotoSigner
 from app.modules.uploads.schemas import UploadPurpose
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount
@@ -234,6 +239,8 @@ class JobExecutionService:
         self._jobs = JobRepository(session)
         self._photos = JobPhotoRepository(session)
         self._signer = JobPhotoSigner(storage, config.photo_url_ttl_seconds)
+        self._party_photos = PartyPhotoSigner(storage, config.photo_url_ttl_seconds)
+        self._profile_photos = ProfilePhotoCopies(session)
         self._pros = ProService(session)
         self._ratings = ProRatings(session, config.review_publish_after)
         self._locations = locations
@@ -260,6 +267,7 @@ class JobExecutionService:
         if card is None:  # pragma: no cover - jobs.pro_id is a foreign key
             raise NotFoundError
         rating = (await self._ratings.of({card.pro_id: card.user_id}))[card.pro_id]
+        pro_photo = (await self._profile_photos.of_pros([card.user_id])).get(card.user_id)
         events = await self._jobs.events_of(job.id)
         photos = await self._photos.of_jobs([job.id])
         unread = await self._chat.unread_counts([job.id], user.id)
@@ -281,6 +289,7 @@ class JobExecutionService:
                 jobs_count=rating.jobs_completed,
                 years_of_experience=card.years_of_experience,
                 verified=card.verified,
+                photo_url=self._party_photos.url(pro_photo),
             ),
             eta_at=job.eta_at,
             arrival_code=job.arrival_code if shows_code else None,
@@ -614,11 +623,18 @@ class JobExecutionService:
 
     async def _pro_views(self, user: UserAccount, jobs: Sequence[Job]) -> list[ProJob]:
         """The jobs as their pro (`user`) sees them, in order. One query each for the quotes'
-        starts, the requests (with their addresses, names and contacts for masking), categories
-        and the chat's unread counts."""
+        starts, the requests (with their addresses, names and contacts for masking), categories,
+        the customers' photos and the chat's unread counts. Each customer's photo is signed
+        once."""
         starts = await self._quotes.proposed_starts([job.quote_id for job in jobs])
         requests = await self._requests.job_views([job.request_id for job in jobs])
         names = await self._users.first_names([job.customer_id for job in jobs])
+        customer_photos = {
+            user_id: self._party_photos.url(key)
+            for user_id, key in (
+                await self._profile_photos.of_customers({job.customer_id for job in jobs})
+            ).items()
+        }
         unread = await self._chat.unread_counts([job.id for job in jobs], user.id)
         payouts = await self._transfers.payouts([job.id for job in jobs])
         cancellations = await self._cancellations.for_pro(
@@ -662,6 +678,7 @@ class JobExecutionService:
                     ),
                     customer_first_name=names.get(job.customer_id),
                     customer_deleted=names.is_deleted(job.customer_id),
+                    customer_photo_url=customer_photos.get(job.customer_id),
                     eta_at=job.eta_at,
                     checked_in_at=job.checked_in_at,
                     arrival_code_locked=job.arrival_code_locked_at is not None,

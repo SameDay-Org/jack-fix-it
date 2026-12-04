@@ -359,6 +359,31 @@ attaches. **Cesar (ops):**
 a worker that has `ORPHAN_UPLOAD_MODE=dry_run` set by hand keeps it: delete the variable (or set
 `delete`), staging first, then production.
 
+The worker makes the profile photos' safe copies (#655, Cesar 2026-12-04): the other party of a
+job is shown a profile photo only as its copy, under an opaque key with no user id, metadata
+stripped. The `copy_profile_photos` cron, every `PROFILE_PHOTO_COPY_MINUTES` (5), adds the copy
+of up to `PROFILE_PHOTO_COPY_BATCH_SIZE` (100) photos without one (the existing ones first: the
+backfill) and deletes the copies of photos no longer shown, once each has been settled for
+`MEDIA_SANITIZE_JOB_TIMEOUT_SECONDS` (a timed-out upload can land late); `apps/api/.env.example`
+explains each setting. Until a photo's copy is ready, the other party sees no photo. The originals stay where
+they are, and their owner still sees them (expand only). The backfill is complete when this
+returns 0 (run it on staging, then production, before any contract step; a copy that failed,
+a file that cannot be made safe, keeps it above 0 and shows as `safe_status = 'failed'`):
+
+```sql
+SELECT count(*) FROM (
+  SELECT photo_key FROM users
+  WHERE role = 'customer' AND status <> 'deleted' AND photo_key IS NOT NULL
+  UNION ALL
+  SELECT p.photo_key FROM pro_profiles p JOIN users u ON u.id = p.user_id
+  WHERE u.status <> 'deleted' AND p.photo_key IS NOT NULL
+) shown
+WHERE NOT EXISTS (
+  SELECT 1 FROM profile_photo_copies c
+  WHERE c.file_key = shown.photo_key AND c.safe_status = 'ready'
+);
+```
+
 The worker makes the transfers to the pros (D13.3, #68) with the same `STRIPE_SECRET_KEY` it
 cancels unpaid payments with: a task queued when a job is confirmed, and the
 `release_confirmed_jobs` cron for whatever is left, and the `check_transfer_reversals` cron

@@ -43,6 +43,7 @@ from app.modules.payments.transfer_tasks import (
     release_confirmed_jobs,
     release_transfer,
 )
+from app.modules.profile_photos.tasks import copy_profile_photos, profile_photo_sanitize_task
 from app.modules.quotes.tasks import expire_quotes
 from app.modules.receipts.tasks import send_payment_receipt, send_tip_receipt
 from app.modules.requests.tasks import sanitize_task
@@ -149,6 +150,7 @@ class WorkerSettings:
         sanitize_task(get_settings()),
         photo_sanitize_task(get_settings()),
         dispute_photo_sanitize_task(get_settings()),
+        profile_photo_sanitize_task(get_settings()),
         # A run per handler attempt: a failing event is failed on its last one.
         discarding_result(
             process_stripe_event, max_tries=get_settings().stripe_webhook_max_attempts
@@ -197,6 +199,14 @@ class WorkerSettings:
             requeue_stale_media_copies,
             minute=every(get_settings().media_sanitize_resweep_minutes),
             timeout=get_settings().media_sanitize_resweep_timeout_seconds,
+            keep_result=0,
+            keep_result_forever=False,
+        ),
+        # Profile photos' safe copies (#655): the backfill, each new photo, the unused ones.
+        cron(
+            copy_profile_photos,
+            minute=every(get_settings().profile_photo_copy_minutes),
+            timeout=get_settings().profile_photo_copy_timeout_seconds,
             keep_result=0,
             keep_result_forever=False,
         ),

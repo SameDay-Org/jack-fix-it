@@ -1,7 +1,8 @@
 """The job chat as its participants and staff see it (#71).
 
 A sender is named by their side only ("me", "customer", "pro"): never a user id, a name, an
-email or a phone. Bodies are as stored: already redacted when written. Only staff see the
+email or a phone. The other side's messages carry their photo, signed (uploads.party_photos).
+Bodies are as stored: already redacted when written. Only staff see the
 original of a redacted message (#72), and only while it is kept. A receipt (#331) says how far
 a message got with the other side: it tells the sender only that the other side's app fetched
 or read the thread, never when or on which device.
@@ -50,6 +51,16 @@ class ChatMessageOut(_Out):
         "it read, delivered once their app fetched it (a page of the chat returned it), sent "
         "before that. Null on the other side's messages. A push notification does not count as "
         "delivered."
+    )
+    sender_photo_url: str | None = Field(
+        default=None,
+        description="On the other side's messages: their photo as a presigned GET URL, valid "
+        "DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its "
+        "privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until "
+        "the copy is ready (minutes after the photo is set), when their account was deleted, and "
+        "when the storage cannot sign it (logged). Null on the caller's own messages "
+        "(sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; "
+        "optional in the schema so clients built before it keep compiling.",
     )
 
 
