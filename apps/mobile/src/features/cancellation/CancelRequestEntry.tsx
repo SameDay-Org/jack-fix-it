@@ -6,7 +6,7 @@ import { ActivityIndicator, Alert, Pressable, Text } from "react-native";
 
 import { useSession, useSessionGeneration } from "@/api";
 import { showToast } from "@/components/ui";
-import { myRequestQueryKey, myRequestQueryOptions } from "@/features/quotes/useMyRequest";
+import { myRequestQueryOptions } from "@/features/quotes/useMyRequest";
 import {
   quotesQueryOptions,
   useRefetchOnReturn,
@@ -17,6 +17,7 @@ import { tokens } from "@/theme";
 import {
   cancelRequest,
   mayCancelRequest,
+  cancelHeld,
   recordCancelRefused,
   requestCancelFailureOf,
   rereadAfterUnansweredCancel,
@@ -50,11 +51,11 @@ function useScreenFocused(): boolean {
  * the foreground, and after an accept; a quote accepted on this screen withdraws the action at once.
  * It shows only while the request's latest read succeeded: a failed read never offers it from the
  * status cached before. A refusal (409/404) is kept for the session (`recordCancelRefused`), so the
- * action stays back, on this screen and on the request reopened, until a read lands after it. A
- * cancel that got no answer may still have gone through: the request is read again before the
- * customer is told anything, and they are never told that nothing was cancelled. Only the screen
- * that sent the cancel goes back, and only while it is in front: a late answer leaves alone
- * whatever the customer moved on to.
+ * action stays back, on this screen and on the request reopened, until a read started after it
+ * lands. A cancel that got no answer may still have gone through: the request is read again
+ * before the customer is told anything, and they are never told that nothing was cancelled. Only
+ * the screen that sent the cancel goes back, and only while it is in front: a late answer leaves
+ * alone whatever the customer moved on to.
  */
 export function CancelRequestEntry({ requestId }: CancelRequestEntryProps) {
   const { t } = useTranslation();
@@ -73,7 +74,7 @@ export function CancelRequestEntry({ requestId }: CancelRequestEntryProps) {
     useQuery({ ...quotesQueryOptions(requestId), select: hasAccepted, enabled: false }).data ===
     true;
   const [sending, setSending] = useState(false);
-  // When the API last refused the cancel: the action stays back until a read lands after it.
+  // When the API last refused the cancel: back until a read started after it lands.
   const refusedAt = useCancelRefusedAt(requestId);
   const asking = useRef(false);
 
@@ -94,7 +95,7 @@ export function CancelRequestEntry({ requestId }: CancelRequestEntryProps) {
     requestNow.current = requestId;
   }, [focused, requestId]);
 
-  const held = refusedAt !== null && request.dataUpdatedAt < refusedAt;
+  const held = cancelHeld(refusedAt, request.dataUpdatedAt);
   // `success` only while the latest read succeeded: after a failed one the cached status is old.
   if (request.status !== "success" || !mayCancelRequest(request.data.status) || accepted || held) {
     return null;
@@ -130,7 +131,6 @@ export function CancelRequestEntry({ requestId }: CancelRequestEntryProps) {
       const failure = requestCancelFailureOf(error);
       if (failure === "closed") {
         recordCancelRefused(client, sentFor, generation);
-        void client.refetchQueries({ queryKey: myRequestQueryKey(sentFor), exact: true });
         closed();
       } else if (failure === "rateLimited") {
         showToast({ message: t("cancellation.request.failure.rateLimited"), tone: "danger" });

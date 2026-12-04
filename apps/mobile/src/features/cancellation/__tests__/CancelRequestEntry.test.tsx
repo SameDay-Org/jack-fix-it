@@ -63,7 +63,8 @@ let fetchMock: FetchMock;
 let client: QueryClient;
 let status: RequestStatus;
 let detailFails: boolean;
-let detailHeld: ReturnType<typeof deferred<Response>> | null;
+let holdReads: boolean;
+let reads: ReturnType<typeof deferred<Response>>[];
 let posts: ReturnType<typeof deferred<Response>>[];
 let alert: jest.SpyInstance;
 
@@ -113,7 +114,8 @@ async function answerCancel(answer: Response | Error) {
 beforeEach(async () => {
   status = "received";
   detailFails = false;
-  detailHeld = null;
+  holdReads = false;
+  reads = [];
   posts = [];
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
   jest.mocked(router.back).mockClear();
@@ -126,7 +128,11 @@ beforeEach(async () => {
   fetchMock.mockImplementation(async (...call) => {
     const path = callPath(call);
     if (path === DETAIL_PATH) {
-      if (detailHeld) return detailHeld.promise;
+      if (holdReads) {
+        const read = deferred<Response>();
+        reads.push(read);
+        return read.promise;
+      }
       return detailFails
         ? errorResponse(500, "internal_error")
         : jsonResponse(200, created({ status }));
@@ -170,7 +176,7 @@ afterEach(async () => {
   // A cancel still waiting for its answer ends inside act, as does what it reads again.
   await act(async () => {
     posts.forEach((post) => post.resolve(errorResponse(500, "internal_error")));
-    detailHeld?.resolve(jsonResponse(200, created({ status })));
+    reads.forEach((read) => read.resolve(jsonResponse(200, created({ status }))));
     await settle();
   });
   alert.mockRestore();
@@ -385,8 +391,7 @@ describe("a refusal outlives the request's screen (#654 Vault B1)", () => {
     const first = await renderEntry();
     await tapAndAnswer("Cancel request");
     await waitFor(() => expect(posts).toHaveLength(1));
-    const read = deferred<Response>();
-    detailHeld = read;
+    holdReads = true;
     await act(async () => {
       posts[0]?.resolve(errorResponse(409, "cancel_not_allowed"));
       await settle();
@@ -400,9 +405,94 @@ describe("a refusal outlives the request's screen (#654 Vault B1)", () => {
     expect(detail()?.status).toBe("quote_ready");
     expect(screen.queryByTestId("request-cancel")).toBeNull();
 
-    detailHeld = null;
+    holdReads = false;
+    // Leaving the screen dropped the refusal's own read (nothing else watched it); the reopened
+    // screen sent another, after the refusal: that one decides.
+    expect(reads).toHaveLength(2);
     await act(async () => {
-      read.resolve(jsonResponse(200, created({ status: "quote_ready" })));
+      reads[1]?.resolve(jsonResponse(200, created({ status: "quote_ready" })));
+      await settle();
+    });
+    expect(await screen.findByTestId("request-cancel")).toBeTruthy();
+  });
+
+  it.each([
+    [404, "not_found"],
+    [409, "cancel_not_allowed"],
+  ] as const)(
+    "keeps a %s refusal when the read before it landed in the same millisecond: Cancel comes back only after a later read",
+    async (code, error) => {
+      status = "quote_ready";
+      const first = await renderEntry();
+      await tapAndAnswer("Cancel request");
+      await waitFor(() => expect(posts).toHaveLength(1));
+      // The clock is held so that a read and the refusal after it share a millisecond.
+      const tick = Date.now() + 100;
+      const now = jest.spyOn(Date, "now").mockReturnValue(tick);
+      try {
+        await act(async () => {
+          await client.refetchQueries({ queryKey: myRequestQueryKey(REQUEST.id) });
+          await settle();
+        });
+        expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.dataUpdatedAt).toBe(tick);
+        holdReads = true;
+        await act(async () => {
+          posts[0]?.resolve(errorResponse(code, error));
+          await settle();
+        });
+        expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.fetchStatus).toBe("fetching");
+        expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+        await first.unmount();
+        await render(<CancelRequestEntry requestId={REQUEST.id} />, { wrapper });
+        await act(settle);
+        expect(detail()?.status).toBe("quote_ready");
+        expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+        // The reopened screen's read, sent after the refusal, lands a millisecond later and finds
+        // the request open.
+        now.mockReturnValue(tick + 1);
+        expect(reads).toHaveLength(2);
+        await act(async () => {
+          reads[1]?.resolve(jsonResponse(200, created({ status: "quote_ready" })));
+          await settle();
+        });
+        expect(await screen.findByTestId("request-cancel")).toBeTruthy();
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
+  it("is not lifted by a read sent before the refusal that lands after it", async () => {
+    status = "quote_ready";
+    await renderEntry();
+    await tapAndAnswer("Cancel request");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    holdReads = true;
+    await act(async () => {
+      void client.refetchQueries({ queryKey: myRequestQueryKey(REQUEST.id) });
+      await settle();
+    });
+    expect(reads).toHaveLength(1);
+    await act(async () => {
+      posts[0]?.resolve(errorResponse(409, "cancel_not_allowed"));
+      await settle();
+    });
+    // The refusal sent its own read and dropped the one already on its way.
+    expect(reads).toHaveLength(2);
+
+    const before = client.getQueryState(myRequestQueryKey(REQUEST.id))?.dataUpdatedAt;
+    await act(async () => {
+      reads[0]?.resolve(jsonResponse(200, created({ status: "quote_ready" })));
+      // Several turns: an answer let land would have reached the cache and the screen by now.
+      for (let turn = 0; turn < 5; turn += 1) await settle();
+    });
+    expect(client.getQueryState(myRequestQueryKey(REQUEST.id))?.dataUpdatedAt).toBe(before);
+    expect(screen.queryByTestId("request-cancel")).toBeNull();
+
+    await act(async () => {
+      reads[1]?.resolve(jsonResponse(200, created({ status: "quote_ready" })));
       await settle();
     });
     expect(await screen.findByTestId("request-cancel")).toBeTruthy();

@@ -69,13 +69,18 @@ export const mayCancelRequest = (status: RequestStatus): boolean => REQUEST_CANC
  * When the API last refused this request's cancel in this session (409/404: a quote was accepted,
  * it expired, it is not the caller's). It outlives the request's screen, so leaving and reopening
  * the request never brings the action back from the status cached before the refusal: only a read
- * of the request that lands after it decides again. Kept in the QueryClient under the session's
- * generation, never fetched and never collected, so a sign-out's `clear()` takes it (as the job's
- * own refusal, `isJobDenied`).
+ * of the request started after it decides again (`cancelHeld`). Kept in the QueryClient under the
+ * session's generation, never fetched and never collected, so a sign-out's `clear()` takes it (as
+ * the job's own refusal, `isJobDenied`).
  */
 const cancelRefusedKey = (requestId: string, generation: number) =>
   ["request-cancel-refused", requestId, generation] as const;
 
+/**
+ * Records a refusal, then reads the request again. A read of it still on its way was sent before
+ * the refusal: it is cancelled (`cancelRefetch`) rather than let land after it, so every read that
+ * lands from here on was started after the refusal.
+ */
 export function recordCancelRefused(
   client: QueryClient,
   requestId: string,
@@ -85,7 +90,20 @@ export function recordCancelRefused(
   // Built with its gcTime first: `setQueryData` alone would make a query that is collected.
   client.getQueryCache().build<number>(client, { queryKey, gcTime: Infinity });
   client.setQueryData<number>(queryKey, Date.now());
+  void client.refetchQueries(
+    { queryKey: myRequestQueryKey(requestId), exact: true },
+    { cancelRefetch: true },
+  );
 }
+
+/**
+ * Whether a refusal still holds the action back over the request read at `readAt` (its
+ * `dataUpdatedAt`). A read that landed in the same millisecond as the refusal landed before it
+ * (the refusal is recorded after the reads it may follow, and a read on its way is cancelled), so
+ * only a later one lifts it.
+ */
+export const cancelHeld = (refusedAt: number | null, readAt: number): boolean =>
+  refusedAt !== null && readAt <= refusedAt;
 
 /** When this session last had the request's cancel refused (`recordCancelRefused`), if ever. */
 export function useCancelRefusedAt(requestId: string): number | null {
