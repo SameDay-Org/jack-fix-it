@@ -1,9 +1,11 @@
 import { act, screen } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
+import { AppState, type AppStateStatus, type NativeEventSubscription } from "react-native";
 
-import { ApiError, apiGet, apiPost, NetworkError } from "@/api";
+import { ApiError, apiGet, apiPost, NetworkError, onSignOut } from "@/api";
 import { registeredPushToken } from "@/features/notifications/pushToken";
 
+import { deferred } from "../../../api/__tests__/helpers";
 import {
   fakeClock,
   newQueryClient,
@@ -49,6 +51,9 @@ const LIVE_PATH = "/v1/jobs/{job_id}/live";
 const TOKEN_PATH = "/v1/jobs/{job_id}/live/token";
 const PUSH_TOKEN = "ExponentPushToken[device-597]";
 const ACTIVITY_TOKEN = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+// The token ActivityKit gave before rotating it to ACTIVITY_TOKEN.
+const OLD_ACTIVITY_TOKEN = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+const ACCEPTED = [{ id: REQUEST_ID, status: "accepted" }];
 
 const job = (overrides: Partial<CustomerJob>): CustomerJob =>
   customerJob({
@@ -68,6 +73,7 @@ type Get = (path: string, options?: unknown) => Promise<unknown>;
 const get = apiGet as unknown as jest.MockedFunction<Get>;
 const post = apiPost as unknown as jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
 const api = {
+  requests: ACCEPTED,
   job: ON_THE_WAY,
   live: (): Promise<unknown> => Promise.resolve(liveView()),
 };
@@ -104,14 +110,59 @@ async function mount(activities: LiveActivities, client: QueryClient = newQueryC
   return client;
 }
 
+/** AppState listeners currently subscribed: a removed one is never called again. */
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+const ORIGINAL_STATE = Object.getOwnPropertyDescriptor(AppState, "currentState");
+const setCurrentState = (state: AppStateStatus) =>
+  Object.defineProperty(AppState, "currentState", {
+    value: state,
+    configurable: true,
+    writable: true,
+  });
+
+/** The app moves to `state`, and what that sets off lands. */
+async function moveApp(state: AppStateStatus): Promise<void> {
+  await act(async () => {
+    setCurrentState(state);
+    appStateListeners.forEach((listener) => listener(state));
+  });
+  await settled();
+}
+
+/** The session's forget step (`onSignOut`), as a sign-out or another account's sign-in runs it. */
+async function forgetSession(client: QueryClient): Promise<void> {
+  const forget = jest.mocked(onSignOut).mock.calls.at(-1)?.[0];
+  await act(async () => {
+    client.clear();
+    forget?.();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  await settled();
+}
+
 beforeEach(() => {
   fakeClock();
+  api.requests = ACCEPTED;
   api.job = ON_THE_WAY;
   api.live = () => Promise.resolve(liveView());
+  appStateListeners.clear();
+  setCurrentState("active");
+  jest
+    .mocked(AppState.addEventListener)
+    .mockReset()
+    .mockImplementation((_type, listener): NativeEventSubscription => {
+      appStateListeners.add(listener);
+      return {
+        remove: () => {
+          appStateListeners.delete(listener);
+        },
+      };
+    });
+  jest.mocked(onSignOut).mockClear();
   get.mockReset().mockImplementation((path) => {
     switch (path) {
       case REQUESTS_PATH:
-        return Promise.resolve({ items: [{ id: REQUEST_ID, status: "accepted" }] });
+        return Promise.resolve({ items: api.requests });
       case JOB_PATH:
         return Promise.resolve(api.job);
       case LIVE_PATH:
@@ -128,6 +179,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
+  if (ORIGINAL_STATE) Object.defineProperty(AppState, "currentState", ORIGINAL_STATE);
 });
 
 describe("useJobLiveActivity", () => {
@@ -265,5 +317,177 @@ describe("useJobLiveActivity", () => {
     expect(liveCalls()).toBe(0);
     expect(fake.native.startActivity).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // Blocker 1 (#659 review): the customer stays on Home while the pro taps On my way.
+  it("starts the activity when a scheduled job moves to On my way, with no job screen open", async () => {
+    api.job = SCHEDULED;
+    const fake = fakeLiveActivities();
+    await mount(createLiveActivities(fake.native));
+    await poll();
+    expect(fake.native.startActivity).not.toHaveBeenCalled();
+
+    // The pro taps On my way on their own phone; nothing here is opened or refocused.
+    api.job = ON_THE_WAY;
+    await poll();
+    await settled();
+
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(fake.native.startActivity).toHaveBeenCalledWith(
+      JOB_ID,
+      "en",
+      expect.any(Number),
+      expect.objectContaining({ stage: "on_the_way" }),
+    );
+  });
+
+  // Blocker 2: a refused start is tried again at the next return to the foreground, once.
+  it("tries a start ActivityKit refused again at the next return to the foreground", async () => {
+    const fake = fakeLiveActivities();
+    fake.native.startActivity.mockImplementationOnce(() => {
+      throw new Error("Maximum number of activities");
+    });
+    await mount(createLiveActivities(fake.native));
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(fake.state.activities).toHaveLength(0);
+
+    // No retry loop while the app stays in the foreground.
+    await poll();
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+
+    await moveApp("background");
+    await moveApp("active");
+    await settled();
+
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(2);
+    expect(fake.state.activities).toHaveLength(1);
+    await moveApp("background");
+    await moveApp("active");
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts nothing from a live view that lands in the background, and starts at the return", async () => {
+    const fake = fakeLiveActivities();
+    const view = deferred<unknown>();
+    api.live = () => view.promise;
+    await mount(createLiveActivities(fake.native));
+    expect(liveCalls()).toBe(1);
+
+    await moveApp("background");
+    await act(async () => {
+      view.resolve(liveView());
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await settled();
+    expect(fake.native.startActivity).not.toHaveBeenCalled();
+
+    api.live = () => Promise.resolve(liveView({ progress: 0.3 }));
+    await moveApp("active");
+    await settled();
+
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(fake.state.activities).toHaveLength(1);
+  });
+
+  // Blocker 3: ActivityKit rotates the token while the older one is still on its way.
+  it("sends tokens one at a time, so the newest is the API's last write", async () => {
+    const fake = fakeLiveActivities();
+    await mount(createLiveActivities(fake.native));
+    const older = deferred<undefined>();
+    post.mockReturnValueOnce(older.promise);
+
+    await act(async () => {
+      fake.emitToken({ activityId: "activity-1", jobId: JOB_ID, token: OLD_ACTIVITY_TOKEN });
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      fake.emitToken({ activityId: "activity-1", jobId: JOB_ID, token: ACTIVITY_TOKEN });
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    // The rotated token waits for the older request.
+    expect(post).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      older.resolve(undefined);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await settled();
+
+    expect(post.mock.calls.map(([, body]) => body)).toEqual([
+      { expo_push_token: PUSH_TOKEN, live_activity_token: OLD_ACTIVITY_TOKEN },
+      { expo_push_token: PUSH_TOKEN, live_activity_token: ACTIVITY_TOKEN },
+    ]);
+    // Kept by the API: nothing left to send at the next live view.
+    await poll();
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  // Blocker 4: the account's activity and its waiting tokens go with its session.
+  it("ends the activity at sign-out, and sends none of the account's waiting tokens", async () => {
+    const fake = fakeLiveActivities();
+    const client = newQueryClient();
+    const view = await renderWithQuery(
+      <Harness activities={createLiveActivities(fake.native)} />,
+      client,
+    );
+    await settled();
+    jest.mocked(registeredPushToken).mockReturnValue(null);
+    await act(async () => {
+      fake.emitToken({ activityId: "activity-1", jobId: JOB_ID, token: ACTIVITY_TOKEN });
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    // Signed out, nothing of the account is asked for again; the signed-out shell then takes the
+    // signed-in layout away.
+    api.requests = [];
+    await forgetSession(client);
+    await view.unmount();
+    jest.mocked(registeredPushToken).mockReturnValue(PUSH_TOKEN);
+    await poll();
+
+    expect(fake.native.endActivity).toHaveBeenCalledWith("activity-1");
+    expect(fake.state.activities).toEqual([]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("ends the activity when another account signs in, and starts none for it", async () => {
+    const fake = fakeLiveActivities();
+    const client = await mount(createLiveActivities(fake.native));
+    jest.mocked(registeredPushToken).mockReturnValue(null);
+    await act(async () => {
+      fake.emitToken({ activityId: "activity-1", jobId: JOB_ID, token: ACTIVITY_TOKEN });
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    // The new account has no request of its own; the layout stays mounted.
+    api.requests = [];
+    await forgetSession(client);
+    jest.mocked(registeredPushToken).mockReturnValue(PUSH_TOKEN);
+    await poll();
+
+    expect(fake.native.endActivity).toHaveBeenCalledWith("activity-1");
+    expect(fake.state.activities).toEqual([]);
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("keeps the activity through a remount (navigation is not a sign-out)", async () => {
+    const fake = fakeLiveActivities();
+    const activities = createLiveActivities(fake.native);
+    const client = newQueryClient();
+    const first = await renderWithQuery(<Harness activities={activities} />, client);
+    await settled();
+    await first.unmount();
+
+    await mount(activities, client);
+    api.live = () => Promise.resolve(liveView({ progress: 0.4 }));
+    await poll();
+
+    expect(fake.native.endActivity).not.toHaveBeenCalled();
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(fake.native.updateActivity).toHaveBeenCalledWith(
+      "activity-1",
+      expect.objectContaining({ progress: 0.4 }),
+    );
   });
 });

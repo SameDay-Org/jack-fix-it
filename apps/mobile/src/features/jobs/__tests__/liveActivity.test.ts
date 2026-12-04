@@ -77,6 +77,29 @@ describe("liveActivity.start", () => {
     expect(fake.native.startActivity).not.toHaveBeenCalled();
   });
 
+  it("records a refused start apart: the job starts at the retry, and once only", () => {
+    const fake = fakeLiveActivities();
+    fake.native.startActivity.mockImplementationOnce(() => {
+      throw new Error("The app is not in the foreground");
+    });
+    const activities = createLiveActivities(fake.native, now);
+
+    expect(activities.start(JOB, "en", liveView())).toBe(false);
+    // Not tried again before the retry.
+    expect(activities.mayStart(JOB)).toBe(false);
+    expect(activities.start(JOB, "en", liveView())).toBe(false);
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+
+    activities.retryRefused();
+    expect(activities.mayStart(JOB)).toBe(true);
+    expect(activities.start(JOB, "en", liveView())).toBe(true);
+
+    activities.retryRefused();
+    expect(activities.start(JOB, "en", liveView())).toBe(false);
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(2);
+    expect(fake.state.activities).toHaveLength(1);
+  });
+
   it("swallows ActivityKit's refusal: no activity, no error", () => {
     const fake = fakeLiveActivities();
     fake.native.startActivity.mockImplementationOnce(() => {
@@ -179,6 +202,27 @@ describe("liveActivity.end", () => {
     expect(activities.start(JOB, "en", liveView())).toBe(false);
     expect(fake.native.updateActivity).not.toHaveBeenCalled();
     expect(fake.native.startActivity).not.toHaveBeenCalled();
+  });
+
+  it("endAll ends every activity with the session, at once for its readers; the next starts afresh", () => {
+    const fake = fakeLiveActivities({
+      running: [{ id: "earlier", jobId: OTHER_JOB, startedAt: NOW }],
+    });
+    const activities = createLiveActivities(fake.native, now);
+    activities.start(JOB, "en", liveView());
+    const listener = jest.fn();
+    activities.subscribe(listener);
+    // ActivityKit is still ending one of them when the readers look.
+    fake.native.endActivity.mockImplementationOnce(() => new Promise<void>(() => undefined));
+
+    void activities.endAll();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(activities.runningJobId()).toBeNull();
+    expect(fake.native.endActivity).toHaveBeenCalledWith("earlier");
+    expect(fake.native.endActivity).toHaveBeenCalledWith("activity-1");
+    // The same customer signs in again: their job on the way may get an activity again.
+    expect(activities.mayStart(JOB)).toBe(true);
   });
 
   it("ends activities eight hours after they started, at the latest", async () => {

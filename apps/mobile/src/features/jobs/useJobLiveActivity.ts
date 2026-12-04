@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { ApiError, useSessionGeneration } from "@/api";
+import { ApiError, onSignOut, useSessionGeneration } from "@/api";
 // By its path: the notifications barrel is for screens.
 import { registeredPushToken } from "@/features/notifications/pushToken";
 import { activeLanguage } from "@/i18n";
@@ -13,6 +13,7 @@ import {
   useInForeground,
   useJobLive,
 } from "./api";
+import { jobsConfig } from "./config";
 import { createLiveActivities, type JobLive, type LiveActivities } from "./liveActivity";
 import { liveActivityNative } from "./liveActivityNative";
 import { jobPhase, type JobPhase } from "./phase";
@@ -38,13 +39,19 @@ type Watch = { jobId: string; requestId: string };
  * Keeps the customer's iPhone Live Activity in step with their ongoing job (#597):
  *
  * - **Start**: once the job is on the way (the pro tapped On my way, not checked in yet), with the
- *   first live view, in the app's language; never twice for one job (`createLiveActivities`).
+ *   first live view, in the app's language, while the app is in the foreground (ActivityKit starts
+ *   none from the background); never twice for one job (`createLiveActivities`). A scheduled job
+ *   is asked for every `jobsConfig.pollMs` in the foreground, whatever screen is open, so the
+ *   move to On my way is seen without a visit to the job screen. A start ActivityKit refused is
+ *   tried again at the next return to the foreground.
  * - **Update**: each live view while the app is in the foreground (`useJobLive`); in the
  *   background the API's APNs updates take over, through the activity's push token, kept on the
- *   API with this device's push token (sent again at the next live view after a failure).
+ *   API with this device's push token: sent one at a time, the newest last, and again at the next
+ *   live view after a failure.
  * - **End**: when the job leaves the live view: confirmed or cancelled here (its cached answer
  *   says so at once), or the API refuses the live view (409 once it is no longer under way, from
- *   anywhere); and past eight hours, at each return to the foreground.
+ *   anywhere); past eight hours, at each return to the foreground; and with the session (a
+ *   sign-out, another account signing in), with the tokens still waiting. A remount keeps it.
  *
  * Off when the phone shows no activities (Android, Live Activities turned off): nothing is asked
  * for and nothing shows, and the job screen works as before.
@@ -66,33 +73,56 @@ export function useJobLiveActivity(activities: LiveActivities = liveActivities):
     setSeen({ jobId: active.job.id, requestId: active.requestId });
   }
 
-  // On mount and each return to the foreground: the activities past eight hours ended.
+  // On mount and each return to the foreground: a refused start may try again, and the
+  // activities past eight hours end.
   useEffect(() => {
-    if (foreground) void activities.endExpired();
+    if (!foreground) return;
+    activities.retryRefused();
+    void activities.endExpired();
   }, [activities, foreground]);
 
   const job = active?.job ?? null;
-  const candidate =
-    enabled && job !== null && jobPhase(job) === "onTheWay" && activities.mayStart(job.id)
-      ? job
-      : null;
+  const mayStart = enabled && job !== null && activities.mayStart(job.id);
+  // The pro taps On my way on their own phone: the scheduled job is asked for again until then.
+  const awaiting = mayStart && foreground && job !== null && jobPhase(job) === "scheduled";
+  useQuery({
+    ...customerJobQueryOptions(active?.requestId ?? "", generation),
+    enabled: awaiting,
+    refetchInterval: awaiting ? jobsConfig.pollMs : false,
+  });
+  const candidate = mayStart && job !== null && jobPhase(job) === "onTheWay" ? job : null;
   const jobId = runningJobId ?? candidate?.id ?? null;
   const live = useJobLive(jobId);
 
-  // Push tokens: the latest of each job's activity until the API keeps it.
+  // Push tokens: the latest of each job's activity until the API keeps it. One pass at a time, a
+  // token that came during a pass sent by the next, so the API's last write is the newest token.
   const pending = useRef(new Map<string, string>());
+  const draining = useRef({ running: false, again: false });
   const flushTokens = useCallback(async () => {
-    const pushToken = registeredPushToken(generation);
-    if (pushToken === null) return;
-    for (const [tokenJobId, token] of [...pending.current]) {
-      try {
-        await keepLiveActivityToken(tokenJobId, pushToken, token, generation);
-        if (pending.current.get(tokenJobId) === token) pending.current.delete(tokenJobId);
-      } catch (error) {
-        if (!isPassing(error) && pending.current.get(tokenJobId) === token) {
-          pending.current.delete(tokenJobId);
+    const drain = draining.current;
+    if (drain.running) {
+      drain.again = true;
+      return;
+    }
+    drain.running = true;
+    try {
+      do {
+        drain.again = false;
+        const pushToken = registeredPushToken(generation);
+        if (pushToken === null) return;
+        for (const [tokenJobId, token] of [...pending.current]) {
+          try {
+            await keepLiveActivityToken(tokenJobId, pushToken, token, generation);
+            if (pending.current.get(tokenJobId) === token) pending.current.delete(tokenJobId);
+          } catch (error) {
+            if (!isPassing(error) && pending.current.get(tokenJobId) === token) {
+              pending.current.delete(tokenJobId);
+            }
+          }
         }
-      }
+      } while (drain.again);
+    } finally {
+      drain.running = false;
     }
   }, [generation]);
   useEffect(() => {
@@ -103,16 +133,30 @@ export function useJobLiveActivity(activities: LiveActivities = liveActivities):
     return () => subscription.remove();
   }, [activities, flushTokens]);
 
-  // Each new live view: the activity started with the first, shown on it after.
+  // The session goes (a sign-out, another account signing in): its activities end, and its
+  // waiting tokens are never sent under the next one.
+  useEffect(
+    () =>
+      onSignOut(() => {
+        pending.current.clear();
+        void activities.endAll();
+      }),
+    [activities],
+  );
+
+  // Each new live view: the activity started with the first (in the foreground), shown on it after.
   const shown = useRef<JobLive | null>(null);
   useEffect(() => {
     const data = live.data;
     if (data === undefined || jobId === null || shown.current === data) return;
+    const running = runningJobId === jobId;
+    if (!running && !foreground) return;
     shown.current = data;
-    if (runningJobId === jobId) void activities.update(jobId, data);
-    else activities.start(jobId, activeLanguage(), data);
+    if (running) void activities.update(jobId, data);
+    // Refused: the same view may start it at the retry.
+    else if (!activities.start(jobId, activeLanguage(), data)) shown.current = null;
     void flushTokens();
-  }, [activities, flushTokens, jobId, live.data, runningJobId]);
+  }, [activities, flushTokens, foreground, jobId, live.data, runningJobId]);
 
   // The job left the live view here (confirmed, cancelled): its cached answer says so at once.
   const watchedRequestId = seen !== null && seen.jobId === runningJobId ? seen.requestId : null;

@@ -43,8 +43,9 @@ export interface LiveActivityNative {
 
 const HOUR_MS = 60 * 60 * 1000;
 /**
- * ActivityKit ends an activity eight hours after it started, whatever the app does; the app ends
- * one it finds past that age too, so no job outlives it on the lock screen.
+ * ActivityKit ends an activity eight hours after it started, whatever the app does (its ended
+ * presentation may stay on the lock screen up to four hours more); the app ends one it finds past
+ * that age too.
  */
 export const LIVE_ACTIVITY_MAX_AGE_MS = 8 * HOUR_MS;
 
@@ -66,9 +67,11 @@ export type LiveActivities = ReturnType<typeof createLiveActivities>;
  * without the module): everything then does nothing. A native failure is swallowed: the activity
  * is an extra on the lock screen, never a reason for the app to fail.
  *
- * A job gets one start in this process: a second call, an activity already running for it (from
- * before a restart), or one the user swiped away never makes another. After `end`, the job's
- * activity is neither started nor updated again.
+ * A job gets one activity in this process: a second call, an activity already running for it
+ * (from before a restart), or one the user swiped away never makes another. A start ActivityKit
+ * refused is tried again after `retryRefused` (at each return to the foreground). After `end`,
+ * the job's activity is neither started nor updated again. `endAll` ends every activity with the
+ * session they belong to, and the next session starts afresh.
  *
  * It is an external store for React (`subscribe`, `version`): each change it makes (a start, an
  * end, an activity found gone) is told to its subscribers, which read it again.
@@ -77,6 +80,10 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
   // The jobs that had an activity on this phone in this process: started here, or listed.
   const known = new Set<string>();
   const ended = new Set<string>();
+  // Jobs whose start ActivityKit refused, until `retryRefused`.
+  const refused = new Set<string>();
+  // Activities `endAll` is ending: never listed again, though ActivityKit may still show them.
+  const ending = new Set<string>();
   const listeners = new Set<() => void>();
   let version = 0;
 
@@ -87,7 +94,7 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
   const list = (): RunningActivity[] => {
     let activities: RunningActivity[];
     try {
-      activities = native?.listActivities() ?? [];
+      activities = (native?.listActivities() ?? []).filter((activity) => !ending.has(activity.id));
     } catch {
       return [];
     }
@@ -102,7 +109,8 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
       return false;
     }
   };
-  const mayStart = (jobId: string): boolean => !known.has(jobId) && !ended.has(jobId);
+  const mayStart = (jobId: string): boolean =>
+    !known.has(jobId) && !ended.has(jobId) && !refused.has(jobId);
 
   const end = async (jobId: string): Promise<void> => {
     if (!ended.has(jobId)) {
@@ -143,19 +151,30 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
       return list().find((activity) => !ended.has(activity.jobId))?.jobId ?? null;
     },
 
-    /** Starts the job's activity with `live`; true when it started. Never two for one job. */
+    /**
+     * Starts the job's activity with `live`; true when it started. Never two for one job: one
+     * already running is kept (`list` records it). A refusal is recorded apart, for `retryRefused`.
+     */
     start(jobId: string, language: string, live: JobLive): boolean {
       if (native === null || !mayStart(jobId) || !enabled()) return false;
       try {
         if (runningOf(jobId).length > 0) return false;
         native.startActivity(jobId, language, now(), contentOf(live));
+        known.add(jobId);
         return true;
       } catch {
+        refused.add(jobId);
         return false;
       } finally {
-        known.add(jobId);
         changed();
       }
+    },
+
+    /** Lets the jobs whose start ActivityKit refused try once more. */
+    retryRefused(): void {
+      if (refused.size === 0) return;
+      refused.clear();
+      changed();
     },
 
     /** Shows `live` on the job's activity; false when none runs (ended, or swiped away). */
@@ -181,6 +200,28 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
     /** Calls `listener` with each push token ActivityKit gives an activity (a new one replaces). */
     onPushToken(listener: (event: PushTokenEvent) => void): { remove(): void } {
       return native?.addPushTokenListener(listener) ?? { remove: () => undefined };
+    },
+
+    /**
+     * Ends every activity on this phone, at once for its readers, and forgets this process's jobs:
+     * the session they belong to is gone (a sign-out, another account signing in).
+     */
+    async endAll(): Promise<void> {
+      const shown = list();
+      known.clear();
+      ended.clear();
+      refused.clear();
+      for (const activity of shown) ending.add(activity.id);
+      changed();
+      if (native === null) return;
+      await Promise.all(
+        shown.map((activity) =>
+          native
+            .endActivity(activity.id)
+            .catch(() => undefined)
+            .finally(() => ending.delete(activity.id)),
+        ),
+      );
     },
 
     /** Ends the activities past `LIVE_ACTIVITY_MAX_AGE_MS`. */
