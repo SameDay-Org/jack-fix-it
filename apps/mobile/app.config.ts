@@ -10,6 +10,8 @@ import { appendFileSync } from "fs";
 import { join } from "path";
 import en from "./src/i18n/locales/en.json";
 import es from "./src/i18n/locales/es.json";
+// Type only: Expo loads the plugin itself from its path (`plugins` below).
+import type { LiveActivityOptions } from "./plugins/live-activity";
 import { colors } from "./src/theme/tokens.json";
 
 // Stripe's compileOnly push-provisioning dependency
@@ -81,6 +83,14 @@ const PERMISSION_PROMPTS = {
     NSMotionUsageDescription: es.permissions.motion,
     NSLocationWhenInUseUsageDescription: es.permissions.location,
   },
+};
+
+// The customer's ongoing job on the iPhone's lock screen and Dynamic Island (#597; a change here
+// needs a new dev build): its words from the catalogs (English first, the fallback), its colors
+// from the tokens.
+const LIVE_ACTIVITY: LiveActivityOptions = {
+  copy: { en: en.liveActivity, es: es.liveActivity },
+  colors,
 };
 
 const BOOT_COMPLETED = "android.permission.RECEIVE_BOOT_COMPLETED";
@@ -240,6 +250,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           // without a secret token now; the public `pk.` token is read at runtime
           // (EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN). It adds no permission the app does not hold already.
           "@rnmapbox/maps",
+          // The customer's ongoing job as an iPhone Live Activity (#597): see LIVE_ACTIVITY.
+          ["./plugins/live-activity", LIVE_ACTIVITY],
         ],
         locales: {
           en: { ios: PERMISSION_PROMPTS.en },
