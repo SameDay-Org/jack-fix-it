@@ -8,8 +8,9 @@ Pod::Spec.new do |s|
   s.description    = s.summary
   s.author         = ''
   s.homepage       = 'https://docs.expo.dev/modules/'
-  # ActivityKit's content API (ActivityContent, staleness) starts at iOS 16.2.
-  s.platforms      = { :ios => '16.2' }
+  # ExpoModulesCore's minimum, which autolinking gives local pods anyway (ActivityKit's content
+  # API, ActivityContent, needs 16.2).
+  s.platforms      = { :ios => '16.4' }
   s.source         = { git: '' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'

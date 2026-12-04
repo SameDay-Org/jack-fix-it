@@ -1,5 +1,6 @@
 import ActivityKit
 import ExpoModulesCore
+import Foundation
 
 /// The content JavaScript sends (`LiveActivityContent`, src/features/jobs/liveActivity.ts).
 struct LiveActivityContentRecord: Record {
@@ -26,8 +27,10 @@ struct LiveActivityContentRecord: Record {
 /// and hands JavaScript each push token ActivityKit gives one (`onPushToken`, hex, as the API
 /// keeps it for its APNs updates). Activities are started with push updates on (`.token`).
 public final class LiveActivityModule: Module {
-  /// Activities whose push tokens are already followed.
+  /// Activities whose push tokens are already followed. `startActivity` (the JavaScript thread) and
+  /// `OnStartObserving` (an async function) reach it from different threads: under `followedLock`.
   private var followed = Set<String>()
+  private let followedLock = NSLock()
 
   public func definition() -> ModuleDefinition {
     Name("LiveActivity")
@@ -87,7 +90,10 @@ public final class LiveActivityModule: Module {
 
   /// Sends each token of `activity`, the current one first; ActivityKit may replace it any time.
   private func followPushTokens(of activity: Activity<JobActivityAttributes>) {
-    guard followed.insert(activity.id).inserted else { return }
+    followedLock.lock()
+    let isNew = followed.insert(activity.id).inserted
+    followedLock.unlock()
+    guard isNew else { return }
     let activityId = activity.id
     let jobId = activity.attributes.jobId
     Task { [weak self] in

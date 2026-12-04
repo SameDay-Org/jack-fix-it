@@ -179,6 +179,8 @@ const withExtensionFiles: ConfigPlugin<LiveActivityOptions> = (config, options) 
 
 type BuildSettings = Record<string, unknown>;
 type ProjectObjects = Record<string, Record<string, unknown> | undefined>;
+/** A target's reference to one of its build phases. */
+type PhaseRef = { value: string; comment: string };
 
 /** The app target's Release settings that the extension shares (`SHARED_SETTINGS`). */
 function sharedSettings(objects: ProjectObjects, configurationListId: string): BuildSettings {
@@ -203,7 +205,9 @@ const withExtensionTarget: ConfigPlugin<{ bundleIdentifier: string }> = (
 ) =>
   withXcodeProject(config, (mod) => {
     const project = mod.modResults;
-    // A prebuild without --clean finds the target from the last one (null when there is none).
+    // A prebuild without --clean finds the target from the last one (null when there is none) and
+    // leaves it as it is: a file added to targets/job-live since needs `expo prebuild --clean`
+    // (EAS always prebuilds clean).
     if (project.pbxTargetByName(TARGET_NAME)) return mod;
     const objects = project.hash.project.objects as unknown as ProjectObjects;
     const app = project.getFirstTarget();
@@ -295,6 +299,16 @@ const withExtensionTarget: ConfigPlugin<{ bundleIdentifier: string }> = (
       comment: `${product.basename} in ${EMBED_PHASE}`,
     });
     project.addToPbxBuildFileSection(product);
+    // Right after the app's Resources, ahead of its script phases: an embed phase after "Bundle
+    // React Native code and images" (a script with no declared outputs) can make Xcode report a
+    // build cycle.
+    const phases = app.firstTarget.buildPhases as PhaseRef[];
+    const [embedRef] = phases.splice(
+      phases.findIndex((phase) => phase.value === embed.uuid),
+      1,
+    );
+    const resources = phases.findIndex((phase) => phase.comment === "Resources");
+    phases.splice(resources === -1 ? phases.length : resources + 1, 0, embedRef);
 
     const group = project.addPbxGroup([...sources, INFO_PLIST], TARGET_NAME, TARGET_NAME);
     const mainGroup = project.getFirstProject().firstProject.mainGroup;
