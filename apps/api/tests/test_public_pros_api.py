@@ -420,8 +420,11 @@ async def test_nothing_private_about_anyone_is_in_either_answer(
 
 
 async def test_the_job_s_pro_card_carries_the_computed_rating(
-    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+    app: FastAPI, db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
+    # The paid job's card signs the pro's photo (item 5); the public profile never shows it.
+    storage = FakeStorage()
+    app.state.storage = storage  # what get_storage, behind the lazy provider, hands out
     job = await make_job(db_session, world, JobStatus.SCHEDULED)
     await rate(db_session, world.pro.profile_id, 5, 4)
 
@@ -432,6 +435,7 @@ async def test_the_job_s_pro_card_carries_the_computed_rating(
     assert response.status_code == 200, response.text
     card = response.json()["pro"]
     assert (card["rating_avg"], card["rating_count"], card["jobs_count"]) == ("4.5", 2, 2)
+    assert card["photo_url"] == f"https://storage.example.invalid/get/{PHOTO}?sig=fake"
 
 
 # --- Rate limit -------------------------------------------------------------------------------

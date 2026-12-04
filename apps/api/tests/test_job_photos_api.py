@@ -1102,8 +1102,9 @@ async def test_pro_job_read_query_count_unchanged(
 
     # develop's count before #343, photos or not: the counts come from the rows already loaded.
     # 15 since #68: one read of the page's transfer rows (the pro's payout), whatever the
-    # number of jobs.
-    assert counts == [15, 15]
+    # number of jobs. 16 since item 5: one read of the page's customers' photo keys, whatever
+    # the number of jobs.
+    assert counts == [16, 16]
 
 
 # Permissions and logs
