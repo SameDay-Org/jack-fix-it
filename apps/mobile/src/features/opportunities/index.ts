@@ -9,6 +9,7 @@ export {
 export type { OpportunityCategory, OpportunityLocation } from "./format";
 export { OpportunityDetailScreen } from "./OpportunityDetailScreen";
 export { OpportunityMedia } from "./OpportunityMedia";
+export { OpportunityPhotosScreen } from "./OpportunityPhotosScreen";
 export { QuoteFormScreen } from "./QuoteFormScreen";
 export type { OpportunityMediaProps } from "./OpportunityMedia";
 export { StateCard } from "./StateCard";

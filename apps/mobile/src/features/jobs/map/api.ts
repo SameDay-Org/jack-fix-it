@@ -1,7 +1,7 @@
 import type { ApiSchema } from "@jack/shared";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { apiGet, ApiError, useSession, useSessionGeneration } from "@/api";
 
@@ -79,6 +79,33 @@ const isRefusal = (error: unknown): boolean =>
  * `refused` turns true, nothing more is asked for, and what the cache held of the pro's position
  * and route is removed, so no screen can draw them again. A map mounted later asks once more.
  */
+/**
+ * The live route's time left (`duration_s`) as the map last fetched it, for words that must agree
+ * with the map's card; null without one. It only reads the map's cache, never asks itself, so it
+ * follows the map: nothing while there is no route, and gone the moment a refusal removes it. It
+ * watches the cache entry itself rather than a query observer: a removed query never tells the
+ * observers still mounted on it, which would keep the last duration on screen.
+ */
+export function useRouteSeconds(jobId: string, enabled: boolean): number | null {
+  const client = useQueryClient();
+  const generation = useSessionGeneration();
+  const queryKey = useMemo(() => jobRouteQueryKey(jobId, generation), [jobId, generation]);
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const hash = hashKey(queryKey);
+      return client.getQueryCache().subscribe((event) => {
+        if (event.query.queryHash === hash) onChange();
+      });
+    },
+    [client, queryKey],
+  );
+  const seconds = useSyncExternalStore(
+    subscribe,
+    () => client.getQueryData<JobRoute | null>(queryKey)?.duration_s ?? null,
+  );
+  return enabled ? seconds : null;
+}
+
 export function useLiveTracking(jobId: string, enabled: boolean) {
   const client = useQueryClient();
   const generation = useSessionGeneration();

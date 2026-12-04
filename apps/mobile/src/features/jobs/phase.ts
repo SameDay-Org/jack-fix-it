@@ -29,6 +29,7 @@ export type JobPhase =
 const CHECKED_IN = "checked_in";
 const STATUS_CHANGED = "status_changed";
 const MINUTE_MS = 60_000;
+const SECONDS_PER_MINUTE = 60;
 
 /** The pro checked in with the arrival code: the API cleared the code and logged the event. */
 const checkedInAt = (job: CustomerJob): JobTimelineEntry | undefined =>
@@ -114,18 +115,50 @@ export type Eta =
   /** Close enough to count down: "in 12 min". */
   | { kind: "close"; at: number; minutes: number }
   | { kind: "later"; at: number }
-  /** The time passed and the pro has not checked in. */
+  /** The arrival is at most `dueMinutes` away (or passed) and the pro has not checked in. */
   | { kind: "due"; at: number };
 
-/** Where the ETA stands at `now`; null without one (only set by On my way). */
-export function etaOf(etaAt: string | null, now: number, closeMinutes: number): Eta | null {
+/** The band of an arrival `minutes` away: due at or below `dueMinutes`, close to `closeMinutes`. */
+function band(at: number, minutes: number, closeMinutes: number, dueMinutes: number): Eta {
+  if (minutes <= dueMinutes) return { kind: "due", at };
+  return minutes <= closeMinutes ? { kind: "close", at, minutes } : { kind: "later", at };
+}
+
+/**
+ * Where the ETA the pro gave stands at `now`; null without one (only set by On my way). It is due
+ * once it passed, or `dueMinutes` before it where a screen says so (`jobsConfig.etaDueMinutes`).
+ */
+export function etaOf(
+  etaAt: string | null,
+  now: number,
+  closeMinutes: number,
+  dueMinutes = 0,
+): Eta | null {
   if (etaAt === null) return null;
   const at = Date.parse(etaAt);
   if (!Number.isFinite(at)) return null;
-  const minutes = Math.ceil((at - now) / MINUTE_MS);
-  if (minutes <= 0) return { kind: "due", at };
-  return minutes <= closeMinutes ? { kind: "close", at, minutes } : { kind: "later", at };
+  return band(at, Math.ceil((at - now) / MINUTE_MS), closeMinutes, Math.max(0, dueMinutes));
 }
+
+/**
+ * The arrival from the live route's time left (`duration_s`, #351), in the whole minutes the
+ * map's card shows (at least one), so the line under the map never says another time.
+ */
+export function routeEtaOf(
+  durationS: number,
+  now: number,
+  closeMinutes: number,
+  dueMinutes: number,
+): Eta {
+  const minutes = Math.max(1, Math.round(durationS / SECONDS_PER_MINUTE));
+  return band(now + minutes * MINUTE_MS, minutes, closeMinutes, dueMinutes);
+}
+
+/**
+ * What the screen knows of the pro's arrival beyond the ETA they gave: the live route's time
+ * left while the map shows one, and the minutes at or below which the arrival is "any minute".
+ */
+export type LiveArrival = { routeSeconds?: number | null; dueMinutes?: number };
 
 /** The local calendar day of an instant, to tell today's times from other days'. */
 const dayKey = (at: number): string => {
@@ -162,6 +195,7 @@ export function jobText(
   now: number,
   closeMinutes: number,
   locale: string = formatLocale(),
+  { routeSeconds = null, dueMinutes = 0 }: LiveArrival = {},
 ): JobText {
   const { lead, inline } = proNames(t, job);
   const moment = (entry: JobTimelineEntry | undefined) => {
@@ -181,7 +215,15 @@ export function jobText(
     case "onTheWay":
       return {
         headline: t("jobs.headline.onTheWay", { name: lead }),
-        support: etaText(t, etaOf(job.eta_at, now, closeMinutes), now, locale),
+        // The live route's time left wins over the ETA the pro gave: the map's card says it too.
+        support: etaText(
+          t,
+          routeSeconds === null
+            ? etaOf(job.eta_at, now, closeMinutes, dueMinutes)
+            : routeEtaOf(routeSeconds, now, closeMinutes, dueMinutes),
+          now,
+          locale,
+        ),
       };
     case "arrived": {
       const at = moment(checkedInAt(job));

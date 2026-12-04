@@ -1,14 +1,20 @@
 import "@/i18n";
 
 import { act, screen } from "@testing-library/react-native";
-import { AppState as appStateApi, Image, type AppStateStatus } from "react-native";
+import { AppState as appStateApi, Image, Text, type AppStateStatus } from "react-native";
 import { useReducedMotion as reduceMotionMock } from "react-native-reanimated";
 
 import { ApiError, apiGet, NetworkError } from "@/api";
 
 import { navigation, newQueryClient, renderWithQuery } from "../../../quotes/__tests__/helpers";
 import type { JobPhase } from "../../phase";
-import { proLocationQueryKey, jobRouteQueryKey, type JobRoute, type ProPosition } from "../api";
+import {
+  proLocationQueryKey,
+  jobRouteQueryKey,
+  useRouteSeconds,
+  type JobRoute,
+  type ProPosition,
+} from "../api";
 import { liveMapConfig } from "../config";
 import { JobHero } from "../LiveMapSection";
 
@@ -102,7 +108,7 @@ const appState = {
   },
 };
 
-function hero(phase: JobPhase, refetch = jest.fn(async () => undefined)) {
+function hero(phase: JobPhase, refetch: () => Promise<unknown> = jest.fn(async () => undefined)) {
   return (
     <JobHero
       jobId={JOB_ID}
@@ -511,6 +517,31 @@ describe("JobHero's live map when the API says no", () => {
     await advance(POLL_MS);
     expect(refetch).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("live-map-view")).toBeNull();
+  });
+
+  it("on 409 for the route: the arrival words drop its time at once, even when the job's refresh fails (#6)", async () => {
+    const client = newQueryClient();
+    // The job's refresh fails (offline): it draws nothing new, so only the route's removal can.
+    const refetch = jest.fn(async () => ({ status: "error", error: new NetworkError(false) }));
+    // The job screen's arrival line reads the route's time left beside the map, not through it.
+    function Arrival() {
+      return <Text testID="arrival-seconds">{String(useRouteSeconds(JOB_ID, true))}</Text>;
+    }
+    await renderWithQuery(
+      <>
+        {hero("onTheWay", refetch)}
+        <Arrival />
+      </>,
+      client,
+    );
+    await screen.findByTestId("live-map-view");
+    expect(screen.getByTestId("arrival-seconds").props.children).toBe(String(ROUTE.duration_s));
+
+    api.route = refuse(409);
+    await advance(POLL_MS);
+    expect(client.getQueryData(jobRouteQueryKey(JOB_ID, 1))).toBeUndefined();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("arrival-seconds").props.children).toBe("null");
   });
 
   it("refused from the first answer: no map, nothing kept, no second request", async () => {
