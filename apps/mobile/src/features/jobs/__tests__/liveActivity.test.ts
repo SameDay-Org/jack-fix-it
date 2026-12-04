@@ -4,6 +4,7 @@ import { join } from "path";
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 
+import { deferred } from "../../../api/__tests__/helpers";
 import {
   contentOf,
   createLiveActivities,
@@ -204,7 +205,7 @@ describe("liveActivity.end", () => {
     expect(fake.native.startActivity).not.toHaveBeenCalled();
   });
 
-  it("endAll ends every activity with the session, at once for its readers; the next starts afresh", () => {
+  it("endAll ends every activity with the session, at once for its readers", () => {
     const fake = fakeLiveActivities({
       running: [{ id: "earlier", jobId: OTHER_JOB, startedAt: NOW }],
     });
@@ -221,8 +222,55 @@ describe("liveActivity.end", () => {
     expect(activities.runningJobId()).toBeNull();
     expect(fake.native.endActivity).toHaveBeenCalledWith("earlier");
     expect(fake.native.endActivity).toHaveBeenCalledWith("activity-1");
-    // The same customer signs in again: their job on the way may get an activity again.
+  });
+
+  // #659 review round 2: the same customer signs back in while ActivityKit is still ending.
+  it("keeps the job from starting again until ActivityKit has ended the last session's activity", async () => {
+    const fake = fakeLiveActivities();
+    const activities = createLiveActivities(fake.native, now);
+    activities.start(JOB, "en", liveView());
+    const nativeEnd = deferred<void>();
+    fake.native.endActivity.mockImplementationOnce((id: string) =>
+      nativeEnd.promise.then(() => fake.dismiss(id)),
+    );
+    const listener = jest.fn();
+    activities.subscribe(listener);
+
+    const ending = activities.endAll();
+    // The next session's start, while the old activity is still on the lock screen.
+    expect(activities.mayStart(JOB)).toBe(false);
+    expect(activities.start(JOB, "en", liveView())).toBe(false);
+    expect(fake.state.activities).toHaveLength(1);
+
+    nativeEnd.resolve();
+    await ending;
+
+    // Told when the job is free again; then it starts, once.
+    expect(listener).toHaveBeenCalledTimes(2);
     expect(activities.mayStart(JOB)).toBe(true);
+    expect(activities.start(JOB, "en", liveView())).toBe(true);
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(2);
+    expect(fake.state.activities).toHaveLength(1);
+  });
+
+  it("starts no second activity when ActivityKit fails to end the last session's", async () => {
+    const fake = fakeLiveActivities();
+    const activities = createLiveActivities(fake.native, now);
+    activities.start(JOB, "en", liveView());
+    fake.native.endActivity.mockImplementationOnce(() =>
+      Promise.reject(new Error("ActivityKit could not end it")),
+    );
+    const listener = jest.fn();
+    activities.subscribe(listener);
+
+    await activities.endAll();
+
+    // Still on the lock screen: the next session finds it (and updates or ends it), never a twin.
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(activities.runningJobId()).toBe(JOB);
+    expect(activities.start(JOB, "en", liveView())).toBe(false);
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(fake.state.activities).toHaveLength(1);
   });
 
   it("ends activities eight hours after they started, at the latest", async () => {

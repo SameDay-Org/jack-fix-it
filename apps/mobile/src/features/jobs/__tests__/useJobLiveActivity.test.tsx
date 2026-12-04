@@ -471,6 +471,32 @@ describe("useJobLiveActivity", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  // #659 review round 2: signing out and back in while ActivityKit is still ending.
+  it("gives the same customer signing back in one activity, once the last one has ended", async () => {
+    const fake = fakeLiveActivities();
+    const client = await mount(createLiveActivities(fake.native));
+    const nativeEnd = deferred<void>();
+    fake.native.endActivity.mockImplementationOnce((id: string) =>
+      nativeEnd.promise.then(() => fake.dismiss(id)),
+    );
+
+    // Signed out, then the same customer signs back in: their job is still on the way.
+    await forgetSession(client);
+    await poll();
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(fake.state.activities).toHaveLength(1);
+
+    await act(async () => {
+      nativeEnd.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await settled();
+    await settled();
+
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(2);
+    expect(fake.state.activities.map((activity) => activity.id)).toEqual(["activity-2"]);
+  });
+
   it("keeps the activity through a remount (navigation is not a sign-out)", async () => {
     const fake = fakeLiveActivities();
     const activities = createLiveActivities(fake.native);

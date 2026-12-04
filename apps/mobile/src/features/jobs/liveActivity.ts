@@ -82,8 +82,10 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
   const ended = new Set<string>();
   // Jobs whose start ActivityKit refused, until `retryRefused`.
   const refused = new Set<string>();
-  // Activities `endAll` is ending: never listed again, though ActivityKit may still show them.
-  const ending = new Set<string>();
+  // Activities `endAll` is ending, by id, with their job: hidden from readers (their session is
+  // gone), and their job kept from starting again until ActivityKit has settled the end.
+  const ending = new Map<string, string>();
+  const isEnding = (jobId: string): boolean => [...ending.values()].includes(jobId);
   const listeners = new Set<() => void>();
   let version = 0;
 
@@ -110,7 +112,7 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
     }
   };
   const mayStart = (jobId: string): boolean =>
-    !known.has(jobId) && !ended.has(jobId) && !refused.has(jobId);
+    !known.has(jobId) && !ended.has(jobId) && !refused.has(jobId) && !isEnding(jobId);
 
   const end = async (jobId: string): Promise<void> => {
     if (!ended.has(jobId)) {
@@ -204,14 +206,18 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
 
     /**
      * Ends every activity on this phone, at once for its readers, and forgets this process's jobs:
-     * the session they belong to is gone (a sign-out, another account signing in).
+     * the session they belong to is gone (a sign-out, another account signing in). Each job stays
+     * kept from starting until ActivityKit has settled its activity's end, so the next session
+     * never puts a second one beside it; its readers are told then. An end that failed leaves the
+     * activity on the lock screen, listed again: the next session finds it (and updates or ends
+     * it) instead of starting another.
      */
     async endAll(): Promise<void> {
       const shown = list();
       known.clear();
       ended.clear();
       refused.clear();
-      for (const activity of shown) ending.add(activity.id);
+      for (const activity of shown) ending.set(activity.id, activity.jobId);
       changed();
       if (native === null) return;
       await Promise.all(
@@ -219,7 +225,10 @@ export function createLiveActivities(native: LiveActivityNative | null, now = Da
           native
             .endActivity(activity.id)
             .catch(() => undefined)
-            .finally(() => ending.delete(activity.id)),
+            .finally(() => {
+              ending.delete(activity.id);
+              changed();
+            }),
         ),
       );
     },
