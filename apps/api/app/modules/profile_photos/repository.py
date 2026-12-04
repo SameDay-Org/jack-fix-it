@@ -51,14 +51,18 @@ class ProfilePhotoCopyRepository:
             owner: key for owner, key in await self._session.execute(statement) if key is not None
         }
 
-    async def unused(self, photos: Subquery, limit: int) -> list[tuple[uuid.UUID, str | None]]:
-        """(row id, safe key) of the settled copies (ready or failed) of keys no longer among
-        `photos`, oldest first, at most `limit`: a photo replaced or removed, or an account
-        deleted. A pending one is left until its copy settles."""
+    async def unused(
+        self, photos: Subquery, settled_before: datetime, limit: int
+    ) -> list[tuple[uuid.UUID, str | None]]:
+        """(row id, safe key) of the copies of keys no longer among `photos` (a photo replaced
+        or removed, an account deleted) that settled (ready or failed) before `settled_before`,
+        oldest first, at most `limit`. A pending one, or one settled since, is left: its copy's
+        upload may still land (see service.unused)."""
         statement = (
             select(ProfilePhotoCopy.id, ProfilePhotoCopy.safe_key)
             .where(
                 ProfilePhotoCopy.safe_status != MediaSafeStatus.PENDING,
+                ProfilePhotoCopy.updated_at < settled_before,
                 ~exists().where(photos.c.file_key == ProfilePhotoCopy.file_key),
             )
             .order_by(ProfilePhotoCopy.created_at, ProfilePhotoCopy.id)
@@ -75,17 +79,15 @@ class ProfilePhotoCopyRepository:
         )
         return len((await self._session.scalars(statement)).all())
 
-    async def delete_owned(
-        self, owner_id: uuid.UUID
-    ) -> list[tuple[uuid.UUID, str | None, MediaSafeStatus]]:
-        """Deletes every copy of the owner's photos: (row id, safe key, status) of each."""
+    async def delete_owned(self, owner_id: uuid.UUID) -> list[tuple[uuid.UUID, str | None]]:
+        """Deletes every copy of the owner's photos: (row id, safe key) of each."""
         statement = (
             delete(ProfilePhotoCopy)
             .where(ProfilePhotoCopy.owner_id == owner_id)
-            .returning(ProfilePhotoCopy.id, ProfilePhotoCopy.safe_key, ProfilePhotoCopy.safe_status)
+            .returning(ProfilePhotoCopy.id, ProfilePhotoCopy.safe_key)
             .execution_options(synchronize_session=False)
         )
-        return [(row, key, status) for row, key, status in await self._session.execute(statement)]
+        return [(row, key) for row, key in await self._session.execute(statement)]
 
     async def stale_pending(
         self, before: datetime, limit: int

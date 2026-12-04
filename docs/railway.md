@@ -363,8 +363,9 @@ The worker makes the profile photos' safe copies (#655, Cesar 2026-12-04): the o
 job is shown a profile photo only as its copy, under an opaque key with no user id, metadata
 stripped. The `copy_profile_photos` cron, every `PROFILE_PHOTO_COPY_MINUTES` (5), adds the copy
 of up to `PROFILE_PHOTO_COPY_BATCH_SIZE` (100) photos without one (the existing ones first: the
-backfill) and deletes the copies of photos no longer shown; `apps/api/.env.example` explains each
-setting. Until a photo's copy is ready, the other party sees no photo. The originals stay where
+backfill) and deletes the copies of photos no longer shown, once each has been settled for
+`MEDIA_SANITIZE_JOB_TIMEOUT_SECONDS` (a timed-out upload can land late); `apps/api/.env.example`
+explains each setting. Until a photo's copy is ready, the other party sees no photo. The originals stay where
 they are, and their owner still sees them (expand only). The backfill is complete when this
 returns 0 (run it on staging, then production, before any contract step; a copy that failed,
 a file that cannot be made safe, keeps it above 0 and shows as `safe_status = 'failed'`):

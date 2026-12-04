@@ -7,6 +7,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from arq.worker import Function
@@ -28,6 +29,10 @@ logger = logging.getLogger(__name__)
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 async def sanitize_profile_photos(ctx: dict[str, Any], owner_id: str, row_ids: list[str]) -> str:
     """ARQ task: makes the safe copy of each pending photo among `row_ids` of one owner."""
     rows = ProfilePhotoRows([uuid.UUID(row_id) for row_id in row_ids])
@@ -39,13 +44,14 @@ def profile_photo_sanitize_task(settings: Settings) -> Function:
     return media_copy_task(sanitize_profile_photos, settings)
 
 
-async def copy_profile_photos(ctx: dict[str, Any]) -> None:
+async def copy_profile_photos(ctx: dict[str, Any], clock: Callable[[], datetime] = utc_now) -> None:
     """ARQ cron, every PROFILE_PHOTO_COPY_MINUTES: adds a pending copy for up to
     PROFILE_PHOTO_COPY_BATCH_SIZE shown photos that have none and queues each one's copy (one
     the queue misses, the media sweep queues later); then deletes up to as many copies of
-    photos no longer shown, their files first. A copy whose files the storage could not all
-    delete stays for the next run. Without a storage (development) nothing is deleted. Nothing
-    raises out of it; logs carry ids and counts only."""
+    photos no longer shown that settled MEDIA_SANITIZE_JOB_TIMEOUT_SECONDS ago (no upload of
+    theirs can still land: service.py), their files first. A copy whose files the storage could
+    not all delete stays for the next run. Without a storage (development) nothing is deleted.
+    Nothing raises out of it; logs carry ids and counts only."""
     sessions: SessionFactory = ctx["session_factory"]
     settings: Settings = ctx["settings"]
     queue: JobQueue = ctx["redis"]
@@ -68,7 +74,8 @@ async def copy_profile_photos(ctx: dict[str, Any]) -> None:
                 continue
             counts["queued"] += 1
         if storage is not None:
-            counts["released"] = await _release(sessions, storage, limit, counts)
+            settle = timedelta(seconds=settings.media_sanitize_job_timeout_seconds)
+            counts["released"] = await _release(sessions, storage, clock() - settle, limit, counts)
     # A batch that cannot be read or written, or a storage that does not answer, ends the run;
     # the next one reads it again. By class only: a database error's text can hold SQL literals.
     except Exception as error:  # noqa: BLE001
@@ -78,11 +85,16 @@ async def copy_profile_photos(ctx: dict[str, Any]) -> None:
 
 
 async def _release(
-    sessions: SessionFactory, storage: Storage, limit: int, counts: dict[str, int]
+    sessions: SessionFactory,
+    storage: Storage,
+    settled_before: datetime,
+    limit: int,
+    counts: dict[str, int],
 ) -> int:
-    """Deletes the files, then the rows, of up to `limit` copies of photos no longer shown."""
+    """Deletes the files, then the rows, of up to `limit` copies of photos no longer shown that
+    settled before `settled_before`."""
     async with sessions() as session:
-        unused = await ProfilePhotoCopies(session).unused(limit)
+        unused = await ProfilePhotoCopies(session).unused(settled_before, limit)
     if not unused:
         return 0
     keys = [key for _, row_keys in unused for key in row_keys]

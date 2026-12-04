@@ -31,7 +31,7 @@ from app.modules.requests.media_copies import safe_key_for
 from app.modules.uploads.party_photos import PartyPhotoSigner
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
-from tests.conftest import make_settings
+from tests.conftest import TEST_STORAGE_SETTINGS, make_settings
 from tests.job_world import (
     JobWorld,
     Party,
@@ -68,9 +68,30 @@ def signed(key: str) -> str:
     return f"https://storage.example.invalid/get/{key}?sig=fake"
 
 
+# How the storage breaks (as in test_card_photo_rollback): S3_* unset, or an endpoint Settings
+# accepts and botocore refuses while building the client (#655 round 2); and what each raises.
+BROKEN_STORAGE: dict[str, tuple[dict[str, object], str]] = {
+    "unconfigured": ({}, "StorageNotConfiguredError"),
+    "invalid_endpoint": (
+        TEST_STORAGE_SETTINGS | {"s3_endpoint_url": "invalid-endpoint"},
+        "StorageMisconfiguredError",
+    ),
+}
+broken_storage = pytest.mark.parametrize("settings", list(BROKEN_STORAGE), indirect=True)
+
+
 @pytest.fixture
-def settings() -> Settings:
-    return make_settings(download_url_ttl_seconds=TTL)
+def settings(request: pytest.FixtureRequest) -> Settings:
+    """Without S3_*, or the broken storage a test's `settings` parameter names."""
+    overrides = BROKEN_STORAGE[request.param][0] if hasattr(request, "param") else {}
+    return make_settings(download_url_ttl_seconds=TTL, **overrides)
+
+
+def failure(settings: Settings) -> str:
+    """The error type the real provider raises under these settings."""
+    if settings.s3_endpoint_url is None:
+        return BROKEN_STORAGE["unconfigured"][1]
+    return BROKEN_STORAGE["invalid_endpoint"][1]
 
 
 @pytest.fixture
@@ -382,9 +403,9 @@ async def test_photo_url_stays_null_before_payment(
 
 
 @pytest.fixture
-def unconfigured_storage(app: FastAPI) -> None:
-    """The real lazy provider with the test settings' missing S3_* configuration: get_storage
-    raises StorageNotConfiguredError at the first photo to sign."""
+def lazy_storage(app: FastAPI) -> None:
+    """The real lazy provider with the test's broken settings (BROKEN_STORAGE): get_storage
+    raises at the first photo to sign, before any network call."""
     app.state.storage = None
 
 
@@ -398,12 +419,14 @@ def unsigned(caplog: pytest.LogCaptureFixture, *keys: str) -> list[str]:
     return [vars(record)["error"] for record in records]
 
 
-@pytest.mark.usefixtures("unconfigured_storage")
+@broken_storage
+@pytest.mark.usefixtures("lazy_storage")
 async def test_start_with_an_unsignable_photo_answers_200_and_stays_committed(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     caplog: pytest.LogCaptureFixture,
+    settings: Settings,
 ) -> None:
     job = await make_job(db_session, world, JobStatus.ON_THE_WAY, checked_in_at=datetime.now(UTC))
     job_id = job.id
@@ -420,15 +443,17 @@ async def test_start_with_an_unsignable_photo_answers_200_and_stays_committed(
     assert (body["status"], body["customer_photo_url"]) == ("in_progress", None)
     await db_session.rollback()  # what the action committed, nothing it left pending
     assert (await job_row(db_session, job_id)).status is JobStatus.IN_PROGRESS
-    assert unsigned(caplog, key) == ["StorageNotConfiguredError"]
+    assert unsigned(caplog, key) == [failure(settings)]
 
 
-@pytest.mark.usefixtures("unconfigured_storage")
+@broken_storage
+@pytest.mark.usefixtures("lazy_storage")
 async def test_confirm_with_an_unsignable_photo_answers_200_and_stays_committed(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     caplog: pytest.LogCaptureFixture,
+    settings: Settings,
 ) -> None:
     job = await make_job(db_session, world, JobStatus.COMPLETED, completed_at=datetime.now(UTC))
     job_id, request_id = job.id, job.request_id
@@ -445,15 +470,17 @@ async def test_confirm_with_an_unsignable_photo_answers_200_and_stays_committed(
     assert (body["status"], body["pro"]["photo_url"]) == ("confirmed", None)
     await db_session.rollback()
     assert (await job_row(db_session, job_id)).status is JobStatus.CONFIRMED
-    assert unsigned(caplog, key) == ["StorageNotConfiguredError"]
+    assert unsigned(caplog, key) == [failure(settings)]
 
 
-@pytest.mark.usefixtures("unconfigured_storage")
+@broken_storage
+@pytest.mark.usefixtures("lazy_storage")
 async def test_reads_leave_an_unsignable_photo_out(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     caplog: pytest.LogCaptureFixture,
+    settings: Settings,
 ) -> None:
     job = await make_job(db_session, world)
     job_id, request_id = job.id, job.request_id
@@ -470,7 +497,7 @@ async def test_reads_leave_an_unsignable_photo_out(
     assert as_customer.json()["pro"]["photo_url"] is None
     assert as_pro.json()["customer_photo_url"] is None
     assert [(m["sender"], m["sender_photo_url"]) for m in chat.json()["items"]] == [("pro", None)]
-    assert unsigned(caplog, pro_key, customer_key) == ["StorageNotConfiguredError"] * 3
+    assert unsigned(caplog, pro_key, customer_key) == [failure(settings)] * 3
 
 
 @dataclass

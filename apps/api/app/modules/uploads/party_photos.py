@@ -10,7 +10,8 @@ refused and logged, so an original (u/<user_id>/...) never reaches the other par
 is reached only when there is a photo to sign.
 
 The photo is optional, so it never fails a response: a storage that cannot sign it (no S3_*
-configuration, botocore refusing) leaves it out, logged at ERROR. The job views are also the
+configuration, settings botocore cannot build a client from, botocore refusing to sign) leaves
+it out, logged at ERROR. The job views are also the
 answers of actions that have already committed (On my way, check-in, Start, Job's done, the
 customer's confirmation): a 500 there would report a change that happened as failed (the
 Gatekeeper's round 1 on #655). Logged with the error's type only, never a key.

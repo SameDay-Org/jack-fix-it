@@ -9,7 +9,12 @@ give them the owner's account id in the URL.
 - The worker's copy_profile_photos cron (tasks.py) adds the rows of photos that have none (the
   backfill of existing photos first, then each new one) and queues their copies; the media
   sweep (app.modules.media.resweep) queues again those left pending. The same cron deletes the
-  copies of photos no longer in use (replaced, removed, an account deleted).
+  copies of photos no longer in use (replaced, removed, an account deleted), once nothing can
+  write them any more: a copy's upload runs in a thread a timeout cannot stop, which may land
+  after its row settled (ready, or failed by the last try). So a row is the copy's record until
+  MEDIA_SANITIZE_JOB_TIMEOUT_SECONDS after it settled (the bound the account deletion waits for
+  a copy too, #590): then its files go, every key it can have, and the row after them
+  (#655 round 2).
 - A job's views and its chat sign the ready copy only (uploads.party_photos); until it is ready
   the photo is null. The owner is still shown their original (expand only).
 
@@ -135,9 +140,12 @@ class ProfilePhotoCopies:
         """A pending row for up to `limit` shown photos that have none: (owner id, row id)."""
         return await self._copies.add_missing(shown_photos(), limit)
 
-    async def unused(self, limit: int) -> list[tuple[uuid.UUID, list[str]]]:
-        """Up to `limit` settled copies of photos no longer shown: (row id, its storage keys)."""
-        rows = await self._copies.unused(shown_photos(), limit)
+    async def unused(
+        self, settled_before: datetime, limit: int
+    ) -> list[tuple[uuid.UUID, list[str]]]:
+        """Up to `limit` copies of photos no longer shown that settled before `settled_before`
+        (no upload of theirs can still land): (row id, every storage key it can have)."""
+        rows = await self._copies.unused(shown_photos(), settled_before, limit)
         return [(row_id, copy_keys(row_id, safe_key)) for row_id, safe_key in rows]
 
     async def forget(self, row_ids: Collection[uuid.UUID]) -> int:

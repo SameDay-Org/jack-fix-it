@@ -104,6 +104,12 @@ class StorageNotConfiguredError(RuntimeError):
     """S3_* settings are missing (development or test without storage)."""
 
 
+class StorageMisconfiguredError(RuntimeError):
+    """S3_* settings are set but botocore refuses to build a client from them (an endpoint that
+    is not a URL, an invalid region): a configuration error found locally, never a network one.
+    The message never holds a setting's value."""
+
+
 class StorageObjectMissingError(LookupError):
     """No object at the key (never uploaded, or deleted). The message never holds the key."""
 
@@ -113,9 +119,10 @@ class StorageUnavailableError(RuntimeError):
 
 
 # What resolving the requests' storage (get_storage) and signing a GET URL can raise: no S3_*
-# configuration, or botocore refusing to sign (a presign is computed locally: no network call).
-# A view that shows an optional image catches these to leave it out (uploads.party_photos).
-PRESIGN_GET_ERRORS: Final = (StorageNotConfiguredError, BotoCoreError)
+# configuration, settings botocore cannot build a client from, or botocore refusing to sign (a
+# presign is computed locally: no network call). A view that shows an optional image catches
+# these to leave it out (uploads.party_photos).
+PRESIGN_GET_ERRORS: Final = (StorageNotConfiguredError, StorageMisconfiguredError, BotoCoreError)
 
 # What S3 answers for a missing object: get_object says NoSuchKey, a HEAD (which download_file
 # sends first) says 404.
@@ -141,24 +148,32 @@ class S3Storage:
         # Path-style (endpoint/bucket/key): R2 and Railway Buckets serve it without a
         # bucket subdomain. Credentials are explicit, so nothing is read from ~/.aws. The
         # timeouts bound the worker's transfers (#173): a stalled one ends its thread by itself.
-        self._client = boto3.client(
-            "s3",
-            endpoint_url=endpoint_url,
-            aws_access_key_id=access_key_id,
-            aws_secret_access_key=secret_access_key,
-            region_name=region,
-            config=Config(
-                signature_version="s3v4",
-                s3={"addressing_style": "path"},
-                connect_timeout=connect_timeout,
-                read_timeout=read_timeout,
-                **(
-                    {}
-                    if max_attempts is None
-                    else {"retries": {"total_max_attempts": max_attempts, "mode": "standard"}}
+        try:
+            self._client = boto3.client(
+                "s3",
+                endpoint_url=endpoint_url,
+                aws_access_key_id=access_key_id,
+                aws_secret_access_key=secret_access_key,
+                region_name=region,
+                config=Config(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "path"},
+                    connect_timeout=connect_timeout,
+                    read_timeout=read_timeout,
+                    **(
+                        {}
+                        if max_attempts is None
+                        else {"retries": {"total_max_attempts": max_attempts, "mode": "standard"}}
+                    ),
                 ),
-            ),
-        )
+            )
+        except ValueError as error:
+            # botocore validates the settings locally (an invalid endpoint, #655 round 2): a
+            # configuration error, raised as the storage's own. By class only: botocore's
+            # message repeats the endpoint.
+            raise StorageMisconfiguredError(
+                f"S3_* settings refused by botocore: {type(error).__name__}"
+            ) from None
 
     @classmethod
     def from_settings(cls, settings: Settings, *, for_requests: bool = False) -> "S3Storage":

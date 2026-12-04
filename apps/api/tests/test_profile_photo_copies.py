@@ -2,14 +2,18 @@
 a profile photo only as its copy, under an opaque key with no user id, metadata stripped. The
 worker's cron adds the copy of each shown photo (the backfill, then each new one), the request
 media's copier makes it, the media sweep queues again one left pending, and the cron deletes the
-copies of photos no longer shown; an account deletion erases its copies."""
+copies of photos no longer shown once no upload of theirs can still land; an account deletion
+erases its copies."""
 
+import asyncio
 import io
 import logging
+import threading
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -31,7 +35,7 @@ from app.modules.users.types import UserStatus
 from tests.conftest import make_settings
 from tests.job_world import JobWorld, Pro, build_world
 from tests.test_dispatch import sessions_of
-from tests.test_media_copies import SAFE_KEY, MemoryStorage, ctx, gps_jpeg
+from tests.test_media_copies import MAX_TRIES, SAFE_KEY, MemoryStorage, ctx, gps_jpeg
 from tests.test_media_resweep import MemoryStore, later, sweep_ctx
 from tests.test_requests_api import RecordingQueue
 
@@ -60,6 +64,33 @@ class DeletingStorage(MemoryStorage):
         for key in set(keys) - failed:
             self.objects.pop(key, None)
         return DeleteResult(deleted=len(set(keys) - failed), failed=len(failed))
+
+
+class LateUpload(DeletingStorage):
+    """A copy's upload that blocks in its thread until the test lets it land: one a try's
+    timeout gave up on, which no timeout can stop (#655 round 2, the Gatekeeper's probe)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.land = threading.Event()
+        self.landed = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
+
+    def upload_from(self, path: Path, key: str, content_type: str) -> None:
+        self.entered.set()
+        self.land.wait(timeout=60)  # bounded: a failed test never leaves the thread behind
+        try:
+            super().upload_from(path, key, content_type)
+        finally:
+            self._loop.call_soon_threadsafe(self.landed.set)
+
+
+def past_the_settle() -> datetime:
+    """A cron run once each copy settled in the test has been settled for
+    MEDIA_SANITIZE_JOB_TIMEOUT_SECONDS: no upload of theirs can still land."""
+    settle = make_settings().media_sanitize_job_timeout_seconds
+    return datetime.now(UTC) + timedelta(seconds=settle + 60)
 
 
 @pytest.fixture
@@ -242,7 +273,9 @@ async def test_the_copies_of_photos_no_longer_shown_go_files_first(
     current = await add_copy(db_session, world.customer.id, READY, current_key)
     storage = DeletingStorage()
 
-    await copy_profile_photos(cron_ctx(db_session, RecordingQueue(), storage))
+    await copy_profile_photos(
+        cron_ctx(db_session, RecordingQueue(), storage), clock=past_the_settle
+    )
 
     [deleted] = storage.deleted
     assert {replaced.safe_key, *candidate_keys(failed.id)} <= set(deleted)
@@ -260,7 +293,9 @@ async def test_a_copy_whose_file_the_storage_kept_stays_for_the_next_run(
     storage = DeletingStorage(undeletable={replaced.safe_key})
 
     with caplog.at_level(logging.ERROR):
-        await copy_profile_photos(cron_ctx(db_session, RecordingQueue(), storage))
+        await copy_profile_photos(
+            cron_ctx(db_session, RecordingQueue(), storage), clock=past_the_settle
+        )
 
     assert [row.id for row in await copies_of(db_session, world.customer.id)] == [replaced.id]
     assert "profile_photo_copy_delete_failed" in [r.getMessage() for r in caplog.records]
@@ -271,9 +306,86 @@ async def test_without_a_storage_nothing_is_deleted(
 ) -> None:
     replaced = await add_copy(db_session, world.customer.id, READY)
 
-    await copy_profile_photos(cron_ctx(db_session, RecordingQueue(), None))
+    await copy_profile_photos(cron_ctx(db_session, RecordingQueue(), None), clock=past_the_settle)
 
     assert [row.id for row in await copies_of(db_session, world.customer.id)] == [replaced.id]
+
+
+# A copy's upload runs in a thread no timeout stops: it may land after its row settled (#655
+# round 2). The row stays its record until MEDIA_SANITIZE_JOB_TIMEOUT_SECONDS after it settled.
+
+
+async def test_a_copy_uploaded_after_its_last_try_failed_is_deleted_once_settled(
+    db_session: AsyncSession, world: JobWorld
+) -> None:
+    # The Gatekeeper's probe: the final try gives up on the upload, the photo is removed, the
+    # cron runs, then the upload lands. The row still names it, until the settle has passed.
+    photo = await set_account_photo(db_session, world.customer.id)
+    row = await add_copy(db_session, world.customer.id, PENDING, photo)
+    late_key = safe_key_for(row.id, ".jpg")
+    storage = LateUpload()
+    storage.objects[photo] = gps_jpeg()
+    copy_ctx = ctx(db_session, storage, MAX_TRIES)
+    # A try of a few seconds, as the stalled-transfer tests: only the upload blocks.
+    copy_ctx["settings"] = make_settings(
+        media_sanitize_timeout_seconds=1.0,
+        media_sanitize_overhead_seconds=2.0,
+        media_sanitize_settle_seconds=4.0,
+        media_sanitize_job_timeout_seconds=15,
+        media_sanitize_max_tries=1,
+    )
+    try:
+        outcome = await sanitize_profile_photos(copy_ctx, str(world.customer.id), [str(row.id)])
+        assert storage.entered.is_set(), outcome
+        [failed] = await copies_of(db_session, world.customer.id)
+        assert failed.safe_status is FAILED, outcome
+        await db_session.execute(
+            update(User).where(User.id == world.customer.id).values(photo_key=None)
+        )
+        await db_session.commit()
+
+        await copy_profile_photos(cron_ctx(db_session, RecordingQueue(), storage))
+        storage.land.set()
+        await asyncio.wait_for(storage.landed.wait(), 5)
+        await copy_profile_photos(cron_ctx(db_session, RecordingQueue(), storage))
+
+        assert late_key in storage.objects  # the upload landed after the row failed
+        assert [copy.id for copy in await copies_of(db_session, world.customer.id)] == [row.id]
+        assert storage.deleted == []
+
+        await copy_profile_photos(
+            cron_ctx(db_session, RecordingQueue(), storage), clock=past_the_settle
+        )
+
+        assert late_key not in storage.objects
+        assert await copies_of(db_session, world.customer.id) == []
+    finally:
+        storage.land.set()
+        if storage.entered.is_set():
+            await asyncio.wait_for(storage.landed.wait(), 5)
+
+
+async def test_a_copy_settled_long_ago_goes_and_one_settled_now_waits(
+    db_session: AsyncSession, world: JobWorld
+) -> None:
+    long_settled = await add_copy(db_session, world.customer.id, READY)
+    failing = await add_copy(db_session, world.customer.id, PENDING)
+    await db_session.execute(
+        update(ProfilePhotoCopy)
+        .where(ProfilePhotoCopy.id.in_([long_settled.id, failing.id]))
+        .values(updated_at=datetime.now(UTC) - timedelta(hours=2))
+    )
+    # Its last try fails it now (its original never arrived): its window starts again.
+    outcome = await sanitize_profile_photos(
+        ctx(db_session, DeletingStorage(), MAX_TRIES), str(world.customer.id), [str(failing.id)]
+    )
+    assert outcome == "ready=0 failed=1 waiting=0 deferred=0"
+    storage = DeletingStorage()
+
+    await copy_profile_photos(cron_ctx(db_session, RecordingQueue(), storage))
+
+    assert storage.deleted == [[long_settled.safe_key]]
+    assert [row.id for row in await copies_of(db_session, world.customer.id)] == [failing.id]
 
 
 # The media sweep and the account deletion
@@ -305,3 +417,17 @@ async def test_the_erasure_deletes_the_owners_copies_and_names_every_key(
     assert erased.copy_in_flight is True
     assert await copies_of(db_session, world.customer.id) == []
     assert [row.id for row in await copies_of(db_session, world.pro.id)] == [others.id]
+
+
+async def test_the_erasure_waits_for_a_ready_copy_too(
+    db_session: AsyncSession, world: JobWorld
+) -> None:
+    # A ready copy's earlier try may still upload (#655 round 2); an account without copies
+    # has nothing in flight.
+    await add_copy(db_session, world.customer.id, READY)
+
+    erased = await erase_profile_photo_copies(db_session, world.customer.id)
+    none = await erase_profile_photo_copies(db_session, world.other_customer.id)
+
+    assert erased.copy_in_flight is True
+    assert (none.keys, none.copy_in_flight) == ([], False)
