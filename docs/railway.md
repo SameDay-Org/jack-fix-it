@@ -216,7 +216,9 @@ The iPhone Live Activities get their updates from APNs (#597), with the `APNS_*`
 activity's token (`app_variant`), and the worker adds that build's suffix to `APNS_BUNDLE_ID`
 (`.dev`, `.preview`, none for production; `apps/mobile/app.config.ts`). When a job is confirmed,
 cancelled or disputed, the minute's cron sends its activities an `end` (dismissed at once), then
-deletes their tokens. A token APNs answers 410 is deleted at once.
+deletes the tokens whose end APNs accepted or answered 410. It tries the others again each
+minute, for at most 12 hours after the token was kept (ActivityKit's limit). A token APNs
+answers 410 is deleted at once. Sentry's breadcrumbs name a push as `[apns]`, never its URL.
 
 Verify after the first deploy, from a shell in `redis-location` (`railway ssh --service
 redis-location`; the image has `redis-cli`, and the shell has the service's `REDIS_PASSWORD`):

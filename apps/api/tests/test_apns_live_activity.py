@@ -2,6 +2,7 @@
 topic of each build, and every failure answered without raising.
 
 APNs is a mock transport, never the network. The key is made for this test run: never Apple's.
+Sentry, where a test starts it, sends to memory.
 """
 
 import json
@@ -14,11 +15,14 @@ from typing import Any
 import httpx
 import jwt
 import pytest
+import sentry_sdk
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.config import Settings
 from app.integrations.live_updates import (
+    APNS_HOST,
+    APNS_SANDBOX_HOST,
     TOKEN_REFRESH_SECONDS,
     ActivityTarget,
     ApnsCredentials,
@@ -27,7 +31,18 @@ from app.integrations.live_updates import (
     LiveEnd,
     LiveUpdate,
 )
+from app.observability import (
+    APNS_HOSTS,
+    APNS_URL_LABEL,
+    before_breadcrumb,
+    before_send,
+    configure_logging,
+    init_sentry,
+)
 from tests.conftest import make_settings
+from tests.test_sentry_scrubbing import TEST_DSN, MemoryTransport, _payloads, sentry_transport
+
+__all__ = ["sentry_transport"]  # a fixture, used by name
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 KEY_ID = "ABC123DEFG"
@@ -50,10 +65,11 @@ PUBLIC_KEY = _KEY.public_key()
 
 
 @pytest.fixture(autouse=True)
-def httpx_as_deployed(caplog: pytest.LogCaptureFixture) -> None:
-    """httpx names every request's URL (an activity's token) at INFO: configure_logging keeps it
-    at WARNING in the API and the worker (tests/test_mapbox_client.py), and so does this."""
-    caplog.set_level(logging.WARNING, logger="httpx")
+def httpx_as_deployed() -> None:
+    """LOG_LEVEL=DEBUG as the worker's startup applies it. httpx names every request's URL (an
+    activity's token) at INFO: configure_logging keeps that logger at WARNING."""
+    configure_logging("DEBUG")
+    assert logging.getLogger("httpx").getEffectiveLevel() == logging.WARNING
 
 
 def apns_settings(**overrides: object) -> Settings:
@@ -251,9 +267,9 @@ async def test_the_end_dismisses_at_once_with_a_content_state_activitykit_decode
     fake = FakeApns()
     ended = LiveEnd(job_id=JOB_ID, job_public_code="JF-000777", ended_at=T0)
 
-    gone = await sender(fake).end(ended, [PRODUCTION])
+    done = await sender(fake).end(ended, [PRODUCTION])
 
-    assert gone == frozenset()
+    assert done == frozenset({TOKEN_A})
     [body] = fake.bodies()
     at = int(T0.timestamp())
     assert body["aps"]["event"] == "end"
@@ -353,6 +369,35 @@ async def test_a_token_without_its_build_or_not_in_hex_gets_nothing() -> None:
     assert [request.url.path for request in fake.requests] == [f"/3/device/{TOKEN_C}"]
 
 
+@pytest.mark.parametrize(
+    ("error", "done"),
+    [(None, {TOKEN_A, TOKEN_B}), (httpx.ConnectError, set())],
+    ids=["answered", "unreachable"],
+)
+async def test_an_end_answers_back_the_tokens_it_is_done_with(
+    error: type[httpx.TransportError] | None, done: set[str]
+) -> None:
+    """Accepted or gone: done. A refusal, a token without its build, and every token after
+    the connection failed are worth another try (the job service keeps them)."""
+    fake = FakeApns(
+        {
+            TOKEN_B: (410, {"reason": "ExpiredToken", "timestamp": 1}),
+            TOKEN_C: (503, {"reason": "ServiceUnavailable"}),
+        },
+        error,
+    )
+    targets = [
+        PRODUCTION,
+        ActivityTarget(TOKEN_B, AppVariant.PRODUCTION),
+        ActivityTarget(TOKEN_C, AppVariant.PRODUCTION),
+        ActivityTarget("d4" * 32, None),
+    ]
+
+    answered = await sender(fake).end(LiveEnd(JOB_ID, "JF-000777", T0), targets)
+
+    assert answered == frozenset(done)
+
+
 # Acceptance 4: no key, nothing sent, and the log says so
 
 
@@ -416,3 +461,74 @@ async def test_a_key_that_cannot_sign_sends_nothing_and_never_logs_it(
     assert key not in output
     assert "PRIVATE KEY" not in output
     assert PEM.splitlines()[1] not in output
+
+
+# Sentry: the token never reaches a breadcrumb or an event (#662 review)
+
+
+def test_the_sender_calls_the_hosts_the_breadcrumbs_know() -> None:
+    assert {APNS_HOST, APNS_SANDBOX_HOST} == APNS_HOSTS
+
+
+def test_the_sentry_hooks_drop_an_apns_token_wherever_it_is() -> None:
+    url = f"https://{APNS_SANDBOX_HOST}:443/3/device/{TOKEN_A}"
+    call: Any = {
+        "type": "http",
+        "category": "httplib",
+        "data": {"url": url, "http.method": "POST", "http.response.status_code": 410},
+    }
+    line: Any = {
+        "type": "log",
+        "category": "httpx",
+        "message": f'HTTP Request: POST {url} "HTTP/2 410 Gone"',
+        "data": {"target": f"/3/device/{TOKEN_B}"},
+    }
+    event: Any = {
+        "message": f"push to {url}",
+        "logentry": {"message": "push to %s", "formatted": f"push to {url}", "params": [url]},
+        "exception": {"values": [{"type": "Error", "value": f"'{url}' failed"}]},
+    }
+
+    assert before_breadcrumb(call, {})["data"] == {
+        "url": APNS_URL_LABEL,
+        "http.method": "POST",
+        "http.response.status_code": 410,
+    }
+    scrubbed = json.dumps([before_breadcrumb(line, {}), before_send(event, {})])
+    for token in (TOKEN_A, TOKEN_B):
+        assert token not in scrubbed
+    assert scrubbed.count("/3/device/[Filtered]") == 6
+
+
+async def test_sentry_never_gets_an_activity_token(
+    sentry_transport: MemoryTransport, caplog: pytest.LogCaptureFixture
+) -> None:
+    """As the worker runs: Sentry's httpx integration records a breadcrumb of each push, and
+    httpx logs each request's URL (at INFO here, the worse case: deployed, its logger is at
+    WARNING). An event captured after an update and an end carries neither token, nor the
+    provider token or the key."""
+    caplog.set_level(logging.INFO, logger="httpx")
+    init_sentry(make_settings(sentry_dsn=TEST_DSN))
+    fake = FakeApns({TOKEN_B: (503, {"reason": "ServiceUnavailable"})})
+    targets = [PRODUCTION, ActivityTarget(TOKEN_B, AppVariant.PREVIEW)]
+    apns = sender(fake)
+
+    await apns.send(an_update(), targets)
+    await apns.end(LiveEnd(JOB_ID, "JF-000777", T0), targets)
+    sentry_sdk.capture_message("apns_probe")
+    sentry_sdk.flush()
+
+    payloads = _payloads(sentry_transport)
+    [event] = [json.loads(p) for p in payloads if "apns_probe" in p]
+    wire = "\n".join(payloads)
+    # Neither activity's token, nor the provider token, nor the key's text.
+    for secret in (TOKEN_A, TOKEN_B, bearer_of(fake.requests[0]), PEM.splitlines()[1]):
+        assert secret not in wire
+    assert len({bearer_of(request) for request in fake.requests}) == 1
+    crumbs = event["breadcrumbs"]["values"]
+    # Earlier tests' breadcrumbs share the scope: the last four calls are this test's.
+    calls = [c["data"]["url"] for c in crumbs if c.get("type") == "http"]
+    assert calls[-4:] == [APNS_URL_LABEL] * 4
+    lines = [c["message"] for c in crumbs if c.get("category") == "httpx"]
+    assert len(lines) >= 4
+    assert all("/3/device/[Filtered]" in line for line in lines[-4:])

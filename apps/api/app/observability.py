@@ -157,11 +157,48 @@ MAPBOX_HOST: Final = "api.mapbox.com"
 MAPBOX_URL_LABEL: Final = "[mapbox]"
 
 
-def _is_mapbox(url: str) -> bool:
+# APNs (#597): a push's URL names the Live Activity's token (/3/device/<token>), which
+# identifies a customer's phone and never leaves the worker. A breadcrumb of a call to APNs
+# names the vendor and never a URL, as Mapbox's does. A device path anywhere else in a
+# breadcrumb or an event (httpx's own log line, an error's text) loses its token.
+APNS_HOSTS: Final = frozenset({"api.push.apple.com", "api.sandbox.push.apple.com"})
+APNS_URL_LABEL: Final = "[apns]"
+_APNS_DEVICE_PATH: Final = re.compile(r"/3/device/[^/?#\s\"'<>]+")
+APNS_DEVICE_PATH_FILTERED: Final = "/3/device/[Filtered]"
+
+
+def _host(url: str) -> str | None:
     try:
-        return urlsplit(url).hostname == MAPBOX_HOST
-    except ValueError:  # not a URL urlsplit can read: not Mapbox's
-        return False
+        return urlsplit(url).hostname
+    except ValueError:  # not a URL urlsplit can read: no vendor's
+        return None
+
+
+def _is_mapbox(url: str) -> bool:
+    return _host(url) == MAPBOX_HOST
+
+
+def _is_apns(url: str) -> bool:
+    return _host(url) in APNS_HOSTS
+
+
+def _without_apns_tokens(text: str) -> str:
+    return _APNS_DEVICE_PATH.sub(APNS_DEVICE_PATH_FILTERED, text)
+
+
+def _scrubbed(text: str) -> str:
+    """Free text in a breadcrumb: URL queries, Stripe object ids and APNs tokens go."""
+    return _without_apns_tokens(_without_stripe_ids(_without_url_queries(text)))
+
+
+def _url_label(url: str) -> str:
+    """What a breadcrumb keeps of an outgoing call's URL: the vendor's label for Mapbox and
+    APNs, otherwise the URL less its query."""
+    if _is_mapbox(url):
+        return MAPBOX_URL_LABEL
+    if _is_apns(url):
+        return APNS_URL_LABEL
+    return _without_query(url)
 
 
 def _without_stripe_ids(text: str) -> str:
@@ -243,15 +280,41 @@ def _without_database_text(event: Event, hint: Hint) -> None:
         logentry.update(message=message, formatted=message, params=[])
 
 
+def _without_apns_text(event: Event) -> None:
+    """An event's own text (its message, log entry and exceptions' values) loses any APNs
+    token: an error naming a push's URL must not carry it (#597)."""
+    message = event.get("message")
+    if isinstance(message, str):
+        event["message"] = _without_apns_tokens(message)
+    logentry = event.get("logentry")
+    if isinstance(logentry, dict):
+        for name in ("message", "formatted"):
+            text = logentry.get(name)
+            if isinstance(text, str):
+                logentry[name] = _without_apns_tokens(text)
+        params = logentry.get("params")
+        if isinstance(params, list):
+            logentry["params"] = [
+                _without_apns_tokens(param) if isinstance(param, str) else param for param in params
+            ]
+    exception = event.get("exception")
+    values = exception.get("values") if isinstance(exception, dict) else None
+    if isinstance(values, list):
+        for value in values:
+            if isinstance(value, dict) and isinstance(value.get("value"), str):
+                value["value"] = _without_apns_tokens(value["value"])
+
+
 def before_send(event: Event, hint: Hint) -> Event:
     """Sentry hook: drops the query string from the request URL, its Referer and the transaction,
     credential and personal headers (Stripe-Signature, X-JFI-Web-Key, X-JFI-Client-IP), Stripe
-    object ids (accounts, customers, PaymentIntents, ephemeral keys) from the request URL and a
-    database error's text.
+    object ids (accounts, customers, PaymentIntents, ephemeral keys) from the request URL, a
+    database error's text, and APNs tokens from the event's message and exceptions.
 
     Keeps the path and every other field. Fields of an unexpected shape are left as they are.
     """
     _without_database_text(event, hint)
+    _without_apns_text(event)
     request = event.get("request")
     if isinstance(request, dict):
         request.pop("query_string", None)
@@ -280,7 +343,8 @@ def before_send(event: Event, hint: Hint) -> Event:
 def before_breadcrumb(crumb: Breadcrumb, hint: BreadcrumbHint) -> Breadcrumb:
     """Sentry hook: drops the query string from HTTP and navigation breadcrumbs, and Stripe
     object ids (an outgoing Stripe call's URL; a client secret or an ephemeral key in a log
-    line, which must never happen, would go too). The URL of a call to Mapbox goes whole.
+    line, which must never happen, would go too). The URL of a call to Mapbox or APNs goes
+    whole, and an APNs device path elsewhere loses its token.
 
     Also from URLs in a breadcrumb's message and in the text values of its data, e.g. a
     library's log line, or its `extra`, naming a request URL. The SQL breadcrumbs the
@@ -301,14 +365,14 @@ def before_breadcrumb(crumb: Breadcrumb, hint: BreadcrumbHint) -> Breadcrumb:
         return crumb
     message = crumb.get("message")
     if isinstance(message, str):
-        crumb["message"] = _without_stripe_ids(_without_url_queries(message))
+        crumb["message"] = _scrubbed(message)
     data = crumb.get("data")
     if isinstance(data, dict):
         data.pop("http.query", None)
         for name, value in list(data.items()):
             if isinstance(value, str):
-                data[name] = _without_stripe_ids(_without_url_queries(value))
+                data[name] = _scrubbed(value)
         url = data.get("url")
         if crumb.get("type") in ("http", "navigation") and isinstance(url, str):
-            data["url"] = MAPBOX_URL_LABEL if _is_mapbox(url) else _without_query(url)
+            data["url"] = _url_label(url)
     return crumb

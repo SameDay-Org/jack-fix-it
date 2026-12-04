@@ -20,7 +20,9 @@ data-only message (no alert) that the app turns into the notification.
   VARIANTS). An activity kept without its build gets nothing.
 - A 410 (the activity's token is gone) is answered back, so the caller drops the token; any
   other failure is logged and never raised.
-- Best effort: an update that does not go out is not tried again; the next one replaces it.
+- An update that does not go out is not tried again; the next one replaces it. An end answers
+  back the tokens it is done with (accepted or gone), and the caller tries the others again
+  (app/modules/jobs/live_updates.py), at most ACTIVITY_LIFETIME after the token was kept.
 - Logs carry counts, the job's id and APNs's status and reason, never a token, the key, the
   provider token or the payload.
 """
@@ -31,7 +33,7 @@ import re
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, Protocol
@@ -64,6 +66,9 @@ ENDED_STAGE: Final = "ended"
 _ACTIVITY_TOKEN: Final = re.compile(r"[0-9a-fA-F]+")
 # APNs's reasons are single words (BadDeviceToken, TooManyRequests).
 _REASON: Final = re.compile(r"[A-Za-z]{1,64}")
+# ActivityKit's limits: an activity is ended by the system after 8 hours at most, and an ended
+# one leaves the lock screen within 4 more. Past that, no end is worth sending to its token.
+ACTIVITY_LIFETIME: Final = timedelta(hours=8 + 4)
 
 
 class AppVariant(StrEnum):
@@ -171,9 +176,19 @@ class LiveUpdateSender(Protocol):
         ...
 
     async def end(self, end: LiveEnd, activities: Sequence[ActivityTarget]) -> frozenset[str]:
-        """Ends the job's Live Activities, dismissed at once, best effort: never raises. The
-        tokens APNs answered gone."""
+        """Ends the job's Live Activities, dismissed at once: never raises. The tokens done
+        with: APNs accepted their end, or answered them gone (410). Every other one (refused,
+        not tried once the connection failed, without its build, nothing configured) is worth
+        another try."""
         ...
+
+
+@dataclass(frozen=True)
+class _Pushed:
+    """What APNs made of one call's activity tokens."""
+
+    accepted: frozenset[str] = frozenset()
+    gone: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -290,7 +305,7 @@ class ApnsLiveActivitySender:
             "event": "update",
             "content-state": update.as_content_state(),
         }
-        return await self._push(update.job_id, "update", aps, activities)
+        return (await self._push(update.job_id, "update", aps, activities)).gone
 
     async def end(self, end: LiveEnd, activities: Sequence[ActivityTarget]) -> frozenset[str]:
         at = int(end.ended_at.timestamp())
@@ -300,7 +315,8 @@ class ApnsLiveActivitySender:
             "dismissal-date": at,
             "content-state": end.as_content_state(),
         }
-        return await self._push(end.job_id, "end", aps, activities)
+        pushed = await self._push(end.job_id, "end", aps, activities)
+        return pushed.accepted | pushed.gone
 
     async def _push(
         self,
@@ -308,22 +324,22 @@ class ApnsLiveActivitySender:
         event: str,
         aps: dict[str, object],
         activities: Sequence[ActivityTarget],
-    ) -> frozenset[str]:
+    ) -> _Pushed:
         ids = {"job_id": str(job_id), "event": event}
         if not activities:
-            return frozenset()
+            return _Pushed()
         if self._credentials is None or self._tokens is None:
             logger.info(
                 "live_update_apns_not_configured", extra={**ids, "activities": len(activities)}
             )
-            return frozenset()
+            return _Pushed()
         try:
             bearer = self._tokens.current()
         except (jwt.PyJWTError, ValueError, TypeError) as error:
             logger.error(
                 "live_update_apns_unsigned", extra={**ids, "error_class": type(error).__name__}
             )
-            return frozenset()
+            return _Pushed()
         headers = {
             "authorization": f"bearer {bearer}",
             "apns-push-type": "liveactivity",
@@ -331,6 +347,7 @@ class ApnsLiveActivitySender:
             "content-type": "application/json",
         }
         body = json.dumps({"aps": aps}, separators=(",", ":")).encode()
+        accepted: set[str] = set()
         gone: set[str] = set()
         refused = skipped = 0
         async with httpx.AsyncClient(
@@ -359,9 +376,11 @@ class ApnsLiveActivitySender:
                         },
                     )
                     break
-                if response.status_code == TOKEN_GONE:
+                if response.status_code == httpx.codes.OK:
+                    accepted.add(target.token)
+                elif response.status_code == TOKEN_GONE:
                     gone.add(target.token)
-                elif response.status_code != httpx.codes.OK:
+                else:
                     refused += 1
                     logger.warning(
                         "live_update_apns_refused",
@@ -372,12 +391,13 @@ class ApnsLiveActivitySender:
             extra={
                 **ids,
                 "activities": len(activities),
+                "accepted": len(accepted),
                 "gone": len(gone),
                 "refused": refused,
                 "skipped": skipped,
             },
         )
-        return frozenset(gone)
+        return _Pushed(accepted=frozenset(accepted), gone=frozenset(gone))
 
 
 def _reason(response: httpx.Response) -> str:
