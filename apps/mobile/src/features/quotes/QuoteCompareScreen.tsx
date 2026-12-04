@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 
 import { Screen } from "@/components/ui";
 import { BackButton } from "@/features/auth/components/BackButton";
+import { CancelRequestEntry } from "@/features/cancellation/CancelRequestEntry";
 import { JobBookedNotice } from "@/features/jobs/JobBookedNotice";
 
 import { useProfileFromLink } from "./links";
@@ -16,7 +17,8 @@ import { useRequestQuotes } from "./useRequestQuotes";
  * title and one supporting line (and the day the customer asked for, when they named one), then
  * the quote list, which scrolls them along. A link to a pro's
  * profile lands here and opens the profile over the list (`useProfileFromLink`). Once a quote is
- * accepted and paid, the job's notice leads to the ongoing job (#64).
+ * accepted and paid, the job's notice leads to the ongoing job (#64). Until a quote is accepted,
+ * the request can be cancelled for free from here (`CancelRequestEntry`).
  */
 export function QuoteCompareScreen() {
   const { t } = useTranslation();
@@ -40,6 +42,7 @@ export function QuoteCompareScreen() {
               <RequestPreferred requestId={id} />
             </View>
             <JobBookedNotice requestId={id} accepted={accepted === true} />
+            <CancelRequestEntry requestId={id} />
           </View>
         }
       />

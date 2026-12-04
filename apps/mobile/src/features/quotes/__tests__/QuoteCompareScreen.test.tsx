@@ -45,6 +45,16 @@ jest.mock("@/api", () => ({
 jest.mock("expo-router", () => jest.requireActual("./helpers").routerMock);
 // The job notice over the list (#64) has its own tests (features/jobs); here the list is alone.
 jest.mock("@/features/jobs/JobBookedNotice", () => ({ JobBookedNotice: () => null }));
+// The request's cancel before a quote has its own suite (CancelRequestEntry.test): here it is a
+// stand-in that names the request it was handed and asks the API nothing.
+jest.mock("@/features/cancellation/CancelRequestEntry", () => {
+  const { Text } = jest.requireActual<typeof import("react-native")>("react-native");
+  return {
+    CancelRequestEntry: ({ requestId }: { requestId: string }) => (
+      <Text testID="request-cancel-entry">{requestId}</Text>
+    ),
+  };
+});
 // The preferred day under the title has its own suite (RequestPreferred.test): here it is a
 // stand-in that names the request it was handed and asks the API nothing.
 jest.mock("../RequestPreferred", () => {
@@ -130,6 +140,7 @@ describe("QuoteCompareScreen", () => {
 
     expect(cardIds()).toEqual(QUOTES.map((item) => `quote-${item.id}`));
     expect(screen.getByTestId("request-preferred")).toHaveTextContent(REQUEST_ID);
+    expect(screen.getByTestId("request-cancel-entry")).toHaveTextContent(REQUEST_ID);
     expect(apiGet).toHaveBeenCalledWith("/v1/requests/{request_id}/quotes", {
       auth: true,
       signal: expect.any(AbortSignal),

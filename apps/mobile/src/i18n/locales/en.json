@@ -2128,7 +2128,21 @@
         "body": "It was cancelled by {{name}}. Nothing more is needed from you."
       }
     },
-    "newRequest": "New request"
+    "newRequest": "New request",
+    "request": {
+      "entry": "Cancel request",
+      "title": "Cancel this request?",
+      "body": "It's free: nothing was charged. Pros won't be able to send you quotes for it anymore.",
+      "keep": "Keep it",
+      "confirm": "Cancel request",
+      "done": "Your request was cancelled.",
+      "failure": {
+        "offline": "We couldn't confirm the cancel: the connection dropped. Try again when you're back online.",
+        "closed": "This request can't be cancelled anymore.",
+        "rateLimited": "That's a lot of tries at once. Nothing was cancelled. Try again a little later.",
+        "failed": "We couldn't confirm the cancel. Try again in a moment."
+      }
+    }
   },
   "disputes": {
     "entry": "Report a problem",

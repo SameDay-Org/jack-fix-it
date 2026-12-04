@@ -2128,7 +2128,21 @@
         "body": "Lo canceló {{name}}. No necesitas hacer nada más."
       }
     },
-    "newRequest": "Nueva solicitud"
+    "newRequest": "Nueva solicitud",
+    "request": {
+      "entry": "Cancelar solicitud",
+      "title": "¿Cancelar esta solicitud?",
+      "body": "Es gratis: no se cobró nada. Los profesionales ya no podrán enviarte presupuestos para ella.",
+      "keep": "No cancelar",
+      "confirm": "Cancelar solicitud",
+      "done": "Tu solicitud fue cancelada.",
+      "failure": {
+        "offline": "No pudimos confirmar la cancelación: se cortó la conexión. Inténtalo de nuevo cuando vuelvas a tener conexión.",
+        "closed": "Esta solicitud ya no se puede cancelar.",
+        "rateLimited": "Son muchos intentos seguidos. No se canceló nada. Inténtalo de nuevo un poco más tarde.",
+        "failed": "No pudimos confirmar la cancelación. Inténtalo de nuevo en un momento."
+      }
+    }
   },
   "disputes": {
     "entry": "Reportar un problema",
