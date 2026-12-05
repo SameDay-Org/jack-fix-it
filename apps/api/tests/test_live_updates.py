@@ -8,7 +8,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -37,6 +37,7 @@ from app.integrations.live_updates import (
 from app.modules.devices.models import Device, DevicePlatform
 from app.modules.devices.service import DeviceService
 from app.modules.jobs.live import JobLiveConfig, JobLiveService
+from app.modules.jobs.live_tokens import LiveActivityTokenService
 from app.modules.jobs.live_updates import (
     STAGE_RANK,
     LiveUpdateDeps,
@@ -52,8 +53,10 @@ from app.modules.jobs.location import KEY_PREFIX, location_store_of
 from app.modules.jobs.location_guard import LocationStoreRefusedError
 from app.modules.jobs.models import Job, JobStatus, LiveActivityToken
 from app.modules.jobs.route import JobRouteConfig, JobRouteService
-from app.modules.jobs.schemas import JobLiveOut, LiveStage
+from app.modules.jobs.schemas import JobLiveOut, LiveActivityTokenIn, LiveStage
+from app.modules.users.service import UserService
 from tests.conftest import InMemoryJobLocationStore, InMemoryJobRouteCache, make_settings
+from tests.helpers import as_status_writer
 from tests.job_world import (
     CUSTOMER_EMAIL,
     CUSTOMER_FIRST,
@@ -911,6 +914,106 @@ async def test_an_end_is_tried_again_only_while_the_activity_can_still_be_shown(
     assert tried(apns) == ["bb" * 32]
     assert dropped == 1
     assert await tokens_of(db_session, job) == {"bb" * 32}
+
+
+class HeldDevices(DeviceService):
+    """A registration's device lookup, held until the test lets it go: the registration has
+    passed the job's live check and waits there, as a slow request would."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session, 10)
+        self.waiting = asyncio.Event()
+        self.go = asyncio.Event()
+
+    async def own_device_id(self, user_id: uuid.UUID, token: str) -> uuid.UUID | None:
+        self.waiting.set()
+        await self.go.wait()
+        return await super().own_device_id(user_id, token)
+
+
+class ApnsAnsweringLate(FakeApns):
+    """APNs that runs `meanwhile` before it answers: what happens while an end is out."""
+
+    def __init__(
+        self,
+        answers: dict[str, tuple[int, dict[str, Any] | str]],
+        meanwhile: Callable[[], Awaitable[None]],
+    ) -> None:
+        super().__init__(answers)
+        self._meanwhile = meanwhile
+        self.transport = httpx.MockTransport(self._answer_late)
+
+    async def _answer_late(self, request: httpx.Request) -> httpx.Response:
+        await self._meanwhile()
+        return self._handle(request)
+
+
+REPLACEMENT = "ee" * 32
+
+
+@pytest.mark.parametrize(
+    ("answer", "same_iphone", "dropped"),
+    [
+        ((200, ""), True, 0),
+        ((503, {"reason": "ServiceUnavailable"}), True, 0),
+        ((200, ""), False, 1),
+    ],
+    ids=["accepted_then_replaced", "refused_then_replaced", "accepted_then_another_iphone"],
+)
+async def test_a_token_kept_while_an_end_is_out_stays_and_the_next_run_ends_it(
+    db_session: AsyncSession,
+    world: JobWorld,
+    guard: RedisLiveUpdateGuard,
+    answer: tuple[int, dict[str, Any] | str],
+    same_iphone: bool,
+    dropped: int,
+) -> None:
+    """The Gatekeeper's race (#662, round 2), with the real registration: it passes the job's
+    live check while the job is done; the customer confirms; the end of the token kept goes
+    out, and the registration stores its token (replacing that one, or on another iPhone)
+    while APNs has not answered. That token was never sent an end, so it stays, whatever APNs
+    answers; the cron's next run ends it, then it goes."""
+    job = await make_job(db_session, world, JobStatus.COMPLETED)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    ipad = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, job, iphone, TOKEN)
+    customer = await UserService(db_session).get_by_id(world.customer.id)
+    assert customer is not None
+    devices = HeldDevices(db_session)
+    registration = asyncio.create_task(
+        LiveActivityTokenService(db_session, devices).keep(
+            customer,
+            job.id,
+            LiveActivityTokenIn(
+                expo_push_token=(iphone if same_iphone else ipad).expo_push_token,
+                live_activity_token=REPLACEMENT,
+                app_variant=AppVariant.PRODUCTION,
+            ),
+        )
+    )
+    await devices.waiting.wait()  # past the live check: the job was still done
+    async with as_status_writer(db_session):
+        job.status = JobStatus.CONFIRMED
+        await db_session.flush()
+
+    async def register() -> None:
+        devices.go.set()
+        await registration
+
+    apns = ApnsAnsweringLate({TOKEN: answer}, register)
+    assert await apns_service(db_session, guard, apns).end(job.id) == dropped
+
+    assert registration.done()  # stored while APNs had not answered
+    assert tried(apns) == [TOKEN]
+    assert await tokens_of(db_session, job) == {REPLACEMENT}
+
+    working = FakeApns()
+    _, swept = await sweep_live_updates(db_session, apns_service(db_session, guard, working), at=T0)
+
+    assert tried(working) == [REPLACEMENT]
+    assert [body["aps"]["event"] for body in working.bodies()] == ["end"]
+    assert swept == 1
+    assert await tokens_of(db_session, job) == set()
 
 
 class GoneSender(RecordingSender):

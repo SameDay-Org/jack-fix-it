@@ -29,6 +29,10 @@
   once its iPhone is no longer the customer's. Any other stays, and the cron tries its end
   again a minute later: APNs refused it or could not be reached, it was not tried, its build
   is unknown, or APNs is not configured.
+  - The delete itself decides, row by row: a token goes for its end only while it is still the
+    one that was sent, and for its age or its iPhone as they stand then. So a token kept while
+    the end was out (a registration that passed the job's live check just before the job
+    ended, replacing a token or adding one) stays, and the next run ends it.
 - A token APNs answers gone (410) is deleted at once; the job's other tokens stay.
 - An update that did not go out is not tried again; the next one replaces it.
 - Logs carry the job's id, the stage and counts, never a token or the payload.
@@ -44,7 +48,7 @@ from typing import Any, Final, Protocol
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
@@ -241,11 +245,12 @@ class LiveUpdateService:
     async def end(self, job_id: uuid.UUID) -> int:
         """Ends the Live Activities of a job no longer under way: one `end` per activity of an
         iPhone still the customer's, kept within ACTIVITY_LIFETIME, sent while its token is
-        kept (APNs needs it to end the activity). Then the job's tokens go, but those whose
-        end is worth another try (`LiveUpdateSender.end`): the next run tries them again. The
-        tokens deleted."""
+        kept (APNs needs it to end the activity). Then the tokens done with go (`_forget`);
+        those whose end is worth another try (`LiveUpdateSender.end`), and any kept meanwhile,
+        stay for the next run. The tokens deleted."""
         now = self._clock()
-        activities = await self._activities(job_id, kept_since=now - ACTIVITY_LIFETIME)
+        kept_since = now - ACTIVITY_LIFETIME
+        activities = await self._activities(job_id, kept_since=kept_since)
         code = await self._live.public_code(job_id) if activities else None
         await self._session.commit()  # nothing is held while the end goes out
         done: frozenset[str] = frozenset()
@@ -262,7 +267,7 @@ class LiveUpdateService:
                     "try_again": len(again),
                 },
             )
-        return await self._forget(job_id, keep=again)
+        return await self._forget(job_id, done=done, kept_since=kept_since)
 
     async def _targets(self, job_id: uuid.UUID) -> LiveTargets:
         customer_id = await self._customer_of(job_id)
@@ -317,11 +322,23 @@ class LiveUpdateService:
         count = result.rowcount  # type: ignore[attr-defined]  # CursorResult of a DELETE
         logger.info("live_activity_tokens_gone", extra={"job_id": str(job_id), "count": count})
 
-    async def _forget(self, job_id: uuid.UUID, *, keep: Set[str]) -> int:
-        """Deletes the job's tokens, but those in `keep`."""
-        statement = delete(LiveActivityToken).where(LiveActivityToken.job_id == job_id)
-        if keep:
-            statement = statement.where(LiveActivityToken.token.not_in(keep))
+    async def _forget(self, job_id: uuid.UUID, *, done: Set[str], kept_since: datetime) -> int:
+        """Deletes the job's tokens done with, each decided as it is deleted: a token whose end
+        APNs took (`done`, matched by value: a token replaced meanwhile is another one, never
+        sent), one kept before `kept_since`, one of a device no longer the customer's iPhone. A
+        token kept since the targets were read matches none of these and stays."""
+        customer = select(Job.customer_id).where(Job.id == job_id).scalar_subquery()
+        gone_when = [
+            LiveActivityToken.updated_at < kept_since,
+            LiveActivityToken.device_id.not_in(DeviceService.iphone_ids_of(customer)),
+        ]
+        if done:
+            gone_when.append(LiveActivityToken.token.in_(done))
+        statement = (
+            delete(LiveActivityToken)
+            .where(LiveActivityToken.job_id == job_id)
+            .where(or_(*gone_when))
+        )
         result = await self._session.execute(statement)
         await self._session.commit()
         count: int = result.rowcount  # type: ignore[attr-defined]  # CursorResult of a DELETE
