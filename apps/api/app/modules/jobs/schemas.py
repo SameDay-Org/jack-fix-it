@@ -12,6 +12,7 @@ from typing import Annotated, Final
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
+from app.integrations.live_updates import AppVariant
 from app.modules.cancellations.views import CustomerJobCancellation, ProJobCancellation
 from app.modules.devices.schemas import ExpoPushToken
 from app.modules.disputes.outcomes import DisputeResolution, DisputeStatus
@@ -403,7 +404,8 @@ class JobLiveOut(_Out):
 
 class LiveActivityTokenIn(BaseModel):
     """The push token of the Live Activity the customer's iPhone started for the job (#596),
-    with the device's own Expo push token, so the API knows which device it is."""
+    with the device's own Expo push token, so the API knows which device it is, and the build
+    that started it, whose APNs topic its updates use (#597)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -413,6 +415,10 @@ class LiveActivityTokenIn(BaseModel):
         max_length=LIVE_ACTIVITY_TOKEN_MAX_LENGTH,
         pattern=LIVE_ACTIVITY_TOKEN_PATTERN,
         description="ActivityKit's push token for this activity, as hex.",
+    )
+    app_variant: AppVariant = Field(
+        description="The app build that started the activity (APP_VARIANT): the updates go "
+        "to that build's bundle id."
     )
 
 

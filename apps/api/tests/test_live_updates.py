@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -22,8 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import Settings
 from app.integrations.expo_push import ExpoPushSender
 from app.integrations.live_updates import (
+    ACTIVITY_LIFETIME,
+    ActivityTarget,
+    ApnsCredentials,
     ApnsLiveActivitySender,
+    AppVariant,
     ExpoAndroidLiveSender,
+    LiveEnd,
     LiveTargets,
     LiveUpdate,
     PushLiveUpdateSender,
@@ -31,6 +37,7 @@ from app.integrations.live_updates import (
 from app.modules.devices.models import Device, DevicePlatform
 from app.modules.devices.service import DeviceService
 from app.modules.jobs.live import JobLiveConfig, JobLiveService
+from app.modules.jobs.live_tokens import LiveActivityTokenService
 from app.modules.jobs.live_updates import (
     STAGE_RANK,
     LiveUpdateDeps,
@@ -46,8 +53,10 @@ from app.modules.jobs.location import KEY_PREFIX, location_store_of
 from app.modules.jobs.location_guard import LocationStoreRefusedError
 from app.modules.jobs.models import Job, JobStatus, LiveActivityToken
 from app.modules.jobs.route import JobRouteConfig, JobRouteService
-from app.modules.jobs.schemas import JobLiveOut, LiveStage
+from app.modules.jobs.schemas import JobLiveOut, LiveActivityTokenIn, LiveStage
+from app.modules.users.service import UserService
 from tests.conftest import InMemoryJobLocationStore, InMemoryJobRouteCache, make_settings
+from tests.helpers import as_status_writer
 from tests.job_world import (
     CUSTOMER_EMAIL,
     CUSTOMER_FIRST,
@@ -62,6 +71,7 @@ from tests.job_world import (
     make_job,
     record_pushes,
 )
+from tests.test_apns_live_activity import CONTENT_STATE, FakeApns, apns_settings
 from tests.test_job_live_api import NEEDLES
 from tests.test_job_route_api import FakeMapbox, drive, locate
 from tests.test_orphan_uploads import sessions_of
@@ -79,9 +89,15 @@ TOKEN = "a1b2c3d4" * 8
 class RecordingSender:
     def __init__(self) -> None:
         self.sent: list[tuple[LiveUpdate, LiveTargets]] = []
+        self.ended: list[tuple[LiveEnd, tuple[ActivityTarget, ...]]] = []
 
-    async def send(self, update: LiveUpdate, targets: LiveTargets) -> None:
+    async def send(self, update: LiveUpdate, targets: LiveTargets) -> frozenset[str]:
         self.sent.append((update, targets))
+        return frozenset()
+
+    async def end(self, end: LiveEnd, activities: Sequence[ActivityTarget]) -> frozenset[str]:
+        self.ended.append((end, tuple(activities)))
+        return frozenset(target.token for target in activities)  # APNs took every end
 
 
 class FakeLive:
@@ -92,6 +108,9 @@ class FakeLive:
 
     async def current(self, job_id: uuid.UUID) -> JobLiveOut | None:
         return self.views.get(job_id)
+
+    async def public_code(self, job_id: uuid.UUID) -> str | None:
+        return "JF-000777"
 
 
 def view(stage: LiveStage, eta: int | None = None, at: datetime = T0) -> JobLiveOut:
@@ -129,8 +148,20 @@ async def a_device(session: AsyncSession, party: Party, platform: DevicePlatform
     return device
 
 
-async def an_activity(session: AsyncSession, job: Job, device: Device, token: str = TOKEN) -> None:
-    session.add(LiveActivityToken(job_id=job.id, device_id=device.id, token=token))
+async def an_activity(
+    session: AsyncSession,
+    job: Job,
+    device: Device,
+    token: str = TOKEN,
+    variant: AppVariant | None = AppVariant.PRODUCTION,
+    kept_at: datetime | None = None,
+) -> None:
+    activity = LiveActivityToken(
+        job_id=job.id, device_id=device.id, token=token, app_variant=variant
+    )
+    if kept_at is not None:
+        activity.updated_at = kept_at
+    session.add(activity)
     await session.flush()
 
 
@@ -176,7 +207,8 @@ async def test_worker_sends_on_stage_change_not_every_tick(
 async def test_live_update_skipped_after_confirm(
     db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
 ) -> None:
-    """A job no longer under way gets nothing, and its Live Activity tokens go."""
+    """A job no longer under way gets no update: its activity is ended, and its Live Activity
+    tokens go."""
     job = await make_job(db_session, world, JobStatus.CONFIRMED)
     iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
     await an_activity(db_session, job, iphone)
@@ -186,6 +218,9 @@ async def test_live_update_skipped_after_confirm(
     await service(db_session, live, guard, sender).update(job.id)
 
     assert sender.sent == []
+    assert [(end.job_id, activities) for end, activities in sender.ended] == [
+        (job.id, (ActivityTarget(TOKEN, AppVariant.PRODUCTION),))
+    ]
     tokens = await db_session.scalars(
         select(LiveActivityToken.id).where(LiveActivityToken.job_id == job.id)
     )
@@ -215,7 +250,7 @@ async def test_targets_are_the_customers_own_devices(
     await service(db_session, live, guard, sender).update(job.id)
 
     [(_, targets)] = sender.sent
-    assert targets.activity_tokens == (TOKEN,)
+    assert targets.activities == (ActivityTarget(TOKEN, AppVariant.PRODUCTION),)
     assert targets.android_tokens == (android.expo_push_token,)
     assert pros_android.expo_push_token not in targets.android_tokens
 
@@ -287,7 +322,8 @@ async def test_android_gets_a_data_only_message_and_apns_is_not_configured(
     expo = ExpoPushSender(
         access_token=None, timeout_seconds=2.0, transport=httpx.MockTransport(handler)
     )
-    sender = PushLiveUpdateSender(ApnsLiveActivitySender(), ExpoAndroidLiveSender(expo))
+    apns = ApnsLiveActivitySender(None, timeout_seconds=2.0)
+    sender = PushLiveUpdateSender(apns, ExpoAndroidLiveSender(expo))
     update = LiveUpdate(
         job_id=uuid.uuid4(),
         job_public_code="JF-000777",
@@ -301,7 +337,10 @@ async def test_android_gets_a_data_only_message_and_apns_is_not_configured(
     with caplog.at_level(logging.INFO):
         await sender.send(
             update,
-            LiveTargets(activity_tokens=(TOKEN,), android_tokens=("ExponentPushToken[a1]",)),
+            LiveTargets(
+                activities=(ActivityTarget(TOKEN, AppVariant.PRODUCTION),),
+                android_tokens=("ExponentPushToken[a1]",),
+            ),
         )
 
     [[message]] = seen
@@ -376,9 +415,11 @@ async def test_the_cron_drops_finished_jobs_tokens_and_updates_jobs_on_the_way(
         db_session, service(db_session, live, guard, sender), at=T0
     )
 
-    # Only the job still on the way is looked at; the cancelled job's token went.
+    # Only the job still on the way is looked at; the cancelled job's activity was ended,
+    # then its token went.
     assert dropped >= 1
     assert [update.job_id for update, _ in sender.sent] == [on_the_way.id]
+    assert [end.job_id for end, _ in sender.ended] == [cancelled.id]
     assert looked_at >= 1
     kept = set(await db_session.scalars(select(LiveActivityToken.job_id)))
     assert cancelled.id not in kept
@@ -679,3 +720,381 @@ async def test_without_the_positions_redis_nothing_is_sent(
 
     assert messages == []
     assert caplog.messages.count("live_update_guard_refused") == 2
+
+
+# The end (#597): once a job is no longer under way
+
+
+class EndOrderSender(RecordingSender):
+    """Records, for each end, the job's tokens still kept when the end went out."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__()
+        self._session = session
+        self.kept_at_end: list[set[str]] = []
+
+    async def end(self, end: LiveEnd, activities: Sequence[ActivityTarget]) -> frozenset[str]:
+        kept = await self._session.scalars(
+            select(LiveActivityToken.token).where(LiveActivityToken.job_id == end.job_id)
+        )
+        self.kept_at_end.append(set(kept))
+        return await super().end(end, activities)
+
+
+@pytest.mark.parametrize("status", [JobStatus.CONFIRMED, JobStatus.CANCELLED, JobStatus.DISPUTED])
+async def test_a_job_no_longer_under_way_ends_each_activity_then_drops_the_tokens(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard, status: JobStatus
+) -> None:
+    """One end per activity of an iPhone still the customer's, sent while the tokens are still
+    kept; then every token of the job goes, the moved phone's too."""
+    job = await make_job(db_session, world, status)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    ipad = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    moved = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, job, iphone, TOKEN, AppVariant.PRODUCTION)
+    await an_activity(db_session, job, ipad, "bb" * 32, AppVariant.PREVIEW)
+    await an_activity(db_session, job, moved, "ff" * 32)
+    moved.user_id = world.other_customer.id
+    await db_session.flush()
+    live, sender = FakeLive(), EndOrderSender(db_session)
+    live.views[job.id] = None
+
+    await service(db_session, live, guard, sender).update(job.id)
+
+    assert sender.sent == []
+    [(end, activities)] = sender.ended
+    assert (end.job_id, end.job_public_code) == (job.id, "JF-000777")
+    assert sorted(activities, key=lambda target: target.token) == sorted(
+        [
+            ActivityTarget(TOKEN, AppVariant.PRODUCTION),
+            ActivityTarget("bb" * 32, AppVariant.PREVIEW),
+        ],
+        key=lambda target: target.token,
+    )
+    assert sender.kept_at_end == [{TOKEN, "bb" * 32, "ff" * 32}]
+    left = await db_session.scalars(
+        select(LiveActivityToken.id).where(LiveActivityToken.job_id == job.id)
+    )
+    assert list(left) == []
+
+
+async def test_a_job_with_no_activity_ends_nothing(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    job = await make_job(db_session, world, JobStatus.CONFIRMED)
+    live, sender = FakeLive(), RecordingSender()
+    live.views[job.id] = None
+
+    await service(db_session, live, guard, sender).update(job.id)
+
+    assert (sender.sent, sender.ended) == ([], [])
+
+
+def apns_service(
+    session: AsyncSession, guard: RedisLiveUpdateGuard, apns: FakeApns
+) -> LiveUpdateService:
+    """The service on the real APNs sender, APNs on a mock transport, timed T0; every job it
+    is asked about is no longer under way."""
+    sender = PushLiveUpdateSender(
+        ApnsLiveActivitySender(
+            ApnsCredentials.from_settings(apns_settings()),
+            timeout_seconds=2.0,
+            clock=lambda: T0,
+            transport=apns.transport,
+        ),
+        ExpoAndroidLiveSender(expo_recording([])),
+    )
+    return LiveUpdateService(
+        session, FakeLive(), guard, sender, DeviceService(session, 10), lambda: T0
+    )
+
+
+async def tokens_of(session: AsyncSession, job: Job) -> set[str]:
+    return set(
+        await session.scalars(
+            select(LiveActivityToken.token).where(LiveActivityToken.job_id == job.id)
+        )
+    )
+
+
+def tried(apns: FakeApns) -> list[str]:
+    return sorted(request.url.path.rsplit("/", 1)[-1] for request in apns.requests)
+
+
+@pytest.mark.parametrize(
+    ("answers", "error", "requests"),
+    [
+        ({}, httpx.ConnectError, 1),
+        (
+            {
+                TOKEN: (503, {"reason": "ServiceUnavailable"}),
+                "bb" * 32: (429, {"reason": "TooManyRequests"}),
+            },
+            None,
+            2,
+        ),
+    ],
+    ids=["unreachable_then_not_tried", "refused"],
+)
+async def test_an_end_apns_did_not_take_keeps_its_token_and_the_cron_tries_again(
+    db_session: AsyncSession,
+    world: JobWorld,
+    guard: RedisLiveUpdateGuard,
+    answers: dict[str, tuple[int, dict[str, Any] | str]],
+    error: type[httpx.TransportError] | None,
+    requests: int,
+) -> None:
+    """The Gatekeeper's two-activity probe (#662): no end accepted, so no token goes, the one
+    never tried included. The cron's next run sends both ends again; once APNs takes them,
+    the tokens go."""
+    job = await make_job(db_session, world, JobStatus.CONFIRMED)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    ipad = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, job, iphone, TOKEN)
+    await an_activity(db_session, job, ipad, "bb" * 32)
+    failing = FakeApns(answers, error)
+
+    dropped = await apns_service(db_session, guard, failing).end(job.id)
+
+    assert (len(failing.requests), dropped) == (requests, 0)
+    assert await tokens_of(db_session, job) == {TOKEN, "bb" * 32}
+
+    working = FakeApns()
+    _, dropped = await sweep_live_updates(
+        db_session, apns_service(db_session, guard, working), at=T0
+    )
+
+    assert tried(working) == sorted([TOKEN, "bb" * 32])
+    assert [body["aps"]["event"] for body in working.bodies()] == ["end", "end"]
+    assert dropped == 2
+    assert await tokens_of(db_session, job) == set()
+
+
+async def test_an_end_drops_only_the_tokens_apns_accepted_or_answered_gone(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    """Accepted (200) and gone (410) go; a refusal worth another try, and a token without its
+    build (no topic yet), stay for the next run."""
+    accepted, gone, refused, no_build = "aa" * 32, "bb" * 32, "cc" * 32, "dd" * 32
+    job = await make_job(db_session, world, JobStatus.CANCELLED)
+    for token in (accepted, gone, refused):
+        device = await a_device(db_session, world.customer, DevicePlatform.IOS)
+        await an_activity(db_session, job, device, token)
+    device = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, job, device, no_build, None)
+    apns = FakeApns(
+        {
+            gone: (410, {"reason": "Unregistered", "timestamp": 1}),
+            refused: (500, {"reason": "InternalServerError"}),
+        }
+    )
+
+    dropped = await apns_service(db_session, guard, apns).end(job.id)
+
+    assert tried(apns) == sorted([accepted, gone, refused])
+    assert dropped == 2
+    assert await tokens_of(db_session, job) == {refused, no_build}
+
+
+async def test_an_end_is_tried_again_only_while_the_activity_can_still_be_shown(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    """ActivityKit takes an activity off the lock screen within ACTIVITY_LIFETIME: a token kept
+    longer ago gets no end and goes, whatever APNs answers the others."""
+    job = await make_job(db_session, world, JobStatus.CONFIRMED)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    ipad = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    stale_at = T0 - ACTIVITY_LIFETIME - timedelta(minutes=1)
+    await an_activity(db_session, job, iphone, TOKEN, kept_at=stale_at)
+    await an_activity(db_session, job, ipad, "bb" * 32, kept_at=T0 - timedelta(hours=1))
+    apns = FakeApns(error=httpx.ConnectError)
+
+    dropped = await apns_service(db_session, guard, apns).end(job.id)
+
+    assert tried(apns) == ["bb" * 32]
+    assert dropped == 1
+    assert await tokens_of(db_session, job) == {"bb" * 32}
+
+
+class HeldDevices(DeviceService):
+    """A registration's device lookup, held until the test lets it go: the registration has
+    passed the job's live check and waits there, as a slow request would."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session, 10)
+        self.waiting = asyncio.Event()
+        self.go = asyncio.Event()
+
+    async def own_device_id(self, user_id: uuid.UUID, token: str) -> uuid.UUID | None:
+        self.waiting.set()
+        await self.go.wait()
+        return await super().own_device_id(user_id, token)
+
+
+class ApnsAnsweringLate(FakeApns):
+    """APNs that runs `meanwhile` before it answers: what happens while an end is out."""
+
+    def __init__(
+        self,
+        answers: dict[str, tuple[int, dict[str, Any] | str]],
+        meanwhile: Callable[[], Awaitable[None]],
+    ) -> None:
+        super().__init__(answers)
+        self._meanwhile = meanwhile
+        self.transport = httpx.MockTransport(self._answer_late)
+
+    async def _answer_late(self, request: httpx.Request) -> httpx.Response:
+        await self._meanwhile()
+        return self._handle(request)
+
+
+REPLACEMENT = "ee" * 32
+
+
+@pytest.mark.parametrize(
+    ("answer", "same_iphone", "dropped"),
+    [
+        ((200, ""), True, 0),
+        ((503, {"reason": "ServiceUnavailable"}), True, 0),
+        ((200, ""), False, 1),
+    ],
+    ids=["accepted_then_replaced", "refused_then_replaced", "accepted_then_another_iphone"],
+)
+async def test_a_token_kept_while_an_end_is_out_stays_and_the_next_run_ends_it(
+    db_session: AsyncSession,
+    world: JobWorld,
+    guard: RedisLiveUpdateGuard,
+    answer: tuple[int, dict[str, Any] | str],
+    same_iphone: bool,
+    dropped: int,
+) -> None:
+    """The Gatekeeper's race (#662, round 2), with the real registration: it passes the job's
+    live check while the job is done; the customer confirms; the end of the token kept goes
+    out, and the registration stores its token (replacing that one, or on another iPhone)
+    while APNs has not answered. That token was never sent an end, so it stays, whatever APNs
+    answers; the cron's next run ends it, then it goes."""
+    job = await make_job(db_session, world, JobStatus.COMPLETED)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    ipad = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, job, iphone, TOKEN)
+    customer = await UserService(db_session).get_by_id(world.customer.id)
+    assert customer is not None
+    devices = HeldDevices(db_session)
+    registration = asyncio.create_task(
+        LiveActivityTokenService(db_session, devices).keep(
+            customer,
+            job.id,
+            LiveActivityTokenIn(
+                expo_push_token=(iphone if same_iphone else ipad).expo_push_token,
+                live_activity_token=REPLACEMENT,
+                app_variant=AppVariant.PRODUCTION,
+            ),
+        )
+    )
+    await devices.waiting.wait()  # past the live check: the job was still done
+    async with as_status_writer(db_session):
+        job.status = JobStatus.CONFIRMED
+        await db_session.flush()
+
+    async def register() -> None:
+        devices.go.set()
+        await registration
+
+    apns = ApnsAnsweringLate({TOKEN: answer}, register)
+    assert await apns_service(db_session, guard, apns).end(job.id) == dropped
+
+    assert registration.done()  # stored while APNs had not answered
+    assert tried(apns) == [TOKEN]
+    assert await tokens_of(db_session, job) == {REPLACEMENT}
+
+    working = FakeApns()
+    _, swept = await sweep_live_updates(db_session, apns_service(db_session, guard, working), at=T0)
+
+    assert tried(working) == [REPLACEMENT]
+    assert [body["aps"]["event"] for body in working.bodies()] == ["end"]
+    assert swept == 1
+    assert await tokens_of(db_session, job) == set()
+
+
+class GoneSender(RecordingSender):
+    def __init__(self, gone: frozenset[str]) -> None:
+        super().__init__()
+        self._gone = gone
+
+    async def send(self, update: LiveUpdate, targets: LiveTargets) -> frozenset[str]:
+        await super().send(update, targets)
+        return self._gone
+
+
+async def test_a_token_apns_answers_gone_is_dropped_and_the_others_stay(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    job = await make_job(db_session, world, JobStatus.ON_THE_WAY)
+    other_job = await make_job(db_session, world, JobStatus.ON_THE_WAY)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    ipad = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, job, iphone, TOKEN)
+    await an_activity(db_session, job, ipad, "bb" * 32)
+    await an_activity(db_session, other_job, iphone, TOKEN)  # the same token, another job
+    live, sender = FakeLive(), GoneSender(frozenset({TOKEN}))
+    live.views[job.id] = view(LiveStage.ON_THE_WAY, 300)
+
+    await service(db_session, live, guard, sender).update(job.id)
+
+    rows = await db_session.execute(
+        select(LiveActivityToken.job_id, LiveActivityToken.token).execution_options(
+            populate_existing=True
+        )
+    )
+    assert sorted(rows) == sorted([(job.id, "bb" * 32), (other_job.id, TOKEN)])
+
+
+async def test_the_apns_payloads_of_a_real_job_carry_the_live_view_only(
+    db_session: AsyncSession, world: JobWorld, redis: Redis
+) -> None:
+    """From real jobs to what APNs gets, as the worker wires it: the update of a job on the
+    way and the end of a confirmed one carry the ContentState's keys only, and nothing of
+    either person, the address, the arrival code or an amount."""
+    settings = apns_settings()
+    apns = FakeApns()
+    sender = PushLiveUpdateSender(
+        ApnsLiveActivitySender(
+            ApnsCredentials.from_settings(settings), timeout_seconds=2.0, transport=apns.transport
+        ),
+        ExpoAndroidLiveSender(expo_recording([])),
+    )
+    ctx = worker_context(
+        settings,
+        db_session,
+        redis,
+        expo_recording([]),
+        provider=FakeMapbox(),
+        clock=lambda: T0,
+        sender=sender,
+    )
+    on_the_way = await on_the_way_job(db_session, world)
+    confirmed = await make_job(db_session, world, JobStatus.CONFIRMED, arrival_code=CODE)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, on_the_way, iphone, TOKEN)
+    await an_activity(db_session, confirmed, iphone, "bb" * 32)
+
+    try:
+        await send_live_update(ctx, str(on_the_way.id))
+        await send_live_updates(ctx)
+    finally:
+        keys = [key async for key in redis.scan_iter(match=f"{KEY_PREFIX}*{on_the_way.id}*")]
+        if keys:
+            await redis.delete(*keys)
+
+    bodies = apns.bodies()
+    assert [body["aps"]["event"] for body in bodies] == ["update", "end"]
+    for body in bodies:
+        assert set(body) == {"aps"}
+        assert set(body["aps"]["content-state"]) == CONTENT_STATE
+    shown = [
+        {k: v for k, v in body["aps"]["content-state"].items() if k != "jobPublicCode"}
+        for body in bodies
+    ]
+    wire = json.dumps(shown) + json.dumps([body["aps"]["timestamp"] for body in bodies])
+    for needle in (*NEEDLES, "cents", "price", "payout"):
+        assert needle not in wire, needle
