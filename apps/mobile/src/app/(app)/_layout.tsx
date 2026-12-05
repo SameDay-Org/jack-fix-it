@@ -3,6 +3,7 @@ import { View } from "react-native";
 
 import { useSession } from "@/api";
 import { PanelHandoffProvider } from "@/features/auth";
+import { JobLiveActivity, liveActivitiesAvailable } from "@/features/jobs";
 import { useOpenPushTaps, usePushRegistration } from "@/features/notifications";
 import { LocationSharing, sharingConfig } from "@/features/pro-jobs/sharing";
 // The options alone: the request barrel registers its draft with the session at import.
@@ -28,6 +29,8 @@ export const unstable_settings = { anchor: "(tabs)" };
  * A tapped push opens here, once the signed-in app is up (`PushTaps`), and this device's push
  * token is kept registered for the signed-in account (`PushRegistration`, #334). A pro's location
  * is shared while on the way to a job, when the build turns sharing on (`LocationSharing`, #352).
+ * A customer's ongoing job shows on the iPhone's lock screen, in builds with the module
+ * (`JobLiveActivity`, #597).
  */
 export default function AppLayout() {
   const { status } = useSession();
@@ -37,6 +40,7 @@ export default function AppLayout() {
       <PushTaps />
       <PushRegistration />
       {sharingConfig.enabled ? <LocationSharing /> : null}
+      {liveActivitiesAvailable ? <JobLiveActivity /> : null}
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="request/(flow)" options={requestFlowOptions} />
         {/* A request's photos full screen for the pro, over the request (as a job's photos). */}

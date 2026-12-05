@@ -1588,6 +1588,17 @@
       }
     }
   },
+  "liveActivity": {
+    "stage": {
+      "on_the_way": "On the way",
+      "arrived": "Your pro has arrived",
+      "working": "Work in progress",
+      "done_waiting_confirm": "Done, ready to confirm"
+    },
+    "eta": "Arriving in {{minutes}} min",
+    "etaShort": "{{minutes}} min",
+    "etaUnknown": "Your pro is on the way"
+  },
   "chat": {
     "peer": {
       "pro": {

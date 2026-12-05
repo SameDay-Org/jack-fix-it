@@ -1588,6 +1588,17 @@
       }
     }
   },
+  "liveActivity": {
+    "stage": {
+      "on_the_way": "En camino",
+      "arrived": "Tu profesional llegó",
+      "working": "Trabajo en curso",
+      "done_waiting_confirm": "Terminado, listo para confirmar"
+    },
+    "eta": "Llega en {{minutes}} min",
+    "etaShort": "{{minutes}} min",
+    "etaUnknown": "Tu profesional va en camino"
+  },
   "chat": {
     "peer": {
       "pro": {

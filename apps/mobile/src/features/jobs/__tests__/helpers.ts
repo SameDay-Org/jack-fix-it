@@ -1,4 +1,11 @@
 import type { JobPhoto } from "../AfterPhotos";
+import type {
+  JobLive,
+  LiveActivityContent,
+  LiveActivityNative,
+  PushTokenEvent,
+  RunningActivity,
+} from "../liveActivity";
 import type { CustomerJob } from "../phase";
 
 /** 2026-10-28 14:00 UTC, the clock the shared helpers freeze; fixture times are relative to it. */
@@ -52,3 +59,54 @@ export const confirmedJob = (overrides: Partial<CustomerJob> = {}): CustomerJob 
     confirm_by: null,
     ...overrides,
   });
+
+/** The live view of a job on the way (#596): 8 minutes and 3.2 km left, a quarter of the way. */
+export const liveView = (overrides: Partial<JobLive> = {}): JobLive => ({
+  job_public_code: "JFI-7K2Q",
+  stage: "on_the_way",
+  eta_seconds: 480,
+  distance_meters: 3200,
+  progress: 0.25,
+  updated_at: at(0),
+  ...overrides,
+});
+
+/**
+ * ActivityKit as the app sees it (`LiveActivityNative`), in memory: started activities run until
+ * ended, `enabled` is the user's Live Activities setting, `emitToken` hands out a push token.
+ */
+export function fakeLiveActivities({ enabled = true, running = [] as RunningActivity[] } = {}) {
+  const listeners = new Set<(event: PushTokenEvent) => void>();
+  let count = 0;
+  const state = { enabled, activities: [...running] };
+  const native = {
+    areActivitiesEnabled: jest.fn(() => state.enabled),
+    listActivities: jest.fn(() => [...state.activities]),
+    startActivity: jest.fn(
+      (jobId: string, _language: string, startedAt: number, _content: LiveActivityContent) => {
+        count += 1;
+        const id = `activity-${count}`;
+        state.activities.push({ id, jobId, startedAt });
+        return id;
+      },
+    ),
+    updateActivity: jest.fn((_id: string, _content: LiveActivityContent) => Promise.resolve()),
+    endActivity: jest.fn((id: string) => {
+      state.activities = state.activities.filter((activity) => activity.id !== id);
+      return Promise.resolve();
+    }),
+    addPushTokenListener: jest.fn((listener: (event: PushTokenEvent) => void) => {
+      listeners.add(listener);
+      return { remove: () => listeners.delete(listener) };
+    }),
+  } satisfies LiveActivityNative;
+  return {
+    native,
+    state,
+    /** The user swipes the activity away: ActivityKit lists it no more. */
+    dismiss: (id: string) => {
+      state.activities = state.activities.filter((activity) => activity.id !== id);
+    },
+    emitToken: (event: PushTokenEvent) => listeners.forEach((listener) => listener(event)),
+  };
+}
