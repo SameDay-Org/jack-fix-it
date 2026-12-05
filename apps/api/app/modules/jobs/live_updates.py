@@ -471,10 +471,12 @@ async def send_live_updates(ctx: dict[str, Any]) -> None:
 async def sweep_live_updates(
     session: AsyncSession, service: LiveUpdateService, *, at: datetime
 ) -> tuple[int, int]:
-    """Ends the Live Activities of every job no longer under way that still has tokens (the
-    tokens done with deleted after, the others tried again by the next run), then gives each
-    job on the way (the stage whose ETA moves) its update when due, timed `at` (the run's
-    minute): (jobs looked at, tokens dropped)."""
+    """Gives each job on the way (the stage whose ETA moves) its update when due, timed `at`
+    (the run's minute), then ends the Live Activities of every job no longer under way that
+    still has tokens (the tokens done with deleted after, the others tried again by the next
+    run): (jobs looked at, tokens dropped). The updates go first: while APNs is down, ends
+    kept for another try each wait out the send timeout, and must not use up the run's time
+    before the jobs on the way, Android's included, get theirs (Vault, #662)."""
     over = select(Job.id).where(Job.status.not_in(LIVE_STATUSES))
     ended = list(
         await session.scalars(
@@ -490,9 +492,9 @@ async def sweep_live_updates(
         )
     )
     await session.commit()
+    for job_id in tracked:
+        await service.update(job_id, at=at)
     dropped = 0
     for job_id in ended:
         dropped += await service.end(job_id)
-    for job_id in tracked:
-        await service.update(job_id, at=at)
     return len(tracked), dropped

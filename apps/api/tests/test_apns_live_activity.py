@@ -1,7 +1,8 @@
 """The APNs sender of the Live Activities (#597): the request it makes, the provider token, the
 topic of each build, and every failure answered without raising.
 
-APNs is a mock transport, never the network. The key is made for this test run: never Apple's.
+APNs is a mock transport, or a canned socket under httpx's HTTP/2 transport: never the network.
+The key is made for this test run: never Apple's.
 Sentry, where a test starts it, sends to memory.
 """
 
@@ -12,7 +13,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import hpack
+import httpcore
 import httpx
+import hyperframe.frame
 import jwt
 import pytest
 import sentry_sdk
@@ -532,3 +536,90 @@ async def test_sentry_never_gets_an_activity_token(
     lines = [c["message"] for c in crumbs if c.get("category") == "httpx"]
     assert len(lines) >= 4
     assert all("/3/device/[Filtered]" in line for line in lines[-4:])
+
+
+# What APNs answers on each connection: its settings, then a 200 to the one stream a call opens.
+APNS_ACCEPTS = [
+    hyperframe.frame.SettingsFrame().serialize(),
+    hyperframe.frame.HeadersFrame(
+        stream_id=1,
+        data=hpack.Encoder().encode([(b":status", b"200")]),
+        flags=["END_HEADERS", "END_STREAM"],
+    ).serialize(),
+]
+
+
+class Http2OverCannedSocket(httpx.AsyncBaseTransport):
+    """httpx's own HTTP/2 transport, as the sender uses it in production: httpcore's HTTP/2
+    connection, h2, and hpack encoding each request's headers. Only the socket is canned
+    (httpcore's mock backend answers APNS_ACCEPTS). Every request is kept."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self._http2 = httpx.AsyncHTTPTransport(http2=True)
+        self._http2._pool = httpcore.AsyncConnectionPool(
+            http1=False,
+            http2=True,
+            network_backend=httpcore.AsyncMockBackend(APNS_ACCEPTS, http2=True),
+        )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return await self._http2.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._http2.aclose()
+
+
+def secrets_logged(records: list[logging.LogRecord], secrets: set[str]) -> set[str]:
+    """The secrets found in the records: in a line as logged, or in a header block a line
+    holds, decoded as anyone reading the logs could."""
+    found: set[str] = set()
+    # A snapshot: with hpack at DEBUG, its decoder below logs too, into the same records.
+    for record in tuple(records):
+        texts = [record.getMessage(), str(record.__dict__)]
+        for arg in record.args if isinstance(record.args, tuple) else ():
+            if isinstance(arg, bytes):
+                try:
+                    texts.append(str(hpack.Decoder().decode(arg)))
+                except hpack.HPACKError:
+                    continue
+        found |= {secret for secret in secrets if any(secret in text for text in texts)}
+    return found
+
+
+async def test_http2_debug_logs_carry_no_activity_token_or_provider_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The Vault's probe (#662): with LOG_LEVEL=DEBUG (the autouse fixture applies it as the
+    worker does), an update and an end through the real HTTP/2 path log neither the activity
+    token (hpack logs each header, the :path too) nor the provider token (hpack logs each
+    encoded block, which decodes back to `authorization`). The control run, hpack let down to
+    DEBUG, shows the requests went through hpack: both secrets are then in the logs."""
+    caplog.set_level(logging.DEBUG)
+
+    async def push(transport: Http2OverCannedSocket) -> set[str]:
+        caplog.clear()
+        apns = ApnsLiveActivitySender(
+            ApnsCredentials.from_settings(apns_settings()),
+            timeout_seconds=2.0,
+            clock=lambda: T0,
+            transport=transport,
+        )
+        assert await apns.send(an_update(), [PRODUCTION]) == frozenset()
+        ended = await apns.end(LiveEnd(JOB_ID, "JF-000777", T0), [PRODUCTION])
+        assert ended == frozenset({TOKEN_A})  # APNs's 200 came back over HTTP/2
+        assert len(transport.requests) == 2
+        return {TOKEN_A, *(bearer_of(request) for request in transport.requests)}
+
+    secrets = await push(Http2OverCannedSocket())
+    assert secrets_logged(caplog.records, secrets) == set()
+
+    hpack_logger = logging.getLogger("hpack")
+    level = hpack_logger.level
+    hpack_logger.setLevel(logging.DEBUG)
+    try:
+        secrets = await push(Http2OverCannedSocket())
+    finally:
+        hpack_logger.setLevel(level)
+    assert secrets_logged(caplog.records, secrets) == secrets

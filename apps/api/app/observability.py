@@ -82,6 +82,10 @@ def configure_logging(level: str) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     # httpcore, under httpx, names the host of every connection at DEBUG.
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    # hpack encodes the headers of every HTTP/2 request (APNs, #597) and, at DEBUG, logs each
+    # one (the :path holds a Live Activity's token) and the encoded block, which decodes back
+    # to the provider token in `authorization` (Vault, #662).
+    logging.getLogger("hpack").setLevel(logging.WARNING)
     # The Stripe SDK names every request URL (a connected account's id) at INFO, and request
     # bodies (a pro's email) at DEBUG (#39).
     logging.getLogger("stripe").setLevel(logging.WARNING)

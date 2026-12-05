@@ -90,13 +90,16 @@ class RecordingSender:
     def __init__(self) -> None:
         self.sent: list[tuple[LiveUpdate, LiveTargets]] = []
         self.ended: list[tuple[LiveEnd, tuple[ActivityTarget, ...]]] = []
+        self.calls: list[tuple[str, uuid.UUID]] = []  # in the order they went out
 
     async def send(self, update: LiveUpdate, targets: LiveTargets) -> frozenset[str]:
         self.sent.append((update, targets))
+        self.calls.append(("send", update.job_id))
         return frozenset()
 
     async def end(self, end: LiveEnd, activities: Sequence[ActivityTarget]) -> frozenset[str]:
         self.ended.append((end, tuple(activities)))
+        self.calls.append(("end", end.job_id))
         return frozenset(target.token for target in activities)  # APNs took every end
 
 
@@ -416,10 +419,9 @@ async def test_the_cron_drops_finished_jobs_tokens_and_updates_jobs_on_the_way(
     )
 
     # Only the job still on the way is looked at; the cancelled job's activity was ended,
-    # then its token went.
+    # then its token went. The update goes first, so ends kept for another try never hold it.
     assert dropped >= 1
-    assert [update.job_id for update, _ in sender.sent] == [on_the_way.id]
-    assert [end.job_id for end, _ in sender.ended] == [cancelled.id]
+    assert sender.calls == [("send", on_the_way.id), ("end", cancelled.id)]
     assert looked_at >= 1
     kept = set(await db_session.scalars(select(LiveActivityToken.job_id)))
     assert cancelled.id not in kept
