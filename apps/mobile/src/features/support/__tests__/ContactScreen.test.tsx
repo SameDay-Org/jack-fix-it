@@ -36,10 +36,13 @@ jest.mock(
   "expo-secure-store",
   () => jest.requireActual("../../../api/__tests__/helpers").secureStoreMock,
 );
+/** The route's search params: `request` when the form was opened from a job screen. */
+let mockParams: { request?: string } = {};
 // A screen rendered on its own: focused, nothing navigating (the job hooks read the focus).
 jest.mock("expo-router", () => ({
   ...jest.requireActual("../../home/__tests__/helpers").homeRouterMock(),
   router: { push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn() },
+  useLocalSearchParams: () => mockParams,
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
@@ -52,6 +55,7 @@ type Answer = ReturnType<typeof deferred<Response>>;
 // Words no other string on the screen holds, so a leak of the message is easy to spot.
 const MESSAGE = "  The plumber left zanahoria-7 under the sink.  ";
 const REQUEST_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+const REQUEST_CODE = "JF-000124";
 const JOB = customerJob({ status: "in_progress" });
 
 let fetchMock: FetchMock;
@@ -130,6 +134,7 @@ beforeEach(async () => {
   posts = [];
   mine = [];
   hasJob = false;
+  mockParams = {};
   fetchMock = installFetchMock();
   fetchMock.mockImplementation(async (...call) => {
     const path = callPath(call);
@@ -148,6 +153,9 @@ beforeEach(async () => {
       return jsonResponse(200, { items, next_cursor: null });
     }
     if (path === `/v1/requests/${REQUEST_ID}/job`) return jsonResponse(200, JOB);
+    if (path === `/v1/requests/${REQUEST_ID}`) {
+      return jsonResponse(200, { id: REQUEST_ID, public_code: REQUEST_CODE });
+    }
     if (path === "/v1/auth/logout") return jsonResponse(204);
     return errorResponse(404, "not_found");
   });
@@ -232,6 +240,56 @@ describe("Talk to John: the form", () => {
 
     await fireEvent.press(topic("My job with Dan K."));
     expect(topic("My job with Dan K.")).toBeChecked();
+  });
+
+  it("opened about a request (Contact support on its job): its job is chosen, with the code", async () => {
+    // The banner follows no job (another request's, say): the job still comes from the request.
+    mockParams = { request: REQUEST_ID };
+    await renderForm();
+
+    const job = topic("My job with Dan K.");
+    expect(job).toBeChecked();
+    expect(job.props.accessibilityHint).toBe(`Request ${REQUEST_CODE}`);
+    expect(screen.getByText(`Request ${REQUEST_CODE}`)).toBeOnTheScreen();
+    expect(topic("Not about a job")).not.toBeChecked();
+
+    await write();
+    await fireEvent.press(sendButton());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(callBody(postCalls()[0]!)).toMatchObject({ job_id: JOB.id });
+  });
+
+  it("opened about the banner's own job, offers it once; a choice made after it stands", async () => {
+    hasJob = true;
+    mockParams = { request: REQUEST_ID };
+    await renderForm();
+
+    expect(screen.getAllByRole("radio", { name: "My job with Dan K." })).toHaveLength(1);
+    expect(topic("My job with Dan K.")).toBeChecked();
+
+    await fireEvent.press(topic("Not about a job"));
+    await act(settle);
+    expect(topic("Not about a job")).toBeChecked();
+  });
+
+  it("from Help, chooses no job and shows no code", async () => {
+    hasJob = true;
+    await renderForm();
+
+    expect(topic("Not about a job")).toBeChecked();
+    expect(screen.queryByText(`Request ${REQUEST_CODE}`)).toBeNull();
+    expect(
+      fetchMock.mock.calls.some((call) => callPath(call) === `/v1/requests/${REQUEST_ID}`),
+    ).toBe(false);
+  });
+
+  it("shows the request's code in Spanish", async () => {
+    await i18n.changeLanguage("es");
+    mockParams = { request: REQUEST_ID };
+    await renderForm();
+
+    expect(screen.getByText(`Solicitud ${REQUEST_CODE}`)).toBeOnTheScreen();
+    expect(screen.getByRole("radio", { name: "Mi trabajo con Dan K." })).toBeChecked();
   });
 
   it("reads in Spanish", async () => {

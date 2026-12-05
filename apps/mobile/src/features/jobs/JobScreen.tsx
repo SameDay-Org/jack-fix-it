@@ -24,6 +24,7 @@ import { useRefreshExpiredMedia } from "@/features/opportunities/useOpportunity"
 import { formatLocale } from "@/features/quotes/format";
 import { isUuid, useGuardedPush } from "@/features/quotes/navigation";
 import { useSettledError } from "@/features/quotes/useRequestQuotes";
+import { ContactSupportEntry } from "@/features/support/ContactSupportEntry";
 import { tokens } from "@/theme";
 
 import { isJobRefusal, isNoJobYet, useCustomerJob, useJobDenied, wasConfirmedHere } from "./api";
@@ -88,7 +89,8 @@ const jobProfileHref = (requestId: string, quoteId: string) => ({
  * its `ConfirmDock`, #66, #75), then to the confirmed job (`ConfirmedJob`). A reported job shows
  * its report and where it stands (`ReportStatus`). Until the work starts the customer may cancel
  * it, as the API's preview allows (`CancelEntry`, #69); a cancelled job shows where its money
- * stands (`CancellationStatus`), and one its pro called off offers a new request.
+ * stands (`CancellationStatus`), and one its pro called off offers a new request. While the job is
+ * under way, Contact support opens Talk to John about it (`ContactSupportEntry`).
  */
 export function JobScreen() {
   const { t } = useTranslation();
@@ -397,6 +399,7 @@ function JobContent({ job, requestId, updatedAt, refetch, text, now }: JobConten
             status={job.status}
             unread={job.unread_messages}
           />
+          <ContactSupportEntry job={job} requestId={requestId} />
           {mayCancel(job.status) ? (
             <CancelEntry
               job={job}
