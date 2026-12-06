@@ -1,4 +1,5 @@
 import {
+  appVariantOf,
   DEFAULT_ETA_CLOSE_MINUTES,
   DEFAULT_ETA_DUE_MINUTES,
   DEFAULT_POLL_SECONDS,
@@ -86,5 +87,21 @@ describe("readJobsConfig", () => {
     expect(() => readJobsConfig({ pollSeconds: undefined, etaCloseMinutes })).toThrow(
       "EXPO_PUBLIC_JOB_ETA_CLOSE_MINUTES must be a positive whole number",
     );
+  });
+});
+
+describe("appVariantOf (#597: the build whose APNs topic a Live Activity token uses)", () => {
+  it.each(["development", "preview", "production"] as const)("reads %s from extra", (variant) => {
+    expect(appVariantOf({ eas: { projectId: "project" }, appVariant: variant })).toBe(variant);
+  });
+
+  it.each([
+    ["no extra", undefined],
+    ["null extra", null],
+    ["no appVariant", { eas: { projectId: "project" } }],
+    ["an unknown variant", { appVariant: "staging" }],
+    ["a variant that is not a string", { appVariant: 1 }],
+  ])("is null for %s, never a guess", (_case, extra) => {
+    expect(appVariantOf(extra)).toBeNull();
   });
 });

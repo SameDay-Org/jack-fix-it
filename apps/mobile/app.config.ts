@@ -10,6 +10,8 @@ import { appendFileSync } from "fs";
 import { join } from "path";
 import en from "./src/i18n/locales/en.json";
 import es from "./src/i18n/locales/es.json";
+// Type only: Expo loads the plugin itself from its path (`plugins` below).
+import type { LiveActivityOptions } from "./plugins/live-activity";
 import { colors } from "./src/theme/tokens.json";
 
 // Stripe's compileOnly push-provisioning dependency
@@ -83,6 +85,14 @@ const PERMISSION_PROMPTS = {
   },
 };
 
+// The customer's ongoing job on the iPhone's lock screen and Dynamic Island (#597; a change here
+// needs a new dev build): its words from the catalogs (English first, the fallback), its colors
+// from the tokens.
+const LIVE_ACTIVITY: LiveActivityOptions = {
+  copy: { en: en.liveActivity, es: es.liveActivity },
+  colors,
+};
+
 const BOOT_COMPLETED = "android.permission.RECEIVE_BOOT_COMPLETED";
 
 /**
@@ -130,7 +140,8 @@ function appVariant(): AppVariant {
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => {
-  const variant = VARIANTS[appVariant()];
+  const variantName = appVariant();
+  const variant = VARIANTS[variantName];
   const appId = `${BASE_APP_ID}${variant.idSuffix}`;
 
   // Keeps the pro's location fixes out of persisted Android jobs (#352): see withoutBootCompleted.
@@ -240,14 +251,21 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           // without a secret token now; the public `pk.` token is read at runtime
           // (EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN). It adds no permission the app does not hold already.
           "@rnmapbox/maps",
+          // The customer's ongoing job as an iPhone Live Activity (#597): see LIVE_ACTIVITY.
+          ["./plugins/live-activity", LIVE_ACTIVITY],
         ],
         locales: {
           en: { ios: PERMISSION_PROMPTS.en },
           es: { ios: PERMISSION_PROMPTS.es },
         },
         experiments: { typedRoutes: true },
-        // `appleMerchantId` reaches the Payment Sheet through expo-constants (src/features/payments).
-        extra: { eas: { projectId: EAS_PROJECT_ID }, appleMerchantId: APPLE_MERCHANT_ID },
+        // `appleMerchantId` reaches the Payment Sheet through expo-constants (src/features/payments),
+        // and `appVariant` the Live Activity's token registration (src/features/jobs/config.ts).
+        extra: {
+          eas: { projectId: EAS_PROJECT_ID },
+          appleMerchantId: APPLE_MERCHANT_ID,
+          appVariant: variantName,
+        },
       }),
     ),
   );

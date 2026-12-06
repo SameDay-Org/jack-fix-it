@@ -6,7 +6,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import {
@@ -20,7 +20,8 @@ import {
 import { invalidateMyRequests, MY_REQUESTS_PAGE_SIZE } from "@/features/history/useMyRequests";
 import { useRefetchOnReturn } from "@/features/quotes/useRequestQuotes";
 
-import { jobsConfig } from "./config";
+import { jobsConfig, type AppVariant } from "./config";
+import type { JobLive } from "./liveActivity";
 import { isActive, isMoving, pickActive, type ActiveJob, type CustomerJob } from "./phase";
 
 type Href = { pathname: "/requests/[id]/job"; params: { id: string } };
@@ -314,4 +315,70 @@ export function refreshCustomerJob(client: QueryClient, requestId: string, gener
   if (!isCurrentGeneration(generation)) return;
   void client.invalidateQueries({ queryKey: customerJobQueryKey(requestId, generation) });
   void client.invalidateQueries({ queryKey: activeJobQueryKey(generation) });
+}
+
+export const jobLiveQueryKey = (jobId: string, generation: number) =>
+  ["job-live", jobId, generation] as const;
+
+/** The job as the lock screen shows it (#596): stage, progress and time left. */
+const jobLiveQueryOptions = (jobId: string, generation: number) =>
+  queryOptions({
+    queryKey: jobLiveQueryKey(jobId, generation),
+    queryFn: ({ signal }): Promise<JobLive> =>
+      apiGet("/v1/jobs/{job_id}/live", {
+        auth: true,
+        signal,
+        generation,
+        params: { job_id: jobId },
+      }),
+    retry: false,
+    staleTime: 0,
+  });
+
+/**
+ * The live view of `jobId` for its Live Activity (#597), asked for every `jobsConfig.pollMs`
+ * while the app is in the foreground, and at once when it comes back to it; in the background the
+ * API's APNs updates take over. Nothing is asked for without a job or a session.
+ */
+export function useJobLive(jobId: string | null) {
+  const generation = useSessionGeneration();
+  const signedIn = useSession().status === "signedIn";
+  const foreground = useInForeground();
+  const enabled = jobId !== null && signedIn;
+  const query = useQuery({
+    ...jobLiveQueryOptions(jobId ?? "", generation),
+    enabled,
+    refetchInterval: enabled && foreground ? jobsConfig.pollMs : false,
+  });
+  const { refetch } = query;
+  const wasForeground = useRef(foreground);
+  useEffect(() => {
+    const returned = foreground && !wasForeground.current;
+    wasForeground.current = foreground;
+    if (returned && enabled) void refetch();
+  }, [enabled, foreground, refetch]);
+  return query;
+}
+
+/**
+ * Keeps the push token of the job's Live Activity on the API (#596), with this device's own push
+ * token and the build that started it (its APNs topic), so APNs updates reach the activity while
+ * the app is closed. Pinned to `generation`.
+ */
+export async function keepLiveActivityToken(
+  jobId: string,
+  pushToken: string,
+  liveActivityToken: string,
+  appVariant: AppVariant,
+  generation: number,
+): Promise<void> {
+  await apiPost(
+    "/v1/jobs/{job_id}/live/token",
+    {
+      expo_push_token: pushToken,
+      live_activity_token: liveActivityToken,
+      app_variant: appVariant,
+    },
+    { auth: true, generation, params: { job_id: jobId } },
+  );
 }

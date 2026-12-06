@@ -1,3 +1,6 @@
+import type { ApiSchema } from "@jack/shared";
+import Constants from "expo-constants";
+
 /** How the ongoing job keeps itself fresh and words its arrival time, read once at startup. */
 export type JobsConfig = {
   /** How often a focused job screen asks again while the job moves (no push yet, #65). */
@@ -65,3 +68,19 @@ export const jobsConfig: JobsConfig = readJobsConfig({
   etaCloseMinutes: process.env.EXPO_PUBLIC_JOB_ETA_CLOSE_MINUTES,
   etaDueMinutes: process.env.EXPO_PUBLIC_JOB_ETA_DUE_MINUTES,
 });
+
+/** The app build: each has its own bundle id, so its own APNs topic for Live Activity updates. */
+export type AppVariant = ApiSchema<"AppVariant">;
+
+const APP_VARIANTS: readonly AppVariant[] = ["development", "preview", "production"];
+
+/**
+ * The build's APP_VARIANT, as app.config.ts puts it in `extra.appVariant`, or null when the build
+ * carries none: a guessed variant would send the activity's updates to another build's topic.
+ */
+export function appVariantOf(extra: unknown): AppVariant | null {
+  const value = (extra as { appVariant?: unknown } | null | undefined)?.appVariant;
+  return APP_VARIANTS.find((variant) => variant === value) ?? null;
+}
+
+export const appVariant: AppVariant | null = appVariantOf(Constants.expoConfig?.extra);
