@@ -31,6 +31,7 @@ from app.modules.disputes.tasks import dispute_photo_sanitize_task
 from app.modules.jobs.live_updates import (
     live_update_deps,
     send_live_update,
+    send_live_update_near,
     send_live_updates,
 )
 from app.modules.jobs.tasks import auto_confirm_jobs, photo_sanitize_task
@@ -177,6 +178,8 @@ class WorkerSettings:
         discarding_result(send_tip_receipt, max_tries=get_settings().receipt_email_max_attempts),
         # One try: a live update is best effort, and the next one replaces it (#596).
         discarding_result(send_live_update, max_tries=1),
+        # One try per position kept near the customer (#597): the next position is the retry.
+        discarding_result(send_live_update_near, max_tries=1),
     )
     # A cron job keeps no result by default (ARQ's cron keep_result is 0); stated anyway.
     cron_jobs = (

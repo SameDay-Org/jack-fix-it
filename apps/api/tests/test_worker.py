@@ -124,6 +124,8 @@ def test_registration_keeps_names_tries_and_timeouts() -> None:
         "clean_up_deleted_account": (1, None),
         # One try: a live update is best effort, the next one replaces it (#596).
         "send_live_update": (1, None),
+        # One try per position kept near the customer (#597): the next one is the retry.
+        "send_live_update_near": (1, None),
     }
 
 

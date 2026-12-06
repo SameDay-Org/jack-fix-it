@@ -40,12 +40,14 @@ from app.modules.jobs.live import JobLiveConfig, JobLiveService
 from app.modules.jobs.live_tokens import LiveActivityTokenService
 from app.modules.jobs.live_updates import (
     STAGE_RANK,
+    LiveNearRule,
     LiveUpdateDeps,
     LiveUpdateService,
     RedisLiveUpdateGuard,
     kick_live_update,
     live_update_deps,
     send_live_update,
+    send_live_update_near,
     send_live_updates,
     sweep_live_updates,
 )
@@ -73,9 +75,18 @@ from tests.job_world import (
 )
 from tests.test_apns_live_activity import CONTENT_STATE, FakeApns, apns_settings
 from tests.test_job_live_api import NEEDLES
-from tests.test_job_route_api import FakeMapbox, drive, locate
+from tests.test_job_route_api import NORTH_120_M, FakeMapbox, drive, locate
 from tests.test_orphan_uploads import sessions_of
-from tests.test_pro_location_api import CODE, on_the_way_job, plant, prefix, redis
+from tests.test_pro_location_api import (
+    CODE,
+    LAT,
+    TTL,
+    on_the_way_job,
+    plant,
+    position,
+    prefix,
+    redis,
+)
 from tests.test_requests_api import RecordingQueue
 
 # Fixtures, used by name.
@@ -83,6 +94,8 @@ __all__ = ["prefix", "redis"]
 
 T0 = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 INTERVAL = 90  # LIVE_UPDATE_INTERVAL_SECONDS here: a fixture value, not the default
+# LIVE_UPDATE_NEAR_*: fixture values, as Cesar set them (2026-12-06).
+NEAR = LiveNearRule(meters=2000, interval_seconds=15, move_meters=50)
 TOKEN = "a1b2c3d4" * 8
 
 
@@ -108,8 +121,10 @@ class FakeLive:
 
     def __init__(self) -> None:
         self.views: dict[uuid.UUID, JobLiveOut | None] = {}
+        self.looked = 0  # views put together
 
     async def current(self, job_id: uuid.UUID) -> JobLiveOut | None:
+        self.looked += 1
         return self.views.get(job_id)
 
     async def public_code(self, job_id: uuid.UUID) -> str | None:
@@ -135,7 +150,13 @@ async def world(db_session: AsyncSession) -> JobWorld:
 @pytest.fixture
 def guard(redis: Redis, prefix: str) -> RedisLiveUpdateGuard:
     return RedisLiveUpdateGuard(
-        redis, None, interval_seconds=INTERVAL, ttl_seconds=600, timeout_seconds=2.0, prefix=prefix
+        redis,
+        None,
+        interval_seconds=INTERVAL,
+        ttl_seconds=600,
+        timeout_seconds=2.0,
+        near=NEAR,
+        prefix=prefix,
     )
 
 
@@ -464,7 +485,21 @@ class FailingGuard:
         self.error = error
 
     async def due(
-        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime
+        self,
+        job_id: uuid.UUID,
+        stage: str,
+        eta_minute: int | None,
+        now: datetime,
+        *,
+        meters: int | None = None,
+    ) -> bool:
+        raise self.error
+
+    async def near_ready(self, job_id: uuid.UUID, now: datetime) -> bool:
+        raise self.error
+
+    async def due_near(
+        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime, meters: int
     ) -> bool:
         raise self.error
 
@@ -489,8 +524,10 @@ async def test_a_guard_that_cannot_answer_sends_nothing(
 
     with caplog.at_level(logging.INFO):
         await updates.update(job.id)
+        await updates.update_near(job.id)
 
     assert sender.sent == []
+    assert live.looked == 1  # the near look stopped at the guard, before any view
     assert {"live_update_guard_refused", "live_update_guard_unavailable"} & set(caplog.messages)
 
 
@@ -570,6 +607,7 @@ async def test_with_the_defaults_each_cron_minute_sends_a_changed_eta(
         interval_seconds=settings.live_update_interval_seconds,
         ttl_seconds=600,
         timeout_seconds=2.0,
+        near=LiveNearRule.from_settings(settings),
         prefix=prefix,
     )
     job = await make_job(db_session, world, JobStatus.ON_THE_WAY)
@@ -1099,4 +1137,246 @@ async def test_the_apns_payloads_of_a_real_job_carry_the_live_view_only(
     ]
     wire = json.dumps(shown) + json.dumps([body["aps"]["timestamp"] for body in bodies])
     for needle in (*NEEDLES, "cents", "price", "payout"):
+        assert needle not in wire, needle
+
+
+# Near the customer (#597, Cesar 2026-12-06): each position kept may bring an update
+
+
+def near(meters: int | None, at: datetime, stage: LiveStage = LiveStage.ON_THE_WAY) -> JobLiveOut:
+    """The view of a job whose road left is `meters`, put together at `at`."""
+    return JobLiveOut(
+        job_public_code="JF-000777",
+        stage=stage,
+        eta_seconds=None if meters is None else meters // 10,
+        distance_meters=meters,
+        progress=0.3,
+        updated_at=at,
+    )
+
+
+async def near_world(
+    session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> tuple[Job, FakeLive, RecordingSender, LiveUpdateService, list[datetime]]:
+    """A job on the way with one Live Activity, its views set by the test, timed by `now`."""
+    job = await make_job(session, world, JobStatus.ON_THE_WAY)
+    iphone = await a_device(session, world.customer, DevicePlatform.IOS)
+    await an_activity(session, job, iphone)
+    live, sender, now = FakeLive(), RecordingSender(), [T0]
+    updates = LiveUpdateService(
+        session, live, guard, sender, DeviceService(session, 10), lambda: now[0]
+    )
+    return job, live, sender, updates, now
+
+
+async def test_near_each_position_sends_at_most_every_interval_and_only_after_a_move(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    """Within 2 km: the first position sends; the next within 15 s sends nothing; one 15 s on
+    whose road left moved 50 m sends; one that did not move sends nothing."""
+    job, live, sender, updates, now = await near_world(db_session, world, guard)
+
+    async def at_position(seconds: int, meters: int) -> None:
+        now[0] = T0 + timedelta(seconds=seconds)
+        live.views[job.id] = near(meters, now[0])
+        await updates.update_near(job.id)
+
+    await at_position(0, 1500)  # within 2 km: sent
+    await at_position(10, 1400)  # 10 s on: not yet
+    await at_position(15, 1450)  # 15 s on, 50 m less than sent: sent
+    await at_position(31, 1420)  # 16 s on, 30 m: no move worth a push
+    await at_position(40, 1300)  # 25 s on, 150 m: sent
+    await at_position(60, 1600)  # 20 s on, 300 m more (a detour): sent
+
+    assert [(update.updated_at - T0).seconds for update, _ in sender.sent] == [0, 15, 40, 60]
+    assert [update.distance_meters for update, _ in sender.sent] == [1500, 1450, 1300, 1600]
+    assert {update.progress for update, _ in sender.sent} == {0.3}
+    assert sender.ended == []
+    # The look at 10 s stopped before the view: what was last sent said it was too soon.
+    assert live.looked == 5
+
+
+async def test_near_beyond_the_near_distance_sends_nothing(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    job, live, sender, updates, now = await near_world(db_session, world, guard)
+
+    for seconds, meters in ((0, 2001), (20, 2500), (40, 9000)):
+        now[0] = T0 + timedelta(seconds=seconds)
+        live.views[job.id] = near(meters, now[0])
+        await updates.update_near(job.id)
+
+    assert sender.sent == []
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        near(800, T0, LiveStage.ARRIVED),
+        near(None, T0),  # no route: the road left is unknown
+        None,  # no longer under way: the end is the cron's and the kick's, never this look's
+    ],
+    ids=["arrived", "no road left", "not under way"],
+)
+async def test_near_a_job_not_on_the_way_sends_nothing(
+    db_session: AsyncSession,
+    world: JobWorld,
+    guard: RedisLiveUpdateGuard,
+    shown: JobLiveOut | None,
+) -> None:
+    job, live, sender, updates, _ = await near_world(db_session, world, guard)
+    live.views[job.id] = shown
+
+    await updates.update_near(job.id)
+
+    assert (sender.sent, sender.ended) == ([], [])
+    assert await tokens_of(db_session, job) == {TOKEN}
+
+
+async def test_near_follows_what_the_cron_last_sent(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    """The cron's updates record their road left too. One beyond 2 km keeps the near looks
+    from putting a view together; one within it lets the next position send, once the near
+    interval has passed since it."""
+    job, live, sender, updates, now = await near_world(db_session, world, guard)
+    live.views[job.id] = near(2300, T0)
+    await updates.update(job.id, at=T0)  # the cron's minute: sent, 2.3 km
+
+    now[0] = T0 + timedelta(seconds=30)
+    live.views[job.id] = near(1900, now[0])
+    looked = live.looked
+    await updates.update_near(job.id)
+    assert live.looked == looked  # far, as last sent: no view, no route asked
+
+    now[0] = T0 + timedelta(seconds=INTERVAL)
+    live.views[job.id] = near(1750, now[0])
+    await updates.update(job.id, at=now[0])  # the cron again: ETA minute 2, sent, 1.75 km
+    now[0] += timedelta(seconds=10)
+    live.views[job.id] = near(1600, now[0])
+    await updates.update_near(job.id)  # 10 s after the cron's: not yet
+    now[0] += timedelta(seconds=5)
+    live.views[job.id] = near(1600, now[0])
+    await updates.update_near(job.id)  # 15 s after it, 150 m less: sent
+
+    assert [update.distance_meters for update, _ in sender.sent] == [2300, 1750, 1600]
+
+
+async def test_near_updates_keep_the_cron_quiet_for_its_interval(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    """Apple's budget: a near update counts as the job's last update for the cron too, so the
+    two paths together send at most one update per near interval."""
+    job, live, sender, updates, now = await near_world(db_session, world, guard)
+    live.views[job.id] = near(1500, T0)
+    await updates.update_near(job.id)  # sent
+
+    now[0] = T0 + timedelta(seconds=INTERVAL - 1)
+    live.views[job.id] = near(1490, now[0])  # a new ETA minute, but within the interval
+    await updates.update(job.id, at=now[0])
+
+    assert [update.distance_meters for update, _ in sender.sent] == [1500]
+
+
+async def test_near_two_looks_at_once_send_one_update(guard: RedisLiveUpdateGuard) -> None:
+    """Two looks that both found an update could go (a look still running when the next
+    position's was queued): the guard's own step lets the first through, then holds the
+    interval whatever the move."""
+    job_id = uuid.uuid4()
+    assert await guard.near_ready(job_id, T0)
+    assert await guard.near_ready(job_id, T0)
+
+    assert await guard.due_near(job_id, LiveStage.ON_THE_WAY.value, 2, T0, 1500)
+    assert not await guard.due_near(job_id, LiveStage.ON_THE_WAY.value, 2, T0, 1500)
+    later = T0 + timedelta(seconds=NEAR.interval_seconds - 1)
+    assert not await guard.due_near(job_id, LiveStage.ON_THE_WAY.value, 1, later, 900)
+    later = T0 + timedelta(seconds=NEAR.interval_seconds)
+    assert await guard.due_near(job_id, LiveStage.ON_THE_WAY.value, 1, later, 900)
+
+
+async def test_near_never_sends_a_stage_behind_the_one_sent(
+    db_session: AsyncSession, world: JobWorld, guard: RedisLiveUpdateGuard
+) -> None:
+    """A near look whose view was put together before the check-in, done after the arrival
+    went out, sends nothing: the lock screen never goes back to on the way."""
+    job, live, sender, updates, now = await near_world(db_session, world, guard)
+    live.views[job.id] = view(LiveStage.ARRIVED, at=T0)
+    await updates.update(job.id)  # the check-in's kick: the arrival, sent
+
+    now[0] = T0 + timedelta(seconds=30)
+    live.views[job.id] = near(300, now[0])  # put together before the check-in, late
+    await updates.update_near(job.id)
+
+    assert [update.stage for update, _ in sender.sent] == [LiveStage.ARRIVED.value]
+
+
+async def test_near_a_real_jobs_positions_reach_apns_with_the_live_view_only(
+    db_session: AsyncSession, world: JobWorld, redis: Redis
+) -> None:
+    """As the worker wires it, from a real job, its positions and routes to what APNs gets:
+    the position within 2 km sends at once, the next one too soon asks nothing (not even
+    Mapbox), one 20 s on and 150 m nearer sends, and one that stood still sends nothing. Each
+    update carries the road left and the progress, and nothing of either person, the address
+    or the arrival code."""
+    settings = apns_settings(
+        live_update_near_meters=2000,
+        live_update_near_interval_seconds=15,
+        live_update_near_move_meters=50,
+    )
+    apns, mapbox, now = FakeApns(), FakeMapbox(), [T0]
+    sender = PushLiveUpdateSender(
+        ApnsLiveActivitySender(
+            ApnsCredentials.from_settings(settings), timeout_seconds=2.0, transport=apns.transport
+        ),
+        ExpoAndroidLiveSender(expo_recording([])),
+    )
+    ctx = worker_context(
+        settings,
+        db_session,
+        redis,
+        expo_recording([]),
+        provider=mapbox,
+        clock=lambda: now[0],
+        sender=sender,
+    )
+    deps: LiveUpdateDeps = ctx["live_updates"]
+    job = await on_the_way_job(db_session, world)
+    await locate(db_session, world)
+    iphone = await a_device(db_session, world.customer, DevicePlatform.IOS)
+    await an_activity(db_session, job, iphone, TOKEN)
+    store = location_store_of(deps.backend, settings)
+    north = 0.0
+
+    async def at_position(seconds: int, meters: float, moved: float) -> None:
+        """The pro's position `moved` metres further, and the road left Mapbox answers."""
+        nonlocal north
+        now[0] = T0 + timedelta(seconds=seconds)
+        north += moved
+        mapbox.found = replace(drive(), distance_m=meters)
+        here = position(now[0], lat=LAT + NORTH_120_M * north / 120)
+        assert await store.put(job.id, here, min_interval=timedelta(0), ttl_seconds=TTL)
+        await send_live_update_near(ctx, str(job.id))
+
+    try:
+        await at_position(0, 2600.0, 0)  # beyond 2 km: nothing
+        await at_position(10, 1500.0, 400)  # within: sent
+        asked = len(mapbox.routes)
+        await at_position(20, 1350.0, 150)  # 10 s on: nothing, not even Mapbox
+        assert len(mapbox.routes) == asked
+        await at_position(30, 1350.0, 0)  # 20 s on, 150 m nearer than sent: sent
+        await at_position(50, 1350.0, 0)  # stood still: nothing
+    finally:
+        keys = [key async for key in redis.scan_iter(match=f"{KEY_PREFIX}*{job.id}*")]
+        if keys:
+            await redis.delete(*keys)
+
+    bodies = apns.bodies()
+    assert [body["aps"]["event"] for body in bodies] == ["update", "update"]
+    states = [body["aps"]["content-state"] for body in bodies]
+    assert all(set(state) == CONTENT_STATE for state in states)
+    assert [state["distanceMeters"] for state in states] == [1500, 1350]
+    assert all(0 <= state["progress"] <= 0.5 for state in states)
+    shown = [{k: v for k, v in state.items() if k != "jobPublicCode"} for state in states]
+    wire = json.dumps(shown)
+    for needle in (*NEEDLES, CODE, CUSTOMER_FIRST, CUSTOMER_LAST, LINE1, "cents", "price"):
         assert needle not in wire, needle

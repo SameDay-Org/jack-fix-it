@@ -675,6 +675,13 @@ class Settings(BaseSettings):
     live_update_state_ttl_seconds: int = Field(default=86_400, gt=0)
     # How long one run of the live updates' cron may take (it runs every minute).
     live_update_sweep_timeout_seconds: int = Field(default=50, gt=0)
+    # Near the customer (#597, Cesar 2026-12-06): once the road left is at most this many
+    # metres, each position the pro sends may bring an update, at most one per job every
+    # LIVE_UPDATE_NEAR_INTERVAL_SECONDS and only when the road left changed by at least
+    # LIVE_UPDATE_NEAR_MOVE_METERS since the last update sent.
+    live_update_near_meters: int = Field(default=2000, gt=0)
+    live_update_near_interval_seconds: int = Field(default=15, gt=0)
+    live_update_near_move_meters: int = Field(default=50, ge=0)
     # APNs for the Live Activities (#597), on the worker: the key's id, the team's id, the
     # production build's bundle id (the other builds add their suffix,
     # integrations/live_updates.py) and the .p8 key's contents. Until all four are set no
