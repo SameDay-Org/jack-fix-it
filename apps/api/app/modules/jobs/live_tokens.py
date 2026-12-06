@@ -5,7 +5,8 @@ customer's iPhone runs for an ongoing job, which the live view's APNs updates (P
   of their own registered devices, named by its Expo push token. Anyone else's job, or an
   unknown one, is 404; a job not under way, 409 job_not_live; a push token that is no device of
   theirs, 404 device_not_found.
-- One per job and device: an activity that gets a new token replaces the old one.
+- One per job and device: an activity that gets a new token replaces the old one. With it,
+  the build that started the activity (#597): its APNs topic.
 - Where it goes: the device's delete takes it (a phone signed out, Expo's DeviceNotRegistered,
   an account deleted). A phone can move to another account: whoever sends updates reads only
   the tokens of devices still the job's customer's.
@@ -54,11 +55,18 @@ class LiveActivityTokenService:
         if device_id is None:
             raise LiveDeviceNotFoundError
         statement = insert(LiveActivityToken).values(
-            job_id=job_id, device_id=device_id, token=data.live_activity_token
+            job_id=job_id,
+            device_id=device_id,
+            token=data.live_activity_token,
+            app_variant=data.app_variant,
         )
         statement = statement.on_conflict_do_update(
             index_elements=[LiveActivityToken.job_id, LiveActivityToken.device_id],
-            set_={"token": statement.excluded.token, "updated_at": func.now()},
+            set_={
+                "token": statement.excluded.token,
+                "app_variant": statement.excluded.app_variant,
+                "updated_at": func.now(),
+            },
         )
         try:
             await self._session.execute(statement)

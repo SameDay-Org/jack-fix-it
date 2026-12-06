@@ -11077,6 +11077,16 @@
         ],
         "title": "AmountMetric"
       },
+      "AppVariant": {
+        "type": "string",
+        "enum": [
+          "development",
+          "preview",
+          "production"
+        ],
+        "title": "AppVariant",
+        "description": "The app build that started a Live Activity (apps/mobile/app.config.ts VARIANTS): each\nhas its own bundle id, so its own APNs topic."
+      },
       "ApprovalBlocker": {
         "properties": {
           "kind": {
@@ -14342,16 +14352,21 @@
             "pattern": "^[0-9A-Fa-f]+$",
             "title": "Live Activity Token",
             "description": "ActivityKit's push token for this activity, as hex."
+          },
+          "app_variant": {
+            "$ref": "#/components/schemas/AppVariant",
+            "description": "The app build that started the activity (APP_VARIANT): the updates go to that build's bundle id."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "expo_push_token",
-          "live_activity_token"
+          "live_activity_token",
+          "app_variant"
         ],
         "title": "LiveActivityTokenIn",
-        "description": "The push token of the Live Activity the customer's iPhone started for the job (#596),\nwith the device's own Expo push token, so the API knows which device it is."
+        "description": "The push token of the Live Activity the customer's iPhone started for the job (#596),\nwith the device's own Expo push token, so the API knows which device it is, and the build\nthat started it, whose APNs topic its updates use (#597)."
       },
       "LiveStage": {
         "type": "string",
