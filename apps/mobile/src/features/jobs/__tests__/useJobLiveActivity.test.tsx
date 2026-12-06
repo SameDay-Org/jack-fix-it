@@ -13,7 +13,7 @@ import {
   renderWithQuery,
 } from "../../quotes/__tests__/helpers";
 import { customerJobQueryKey } from "../api";
-import { jobsConfig } from "../config";
+import { jobsConfig, type AppVariant } from "../config";
 import { JobScreen } from "../JobScreen";
 import { createLiveActivities, type LiveActivities } from "../liveActivity";
 import type { CustomerJob } from "../phase";
@@ -33,6 +33,16 @@ jest.mock("@/api", () => ({
 }));
 jest.mock("expo-router", () => jest.requireActual("../../quotes/__tests__/helpers").routerMock);
 jest.mock("@/features/notifications/pushToken", () => ({ registeredPushToken: jest.fn() }));
+// The build's variant (`extra.appVariant`), not the default one, so the body shows where it came from.
+// Read at each use: a spread would copy the value once, when this factory runs.
+let mockAppVariant: AppVariant | null = "preview";
+jest.mock("../config", () =>
+  Object.defineProperty(
+    { ...jest.requireActual<Record<string, unknown>>("../config") },
+    "appVariant",
+    { get: () => mockAppVariant },
+  ),
+);
 // The hook's own instance is replaced by a fake in each test.
 jest.mock("../liveActivityNative", () => ({ liveActivityNative: null }));
 // The job screen's surroundings, as its own suite sets them.
@@ -142,6 +152,7 @@ async function forgetSession(client: QueryClient): Promise<void> {
 
 beforeEach(() => {
   fakeClock();
+  mockAppVariant = "preview";
   api.requests = ACCEPTED;
   api.job = ON_THE_WAY;
   api.live = () => Promise.resolve(liveView());
@@ -256,7 +267,7 @@ describe("useJobLiveActivity", () => {
     expect(liveCalls()).toBe(asked);
   });
 
-  it("keeps the activity's push token on the API with this device's push token", async () => {
+  it("keeps the activity's push token on the API with this device's push token and the build's variant", async () => {
     const fake = fakeLiveActivities();
     await mount(createLiveActivities(fake.native));
 
@@ -268,9 +279,28 @@ describe("useJobLiveActivity", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       TOKEN_PATH,
-      { expo_push_token: PUSH_TOKEN, live_activity_token: ACTIVITY_TOKEN },
+      {
+        expo_push_token: PUSH_TOKEN,
+        live_activity_token: ACTIVITY_TOKEN,
+        app_variant: "preview",
+      },
       { auth: true, generation: 1, params: { job_id: JOB_ID } },
     );
+  });
+
+  it("sends no token from a build that carries no variant", async () => {
+    mockAppVariant = null;
+    const fake = fakeLiveActivities();
+    await mount(createLiveActivities(fake.native));
+
+    await act(async () => {
+      fake.emitToken({ activityId: "activity-1", jobId: JOB_ID, token: ACTIVITY_TOKEN });
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await poll();
+
+    expect(fake.native.startActivity).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("sends the token again at the next live view after a network failure, not after a refusal", async () => {
@@ -414,8 +444,12 @@ describe("useJobLiveActivity", () => {
     await settled();
 
     expect(post.mock.calls.map(([, body]) => body)).toEqual([
-      { expo_push_token: PUSH_TOKEN, live_activity_token: OLD_ACTIVITY_TOKEN },
-      { expo_push_token: PUSH_TOKEN, live_activity_token: ACTIVITY_TOKEN },
+      {
+        expo_push_token: PUSH_TOKEN,
+        live_activity_token: OLD_ACTIVITY_TOKEN,
+        app_variant: "preview",
+      },
+      { expo_push_token: PUSH_TOKEN, live_activity_token: ACTIVITY_TOKEN, app_variant: "preview" },
     ]);
     // Kept by the API: nothing left to send at the next live view.
     await poll();

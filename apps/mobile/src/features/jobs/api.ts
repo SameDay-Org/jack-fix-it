@@ -20,7 +20,7 @@ import {
 import { invalidateMyRequests, MY_REQUESTS_PAGE_SIZE } from "@/features/history/useMyRequests";
 import { useRefetchOnReturn } from "@/features/quotes/useRequestQuotes";
 
-import { jobsConfig } from "./config";
+import { jobsConfig, type AppVariant } from "./config";
 import type { JobLive } from "./liveActivity";
 import { isActive, isMoving, pickActive, type ActiveJob, type CustomerJob } from "./phase";
 
@@ -362,17 +362,23 @@ export function useJobLive(jobId: string | null) {
 
 /**
  * Keeps the push token of the job's Live Activity on the API (#596), with this device's own push
- * token, so APNs updates reach the activity while the app is closed. Pinned to `generation`.
+ * token and the build that started it (its APNs topic), so APNs updates reach the activity while
+ * the app is closed. Pinned to `generation`.
  */
 export async function keepLiveActivityToken(
   jobId: string,
   pushToken: string,
   liveActivityToken: string,
+  appVariant: AppVariant,
   generation: number,
 ): Promise<void> {
   await apiPost(
     "/v1/jobs/{job_id}/live/token",
-    { expo_push_token: pushToken, live_activity_token: liveActivityToken },
+    {
+      expo_push_token: pushToken,
+      live_activity_token: liveActivityToken,
+      app_variant: appVariant,
+    },
     { auth: true, generation, params: { job_id: jobId } },
   );
 }

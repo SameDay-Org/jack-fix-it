@@ -47,6 +47,15 @@ describe("app config (#600: the app is John Got It)", () => {
     expect(config.extra?.eas).toEqual({ projectId: "dc856055-5039-4f97-aeff-dc6aea84f8c0" });
   });
 
+  it.each([
+    [undefined, "development"],
+    ["development", "development"],
+    ["preview", "preview"],
+    ["production", "production"],
+  ] as const)("gives the app its build's variant in extra (APP_VARIANT %s)", (env, variant) => {
+    expect(configFor(env).extra?.appVariant).toBe(variant);
+  });
+
   it.each(["development", "preview", "production"] as const)(
     "declares no non-exempt encryption in the iOS Info.plist (%s)",
     (variant) => {

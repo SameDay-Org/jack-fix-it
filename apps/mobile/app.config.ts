@@ -140,7 +140,8 @@ function appVariant(): AppVariant {
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => {
-  const variant = VARIANTS[appVariant()];
+  const variantName = appVariant();
+  const variant = VARIANTS[variantName];
   const appId = `${BASE_APP_ID}${variant.idSuffix}`;
 
   // Keeps the pro's location fixes out of persisted Android jobs (#352): see withoutBootCompleted.
@@ -258,8 +259,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           es: { ios: PERMISSION_PROMPTS.es },
         },
         experiments: { typedRoutes: true },
-        // `appleMerchantId` reaches the Payment Sheet through expo-constants (src/features/payments).
-        extra: { eas: { projectId: EAS_PROJECT_ID }, appleMerchantId: APPLE_MERCHANT_ID },
+        // `appleMerchantId` reaches the Payment Sheet through expo-constants (src/features/payments),
+        // and `appVariant` the Live Activity's token registration (src/features/jobs/config.ts).
+        extra: {
+          eas: { projectId: EAS_PROJECT_ID },
+          appleMerchantId: APPLE_MERCHANT_ID,
+          appVariant: variantName,
+        },
       }),
     ),
   );

@@ -13,7 +13,7 @@ import {
   useInForeground,
   useJobLive,
 } from "./api";
-import { jobsConfig } from "./config";
+import { appVariant, jobsConfig } from "./config";
 import { createLiveActivities, type JobLive, type LiveActivities } from "./liveActivity";
 import { liveActivityNative } from "./liveActivityNative";
 import { jobPhase, type JobPhase } from "./phase";
@@ -109,10 +109,12 @@ export function useJobLiveActivity(activities: LiveActivities = liveActivities):
       do {
         drain.again = false;
         const pushToken = registeredPushToken(generation);
-        if (pushToken === null) return;
+        // A build without its variant keeps its tokens: the API could not tell their APNs topic.
+        const variant = appVariant;
+        if (pushToken === null || variant === null) return;
         for (const [tokenJobId, token] of [...pending.current]) {
           try {
-            await keepLiveActivityToken(tokenJobId, pushToken, token, generation);
+            await keepLiveActivityToken(tokenJobId, pushToken, token, variant, generation);
             if (pending.current.get(tokenJobId) === token) pending.current.delete(tokenJobId);
           } catch (error) {
             if (!isPassing(error) && pending.current.get(tokenJobId) === token) {
