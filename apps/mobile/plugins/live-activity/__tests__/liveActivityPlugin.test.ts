@@ -31,6 +31,8 @@ describe("the widget's words (JobLiveCopy.swift)", () => {
     expect(source).toContain('"eta": "Llega en {{minutes}} min",');
     expect(source).toContain('"etaUnknown": "Your pro is on the way",');
     expect(source).toContain('"etaUnknown": "Tu profesional va en camino",');
+    expect(source).toContain('"distance": "{{miles}} mi away",');
+    expect(source).toContain('"distance": "a {{miles}} mi",');
     // A language the app is not written in reads English, the catalog listed first.
     expect(source).toContain('table[language] ?? table["en"] ?? [:]');
   });

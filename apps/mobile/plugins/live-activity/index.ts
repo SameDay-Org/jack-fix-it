@@ -43,6 +43,8 @@ export type LiveActivityCopy = {
   eta: string;
   etaShort: string;
   etaUnknown: string;
+  /** "{{miles}} mi away": the pro's distance on the way, in the live map's miles. */
+  distance: string;
 };
 
 export type LiveActivityOptions = {

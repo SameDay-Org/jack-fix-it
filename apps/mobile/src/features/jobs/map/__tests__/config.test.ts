@@ -115,4 +115,19 @@ describe("trackingText", () => {
     expect(formatMiles(t, 1609.344 * 12.6, "en-US")).toBe("13 mi");
     expect(formatMiles(t, 640, "en-US")).toBe("0.4 mi");
   });
+
+  // The Live Activity's distance follows this rule in Swift (targets/job-live, #597).
+  it.each([
+    [0, "0.0 mi"],
+    [320, "0.2 mi"],
+    [2253, "1.4 mi"],
+    [16_093.44, "10 mi"],
+  ])("writes %s m as %s, the distance the Live Activity shows", (meters, miles) => {
+    expect(formatMiles(t, meters, "en-US")).toBe(miles);
+  });
+
+  it("writes miles in the region's digits", () => {
+    expect(formatMiles(t, 2253, "es-ES")).toBe("1,4 mi");
+    expect(formatMiles(t, 2253, "es-MX")).toBe("1.4 mi");
+  });
 });

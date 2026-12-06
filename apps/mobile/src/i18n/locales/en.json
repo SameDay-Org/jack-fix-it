@@ -1597,7 +1597,8 @@
     },
     "eta": "Arriving in {{minutes}} min",
     "etaShort": "{{minutes}} min",
-    "etaUnknown": "Your pro is on the way"
+    "etaUnknown": "Your pro is on the way",
+    "distance": "{{miles}} mi away"
   },
   "chat": {
     "peer": {

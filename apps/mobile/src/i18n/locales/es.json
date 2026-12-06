@@ -1597,7 +1597,8 @@
     },
     "eta": "Llega en {{minutes}} min",
     "etaShort": "{{minutes}} min",
-    "etaUnknown": "Tu profesional va en camino"
+    "etaUnknown": "Tu profesional va en camino",
+    "distance": "a {{miles}} mi"
   },
   "chat": {
     "peer": {
