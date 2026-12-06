@@ -9,8 +9,10 @@ import {
   contentOf,
   createLiveActivities,
   LIVE_ACTIVITY_MAX_AGE_MS,
+  progressOf,
   type JobLive,
 } from "../liveActivity";
+import { METERS_PER_MILE, WHOLE_MILES_FROM } from "../map/tracking";
 
 import { customerJob, fakeLiveActivities, liveView, NOW } from "./helpers";
 
@@ -356,13 +358,39 @@ describe("payload has no personal data", () => {
     for (const value of PERSONAL) expect(text).not.toContain(value);
   });
 
-  it("the widget's words take no value but the minutes, in both languages", () => {
+  it("the widget's words take no value but the minutes and the miles, in both languages", () => {
     for (const catalog of [en.liveActivity, es.liveActivity]) {
       const words = JSON.stringify(catalog);
       const placeholders = new Set(words.match(/\{\{\s*\w+\s*\}\}/g) ?? []);
-      expect([...placeholders]).toEqual(["{{minutes}}"]);
+      expect([...placeholders]).toEqual(["{{minutes}}", "{{miles}}"]);
       for (const value of PERSONAL) expect(words).not.toContain(value);
     }
+  });
+
+  it("keeps the progress bar's share from 0 to 1", () => {
+    expect(progressOf(0)).toBe(0);
+    expect(progressOf(0.37)).toBe(0.37);
+    expect(progressOf(1)).toBe(1);
+    expect(progressOf(-0.2)).toBe(0);
+    expect(progressOf(1.4)).toBe(1);
+    expect(contentOf(liveView({ progress: 1.4 })).progress).toBe(1);
+    expect(contentOf(liveView({ progress: -0.2 })).progress).toBe(0);
+  });
+
+  it("the widget writes the distance in the live map's miles, from the distance it is sent", () => {
+    const widget = readFileSync(
+      join(MOBILE_ROOT, "targets/job-live/JobLiveActivityWidget.swift"),
+      "utf8",
+    );
+    const constant = (name: string) =>
+      Number(new RegExp(`static let ${name} = ([\\d.]+)`).exec(widget)?.[1]);
+
+    expect(constant("metersPerMile")).toBe(METERS_PER_MILE);
+    expect(constant("wholeMilesFrom")).toBe(WHOLE_MILES_FROM);
+    expect(widget).toContain("let meters = state.distanceMeters");
+    expect(widget).toContain('words["distance"]');
+    expect(en.liveActivity.distance).toBe("{{miles}} mi away");
+    expect(es.liveActivity.distance).toBe("a {{miles}} mi");
   });
 
   it("the Swift state and attributes carry these fields alone, the same in app and widget", () => {

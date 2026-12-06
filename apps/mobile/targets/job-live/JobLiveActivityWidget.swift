@@ -13,12 +13,17 @@ private enum Layout {
 }
 
 /// What the activity shows, worded in the language it started in. Only the job's public code,
-/// the stage, the progress and the time left: never a name, an address, the arrival code or an
-/// amount (the content state holds none).
+/// the stage, the progress, the time left and the distance left: never a name, an address, the
+/// arrival code or an amount (the content state holds none).
 struct JobLiveContent {
   private static let onTheWay = "on_the_way"
   private static let minutesPlaceholder = "{{minutes}}"
+  private static let milesPlaceholder = "{{miles}}"
   private static let secondsPerMinute = 60.0
+  // The live map's miles (src/features/jobs/map/tracking.ts, formatMiles; a jest test keeps the
+  // two the same): one decimal under ten miles ("1.4 mi"), whole miles from there ("12 mi").
+  static let metersPerMile = 1609.344
+  static let wholeMilesFrom = 10.0
 
   let code: String
   let stage: String
@@ -28,6 +33,8 @@ struct JobLiveContent {
   let etaLine: String?
   /// "8 min" for the compact Dynamic Island; nil without a time.
   let etaShort: String?
+  /// "0.2 mi away" on the way with a distance, else nil.
+  let distanceLine: String?
   /// The stage's SF Symbol.
   let symbol: String
 
@@ -45,11 +52,34 @@ struct JobLiveContent {
       etaLine = state.stage == Self.onTheWay ? words["etaUnknown"] : nil
       etaShort = nil
     }
+    if state.stage == Self.onTheWay, let meters = state.distanceMeters {
+      let miles = Self.miles(meters, language: language)
+      distanceLine = words["distance"]?.replacingOccurrences(of: Self.milesPlaceholder, with: miles)
+    } else {
+      distanceLine = nil
+    }
   }
 
   /// Whole minutes, at least one, as the job screen rounds the route's time left.
   static func minutes(_ seconds: Int) -> Int {
     max(1, Int((Double(seconds) / secondsPerMinute).rounded()))
+  }
+
+  /// Meters as the live map writes miles: "0.2", "1.4", "12", in the device's own locale when it
+  /// speaks `language` (its region's digits), else in `language` alone, as the app's formatLocale.
+  static func miles(_ meters: Int, language: String) -> String {
+    let miles = Double(meters) / metersPerMile
+    let digits = miles < wholeMilesFrom ? 1 : 0
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.minimumFractionDigits = digits
+    formatter.maximumFractionDigits = digits
+    // Ties away from zero, as JavaScript's Intl.NumberFormat rounds.
+    formatter.roundingMode = .halfUp
+    let device = Locale.current
+    formatter.locale =
+      device.language.languageCode?.identifier == language ? device : Locale(identifier: language)
+    return formatter.string(from: NSNumber(value: miles)) ?? String(format: "%.\(digits)f", miles)
   }
 
   private static func symbol(for stage: String) -> String {
@@ -93,9 +123,7 @@ struct JobLiveActivityWidget: Widget {
           VStack(alignment: .leading, spacing: Layout.spacing) {
             Text(content.stage).font(.headline).foregroundColor(JobLiveTheme.white)
             JobProgressBar(progress: content.progress)
-            if let line = content.etaLine {
-              Text(line).font(.subheadline).foregroundColor(JobLiveTheme.gray50)
-            }
+            EtaRow(content: content)
           }
         }
       } compactLeading: {
@@ -129,11 +157,33 @@ private struct LockScreenView: View {
         Text(content.code).font(.caption).foregroundColor(JobLiveTheme.gray50)
       }
       JobProgressBar(progress: content.progress)
-      if let line = content.etaLine {
-        Text(line).font(.subheadline).foregroundColor(JobLiveTheme.gray50)
-      }
+      EtaRow(content: content)
     }
     .padding(Layout.padding)
+  }
+}
+
+/// The time left and the distance left on one line, so the distance adds no height. The time
+/// gives way first: the distance never cuts.
+private struct EtaRow: View {
+  let content: JobLiveContent
+
+  var body: some View {
+    if content.etaLine != nil || content.distanceLine != nil {
+      HStack(alignment: .firstTextBaseline, spacing: Layout.spacing) {
+        if let line = content.etaLine {
+          Text(line).font(.subheadline).foregroundColor(JobLiveTheme.gray50).lineLimit(1)
+        }
+        Spacer(minLength: Layout.spacing)
+        if let distance = content.distanceLine {
+          Text(distance)
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(JobLiveTheme.white)
+            .lineLimit(1)
+            .fixedSize()
+        }
+      }
+    }
   }
 }
 
