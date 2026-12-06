@@ -138,6 +138,12 @@ class JobLiveService:
             return None
         return await self._view_of(job, stage)
 
+    async def public_code(self, job_id: uuid.UUID) -> str | None:
+        """The code of the job's request, whatever the job's status: the last content state
+        of its ended Live Activities (#597). None for an unknown job."""
+        job = await self._jobs.get(job_id)
+        return None if job is None else await self._requests.public_code(job.request_id)
+
     async def _view_of(self, job: Job, stage: LiveStage) -> JobLiveOut:
         job_id, request_id = job.id, job.request_id
         code = await self._requests.public_code(request_id)

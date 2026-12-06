@@ -675,6 +675,16 @@ class Settings(BaseSettings):
     live_update_state_ttl_seconds: int = Field(default=86_400, gt=0)
     # How long one run of the live updates' cron may take (it runs every minute).
     live_update_sweep_timeout_seconds: int = Field(default=50, gt=0)
+    # APNs for the Live Activities (#597), on the worker: the key's id, the team's id, the
+    # production build's bundle id (the other builds add their suffix,
+    # integrations/live_updates.py) and the .p8 key's contents. Until all four are set no
+    # Live Activity update is sent (logged). True sends to APNs's sandbox: only for builds
+    # signed for development (installed from Xcode).
+    apns_key_id: str | None = None
+    apns_team_id: str | None = None
+    apns_bundle_id: str | None = None
+    apns_private_key: SecretStr | None = None
+    apns_use_sandbox: bool = False
     # Geocode on save (#384): true gives a request's address its point once, when the request
     # is made, with Mapbox's PERMANENT geocoding (the only kind that may be stored), so its
     # route asks for no geocoding. Mapbox bills that kind apart and refuses it to an account
@@ -869,6 +879,10 @@ class Settings(BaseSettings):
         "public_api_url",
         "location_redis_url",
         "mapbox_access_token",
+        "apns_key_id",
+        "apns_team_id",
+        "apns_bundle_id",
+        "apns_private_key",
         mode="before",
     )
     @classmethod

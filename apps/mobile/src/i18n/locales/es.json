@@ -1332,6 +1332,7 @@
     }
   },
   "support": {
+    "entry": "Contactar a soporte",
     "title": "Habla con John",
     "intro": "Cuéntanos qué pasa. El equipo de John Got It lee cada mensaje.",
     "topic": {
@@ -1348,7 +1349,8 @@
       "none": "No es sobre un trabajo",
       "withPro": "Mi trabajo con {{name}}",
       "forCustomer": "Mi trabajo para {{name}}",
-      "own": "Mi trabajo actual"
+      "own": "Mi trabajo actual",
+      "code": "Solicitud {{code}}"
     },
     "message": {
       "label": "Tu mensaje",

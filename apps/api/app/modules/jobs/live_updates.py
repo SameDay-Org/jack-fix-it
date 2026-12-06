@@ -21,31 +21,44 @@
     stage behind the one last sent is never sent. A run that read the job before a later step
     and answers after it (its route took a while) is stale, whatever its time.
   - A guard that cannot answer sends nothing: an update is never worth a flood.
-- Nothing after the job is under way: a run for a job confirmed, cancelled or otherwise past
-  its stages sends nothing and deletes the job's Live Activity tokens; the cron also deletes
-  the tokens of every such job.
-- Best effort: an update that did not go out is not tried again; the next one replaces it.
+- The end (#597): once the job is no longer under way (confirmed, cancelled, or disputed: the
+  only ways out of its stages), its Live Activities get an `end` event, dismissed at once,
+  sent while their tokens are kept: by a run for that job, and by the cron for every such
+  job that still has tokens. A token goes once APNs accepted its end or answered it gone,
+  once its activity can no longer be shown (ACTIVITY_LIFETIME after the token was kept), or
+  once its iPhone is no longer the customer's. Any other stays, and the cron tries its end
+  again a minute later: APNs refused it or could not be reached, it was not tried, its build
+  is unknown, or APNs is not configured.
+  - The delete itself decides, row by row: a token goes for its end only while it is still the
+    one that was sent, and for its age or its iPhone as they stand then. So a token kept while
+    the end was out (a registration that passed the job's live check just before the job
+    ended, replacing a token or adding one) stays, and the next run ends it.
+- A token APNs answers gone (410) is deleted at once; the job's other tokens stay.
+- An update that did not go out is not tried again; the next one replaces it.
 - Logs carry the job's id, the stage and counts, never a token or the payload.
 """
 
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Protocol
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.integrations.expo_push import ExpoPushSender
 from app.integrations.live_updates import (
+    ACTIVITY_LIFETIME,
+    ActivityTarget,
     ApnsLiveActivitySender,
     ExpoAndroidLiveSender,
+    LiveEnd,
     LiveTargets,
     LiveUpdate,
     LiveUpdateSender,
@@ -160,6 +173,10 @@ class LiveViews(Protocol):
         """The live view of a job under way; None otherwise (JobLiveService.current)."""
         ...
 
+    async def public_code(self, job_id: uuid.UUID) -> str | None:
+        """The code of the job's request, whatever its status; None for an unknown job."""
+        ...
+
 
 class LiveUpdateService:
     def __init__(
@@ -169,21 +186,23 @@ class LiveUpdateService:
         guard: LiveUpdateGuard,
         sender: LiveUpdateSender,
         devices: DeviceService,
+        clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._session = session
         self._live = live
         self._guard = guard
         self._sender = sender
         self._devices = devices
+        self._clock = clock
 
     async def update(self, job_id: uuid.UUID, *, at: datetime | None = None) -> None:
-        """Sends the job's update when it is due; for a job not under way, sends nothing and
-        drops its Live Activity tokens. `at` times the update for the guard (a cron run's
-        minute); by default, when its view was made."""
+        """Sends the job's update when it is due; for a job not under way, ends its Live
+        Activities instead (`end`). `at` times the update for the guard (a cron run's minute);
+        by default, when its view was made."""
         ids = {"job_id": str(job_id)}
         view = await self._live.current(job_id)
         if view is None:
-            await self._forget(job_id)
+            await self.end(job_id)
             return
         eta_minute = None if view.eta_seconds is None else view.eta_seconds // 60
         try:
@@ -211,48 +230,123 @@ class LiveUpdateService:
             progress=view.progress,
             updated_at=view.updated_at,
         )
-        await self._sender.send(update, targets)
+        gone = await self._sender.send(update, targets)
         logger.info(
             "live_update_sent",
             extra={
                 **ids,
                 "stage": view.stage.value,
-                "activities": len(targets.activity_tokens),
+                "activities": len(targets.activities),
                 "android": len(targets.android_tokens),
             },
         )
+        await self._drop_gone(job_id, gone)
+
+    async def end(self, job_id: uuid.UUID) -> int:
+        """Ends the Live Activities of a job no longer under way: one `end` per activity of an
+        iPhone still the customer's, kept within ACTIVITY_LIFETIME, sent while its token is
+        kept (APNs needs it to end the activity). Then the tokens done with go (`_forget`);
+        those whose end is worth another try (`LiveUpdateSender.end`), and any kept meanwhile,
+        stay for the next run. The tokens deleted."""
+        now = self._clock()
+        kept_since = now - ACTIVITY_LIFETIME
+        activities = await self._activities(job_id, kept_since=kept_since)
+        code = await self._live.public_code(job_id) if activities else None
+        await self._session.commit()  # nothing is held while the end goes out
+        done: frozenset[str] = frozenset()
+        if activities and code is not None:
+            ended = LiveEnd(job_id=job_id, job_public_code=code, ended_at=now)
+            done = await self._sender.end(ended, activities)
+        again = {target.token for target in activities} - done
+        if activities:
+            logger.info(
+                "live_update_ended",
+                extra={
+                    "job_id": str(job_id),
+                    "activities": len(activities),
+                    "try_again": len(again),
+                },
+            )
+        return await self._forget(job_id, done=done, kept_since=kept_since)
 
     async def _targets(self, job_id: uuid.UUID) -> LiveTargets:
-        customer_id = await self._session.scalar(select(Job.customer_id).where(Job.id == job_id))
+        customer_id = await self._customer_of(job_id)
         if customer_id is None:
-            return LiveTargets(activity_tokens=(), android_tokens=())
-        iphones = {target.device_id for target in await self._devices.iphones_of(customer_id)}
-        tokens = (
-            await self._session.scalars(
-                select(LiveActivityToken.token)
-                .where(LiveActivityToken.job_id == job_id)
-                .where(LiveActivityToken.device_id.in_(iphones))
-                .order_by(LiveActivityToken.device_id)
-            )
-            if iphones
-            else None
-        )
+            return LiveTargets(activities=(), android_tokens=())
         android = await self._devices.androids_of(customer_id)
         return LiveTargets(
-            activity_tokens=() if tokens is None else tuple(tokens),
+            activities=await self._activities(job_id, customer_id),
             android_tokens=tuple(target.expo_push_token for target in android),
         )
 
-    async def _forget(self, job_id: uuid.UUID) -> None:
+    async def _customer_of(self, job_id: uuid.UUID) -> uuid.UUID | None:
+        return await self._session.scalar(select(Job.customer_id).where(Job.id == job_id))
+
+    async def _activities(
+        self,
+        job_id: uuid.UUID,
+        customer_id: uuid.UUID | None = None,
+        *,
+        kept_since: datetime | None = None,
+    ) -> tuple[ActivityTarget, ...]:
+        """The job's Live Activities on iPhones still its customer's, each with its build; with
+        `kept_since`, only those whose token was kept since then."""
+        if customer_id is None:
+            customer_id = await self._customer_of(job_id)
+        if customer_id is None:
+            return ()
+        iphones = {target.device_id for target in await self._devices.iphones_of(customer_id)}
+        if not iphones:
+            return ()
+        query = (
+            select(LiveActivityToken.token, LiveActivityToken.app_variant)
+            .where(LiveActivityToken.job_id == job_id)
+            .where(LiveActivityToken.device_id.in_(iphones))
+            .order_by(LiveActivityToken.device_id)
+        )
+        if kept_since is not None:
+            query = query.where(LiveActivityToken.updated_at >= kept_since)
+        rows = await self._session.execute(query)
+        return tuple(ActivityTarget(token=token, variant=variant) for token, variant in rows)
+
+    async def _drop_gone(self, job_id: uuid.UUID, gone: frozenset[str]) -> None:
+        """Deletes the job's tokens APNs answered gone (410)."""
+        if not gone:
+            return
         result = await self._session.execute(
-            delete(LiveActivityToken).where(LiveActivityToken.job_id == job_id)
+            delete(LiveActivityToken)
+            .where(LiveActivityToken.job_id == job_id)
+            .where(LiveActivityToken.token.in_(gone))
         )
         await self._session.commit()
         count = result.rowcount  # type: ignore[attr-defined]  # CursorResult of a DELETE
+        logger.info("live_activity_tokens_gone", extra={"job_id": str(job_id), "count": count})
+
+    async def _forget(self, job_id: uuid.UUID, *, done: Set[str], kept_since: datetime) -> int:
+        """Deletes the job's tokens done with, each decided as it is deleted: a token whose end
+        APNs took (`done`, matched by value: a token replaced meanwhile is another one, never
+        sent), one kept before `kept_since`, one of a device no longer the customer's iPhone. A
+        token kept since the targets were read matches none of these and stays."""
+        customer = select(Job.customer_id).where(Job.id == job_id).scalar_subquery()
+        gone_when = [
+            LiveActivityToken.updated_at < kept_since,
+            LiveActivityToken.device_id.not_in(DeviceService.iphone_ids_of(customer)),
+        ]
+        if done:
+            gone_when.append(LiveActivityToken.token.in_(done))
+        statement = (
+            delete(LiveActivityToken)
+            .where(LiveActivityToken.job_id == job_id)
+            .where(or_(*gone_when))
+        )
+        result = await self._session.execute(statement)
+        await self._session.commit()
+        count: int = result.rowcount  # type: ignore[attr-defined]  # CursorResult of a DELETE
         if count:
             logger.info(
                 "live_activity_tokens_dropped", extra={"job_id": str(job_id), "count": count}
             )
+        return count
 
 
 async def kick_live_update(
@@ -306,7 +400,9 @@ def live_update_deps(
         sessions=sessions,
         backend=None if queue_redis is None else location_backend(settings, queue_redis),
         provider=provider_from_settings(settings),
-        sender=PushLiveUpdateSender(ApnsLiveActivitySender(), ExpoAndroidLiveSender(push_sender)),
+        sender=PushLiveUpdateSender(
+            ApnsLiveActivitySender.from_settings(settings), ExpoAndroidLiveSender(push_sender)
+        ),
     )
 
 
@@ -334,7 +430,7 @@ def _service(deps: LiveUpdateDeps, session: AsyncSession) -> LiveUpdateService:
         )
     )
     devices = DeviceService(session, settings.push_max_devices_per_user)
-    return LiveUpdateService(session, live, guard, deps.sender, devices)
+    return LiveUpdateService(session, live, guard, deps.sender, devices, deps.clock)
 
 
 class _NoGuard:
@@ -375,12 +471,19 @@ async def send_live_updates(ctx: dict[str, Any]) -> None:
 async def sweep_live_updates(
     session: AsyncSession, service: LiveUpdateService, *, at: datetime
 ) -> tuple[int, int]:
-    """Drops the Live Activity tokens of every job no longer under way, then gives each job on
-    the way (the stage whose ETA moves) its update when due, timed `at` (the run's minute):
-    (jobs looked at, tokens dropped)."""
-    dropped = await session.execute(
-        delete(LiveActivityToken).where(
-            LiveActivityToken.job_id.in_(select(Job.id).where(Job.status.not_in(LIVE_STATUSES)))
+    """Gives each job on the way (the stage whose ETA moves) its update when due, timed `at`
+    (the run's minute), then ends the Live Activities of every job no longer under way that
+    still has tokens (the tokens done with deleted after, the others tried again by the next
+    run): (jobs looked at, tokens dropped). The updates go first: while APNs is down, ends
+    kept for another try each wait out the send timeout, and must not use up the run's time
+    before the jobs on the way, Android's included, get theirs (Vault, #662)."""
+    over = select(Job.id).where(Job.status.not_in(LIVE_STATUSES))
+    ended = list(
+        await session.scalars(
+            select(LiveActivityToken.job_id)
+            .distinct()
+            .where(LiveActivityToken.job_id.in_(over))
+            .order_by(LiveActivityToken.job_id)
         )
     )
     tracked = list(
@@ -389,7 +492,9 @@ async def sweep_live_updates(
         )
     )
     await session.commit()
-    count: int = dropped.rowcount  # type: ignore[attr-defined]  # CursorResult of a DELETE
     for job_id in tracked:
         await service.update(job_id, at=at)
-    return len(tracked), count
+    dropped = 0
+    for job_id in ended:
+        dropped += await service.end(job_id)
+    return len(tracked), dropped

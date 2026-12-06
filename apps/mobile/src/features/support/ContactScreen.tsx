@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { KeyboardAvoidingView, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,7 +21,7 @@ import { lengthCounter } from "@/features/request/counter";
 
 import { MESSAGE_MAX, TICKET_TOPICS, useMyTickets, type TicketStatus } from "./api";
 import { updateDraft } from "./draft";
-import { useContactForm, useJobChoices } from "./useContactForm";
+import { useContactForm, useJobAbout, useJobChoices } from "./useContactForm";
 
 const STATUS_TONE: Record<TicketStatus, StatusTone> = {
   open: "info",
@@ -33,14 +34,20 @@ const STATUS_TONE: Record<TicketStatus, StatusTone> = {
  * and the job it is about when the person has one; then what they sent, with its status.
  *
  * - The draft lives in memory (`draft.ts`): leaving the form keeps it, a sign-out forgets it.
+ * - Opened about a request (`?request=`, the job screen's Contact support), its job is chosen and
+ *   shows the request's code.
  * - What a tap on Send does, and what a failure leaves behind, is `useContactForm`.
  */
 export function ContactScreen() {
   const { t } = useTranslation();
   const { top } = useSafeAreaInsets();
-  const jobs = useJobChoices();
-  const { draft, jobId, ticket, over, busy, sent, failure, submit, writeAnother } =
-    useContactForm(jobs);
+  const { request } = useLocalSearchParams<{ request?: string }>();
+  const about = useJobAbout(request);
+  const jobs = useJobChoices(about);
+  const { draft, jobId, ticket, over, busy, sent, failure, submit, writeAnother } = useContactForm(
+    jobs,
+    about?.id,
+  );
 
   return (
     <Screen bar="light" testID="contact-screen">
@@ -123,6 +130,11 @@ export function ContactScreen() {
                       <ChoiceCard
                         key={job.id}
                         title={job.label}
+                        description={
+                          job.code === undefined
+                            ? undefined
+                            : t("support.job.code", { code: job.code })
+                        }
                         selected={jobId === job.id}
                         disabled={busy}
                         onPress={() => updateDraft({ jobId: job.id })}
