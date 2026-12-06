@@ -4,6 +4,6 @@
 
 expo-env.d.ts
 # @end expo-cli
-# Local Expo modules (modules/<name>) keep their native code in ios/: the root ignores the
-# ios/ folders that prebuild generates, not these.
-!modules/*/ios/
+# Local Expo modules (modules/<name>) keep their Apple code in apple/, never ios/: the root
+# ignores every ios/ folder, and EAS's upload keeps that rule even against an exception here,
+# so the build would get no podspec and autolink nothing (#597).
