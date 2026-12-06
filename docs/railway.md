@@ -197,14 +197,14 @@ and nothing else changes; in the three refused states above it answers 503
 
 The worker's live updates of an ongoing job (#596: `send_live_update` on each stage change,
 the `send_live_updates` cron every minute) read the same positions and routes, ask Mapbox for
-the ETA, and keep in `redis-location` what each job was last sent: its stage, ETA minute, road
-left and time, for `LIVE_UPDATE_STATE_TTL_SECONDS`. Near the customer (#597) each position the
-api keeps also queues `send_live_update_near`: within `LIVE_UPDATE_NEAR_METERS` of road left it
-sends an update at most every `LIVE_UPDATE_NEAR_INTERVAL_SECONDS` per job, once the road left
-changed by `LIVE_UPDATE_NEAR_MOVE_METERS` (4 a minute with the defaults, the cron's included).
-That needs `LOCATION_REDIS_URL` and `MAPBOX_ACCESS_TOKEN` on the worker too:
+the ETA, and keep in `redis-location` what each job was last sent: its stage, ETA minute and
+time, for `LIVE_UPDATE_STATE_TTL_SECONDS`. Near the customer (#597) each position the api keeps
+also queues `send_live_update_near`: within `LIVE_UPDATE_NEAR_METERS` of road left it sends an
+update at most every `LIVE_UPDATE_NEAR_INTERVAL_SECONDS` per job, moved or not (4 a minute with
+the defaults, the cron's included). That needs `LOCATION_REDIS_URL` and `MAPBOX_ACCESS_TOKEN` on
+the worker too:
 
-| On the worker                                    | Live updates  | Log, per update (a stage change; each job on the way, each minute; each position kept near the customer)       |
+| On the worker                                    | Live updates  | Log, per update (a stage change; each job on the way, each minute; each position kept)                         |
 | ------------------------------------------------ | ------------- | -------------------------------------------------------------------------------------------------------------- |
 | `LOCATION_REDIS_URL` unset (staging, production) | none are sent | ERROR `live_update_guard_refused` (`not_configured`) and `job_live_store_refused`                              |
 | that Redis refused by the check above            | none are sent | ERROR `live_update_guard_refused` and `job_live_store_refused`, with the reason                                |

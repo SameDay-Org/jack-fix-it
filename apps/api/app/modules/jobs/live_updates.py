@@ -15,17 +15,18 @@
   - A kicked run is timed by its view. So the first ETA after On my way (the stage goes out at
     once, often before any route) waits a full interval from that update.
   - Near the customer (#597, Cesar 2026-12-06): each position the pro sends that is kept
-    queues a look at the job (`kick_near_live_update`, `update_near`). Once the road left is
-    at most LIVE_UPDATE_NEAR_METERS, an update goes at most every
-    LIVE_UPDATE_NEAR_INTERVAL_SECONDS, when the road left changed by
-    LIVE_UPDATE_NEAR_MOVE_METERS since the last one sent (LiveNearRule): up to 4 a minute per
-    job with the defaults, none while the pro stands still. The road left is the view's own,
-    the distance the lock screen shows; the route behind it is asked again once the pro has
-    moved ROUTE_REFRESH_DISTANCE_M or it is older than ROUTE_CACHE_SECONDS (route.py). The
-    view is put together only when what was last sent lets the rule apply (`near_ready`).
+    queues a look at the job (`kick_near_live_update`, `update_near`). While the road left
+    (the view's own distance, the one the lock screen shows) is at most
+    LIVE_UPDATE_NEAR_METERS, an update goes at most every LIVE_UPDATE_NEAR_INTERVAL_SECONDS
+    per job, moved or not (LiveNearRule): at most 4 a minute per job with the defaults. Only
+    the time since the last update sent keeps a look from putting the view together
+    (`near_ready`), so an update sent while the pro was far never keeps the near path out: the
+    first position looked at within the near distance sends. The route behind the view is
+    asked again once the pro has moved ROUTE_REFRESH_DISTANCE_M or it is older than
+    ROUTE_CACHE_SECONDS (route.py).
 - The guard decides: one key per job in the positions' Redis (the ETA is position-derived),
-  for LIVE_UPDATE_STATE_TTL_SECONDS, holding the last stage, ETA minute and road left sent and
-  when. One Lua step decides and records at once, so two runs never both send the same change.
+  for LIVE_UPDATE_STATE_TTL_SECONDS, holding the last stage and ETA minute sent and when. One
+  Lua step decides and records at once, so two runs never both send the same change.
   - Stages only move forward (transitions.py has no edge back; a check-in is never undone): a
     stage behind the one last sent is never sent. A run that read the job before a later step
     and answers after it (its route took a while) is stale, whatever its time.
@@ -103,10 +104,10 @@ STAGE_RANK: Final = {
 }
 
 # Decides and records in one step. KEYS[1]: the job's guard. ARGV: the stage, its rank, the ETA
-# minute ('' when unknown), now and the interval (whole seconds), the key's lifetime, the road
-# left in metres ('' when unknown). 1 when the update is due (and recorded as sent), 0 when it
-# is not (nothing written): a later stage than the one recorded is due, an earlier one never,
-# the same one when its ETA minute changed and the interval has passed.
+# minute ('' when unknown), now and the interval (whole seconds), the key's lifetime. 1 when the
+# update is due (and recorded as sent), 0 when it is not (nothing written): a later stage than
+# the one recorded is due, an earlier one never, the same one when its ETA minute changed and
+# the interval has passed.
 _DUE_SCRIPT: Final = """
 local stored = redis.call('HMGET', KEYS[1], 'rank', 'eta', 'sent')
 local rank = tonumber(ARGV[2])
@@ -118,8 +119,7 @@ elseif rank == tonumber(stored[1]) and stored[2] ~= ARGV[3]
   due = true
 end
 if due then
-  redis.call('HSET', KEYS[1], 'stage', ARGV[1], 'rank', ARGV[2], 'eta', ARGV[3], 'sent', ARGV[4],
-    'meters', ARGV[7])
+  redis.call('HSET', KEYS[1], 'stage', ARGV[1], 'rank', ARGV[2], 'eta', ARGV[3], 'sent', ARGV[4])
   redis.call('EXPIRE', KEYS[1], ARGV[6])
   return 1
 end
@@ -128,14 +128,12 @@ return 0
 
 # The near rule (#597), in one step as above. ARGV: the stage, its rank, the ETA minute ('' when
 # unknown), now, the near interval, the key's lifetime, the road left in metres, the near
-# distance, the move. Due only within the near distance, and then: the first update of the job,
-# or the same stage once the near interval has passed since the last update sent (whichever
-# path sent it) and the road left changed by the move since. A stage behind the one recorded
-# never goes.
+# distance. Due only within the near distance, and then: the first update of the job, or once
+# the near interval has passed since the last update sent (whichever path sent it), whatever
+# the road left then. A stage behind the one recorded never goes.
 _NEAR_SCRIPT: Final = """
-local stored = redis.call('HMGET', KEYS[1], 'rank', 'sent', 'meters')
-local meters = tonumber(ARGV[7])
-if meters > tonumber(ARGV[8]) then
+local stored = redis.call('HMGET', KEYS[1], 'rank', 'sent')
+if tonumber(ARGV[7]) > tonumber(ARGV[8]) then
   return 0
 end
 if stored[1] then
@@ -145,13 +143,8 @@ if stored[1] then
   if tonumber(ARGV[4]) - tonumber(stored[2]) < tonumber(ARGV[5]) then
     return 0
   end
-  local last = tonumber(stored[3])
-  if last and math.abs(meters - last) < tonumber(ARGV[9]) then
-    return 0
-  end
 end
-redis.call('HSET', KEYS[1], 'stage', ARGV[1], 'rank', ARGV[2], 'eta', ARGV[3], 'sent', ARGV[4],
-  'meters', ARGV[7])
+redis.call('HSET', KEYS[1], 'stage', ARGV[1], 'rank', ARGV[2], 'eta', ARGV[3], 'sent', ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[6])
 return 1
 """
@@ -159,21 +152,19 @@ return 1
 
 @dataclass(frozen=True)
 class LiveNearRule:
-    """When a position the pro sends may bring an update (#597): within `meters` of road left,
-    at most once every `interval_seconds` per job, and only once the road left moved by
-    `move_meters` since the last update sent. So this path sends at most 60 / interval_seconds
-    updates a minute per job (4 with the defaults), and none while the pro stands still."""
+    """When a position the pro sends may bring an update (#597): while the road left is at
+    most `meters`, at most once every `interval_seconds` per job, whether the pro moved or not.
+    So this path sends at most 60 / interval_seconds updates a minute per job (4 with the
+    defaults)."""
 
     meters: int
     interval_seconds: int
-    move_meters: int
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "LiveNearRule":
         return cls(
             meters=settings.live_update_near_meters,
             interval_seconds=settings.live_update_near_interval_seconds,
-            move_meters=settings.live_update_near_move_meters,
         )
 
 
@@ -189,21 +180,16 @@ class LiveUpdateGuard(Protocol):
     """Every call may raise RedisError, OSError or LocationStoreRefusedError."""
 
     async def due(
-        self,
-        job_id: uuid.UUID,
-        stage: str,
-        eta_minute: int | None,
-        now: datetime,
-        *,
-        meters: int | None = None,
+        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime
     ) -> bool:
-        """Whether an update of this stage and ETA minute goes out now, recorded as sent (with
-        its road left, `meters`) when it does."""
+        """Whether an update of this stage and ETA minute goes out now, recorded as sent when
+        it does."""
         ...
 
     async def near_ready(self, job_id: uuid.UUID, now: datetime) -> bool:
-        """Whether the near rule could let an update go now, from what was last sent: worth
-        putting the view together for. `due_near` decides."""
+        """Whether the near interval has passed since the last update sent: worth putting the
+        view together for. Nothing else is read, so no update sent before (far, or with the
+        same ETA minute) keeps the near path out. `due_near` decides."""
         ...
 
     async def due_near(
@@ -237,13 +223,7 @@ class RedisLiveUpdateGuard:
         self._near_script = redis.register_script(_NEAR_SCRIPT)
 
     async def due(
-        self,
-        job_id: uuid.UUID,
-        stage: str,
-        eta_minute: int | None,
-        now: datetime,
-        *,
-        meters: int | None = None,
+        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime
     ) -> bool:
         async with asyncio.timeout(self._timeout):
             if self._guard is not None:
@@ -257,7 +237,6 @@ class RedisLiveUpdateGuard:
                     int(now.timestamp()),
                     self._interval,
                     self._ttl,
-                    "" if meters is None else str(meters),
                 ],
             )
         return bool(answer)
@@ -266,16 +245,11 @@ class RedisLiveUpdateGuard:
         async with asyncio.timeout(self._timeout):
             if self._guard is not None:
                 await self._guard.require()
-            # As location.py's reads: on redis.asyncio, hmget is always awaitable.
-            sent, meters = await self._redis.hmget(  # type: ignore[misc]
-                guard_key(self._prefix, job_id), ["sent", "meters"]
+            # As location.py's reads: on redis.asyncio, hget is always awaitable.
+            sent = await self._redis.hget(  # type: ignore[misc]
+                guard_key(self._prefix, job_id), "sent"
             )
-        if sent is None:
-            return True
-        if int(now.timestamp()) - int(sent) < self._near.interval_seconds:
-            return False
-        # The road left last sent is unknown (no route then), or near already.
-        return not meters or int(meters) <= self._near.meters
+        return sent is None or int(now.timestamp()) - int(sent) >= self._near.interval_seconds
 
     async def due_near(
         self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime, meters: int
@@ -294,7 +268,6 @@ class RedisLiveUpdateGuard:
                     self._ttl,
                     meters,
                     self._near.meters,
-                    self._near.move_meters,
                 ],
             )
         return bool(answer)
@@ -342,7 +315,6 @@ class LiveUpdateService:
                 view.stage.value,
                 _eta_minute(view),
                 view.updated_at if at is None else at,
-                meters=view.distance_meters,
             ),
         )
         if due:
@@ -619,13 +591,7 @@ class _NoGuard:
     can be remembered, so nothing is sent."""
 
     async def due(
-        self,
-        job_id: uuid.UUID,
-        stage: str,
-        eta_minute: int | None,
-        now: datetime,
-        *,
-        meters: int | None = None,
+        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime
     ) -> bool:
         raise LocationStoreRefusedError("not_configured")
 
