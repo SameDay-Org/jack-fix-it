@@ -371,7 +371,7 @@ describe("payload has no personal data", () => {
       "utf8",
     );
     const app = readFileSync(
-      join(MOBILE_ROOT, "modules/live-activity/ios/JobActivityAttributes.swift"),
+      join(MOBILE_ROOT, "modules/live-activity/apple/JobActivityAttributes.swift"),
       "utf8",
     );
     const fields = [...widget.matchAll(/^\s*var (\w+):/gm)].map((match) => match[1]);

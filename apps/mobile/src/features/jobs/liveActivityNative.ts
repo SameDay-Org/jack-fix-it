@@ -7,7 +7,7 @@ import type {
   RunningActivity,
 } from "./liveActivity";
 
-/** `modules/live-activity/ios/LiveActivityModule.swift`, as JavaScript sees it. */
+/** `modules/live-activity/apple/LiveActivityModule.swift`, as JavaScript sees it. */
 type LiveActivityModule = {
   areActivitiesEnabled(): boolean;
   listActivities(): RunningActivity[];
