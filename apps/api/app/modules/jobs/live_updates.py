@@ -14,6 +14,16 @@
     with the defaults every run can send a changed minute.
   - A kicked run is timed by its view. So the first ETA after On my way (the stage goes out at
     once, often before any route) waits a full interval from that update.
+  - Near the customer (#597, Cesar 2026-12-06): each position the pro sends that is kept
+    queues a look at the job (`kick_near_live_update`, `update_near`). While the road left
+    (the view's own distance, the one the lock screen shows) is at most
+    LIVE_UPDATE_NEAR_METERS, an update goes at most every LIVE_UPDATE_NEAR_INTERVAL_SECONDS
+    per job, moved or not (LiveNearRule): at most 4 a minute per job with the defaults. Only
+    the time since the last update sent keeps a look from putting the view together
+    (`near_ready`), so an update sent while the pro was far never keeps the near path out: the
+    first position looked at within the near distance sends. The route behind the view is
+    asked again once the pro has moved ROUTE_REFRESH_DISTANCE_M or it is older than
+    ROUTE_CACHE_SECONDS (route.py).
 - The guard decides: one key per job in the positions' Redis (the ETA is position-derived),
   for LIVE_UPDATE_STATE_TTL_SECONDS, holding the last stage and ETA minute sent and when. One
   Lua step decides and records at once, so two runs never both send the same change.
@@ -41,7 +51,7 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable, Set
+from collections.abc import Awaitable, Callable, Set
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Protocol
@@ -116,17 +126,77 @@ end
 return 0
 """
 
+# The near rule (#597), in one step as above. ARGV: the stage, its rank, the ETA minute ('' when
+# unknown), now, the near interval, the key's lifetime, the road left in metres, the near
+# distance. Due only within the near distance, and then: the first update of the job, or once
+# the near interval has passed since the last update sent (whichever path sent it), whatever
+# the road left then. A stage behind the one recorded never goes.
+_NEAR_SCRIPT: Final = """
+local stored = redis.call('HMGET', KEYS[1], 'rank', 'sent')
+if tonumber(ARGV[7]) > tonumber(ARGV[8]) then
+  return 0
+end
+if stored[1] then
+  if tonumber(ARGV[2]) < tonumber(stored[1]) then
+    return 0
+  end
+  if tonumber(ARGV[4]) - tonumber(stored[2]) < tonumber(ARGV[5]) then
+    return 0
+  end
+end
+redis.call('HSET', KEYS[1], 'stage', ARGV[1], 'rank', ARGV[2], 'eta', ARGV[3], 'sent', ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[6])
+return 1
+"""
+
+
+@dataclass(frozen=True)
+class LiveNearRule:
+    """When a position the pro sends may bring an update (#597): while the road left is at
+    most `meters`, at most once every `interval_seconds` per job, whether the pro moved or not.
+    So this path sends at most 60 / interval_seconds updates a minute per job (4 with the
+    defaults)."""
+
+    meters: int
+    interval_seconds: int
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "LiveNearRule":
+        return cls(
+            meters=settings.live_update_near_meters,
+            interval_seconds=settings.live_update_near_interval_seconds,
+        )
+
 
 def guard_key(prefix: str, job_id: uuid.UUID) -> str:
     return f"{prefix}:live:{job_id}"
 
 
+def _eta_minute(view: JobLiveOut) -> int | None:
+    return None if view.eta_seconds is None else view.eta_seconds // 60
+
+
 class LiveUpdateGuard(Protocol):
+    """Every call may raise RedisError, OSError or LocationStoreRefusedError."""
+
     async def due(
         self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime
     ) -> bool:
         """Whether an update of this stage and ETA minute goes out now, recorded as sent when
-        it does. May raise RedisError, OSError or LocationStoreRefusedError."""
+        it does."""
+        ...
+
+    async def near_ready(self, job_id: uuid.UUID, now: datetime) -> bool:
+        """Whether the near interval has passed since the last update sent: worth putting the
+        view together for. Nothing else is read, so no update sent before (far, or with the
+        same ETA minute) keeps the near path out. `due_near` decides."""
+        ...
+
+    async def due_near(
+        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime, meters: int
+    ) -> bool:
+        """Whether the near rule (LiveNearRule) sends this update now, recorded as sent when
+        it does."""
         ...
 
 
@@ -139,14 +209,18 @@ class RedisLiveUpdateGuard:
         interval_seconds: int,
         ttl_seconds: int,
         timeout_seconds: float,
+        near: LiveNearRule,
         prefix: str = KEY_PREFIX,
     ) -> None:
+        self._redis = redis
         self._guard = guard
         self._interval = interval_seconds
         self._ttl = ttl_seconds
         self._timeout = timeout_seconds
+        self._near = near
         self._prefix = prefix
         self._script = redis.register_script(_DUE_SCRIPT)
+        self._near_script = redis.register_script(_NEAR_SCRIPT)
 
     async def due(
         self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime
@@ -163,6 +237,37 @@ class RedisLiveUpdateGuard:
                     int(now.timestamp()),
                     self._interval,
                     self._ttl,
+                ],
+            )
+        return bool(answer)
+
+    async def near_ready(self, job_id: uuid.UUID, now: datetime) -> bool:
+        async with asyncio.timeout(self._timeout):
+            if self._guard is not None:
+                await self._guard.require()
+            # As location.py's reads: on redis.asyncio, hget is always awaitable.
+            sent = await self._redis.hget(  # type: ignore[misc]
+                guard_key(self._prefix, job_id), "sent"
+            )
+        return sent is None or int(now.timestamp()) - int(sent) >= self._near.interval_seconds
+
+    async def due_near(
+        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime, meters: int
+    ) -> bool:
+        async with asyncio.timeout(self._timeout):
+            if self._guard is not None:
+                await self._guard.require()
+            answer = await self._near_script(
+                keys=[guard_key(self._prefix, job_id)],
+                args=[
+                    stage,
+                    STAGE_RANK[LiveStage(stage)],
+                    "" if eta_minute is None else str(eta_minute),
+                    int(now.timestamp()),
+                    self._near.interval_seconds,
+                    self._ttl,
+                    meters,
+                    self._near.meters,
                 ],
             )
         return bool(answer)
@@ -199,24 +304,53 @@ class LiveUpdateService:
         """Sends the job's update when it is due; for a job not under way, ends its Live
         Activities instead (`end`). `at` times the update for the guard (a cron run's minute);
         by default, when its view was made."""
-        ids = {"job_id": str(job_id)}
         view = await self._live.current(job_id)
         if view is None:
             await self.end(job_id)
             return
-        eta_minute = None if view.eta_seconds is None else view.eta_seconds // 60
+        due = await self._asked(
+            job_id,
+            self._guard.due(
+                job_id,
+                view.stage.value,
+                _eta_minute(view),
+                view.updated_at if at is None else at,
+            ),
+        )
+        if due:
+            await self._send(job_id, view)
+
+    async def update_near(self, job_id: uuid.UUID) -> None:
+        """A position the pro just sent (#597): the job's update goes now when the pro is near
+        and the near rule lets it (LiveNearRule). Only on the way: the stages, and the end,
+        have their own runs. The view is put together only when the rule could let it go."""
+        if not await self._asked(job_id, self._guard.near_ready(job_id, self._clock())):
+            return
+        view = await self._live.current(job_id)
+        if view is None or view.stage is not LiveStage.ON_THE_WAY or view.distance_meters is None:
+            return
+        due = await self._asked(
+            job_id,
+            self._guard.due_near(
+                job_id, view.stage.value, _eta_minute(view), view.updated_at, view.distance_meters
+            ),
+        )
+        if due:
+            await self._send(job_id, view)
+
+    async def _asked(self, job_id: uuid.UUID, question: Awaitable[bool]) -> bool:
+        """The guard's answer; False, logged, when it cannot answer."""
+        ids = {"job_id": str(job_id)}
         try:
-            due = await self._guard.due(
-                job_id, view.stage.value, eta_minute, view.updated_at if at is None else at
-            )
+            return await question
         except LocationStoreRefusedError as refused:
             logger.error("live_update_guard_refused", extra={**ids, "reason": refused.reason})
-            return
         except (RedisError, OSError):  # OSError includes TimeoutError
             logger.error("live_update_guard_unavailable", extra=ids)
-            return
-        if not due:
-            return
+        return False
+
+    async def _send(self, job_id: uuid.UUID, view: JobLiveOut) -> None:
+        ids = {"job_id": str(job_id)}
         targets = await self._targets(job_id)
         await self._session.commit()  # nothing is held while the update goes out
         if targets.empty:
@@ -367,6 +501,24 @@ async def kick_live_update(
         logger.error("live_update_enqueue_failed", extra={"job_id": str(job_id), "stage": stage})
 
 
+async def kick_near_live_update(
+    queue: JobQueue, job_id: uuid.UUID, *, timeout_seconds: float
+) -> None:
+    """Queues a look at the job's update after its pro's position was kept (#597): one job
+    queued per job at a time. The worker decides whether anything goes out (`update_near`).
+    A queue that fails is logged and never fails the position."""
+    try:
+        await enqueue(
+            queue,
+            "send_live_update_near",
+            str(job_id),
+            job_id=f"live-near:{job_id}",
+            timeout_seconds=timeout_seconds,
+        )
+    except (TimeoutError, RedisError, OSError):
+        logger.error("live_update_near_enqueue_failed", extra={"job_id": str(job_id)})
+
+
 # The worker side.
 
 
@@ -427,6 +579,7 @@ def _service(deps: LiveUpdateDeps, session: AsyncSession) -> LiveUpdateService:
             interval_seconds=settings.live_update_interval_seconds,
             ttl_seconds=settings.live_update_state_ttl_seconds,
             timeout_seconds=settings.pro_location_timeout_seconds,
+            near=LiveNearRule.from_settings(settings),
         )
     )
     devices = DeviceService(session, settings.push_max_devices_per_user)
@@ -442,6 +595,14 @@ class _NoGuard:
     ) -> bool:
         raise LocationStoreRefusedError("not_configured")
 
+    async def near_ready(self, job_id: uuid.UUID, now: datetime) -> bool:
+        raise LocationStoreRefusedError("not_configured")
+
+    async def due_near(
+        self, job_id: uuid.UUID, stage: str, eta_minute: int | None, now: datetime, meters: int
+    ) -> bool:
+        raise LocationStoreRefusedError("not_configured")
+
 
 async def send_live_update(ctx: dict[str, Any], job_id: str) -> None:
     """One job's update, kicked by a stage change."""
@@ -451,6 +612,16 @@ async def send_live_update(ctx: dict[str, Any], job_id: str) -> None:
         return
     async with deps.sessions() as session:
         await _service(deps, session).update(uuid.UUID(job_id))
+
+
+async def send_live_update_near(ctx: dict[str, Any], job_id: str) -> None:
+    """One job's look at its update, kicked by a position its pro sent (#597)."""
+    deps = LiveUpdateDeps.from_context(ctx)
+    if deps is None:
+        logger.info("live_updates_not_configured", extra={"job_id": job_id})
+        return
+    async with deps.sessions() as session:
+        await _service(deps, session).update_near(uuid.UUID(job_id))
 
 
 async def send_live_updates(ctx: dict[str, Any]) -> None:

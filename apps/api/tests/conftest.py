@@ -27,6 +27,7 @@ from app.modules.jobs.location import Position, get_job_location_store
 from app.modules.jobs.route import CachedRoute, Turn, get_job_route_cache
 from app.modules.uploads.router import get_upload_grants
 from app.modules.users.models import User
+from app.queue import get_job_queue
 from app.rate_limit import RateLimitResult, get_rate_limiter, window_position
 from tests.sharding import SHARD_ENV, parse_shard, split, weight
 
@@ -254,7 +255,20 @@ def make_app(settings: Settings) -> FastAPI:
         max_bytes=settings.upload_pending_max_bytes,
     )
     app.dependency_overrides[get_upload_grants] = lambda: grants
+    # ARQ's queue is Redis too: every position the pro sends queues a live update's look
+    # (#597). Tests that look at the queue install their own (job_world.record_pushes).
+    app.dependency_overrides[get_job_queue] = lambda: QUIET_QUEUE
     return app
+
+
+class QuietJobQueue:
+    """Test-only JobQueue that takes every job and keeps none."""
+
+    async def enqueue_job(self, function: str, *args: object, _job_id: str | None = None) -> object:
+        return object()
+
+
+QUIET_QUEUE = QuietJobQueue()
 
 
 class InMemoryUploadGrants:

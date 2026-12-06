@@ -40,7 +40,7 @@ import json
 import logging
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final, Protocol
@@ -399,11 +399,15 @@ class ProLocationService:
         config: ProLocationConfig,
         store: JobLocationStore,
         clock: Callable[[], datetime] = utc_now,
+        on_kept: Callable[[uuid.UUID], Awaitable[None]] | None = None,
     ) -> None:
         self._session = session
         self._config = config
         self._store = store
         self._clock = clock
+        # Told of each position kept, after the commit: the live updates near the customer
+        # (#597, live_updates.kick_near_live_update). It never raises.
+        self._on_kept = on_kept
         self._jobs = JobRepository(session)
         self._pros = ProService(session)
 
@@ -448,6 +452,8 @@ class ProLocationService:
             raise ProLocationUnavailableError from None
         await self._session.commit()  # nothing changed: ends the transaction and its lock
         logger.debug("pro_location_updated" if kept else "pro_location_ignored", extra=ids)
+        if kept and self._on_kept is not None:
+            await self._on_kept(job.id)
 
     async def last_position(self, user: UserAccount, job_id: uuid.UUID) -> ProLocationOut:
         """The latest position of the pro of the customer's own job, while it is tracked and a
