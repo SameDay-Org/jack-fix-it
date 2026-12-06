@@ -49,13 +49,16 @@ const HOUR_MS = 60 * 60 * 1000;
  */
 export const LIVE_ACTIVITY_MAX_AGE_MS = 8 * HOUR_MS;
 
+/** The progress bar's share, from 0 to 1 whatever the live view says. */
+export const progressOf = (progress: number): number => Math.min(Math.max(progress, 0), 1);
+
 /** The live view as the activity's content: only the fields the lock screen may show. */
 export const contentOf = (live: JobLive): LiveActivityContent => ({
   jobPublicCode: live.job_public_code,
   stage: live.stage,
   etaSeconds: live.eta_seconds,
   distanceMeters: live.distance_meters,
-  progress: live.progress,
+  progress: progressOf(live.progress),
   updatedAt: live.updated_at,
 });
 

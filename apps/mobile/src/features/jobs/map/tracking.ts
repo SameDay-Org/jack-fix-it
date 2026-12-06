@@ -5,10 +5,12 @@ import { formatLocale, formatMinutes } from "@/features/quotes/format";
 
 import type { JobRoute } from "./api";
 
-const METERS_PER_MILE = 1609.344;
+// The Live Activity's widget writes its distance the same way (targets/job-live, kept in step by
+// a test).
+export const METERS_PER_MILE = 1609.344;
 const SECONDS_PER_MINUTE = 60;
 // Under ten miles one decimal reads well ("1.2 mi"); past that, whole miles.
-const WHOLE_MILES_FROM = 10;
+export const WHOLE_MILES_FROM = 10;
 
 /** What the cards over the map say, and the one sentence a screen reader hears for the map. */
 export type TrackingText = {
