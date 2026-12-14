@@ -912,7 +912,8 @@
       "documentType": {
         "id": "Identificación con foto",
         "license": "Licencia",
-        "insurance": "Seguro"
+        "insurance": "Seguro",
+        "background_check": "Antecedentes penales"
       },
       "documentCount": {
         "pending": "Pendientes: {{count}}",

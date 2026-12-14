@@ -2,9 +2,10 @@
 
 The profile row stays (jobs, quotes and transfers point at it; its Connect account id is where
 a transfer went and how Stripe's events find it), but loses its bio and photo, its categories
-and service areas (so dispatch never offers it a request), and its documents: the ID, license
-and insurance scans. Their rows go at once, so nothing serves them; the caller deletes the
-files from storage (accounts.cleanup). Staff's review of the profile (status, reason) stays.
+and service areas (so dispatch never offers it a request), and its documents: the ID, license,
+background check and insurance scans. Their rows go at once, so nothing serves them; the caller
+deletes the files from storage (accounts.cleanup). Staff's review of the profile (status,
+reason) stays.
 """
 
 import uuid

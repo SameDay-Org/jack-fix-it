@@ -912,7 +912,8 @@
       "documentType": {
         "id": "Photo ID",
         "license": "License",
-        "insurance": "Insurance"
+        "insurance": "Insurance",
+        "background_check": "Background check"
       },
       "documentCount": {
         "pending": "Pending: {{count}}",

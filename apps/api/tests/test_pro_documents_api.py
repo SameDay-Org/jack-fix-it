@@ -4,7 +4,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.integrations.storage import get_storage
 from app.modules.categories.models import Category
-from app.modules.pros.models import ProDocument, ProDocumentStatus, ProProfile
+from app.modules.pros.models import ProDocument, ProDocumentStatus, ProDocumentType, ProProfile
 from app.modules.users.types import UserRole
 from app.observability import JsonFormatter
 from tests.conftest import Committed, make_settings
@@ -59,28 +59,34 @@ async def listing(client: httpx.AsyncClient, caller: Caller) -> dict[str, Any]:
     return body
 
 
-async def test_upload_id_and_insurance_then_missing_types_empty(
+async def test_upload_id_and_background_check_then_missing_types_empty(
     db_client: httpx.AsyncClient, db_session: AsyncSession, storage: FakeStorage
 ) -> None:
     pro = await make_caller(db_session)
     before = await listing(db_client, pro)
 
     id_doc = await submit(db_client, pro, "id", expires_on="2030-01-31")
-    insurance = await submit(db_client, pro, "insurance")
+    check = await submit(db_client, pro, "background_check")
     after = await listing(db_client, pro)
 
     assert before == {
         "documents": [],
         "history": [],
-        "required_types": ["id", "insurance"],
-        "missing_types": ["id", "insurance"],
+        "required_types": ["id", "background_check"],
+        "missing_types": ["id", "background_check"],
     }
-    assert id_doc.status_code == insurance.status_code == 201
+    assert id_doc.status_code == check.status_code == 201
     body = id_doc.json()
     assert (body["doc_type"], body["status"], body["expires_on"]) == ("id", "pending", "2030-01-31")
     assert body["rejection_reason"] is None
+    checked = check.json()
+    assert (checked["doc_type"], checked["status"], checked["expires_on"]) == (
+        "background_check",
+        "pending",
+        None,
+    )
     assert after["missing_types"] == []
-    assert {d["doc_type"] for d in after["documents"]} == {"id", "insurance"}
+    assert {d["doc_type"] for d in after["documents"]} == {"id", "background_check"}
 
 
 async def test_license_required_only_when_a_category_requires_it(
@@ -99,10 +105,10 @@ async def test_license_required_only_when_a_category_requires_it(
     await submit(db_client, pro, "license")
     after_license = await listing(db_client, pro)
 
-    assert without["required_types"] == ["id", "insurance"]
-    assert with_license["required_types"] == ["id", "license", "insurance"]
-    assert with_license["missing_types"] == ["id", "license", "insurance"]
-    assert after_license["missing_types"] == ["id", "insurance"]
+    assert without["required_types"] == ["id", "background_check"]
+    assert with_license["required_types"] == ["id", "license", "background_check"]
+    assert with_license["missing_types"] == ["id", "license", "background_check"]
+    assert after_license["missing_types"] == ["id", "background_check"]
 
 
 async def test_resubmission_supersedes_pending_same_type(
@@ -110,7 +116,7 @@ async def test_resubmission_supersedes_pending_same_type(
 ) -> None:
     pro = await make_caller(db_session)
     first = (await submit(db_client, pro, "id")).json()
-    other_type = (await submit(db_client, pro, "insurance")).json()
+    other_type = (await submit(db_client, pro, "background_check")).json()
 
     second = (await submit(db_client, pro, "id")).json()
 
@@ -127,7 +133,7 @@ async def test_approved_history_kept(
     db_client: httpx.AsyncClient, db_session: AsyncSession, storage: FakeStorage
 ) -> None:
     pro = await make_caller(db_session)
-    approved = (await submit(db_client, pro, "insurance")).json()
+    approved = (await submit(db_client, pro, "background_check")).json()
     rejected = (await submit(db_client, pro, "id")).json()
     # The admin review (#41) is not built yet: set the outcomes directly. One test transaction
     # gives every row the same now(), so the older documents get earlier dates.
@@ -145,17 +151,17 @@ async def test_approved_history_kept(
             )
         )
 
-    renewed = (await submit(db_client, pro, "insurance")).json()
+    renewed = (await submit(db_client, pro, "background_check")).json()
     listed = await listing(db_client, pro)
 
     statuses = {row.id: row.status for row in await documents_of(db_session)}
     assert statuses[uuid.UUID(approved["id"])] is ProDocumentStatus.APPROVED
     latest = {d["doc_type"]: d for d in listed["documents"]}
-    assert latest["insurance"]["id"] == renewed["id"]
+    assert latest["background_check"]["id"] == renewed["id"]
     assert latest["id"]["status"] == "rejected"
     assert latest["id"]["rejection_reason"] == "Blurry photo"
     assert [d["id"] for d in listed["history"]] == [approved["id"]]
-    # A rejected ID does not cover its type; the pending insurance does.
+    # A rejected ID does not cover its type; the pending background check does.
     assert listed["missing_types"] == ["id"]
 
 
@@ -194,7 +200,7 @@ async def test_reused_key_422(
     key = doc_key(pro)
     assert (await submit(db_client, pro, "id", key)).status_code == 201
 
-    again = await submit(db_client, pro, "insurance", key)
+    again = await submit(db_client, pro, "background_check", key)
 
     assert again.status_code == 422
     assert again.json() == INVALID_MEDIA
@@ -246,9 +252,9 @@ async def test_past_expiry_422(
     today = datetime.now(UTC).date()
 
     past = await submit(
-        db_client, pro, "insurance", expires_on=(today - timedelta(days=1)).isoformat()
+        db_client, pro, "license", expires_on=(today - timedelta(days=1)).isoformat()
     )
-    same_day = await submit(db_client, pro, "insurance", expires_on=today.isoformat())
+    same_day = await submit(db_client, pro, "license", expires_on=today.isoformat())
 
     assert past.status_code == 422
     assert past.json() == VALIDATION_ERROR
@@ -289,6 +295,112 @@ async def test_unknown_type_422(
     response = await submit(db_client, pro, "passport")
 
     assert response.status_code == 422
+    assert response.json() == VALIDATION_ERROR
+
+
+# The background check replaces insurance (Cesar, 2026-12-14)
+
+
+@pytest.mark.parametrize("extra", [{}, {"expires_on": "2030-01-31"}], ids=["undated", "dated"])
+async def test_insurance_is_no_longer_accepted(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    storage: FakeStorage,
+    caplog: pytest.LogCaptureFixture,
+    extra: dict[str, str],
+) -> None:
+    """A new insurance submission gets the very answer of a type the API does not know, and
+    changes nothing: no new document, and the pro's insurance still pending from before the
+    change is not superseded. Nothing of the refused body is logged."""
+    pro = await make_caller(db_session)
+    assert (await submit(db_client, pro, "id")).status_code == 201
+    [id_doc] = await documents_of(db_session)
+    pending = ProDocument(
+        pro_id=id_doc.pro_id, doc_type=ProDocumentType.INSURANCE, file_key=doc_key(pro)
+    )
+    db_session.add(pending)
+    await db_session.flush()
+    unknown = await submit(db_client, pro, "passport")
+    key = doc_key(pro)
+
+    with caplog.at_level(logging.DEBUG):
+        response = await submit(db_client, pro, "insurance", key, **extra)
+
+    assert (response.status_code, response.json()) == (422, VALIDATION_ERROR)
+    assert response.content == unknown.content
+    rows = {row.id: row.status for row in await documents_of(db_session)}
+    assert rows == {id_doc.id: ProDocumentStatus.PENDING, pending.id: ProDocumentStatus.PENDING}
+    assert key not in caplog.text
+
+
+async def test_a_background_check_has_no_expiry_date(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, storage: FakeStorage
+) -> None:
+    """An expiry date with a background check is refused (422), not dropped: the pro's app
+    must not believe it was kept."""
+    pro = await make_caller(db_session)
+    future = (datetime.now(UTC).date() + timedelta(days=30)).isoformat()
+
+    dated = await submit(db_client, pro, "background_check", expires_on=future)
+    undated = await submit(db_client, pro, "background_check", expires_on=None)
+
+    assert (dated.status_code, dated.json()) == (422, VALIDATION_ERROR)
+    assert undated.status_code == 201
+    [row] = await documents_of(db_session)
+    assert (row.doc_type, row.expires_on) == (ProDocumentType.BACKGROUND_CHECK, None)
+
+
+async def test_the_background_check_is_missing_until_one_covers_it(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, storage: FakeStorage
+) -> None:
+    """A pro whose insurance was approved before the change still has a background check to
+    send: the insurance reads, as the latest of its type, and covers nothing required. A
+    pending background check covers its type, as every pending document does; a rejected one
+    does not, and an approved one does."""
+    pro = await make_caller(db_session)
+    first = await submit(db_client, pro, "id")
+    profile_id = (await documents_of(db_session))[0].pro_id
+    insurance = ProDocument(
+        pro_id=profile_id,
+        doc_type=ProDocumentType.INSURANCE,
+        file_key=doc_key(pro),
+        status=ProDocumentStatus.APPROVED,
+        expires_on=date(2030, 1, 31),
+    )
+    db_session.add(insurance)
+    await db_session.flush()
+
+    with_insurance = await listing(db_client, pro)
+    check = (await submit(db_client, pro, "background_check")).json()
+    pending = await listing(db_client, pro)
+    await review_as(db_session, check["id"], ProDocumentStatus.REJECTED)
+    rejected = await listing(db_client, pro)
+    renewed = (await submit(db_client, pro, "background_check")).json()
+    await review_as(db_session, renewed["id"], ProDocumentStatus.APPROVED)
+    approved = await listing(db_client, pro)
+
+    assert first.status_code == 201
+    latest = {d["doc_type"]: d for d in with_insurance["documents"]}
+    assert set(latest) == {"id", "insurance"}
+    assert (latest["insurance"]["status"], latest["insurance"]["expires_on"]) == (
+        "approved",
+        "2030-01-31",
+    )
+    assert with_insurance["required_types"] == ["id", "background_check"]
+    assert with_insurance["missing_types"] == ["background_check"]
+    assert pending["missing_types"] == []
+    assert rejected["missing_types"] == ["background_check"]
+    assert approved["missing_types"] == []
+
+
+async def review_as(session: AsyncSession, document_id: str, status: ProDocumentStatus) -> None:
+    """Staff's decision on a document, set directly (the review itself is #41's tests')."""
+    reason = "Blurry photo" if status is ProDocumentStatus.REJECTED else None
+    await session.execute(
+        update(ProDocument)
+        .where(ProDocument.id == uuid.UUID(document_id))
+        .values(status=status, rejection_reason=reason)
+    )
 
 
 @pytest.mark.parametrize("role", [UserRole.CUSTOMER, UserRole.AGENT, UserRole.ADMIN])
@@ -315,16 +427,16 @@ class Documents:
 async def documents_with_history(
     client: httpx.AsyncClient, session: AsyncSession, pro: Caller
 ) -> Documents:
-    """A pending ID, plus an approved insurance renewed by a pending one: the approved one is
-    history. Submitting creates the pro's profile."""
+    """A pending ID, plus an approved background check renewed by a pending one: the approved
+    one is history. Submitting creates the pro's profile."""
     keys = [doc_key(pro) for _ in range(3)]
-    approved = (await submit(client, pro, "insurance", keys[0])).json()
+    approved = (await submit(client, pro, "background_check", keys[0])).json()
     await session.execute(
         update(ProDocument)
         .where(ProDocument.id == uuid.UUID(approved["id"]))
         .values(status="approved", created_at=datetime(2026, 1, 1, tzinfo=UTC))
     )
-    renewed = (await submit(client, pro, "insurance", keys[1])).json()
+    renewed = (await submit(client, pro, "background_check", keys[1])).json()
     id_doc = (await submit(client, pro, "id", keys[2])).json()
     return Documents({renewed["id"], id_doc["id"]}, [approved["id"]], set(keys))
 

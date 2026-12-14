@@ -1,5 +1,9 @@
-"""A pro's verification documents (D6.3, #37): photo ID, insurance, and a license when one of
-their categories requires it. The admin reviews them (#41).
+"""A pro's verification documents (D6.3, #37): photo ID, a criminal background check, and a
+license when one of their categories requires it. The admin reviews them (#41).
+
+The background check replaced proof of insurance (Cesar, 2026-12-14): insurance is no longer
+required nor accepted (DocumentSubmission refuses it), and existing insurance documents still
+read, as history or as the latest of their type.
 
 A pro only ever submits and reads their own documents: the caller is the key. A submission
 checks everything first, then, in one transaction, ensures the profile, marks a pending
@@ -28,13 +32,14 @@ from app.modules.users.types import UserAccount
 
 logger = logging.getLogger(__name__)
 
-ALWAYS_REQUIRED: Final = (ProDocumentType.ID, ProDocumentType.INSURANCE)
+ALWAYS_REQUIRED: Final = (ProDocumentType.ID, ProDocumentType.BACKGROUND_CHECK)
 # A document of these statuses covers its type; a rejected one does not.
 _COVERING: Final = frozenset({ProDocumentStatus.PENDING, ProDocumentStatus.APPROVED})
 
 
 def required_types(*, needs_license: bool) -> list[ProDocumentType]:
-    """ID and insurance always; a license when any of the pro's categories requires one."""
+    """ID and a background check always; a license when any of the pro's categories requires
+    one."""
     required = list(ALWAYS_REQUIRED)
     if needs_license:
         required.insert(1, ProDocumentType.LICENSE)

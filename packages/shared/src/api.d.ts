@@ -467,16 +467,16 @@ export interface paths {
         /**
          * My verification documents
          * @description The latest document of each type with presigned URLs, older reviewed ones, the types
-         *     required (ID and insurance; a license when one of the pro's categories requires it) and
-         *     the ones still missing.
+         *     required (ID and a background check; a license when one of the pro's categories requires
+         *     it) and the ones still missing.
          */
         get: operations["list_my_documents_v1_pros_me_documents_get"];
         put?: never;
         /**
          * Submit a verification document
-         * @description Submits a photo ID, insurance or license for review. Upload the file first
-         *     (POST /v1/uploads, purpose pro_document). A pending document of the same type is replaced
-         *     (superseded); reviewed ones stay as history.
+         * @description Submits a photo ID, a criminal background check or a license for review. Upload the
+         *     file first (POST /v1/uploads, purpose pro_document). A pending document of the same type is
+         *     replaced (superseded); reviewed ones stay as history. Insurance is no longer accepted.
          */
         post: operations["submit_document_v1_pros_me_documents_post"];
         delete?: never;
@@ -3654,6 +3654,7 @@ export interface components {
          *     a 422 (extra="forbid").
          */
         DocumentSubmission: {
+            /** @description insurance is no longer accepted (422): background_check replaces it. */
             doc_type: components["schemas"]["ProDocumentType"];
             /**
              * File Key
@@ -3662,7 +3663,7 @@ export interface components {
             file_key: string;
             /**
              * Expires On
-             * @description Today or later (UTC date).
+             * @description Today or later (UTC date). None for background_check, which has no expiry.
              */
             expires_on?: string | null;
         };
@@ -5093,7 +5094,7 @@ export interface components {
          * ProDocumentType
          * @enum {string}
          */
-        ProDocumentType: "id" | "license" | "insurance";
+        ProDocumentType: "id" | "license" | "insurance" | "background_check";
         /**
          * ProJob
          * @description The pro's own job. Never the arrival code, the customer's last name or contacts.
