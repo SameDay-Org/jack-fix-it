@@ -3,7 +3,6 @@ import type { AppVariant } from "@/features/jobs/config";
 import {
   DEFAULT_COUNTRY_CODE,
   DEFAULT_RESEND_SECONDS,
-  phoneConfig,
   picksCallingCode,
   PRODUCTION_COUNTRY_CODE,
   readPhoneConfig,
@@ -53,7 +52,8 @@ describe("readPhoneConfig", () => {
 describe("the calling code by build (Cesar, 2026-12-14: production offers only the US +1)", () => {
   it("the production build offers no choice and starts on +1", () => {
     expect(picksCallingCode("production")).toBe(false);
-    expect(startingCallingCode("production")).toBe("+1");
+    expect(startingCallingCode("production", "+1")).toBe("+1");
+    expect(startingCallingCode("production", "+55")).toBe("+1");
     expect(PRODUCTION_COUNTRY_CODE).toBe("+1");
   });
 
@@ -61,22 +61,20 @@ describe("the calling code by build (Cesar, 2026-12-14: production offers only t
     ["development", "development"],
     ["preview", "preview"],
     ["a build that names no variant", null],
-  ])("%s keeps the choice and starts on the configured code", (_build, variant) => {
+  ])("%s keeps the choice and starts on the configured code, +55 too", (_build, variant) => {
     expect(picksCallingCode(variant)).toBe(true);
-    expect(startingCallingCode(variant)).toBe(phoneConfig.countryCode);
+    expect(startingCallingCode(variant, "+1")).toBe("+1");
+    expect(startingCallingCode(variant, "+55")).toBe("+55");
   });
 
-  it("EXPO_PUBLIC_PHONE_COUNTRY_CODE=+55 still starts the other builds on +55, never production", () => {
+  it("EXPO_PUBLIC_PHONE_COUNTRY_CODE=+55 is read as before, and production still starts on +1", () => {
     const saved = process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE;
     process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE = "+55";
     try {
       jest.isolateModules(() => {
         const config = jest.requireActual<typeof import("../config")>("../config");
         expect(config.phoneConfig.countryCode).toBe("+55");
-        expect(config.startingCallingCode("development")).toBe("+55");
-        expect(config.startingCallingCode("preview")).toBe("+55");
-        expect(config.startingCallingCode(null)).toBe("+55");
-        expect(config.startingCallingCode("production")).toBe("+1");
+        expect(config.startingCallingCode("production", config.phoneConfig.countryCode)).toBe("+1");
       });
     } finally {
       if (saved === undefined) delete process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE;

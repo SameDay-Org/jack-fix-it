@@ -51,6 +51,11 @@ export const PRODUCTION_COUNTRY_CODE: CallingCode = "+1";
  */
 export const picksCallingCode = (variant: AppVariant | null): boolean => variant !== "production";
 
-/** The calling code the phone step starts on: +1 in production, else `phoneConfig.countryCode`. */
-export const startingCallingCode = (variant: AppVariant | null): CallingCode =>
-  picksCallingCode(variant) ? phoneConfig.countryCode : PRODUCTION_COUNTRY_CODE;
+/**
+ * The calling code the phone step starts on: +1 in the production build, else `configured`
+ * (`phoneConfig.countryCode`, from EXPO_PUBLIC_PHONE_COUNTRY_CODE).
+ */
+export const startingCallingCode = (
+  variant: AppVariant | null,
+  configured: CallingCode,
+): CallingCode => (picksCallingCode(variant) ? configured : PRODUCTION_COUNTRY_CODE);

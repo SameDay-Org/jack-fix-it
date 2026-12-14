@@ -6,7 +6,7 @@ import { isCurrentGeneration, SessionExpiredError, sessionGeneration } from "@/a
 import { appVariant } from "@/features/jobs/config";
 
 import { sendCode } from "./api";
-import { startingCallingCode } from "./config";
+import { phoneConfig, startingCallingCode } from "./config";
 import { describePhoneFailure } from "./errors";
 import { startCodeStep } from "./phoneFlow";
 import {
@@ -51,7 +51,7 @@ const INVALID_NUMBER = {
 export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry {
   const { t } = useTranslation();
   const [countryCode, pickCountryCode] = useState<CallingCode>(() =>
-    startingCallingCode(appVariant),
+    startingCallingCode(appVariant, phoneConfig.countryCode),
   );
   const [digits, setDigits] = useState("");
   const [error, setError] = useState<string | null>(null);
