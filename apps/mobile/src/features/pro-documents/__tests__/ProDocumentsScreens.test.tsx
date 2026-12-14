@@ -97,10 +97,8 @@ const OFFLINE = "You're offline. Check your connection and try again.";
 const UPLOAD_KEY = "uploads/pro-document/new";
 /** A day that is never in the past, whenever the suite runs. */
 const LATER = "12/31/2999";
-/** A new pro: an ID and a background check to send. */
-const NEW_PRO = documents([], ["id", "background_check"]);
-/** A pro whose category needs a license as well. */
-const LICENSED = documents([], ["id", "license", "background_check"]);
+/** The API's rule before Cesar's change back (#667): it required a background check. */
+const BACKGROUND_REQUIRED = documents([], ["id", "background_check"]);
 
 /** What GET /v1/pros/me/documents answers now. */
 let server: MyDocuments;
@@ -200,27 +198,49 @@ afterEach(async () => {
 });
 
 describe("ProDocumentsScreen", () => {
-  it("lists a new pro's ID and background check as missing, and no insurance", async () => {
-    await openList(NEW_PRO);
+  it("lists the required types as missing while nothing was sent", async () => {
+    await openList();
 
     expect(apiGet).toHaveBeenCalledWith(DOCUMENTS, expect.objectContaining(SENT));
     expect(labelOf("pro-document-id")).toBe("Photo ID: Missing");
-    expect(labelOf("pro-document-background_check")).toBe("Background check: Missing");
+    expect(labelOf("pro-document-insurance")).toBe("Insurance: Missing");
     expect(screen.queryByTestId("pro-document-license")).toBeNull();
-    expect(screen.queryByTestId("pro-document-insurance")).toBeNull();
   });
 
-  it("adds the license when the API requires it, between the ID and the background check", async () => {
-    await openList(LICENSED);
+  it("lists the background check last, as optional", async () => {
+    await openList();
 
+    expect(labelOf("pro-document-background_check")).toBe("Background check (optional): Missing");
+    expect(
+      screen.getByText("Background check (optional)", { includeHiddenElements: true }),
+    ).toBeTruthy();
     const order = screen
-      .getAllByTestId(/^pro-document-(id|license|background_check)$/)
+      .getAllByTestId(/^pro-document-(id|insurance|background_check)$/)
       .map((row) => row.props.testID as string);
     expect(order).toEqual([
       "pro-document-id",
-      "pro-document-license",
+      "pro-document-insurance",
       "pro-document-background_check",
     ]);
+  });
+
+  it("does not call the background check optional when the API requires it", async () => {
+    await openList(BACKGROUND_REQUIRED);
+
+    expect(labelOf("pro-document-background_check")).toBe("Background check: Missing");
+  });
+
+  it("adds the license when the API requires it, between the ID and the insurance", async () => {
+    await openList({
+      ...NOTHING_SENT,
+      required_types: ["id", "license", "insurance"],
+      missing_types: ["id", "license", "insurance"],
+    });
+
+    const order = screen
+      .getAllByTestId(/^pro-document-(id|license|insurance)$/)
+      .map((row) => row.props.testID as string);
+    expect(order).toEqual(["pro-document-id", "pro-document-license", "pro-document-insurance"]);
   });
 
   it("shows where each document stands, and why one was rejected", async () => {
@@ -228,20 +248,20 @@ describe("ProDocumentsScreen", () => {
       documents([
         document({ doc_type: "id", status: "approved" }),
         document({
-          doc_type: "license",
+          doc_type: "insurance",
           status: "rejected",
-          rejection_reason: "The license number is cut off.",
+          rejection_reason: "The policy number is cut off.",
           expires_on: "2027-03-12",
         }),
       ]),
     );
 
     expect(labelOf("pro-document-id")).toBe("Photo ID: Approved");
-    expect(labelOf("pro-document-license")).toBe(
-      "License: Rejected. Reason: The license number is cut off. Expires Mar 12, 2027",
+    expect(labelOf("pro-document-insurance")).toBe(
+      "Insurance: Rejected. Reason: The policy number is cut off. Expires Mar 12, 2027",
     );
     expect(
-      screen.getByText("Reason: The license number is cut off.", { includeHiddenElements: true }),
+      screen.getByText("Reason: The policy number is cut off.", { includeHiddenElements: true }),
     ).toBeTruthy();
   });
 
@@ -261,12 +281,12 @@ describe("ProDocumentsScreen", () => {
   });
 
   it("a row opens its type", async () => {
-    await openList(NEW_PRO);
-    await pressed("pro-document-background_check");
+    await openList();
+    await pressed("pro-document-insurance");
 
     expect(router.push).toHaveBeenCalledWith({
       pathname: "/pro/documents/[type]",
-      params: { type: "background_check" },
+      params: { type: "insurance" },
     });
   });
 
@@ -319,18 +339,10 @@ describe("DocumentScreen", () => {
     expect(screen.queryByTestId("pro-document-submit")).toBeNull();
   });
 
-  it("an insurance goes to the list: the app takes none any more", async () => {
-    navigation.setParams({ type: "insurance" });
-    await renderWithQuery(<DocumentScreen />, client);
+  it("an optional background check asks for no expiry date: Submit sends its type and key", async () => {
+    await openType("background_check");
 
-    expect(mockRedirect).toHaveBeenCalledWith({ href: "/pro/documents" });
-    expect(screen.queryByTestId("pro-document-submit")).toBeNull();
-  });
-
-  it("a background check asks for no expiry date: Submit sends its type and key", async () => {
-    await openType("background_check", NEW_PRO);
-
-    expect(screen.getByRole("header", { name: "Background check" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Background check (optional)" })).toBeTruthy();
     expect(screen.getByText("A photo of your criminal background certificate.")).toBeTruthy();
     expect(screen.queryByTestId("pro-document-expiry")).toBeNull();
     jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "background_check" }) as never);
@@ -338,6 +350,12 @@ describe("DocumentScreen", () => {
     await submit();
 
     expect(posts()).toEqual([{ doc_type: "background_check", file_key: UPLOAD_KEY }]);
+  });
+
+  it("a background check the API requires is not marked optional", async () => {
+    await openType("background_check", BACKGROUND_REQUIRED);
+
+    expect(screen.getByRole("header", { name: "Background check" })).toBeTruthy();
   });
 
   it("Submit with no photo says so and asks nothing", async () => {
@@ -518,9 +536,9 @@ describe("DocumentScreen", () => {
     expect(mockDisk.deleted.sort()).toEqual([compressedCopy, pickedCopy]);
   });
 
-  it("a license: the expiry date goes as the API's date", async () => {
-    await openType("license", LICENSED);
-    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "license" }) as never);
+  it("an insurance: the expiry date goes as the API's date", async () => {
+    await openType("insurance");
+    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "insurance" }) as never);
     await addPhoto();
     await typed("pro-document-expiry", "12312999");
 
@@ -528,12 +546,15 @@ describe("DocumentScreen", () => {
     await submit();
 
     expect(posts()).toEqual([
-      { doc_type: "license", file_key: UPLOAD_KEY, expires_on: "2999-12-31" },
+      { doc_type: "insurance", file_key: UPLOAD_KEY, expires_on: "2999-12-31" },
     ]);
   });
 
   it("the expiry date is optional: a license goes without one", async () => {
-    await openType("license", LICENSED);
+    await openType("license", {
+      ...NOTHING_SENT,
+      required_types: ["id", "license", "insurance"],
+    });
     jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "license" }) as never);
     await addPhoto();
     await submit();
@@ -546,7 +567,7 @@ describe("DocumentScreen", () => {
     ["a day that does not exist", "02302999", "Enter the date as MM/DD/YYYY."],
     ["a date cut short", "0312", "Enter the date as MM/DD/YYYY."],
   ])("%s is refused before any request", async (_case, digits, message) => {
-    await openType("license", LICENSED);
+    await openType("insurance");
     await addPhoto();
     await typed("pro-document-expiry", digits);
     await submit();
@@ -555,16 +576,16 @@ describe("DocumentScreen", () => {
     expect(apiPost).not.toHaveBeenCalled();
 
     // Fixed, it goes.
-    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "license" }) as never);
+    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "insurance" }) as never);
     await typed("pro-document-expiry", LATER);
     await submit();
     expect(apiPost).toHaveBeenCalledTimes(1);
   });
 
   it("a document in review can be replaced: the new one takes its place in the list", async () => {
-    const pending = document({ doc_type: "background_check", status: "pending" });
+    const pending = document({ doc_type: "insurance", status: "pending" });
     const id = document({ doc_type: "id", status: "approved" });
-    await openType("background_check", documents([id, pending], ["id", "background_check"]));
+    await openType("insurance", documents([id, pending]));
 
     expect(screen.getByTestId("pro-document-pending")).toHaveTextContent(
       "Sending a new photo replaces the one in review.",
@@ -575,13 +596,13 @@ describe("DocumentScreen", () => {
       uri: pending.url,
     });
 
-    const replacement = document({ doc_type: "background_check", status: "pending" });
+    const replacement = document({ doc_type: "insurance", status: "pending" });
     jest.mocked(apiPost).mockResolvedValueOnce(replacement as never);
     await addPhoto();
     holdTheList();
     await submit();
 
-    expect(posts()).toEqual([{ doc_type: "background_check", file_key: UPLOAD_KEY }]);
+    expect(posts()).toEqual([{ doc_type: "insurance", file_key: UPLOAD_KEY }]);
     expect(client.getQueryData<MyDocuments>(myDocumentsQueryKey(1))?.documents).toEqual([
       replacement,
       id,
@@ -641,7 +662,7 @@ describe("DocumentScreen", () => {
   });
 
   it("a photo the API refuses is set aside, and the date stays as typed", async () => {
-    await openType("license", LICENSED);
+    await openType("insurance");
     await addPhoto();
     await typed("pro-document-expiry", LATER);
     jest.mocked(apiPost).mockRejectedValueOnce(new ApiError(422, "invalid_media"));

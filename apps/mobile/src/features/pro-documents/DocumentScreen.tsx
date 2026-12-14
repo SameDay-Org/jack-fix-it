@@ -50,7 +50,7 @@ const DATE_LENGTH = 10;
 /**
  * One document type (`/pro/documents/<type>`): where it stands, then a photo of it to send
  * (the first one, a new one after a rejection, or one that replaces the one in review), with an
- * expiry date for a license. A type the app does not offer goes to the list.
+ * expiry date for a license or an insurance policy. A type the API does not know goes to the list.
  */
 export function DocumentScreen() {
   const { t } = useTranslation();
@@ -98,13 +98,21 @@ export function DocumentScreen() {
   );
 }
 
-function Heading({ type, children }: { type: DocumentType; children?: ReactNode }) {
+type HeadingProps = {
+  type: DocumentType;
+  /** False for a type the API does not require: its name says optional. Unknown while loading. */
+  required?: boolean;
+  children?: ReactNode;
+};
+
+function Heading({ type, required = true, children }: HeadingProps) {
   const { t } = useTranslation();
+  const name = t(`proDocuments.types.${type}`);
   return (
     <View className="gap-2">
       <BackButton fallbackHref={LIST} />
       <Text accessibilityRole="header" className="text-title-1 text-navy-900">
-        {t(`proDocuments.types.${type}`)}
+        {required ? name : t("common.optionalLabel", { label: name })}
       </Text>
       <Text className="text-callout text-gray-500">{t(`proDocuments.hints.${type}`)}</Text>
       {children}
@@ -115,7 +123,7 @@ function Heading({ type, children }: { type: DocumentType; children?: ReactNode 
 function Submitter({ row }: { row: DocumentRow }) {
   const { t } = useTranslation();
   const { top } = useSafeAreaInsets();
-  const { type, state, document } = row;
+  const { type, state, document, required } = row;
   const form = useDocumentSubmit({ type, onSubmitted: () => backToPrevious(LIST) });
   const { photo, errors, submitting } = form;
   const reason = document?.rejection_reason?.trim();
@@ -142,7 +150,7 @@ function Submitter({ row }: { row: DocumentRow }) {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
-          <Heading type={type}>
+          <Heading type={type} required={required}>
             <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
               <StatusBadge
                 label={t(`proDocuments.status.${state}`)}
