@@ -15,7 +15,6 @@ from pydantic import (
 from app.modules.addresses.schemas import NO_NUL
 from app.modules.categories.schemas import CategorySummary
 from app.modules.pros.models import (
-    RETIRED_DOCUMENT_TYPES,
     REVIEW_REASON_MAX_LENGTH,
     UNDATED_DOCUMENT_TYPES,
     ProDocumentStatus,
@@ -79,7 +78,7 @@ class DocumentSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     doc_type: ProDocumentType = Field(
-        description="insurance is no longer accepted (422): background_check replaces it."
+        description="background_check is optional: never among the required types."
     )
     file_key: str = Field(
         description="Key of the caller's own pro_document upload (POST /v1/uploads)."
@@ -90,10 +89,8 @@ class DocumentSubmission(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _a_type_offered_and_dated_as_it_is(self) -> Self:
-        # The same 422 as a type the API does not know.
-        if self.doc_type in RETIRED_DOCUMENT_TYPES:
-            raise ValueError("this document type is no longer accepted")
+    def _dated_as_its_type_is(self) -> Self:
+        # The same 422 as any other invalid body.
         if self.doc_type in UNDATED_DOCUMENT_TYPES and self.expires_on is not None:
             raise ValueError("this document type has no expiry date")
         return self
