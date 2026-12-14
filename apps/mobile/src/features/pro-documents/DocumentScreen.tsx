@@ -175,7 +175,6 @@ function Submitter({ row }: { row: DocumentRow }) {
             missing={errors.photo === "required"}
             disabled={submitting}
           />
-          {type === "background_check" ? <BackgroundCheckSteps /> : null}
           {takesExpiry(type) ? (
             <Input
               label={t("common.optionalLabel", { label: t("proDocuments.submit.expiry") })}
@@ -210,31 +209,6 @@ function Submitter({ row }: { row: DocumentRow }) {
         </View>
       </KeyboardAvoidingView>
     </Screen>
-  );
-}
-
-const TUTORIAL_STEPS = ["step1", "step2", "step3", "step4", "step5"] as const;
-
-/** How a US pro gets the FBI Identity History Summary the background check is, step by step. */
-function BackgroundCheckSteps() {
-  const { t } = useTranslation();
-  return (
-    <Card testID="pro-document-tutorial">
-      <View className="gap-3">
-        <Text accessibilityRole="header" className="text-headline text-navy-900">
-          {t("proDocuments.tutorial.title")}
-        </Text>
-        {TUTORIAL_STEPS.map((step, index) => (
-          // One stop for a screen reader: the number and its step read together.
-          <View key={step} accessible className="flex-row gap-2">
-            <Text className="text-callout text-navy-900">{`${index + 1}.`}</Text>
-            <Text className="flex-1 text-callout text-navy-900">
-              {t(`proDocuments.tutorial.${step}`)}
-            </Text>
-          </View>
-        ))}
-      </View>
-    </Card>
   );
 }
 

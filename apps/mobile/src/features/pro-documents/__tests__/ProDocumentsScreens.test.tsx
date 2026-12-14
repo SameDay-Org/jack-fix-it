@@ -340,34 +340,6 @@ describe("DocumentScreen", () => {
     expect(posts()).toEqual([{ doc_type: "background_check", file_key: UPLOAD_KEY }]);
   });
 
-  it("a background check says how to get one, step by step, under the photo", async () => {
-    await openType("background_check", NEW_PRO);
-
-    expect(screen.getByRole("header", { name: "How to get your background check" })).toBeTruthy();
-    for (const step of [
-      "Open the FBI Identity History Summary page at edo.cjis.gov.",
-      "Request your own summary. Nobody else can request it for you.",
-      "Pay the fee shown on the site.",
-      // TODO(needs-human): step 4 is a DRAFT. Verify on edo.cjis.gov whether the online request
-      // takes electronic fingerprints or needs a fingerprint card, and word the step to match,
-      // before this tutorial is published.
-      "Complete the fingerprint step exactly as the site tells you.",
-      "When your summary arrives, take a clear photo or a screenshot of it. Your name, the date and the seal must be readable.",
-    ]) {
-      expect(screen.getByText(step)).toBeTruthy();
-    }
-    const order = screen
-      .getAllByTestId(/^pro-document-(photo|tutorial)$/)
-      .map((element) => element.props.testID as string);
-    expect(order).toEqual(["pro-document-photo", "pro-document-tutorial"]);
-  });
-
-  it.each(["id", "license"])("a %s shows no background check steps", async (type) => {
-    await openType(type, LICENSED);
-
-    expect(screen.queryByTestId("pro-document-tutorial")).toBeNull();
-  });
-
   it("Submit with no photo says so and asks nothing", async () => {
     await openType("id");
     await submit();
