@@ -95,14 +95,12 @@ class ProServiceArea(IdTimestampsMixin, Base):
 class ProDocumentType(StrEnum):
     ID = "id"
     LICENSE = "license"
-    # No longer offered (Cesar, 2026-12-14): existing rows still read; a new one is refused.
     INSURANCE = "insurance"
-    # A criminal background certificate, required in place of insurance. It has no expiry.
+    # A criminal background certificate: optional, never required (Cesar, 2026-12-14). It has
+    # no expiry.
     BACKGROUND_CHECK = "background_check"
 
 
-# Types a pro can no longer submit; their existing documents still read.
-RETIRED_DOCUMENT_TYPES: Final = frozenset({ProDocumentType.INSURANCE})
 # Types that carry no expiry date: a submission with one is refused.
 UNDATED_DOCUMENT_TYPES: Final = frozenset({ProDocumentType.BACKGROUND_CHECK})
 

@@ -44,7 +44,7 @@
 - **Confirmação** pelo cliente ou automática em 48 h; **disputa** bloqueia o repasse.
 - **Avaliações dos dois lados:** nota geral + comunicação, qualidade, pontualidade e custo-benefício, comentário e fotos opcionais.
 - **Chat por job**, com telefone, e-mail e links ocultados no texto.
-- **Onboarding do profissional:** perfil, categorias, ZIPs de atuação, documentos (ID, licença quando a categoria exige, certidão de antecedentes criminais), conta Stripe Express, aprovação manual pelo admin.
+- **Onboarding do profissional:** perfil, categorias, ZIPs de atuação, documentos (ID, licença quando a categoria exige, seguro; certidão de antecedentes criminais opcional), conta Stripe Express, aprovação manual pelo admin.
 - **Painel do BDC/admin (web):** fila de operações priorizada, aprovação de profissionais, match manual, ações financeiras com audit log, KPIs.
 - **Landing page (web):** página de produto mobile-first com o pedido sem login e templates de SEO por serviço e cidade.
 - **Idiomas:** inglês (principal) e espanhol. Arquitetura pronta para português.
@@ -186,7 +186,7 @@ O detalhe completo está no plano. Tabelas principais:
   - Home do profissional: a carteira (saldo a caminho e disponível), o job atual e, abaixo deles, as novas oportunidades.
   - History do profissional: recibos com o detalhamento das taxas.
   - Account inclui Settings: idioma (EN/ES até a #7 decidir o português), notificações, formas de pagamento e, para o profissional, contas bancárias (pelo link do Stripe Express).
-- O documento obrigatório do profissional, além do ID (e da licença quando a categoria exige), é uma certidão de antecedentes criminais, no lugar do comprovante de seguro. A certidão não tem data de validade no app. Documentos de seguro já enviados continuam legíveis, mas o seguro não é mais exigido nem aceito em novos envios (decided 2026-12-14 by Cesar).
+- Documentos do profissional: ID e seguro são obrigatórios, e a licença quando a categoria exige. A certidão de antecedentes criminais é opcional: o profissional pode enviá-la, a equipe a revisa como qualquer documento, ela não tem data de validade no app e a falta dela nunca impede a aprovação (decided 2026-12-14 by Cesar; substitui a decisão do mesmo dia que trocava o seguro pela certidão).
 
 **Pendentes:**
 
