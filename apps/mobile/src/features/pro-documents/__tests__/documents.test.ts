@@ -50,6 +50,24 @@ describe("documentRows", () => {
     expect(states(data)).toEqual(["id:missing", "insurance:missing", "license:approved"]);
   });
 
+  it("a new pro sends an ID and a background check, and no insurance", () => {
+    expect(states(documents([], ["id", "background_check"]))).toEqual([
+      "id:missing",
+      "background_check:missing",
+    ]);
+  });
+
+  it("never lists a pro's old insurance: the background check replaced it", () => {
+    const data = documents(
+      [document({ doc_type: "insurance", status: "approved" })],
+      ["id", "background_check"],
+    );
+
+    expect(states(data)).toEqual(["id:missing", "background_check:missing"]);
+    expect(isDocumentType("insurance")).toBe(false);
+    expect(isDocumentType("background_check")).toBe(true);
+  });
+
   it("reads a superseded document as none", () => {
     const data = documents([document({ doc_type: "id", status: "superseded" })]);
 
@@ -80,10 +98,12 @@ describe("withSubmitted", () => {
 });
 
 describe("the expiry date", () => {
-  it("only a license and an insurance policy take one", () => {
+  it("only a license takes one: an ID and a background check have none", () => {
     expect(
-      ["id", "license", "insurance"].filter((type) => isDocumentType(type) && takesExpiry(type)),
-    ).toEqual(["license", "insurance"]);
+      ["id", "license", "background_check", "insurance"].filter(
+        (type) => isDocumentType(type) && takesExpiry(type),
+      ),
+    ).toEqual(["license"]);
     expect(isDocumentType("passport")).toBe(false);
   });
 

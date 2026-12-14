@@ -5,8 +5,12 @@ export type MyDocuments = GetResponse<"/v1/pros/me/documents">;
 export type ProDocument = MyDocuments["documents"][number];
 export type DocumentType = ProDocument["doc_type"];
 
-/** Every type the API knows, in the order the screen lists the ones that are not required. */
-export const DOCUMENT_TYPES: readonly DocumentType[] = ["id", "license", "insurance"];
+/**
+ * Every type the app offers, in the order the screen lists the ones that are not required. Not
+ * insurance: a background check replaced it, and the API takes no new insurance document. A pro's
+ * old one is neither listed nor opened.
+ */
+export const DOCUMENT_TYPES: readonly DocumentType[] = ["id", "license", "background_check"];
 
 export const isDocumentType = (value: unknown): value is DocumentType =>
   DOCUMENT_TYPES.some((type) => type === value);
@@ -60,8 +64,8 @@ export function withSubmitted(data: MyDocuments, document: ProDocument): MyDocum
   };
 }
 
-/** An ID has no expiry to give; a license and an insurance policy may. */
-export const takesExpiry = (type: DocumentType): boolean => type !== "id";
+/** Only a license may have an expiry to give: an ID and a background check have none. */
+export const takesExpiry = (type: DocumentType): boolean => type === "license";
 
 const DATE_DIGITS = 8;
 

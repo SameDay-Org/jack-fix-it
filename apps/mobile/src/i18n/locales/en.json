@@ -1877,6 +1877,14 @@
       "noReason": "Send a new photo of it."
     },
     "pending": "Sending a new photo replaces the one in review.",
+    "tutorial": {
+      "title": "How to get your background check",
+      "step1": "Open the FBI Identity History Summary page at edo.cjis.gov.",
+      "step2": "Request your own summary. Nobody else can request it for you.",
+      "step3": "Pay the fee shown on the site.",
+      "step4": "Complete the fingerprint step exactly as the site tells you.",
+      "step5": "When your summary arrives, take a clear photo or a screenshot of it. Your name, the date and the seal must be readable."
+    },
     "photo": {
       "label": "Photo of the document",
       "unavailable": "The document's photo can't be shown right now",

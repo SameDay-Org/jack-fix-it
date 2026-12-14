@@ -1877,6 +1877,14 @@
       "noReason": "Envía una foto nueva."
     },
     "pending": "Si envías una foto nueva, reemplaza la que está en revisión.",
+    "tutorial": {
+      "title": "Cómo obtener tu verificación de antecedentes",
+      "step1": "Abre la página del FBI Identity History Summary en edo.cjis.gov.",
+      "step2": "Solicita tu propio resumen. Nadie más puede pedirlo por ti.",
+      "step3": "Paga la tarifa que indica el sitio.",
+      "step4": "Completa el paso de las huellas dactilares tal como te indica el sitio.",
+      "step5": "Cuando llegue tu resumen, tómale una foto clara o una captura de pantalla. Tu nombre, la fecha y el sello deben leerse bien."
+    },
     "photo": {
       "label": "Foto del documento",
       "unavailable": "La foto del documento no se puede mostrar ahora",

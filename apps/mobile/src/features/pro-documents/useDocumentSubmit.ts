@@ -34,7 +34,7 @@ export type DocumentSubmit = {
 
 /**
  * Submitting one document: its photo (`pro_document`, uploaded when chosen), an optional expiry
- * date for a license or an insurance policy (today or later), then one POST for the session
+ * date for a license (today or later), then one POST for the session
  * Submit was pressed in. A photo the API refuses is set aside and the date stays. `onSubmitted`
  * runs once the server has the document, while the screen is still mounted and its session
  * current.
@@ -48,7 +48,7 @@ export function useDocumentSubmit({
 }): DocumentSubmit {
   const { t } = useTranslation();
   const send = useSubmitDocument();
-  // An ID, a license or an insurance policy: the app's copies of the photo leave the phone as soon
+  // An ID, a license or a background check: the app's copies of the photo leave the phone as soon
   // as nothing needs them (on the storage, set aside, the screen left, the account changed).
   const photo = useSinglePhoto({
     purpose: "pro_document",

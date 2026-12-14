@@ -97,6 +97,10 @@ const OFFLINE = "You're offline. Check your connection and try again.";
 const UPLOAD_KEY = "uploads/pro-document/new";
 /** A day that is never in the past, whenever the suite runs. */
 const LATER = "12/31/2999";
+/** A new pro: an ID and a background check to send. */
+const NEW_PRO = documents([], ["id", "background_check"]);
+/** A pro whose category needs a license as well. */
+const LICENSED = documents([], ["id", "license", "background_check"]);
 
 /** What GET /v1/pros/me/documents answers now. */
 let server: MyDocuments;
@@ -196,26 +200,27 @@ afterEach(async () => {
 });
 
 describe("ProDocumentsScreen", () => {
-  it("lists the required types as missing while nothing was sent", async () => {
-    await openList();
+  it("lists a new pro's ID and background check as missing, and no insurance", async () => {
+    await openList(NEW_PRO);
 
     expect(apiGet).toHaveBeenCalledWith(DOCUMENTS, expect.objectContaining(SENT));
     expect(labelOf("pro-document-id")).toBe("Photo ID: Missing");
-    expect(labelOf("pro-document-insurance")).toBe("Insurance: Missing");
+    expect(labelOf("pro-document-background_check")).toBe("Background check: Missing");
     expect(screen.queryByTestId("pro-document-license")).toBeNull();
+    expect(screen.queryByTestId("pro-document-insurance")).toBeNull();
   });
 
-  it("adds the license when the API requires it, between the ID and the insurance", async () => {
-    await openList({
-      ...NOTHING_SENT,
-      required_types: ["id", "license", "insurance"],
-      missing_types: ["id", "license", "insurance"],
-    });
+  it("adds the license when the API requires it, between the ID and the background check", async () => {
+    await openList(LICENSED);
 
     const order = screen
-      .getAllByTestId(/^pro-document-(id|license|insurance)$/)
+      .getAllByTestId(/^pro-document-(id|license|background_check)$/)
       .map((row) => row.props.testID as string);
-    expect(order).toEqual(["pro-document-id", "pro-document-license", "pro-document-insurance"]);
+    expect(order).toEqual([
+      "pro-document-id",
+      "pro-document-license",
+      "pro-document-background_check",
+    ]);
   });
 
   it("shows where each document stands, and why one was rejected", async () => {
@@ -223,20 +228,20 @@ describe("ProDocumentsScreen", () => {
       documents([
         document({ doc_type: "id", status: "approved" }),
         document({
-          doc_type: "insurance",
+          doc_type: "license",
           status: "rejected",
-          rejection_reason: "The policy number is cut off.",
+          rejection_reason: "The license number is cut off.",
           expires_on: "2027-03-12",
         }),
       ]),
     );
 
     expect(labelOf("pro-document-id")).toBe("Photo ID: Approved");
-    expect(labelOf("pro-document-insurance")).toBe(
-      "Insurance: Rejected. Reason: The policy number is cut off. Expires Mar 12, 2027",
+    expect(labelOf("pro-document-license")).toBe(
+      "License: Rejected. Reason: The license number is cut off. Expires Mar 12, 2027",
     );
     expect(
-      screen.getByText("Reason: The policy number is cut off.", { includeHiddenElements: true }),
+      screen.getByText("Reason: The license number is cut off.", { includeHiddenElements: true }),
     ).toBeTruthy();
   });
 
@@ -256,12 +261,12 @@ describe("ProDocumentsScreen", () => {
   });
 
   it("a row opens its type", async () => {
-    await openList();
-    await pressed("pro-document-insurance");
+    await openList(NEW_PRO);
+    await pressed("pro-document-background_check");
 
     expect(router.push).toHaveBeenCalledWith({
       pathname: "/pro/documents/[type]",
-      params: { type: "insurance" },
+      params: { type: "background_check" },
     });
   });
 
@@ -312,6 +317,55 @@ describe("DocumentScreen", () => {
 
     expect(mockRedirect).toHaveBeenCalledWith({ href: "/pro/documents" });
     expect(screen.queryByTestId("pro-document-submit")).toBeNull();
+  });
+
+  it("an insurance goes to the list: the app takes none any more", async () => {
+    navigation.setParams({ type: "insurance" });
+    await renderWithQuery(<DocumentScreen />, client);
+
+    expect(mockRedirect).toHaveBeenCalledWith({ href: "/pro/documents" });
+    expect(screen.queryByTestId("pro-document-submit")).toBeNull();
+  });
+
+  it("a background check asks for no expiry date: Submit sends its type and key", async () => {
+    await openType("background_check", NEW_PRO);
+
+    expect(screen.getByRole("header", { name: "Background check" })).toBeTruthy();
+    expect(screen.getByText("A photo of your criminal background certificate.")).toBeTruthy();
+    expect(screen.queryByTestId("pro-document-expiry")).toBeNull();
+    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "background_check" }) as never);
+    await addPhoto();
+    await submit();
+
+    expect(posts()).toEqual([{ doc_type: "background_check", file_key: UPLOAD_KEY }]);
+  });
+
+  it("a background check says how to get one, step by step, under the photo", async () => {
+    await openType("background_check", NEW_PRO);
+
+    expect(screen.getByRole("header", { name: "How to get your background check" })).toBeTruthy();
+    for (const step of [
+      "Open the FBI Identity History Summary page at edo.cjis.gov.",
+      "Request your own summary. Nobody else can request it for you.",
+      "Pay the fee shown on the site.",
+      // TODO(needs-human): step 4 is a DRAFT. Verify on edo.cjis.gov whether the online request
+      // takes electronic fingerprints or needs a fingerprint card, and word the step to match,
+      // before this tutorial is published.
+      "Complete the fingerprint step exactly as the site tells you.",
+      "When your summary arrives, take a clear photo or a screenshot of it. Your name, the date and the seal must be readable.",
+    ]) {
+      expect(screen.getByText(step)).toBeTruthy();
+    }
+    const order = screen
+      .getAllByTestId(/^pro-document-(photo|tutorial)$/)
+      .map((element) => element.props.testID as string);
+    expect(order).toEqual(["pro-document-photo", "pro-document-tutorial"]);
+  });
+
+  it.each(["id", "license"])("a %s shows no background check steps", async (type) => {
+    await openType(type, LICENSED);
+
+    expect(screen.queryByTestId("pro-document-tutorial")).toBeNull();
   });
 
   it("Submit with no photo says so and asks nothing", async () => {
@@ -492,9 +546,9 @@ describe("DocumentScreen", () => {
     expect(mockDisk.deleted.sort()).toEqual([compressedCopy, pickedCopy]);
   });
 
-  it("an insurance: the expiry date goes as the API's date", async () => {
-    await openType("insurance");
-    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "insurance" }) as never);
+  it("a license: the expiry date goes as the API's date", async () => {
+    await openType("license", LICENSED);
+    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "license" }) as never);
     await addPhoto();
     await typed("pro-document-expiry", "12312999");
 
@@ -502,15 +556,12 @@ describe("DocumentScreen", () => {
     await submit();
 
     expect(posts()).toEqual([
-      { doc_type: "insurance", file_key: UPLOAD_KEY, expires_on: "2999-12-31" },
+      { doc_type: "license", file_key: UPLOAD_KEY, expires_on: "2999-12-31" },
     ]);
   });
 
   it("the expiry date is optional: a license goes without one", async () => {
-    await openType("license", {
-      ...NOTHING_SENT,
-      required_types: ["id", "license", "insurance"],
-    });
+    await openType("license", LICENSED);
     jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "license" }) as never);
     await addPhoto();
     await submit();
@@ -523,7 +574,7 @@ describe("DocumentScreen", () => {
     ["a day that does not exist", "02302999", "Enter the date as MM/DD/YYYY."],
     ["a date cut short", "0312", "Enter the date as MM/DD/YYYY."],
   ])("%s is refused before any request", async (_case, digits, message) => {
-    await openType("insurance");
+    await openType("license", LICENSED);
     await addPhoto();
     await typed("pro-document-expiry", digits);
     await submit();
@@ -532,16 +583,16 @@ describe("DocumentScreen", () => {
     expect(apiPost).not.toHaveBeenCalled();
 
     // Fixed, it goes.
-    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "insurance" }) as never);
+    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "license" }) as never);
     await typed("pro-document-expiry", LATER);
     await submit();
     expect(apiPost).toHaveBeenCalledTimes(1);
   });
 
   it("a document in review can be replaced: the new one takes its place in the list", async () => {
-    const pending = document({ doc_type: "insurance", status: "pending" });
+    const pending = document({ doc_type: "background_check", status: "pending" });
     const id = document({ doc_type: "id", status: "approved" });
-    await openType("insurance", documents([id, pending]));
+    await openType("background_check", documents([id, pending], ["id", "background_check"]));
 
     expect(screen.getByTestId("pro-document-pending")).toHaveTextContent(
       "Sending a new photo replaces the one in review.",
@@ -552,13 +603,13 @@ describe("DocumentScreen", () => {
       uri: pending.url,
     });
 
-    const replacement = document({ doc_type: "insurance", status: "pending" });
+    const replacement = document({ doc_type: "background_check", status: "pending" });
     jest.mocked(apiPost).mockResolvedValueOnce(replacement as never);
     await addPhoto();
     holdTheList();
     await submit();
 
-    expect(posts()).toEqual([{ doc_type: "insurance", file_key: UPLOAD_KEY }]);
+    expect(posts()).toEqual([{ doc_type: "background_check", file_key: UPLOAD_KEY }]);
     expect(client.getQueryData<MyDocuments>(myDocumentsQueryKey(1))?.documents).toEqual([
       replacement,
       id,
@@ -618,7 +669,7 @@ describe("DocumentScreen", () => {
   });
 
   it("a photo the API refuses is set aside, and the date stays as typed", async () => {
-    await openType("insurance");
+    await openType("license", LICENSED);
     await addPhoto();
     await typed("pro-document-expiry", LATER);
     jest.mocked(apiPost).mockRejectedValueOnce(new ApiError(422, "invalid_media"));
