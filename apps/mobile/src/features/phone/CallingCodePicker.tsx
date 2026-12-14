@@ -2,7 +2,9 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
 import { Chip } from "@/components/ui";
+import { appVariant } from "@/features/jobs/config";
 
+import { picksCallingCode } from "./config";
 import { CALLING_CODES, type CallingCode } from "./phoneNumber";
 
 type CallingCodePickerProps = {
@@ -18,11 +20,14 @@ const COUNTRY = { "+1": "us", "+55": "br" } as const satisfies Record<CallingCod
 
 /**
  * The calling code above the phone field: a label like the field's own, then one radio chip per
- * code the app can format (`US +1`, `Brazil +55`), the picked one filled.
+ * code the app can format (`US +1`, `Brazil +55`), the picked one filled. The production build
+ * offers only +1, so there it draws nothing and the number field's `+1` prefix says it.
  */
 export function CallingCodePicker({ value, onChange, disabled, testID }: CallingCodePickerProps) {
   const { t } = useTranslation();
   const label = t("phone.countryCode");
+
+  if (!picksCallingCode(appVariant)) return null;
 
   return (
     <View>

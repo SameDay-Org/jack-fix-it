@@ -1,4 +1,14 @@
-import { DEFAULT_COUNTRY_CODE, DEFAULT_RESEND_SECONDS, readPhoneConfig } from "../config";
+import type { AppVariant } from "@/features/jobs/config";
+
+import {
+  DEFAULT_COUNTRY_CODE,
+  DEFAULT_RESEND_SECONDS,
+  phoneConfig,
+  picksCallingCode,
+  PRODUCTION_COUNTRY_CODE,
+  readPhoneConfig,
+  startingCallingCode,
+} from "../config";
 
 describe("readPhoneConfig", () => {
   it("defaults to +1 and the resend wait when nothing is set", () => {
@@ -36,6 +46,41 @@ describe("readPhoneConfig", () => {
       expect(() => readPhoneConfig({ countryCode: undefined, resendSeconds })).toThrow(
         "EXPO_PUBLIC_OTP_RESEND_SECONDS",
       );
+    }
+  });
+});
+
+describe("the calling code by build (Cesar, 2026-12-14: production offers only the US +1)", () => {
+  it("the production build offers no choice and starts on +1", () => {
+    expect(picksCallingCode("production")).toBe(false);
+    expect(startingCallingCode("production")).toBe("+1");
+    expect(PRODUCTION_COUNTRY_CODE).toBe("+1");
+  });
+
+  it.each<[string, AppVariant | null]>([
+    ["development", "development"],
+    ["preview", "preview"],
+    ["a build that names no variant", null],
+  ])("%s keeps the choice and starts on the configured code", (_build, variant) => {
+    expect(picksCallingCode(variant)).toBe(true);
+    expect(startingCallingCode(variant)).toBe(phoneConfig.countryCode);
+  });
+
+  it("EXPO_PUBLIC_PHONE_COUNTRY_CODE=+55 still starts the other builds on +55, never production", () => {
+    const saved = process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE;
+    process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE = "+55";
+    try {
+      jest.isolateModules(() => {
+        const config = jest.requireActual<typeof import("../config")>("../config");
+        expect(config.phoneConfig.countryCode).toBe("+55");
+        expect(config.startingCallingCode("development")).toBe("+55");
+        expect(config.startingCallingCode("preview")).toBe("+55");
+        expect(config.startingCallingCode(null)).toBe("+55");
+        expect(config.startingCallingCode("production")).toBe("+1");
+      });
+    } finally {
+      if (saved === undefined) delete process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE;
+      else process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE = saved;
     }
   });
 });

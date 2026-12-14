@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { AccessibilityInfo } from "react-native";
 
 import { isCurrentGeneration, SessionExpiredError, sessionGeneration } from "@/api";
+import { appVariant } from "@/features/jobs/config";
 
 import { sendCode } from "./api";
-import { phoneConfig } from "./config";
+import { startingCallingCode } from "./config";
 import { describePhoneFailure } from "./errors";
 import { startCodeStep } from "./phoneFlow";
 import {
@@ -19,7 +20,10 @@ import {
 import { useUnmountSignal } from "./useUnmountSignal";
 
 export type PhoneEntry = {
-  /** The calling code picked, `phoneConfig.countryCode` until the person picks another one. */
+  /**
+   * The calling code picked: `startingCallingCode` (+1 in the production build, which offers no
+   * other) until the person picks another one.
+   */
   countryCode: CallingCode;
   /** Another calling code: the digits typed stay, as many as a number with it has. */
   setCountryCode: (code: CallingCode) => void;
@@ -33,10 +37,10 @@ export type PhoneEntry = {
 };
 
 /**
- * The phone step: a calling code (+1 or +55) and the national number, formatted as it is typed in
- * that code's format, checked on the device, sent as E.164. The number is never logged; it leaves
- * this hook only in the request and in the flow store. Leaving the screen cancels the request, and
- * a late answer neither opens the code step nor says anything.
+ * The phone step: a calling code (+1 or +55; only +1 in the production build) and the national
+ * number, formatted as it is typed in that code's format, checked on the device, sent as E.164. The
+ * number is never logged; it leaves this hook only in the request and in the flow store. Leaving
+ * the screen cancels the request, and a late answer neither opens the code step nor says anything.
  */
 /** What a number the device refuses is told, per calling code: each says what a number has. */
 const INVALID_NUMBER = {
@@ -46,7 +50,9 @@ const INVALID_NUMBER = {
 
 export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry {
   const { t } = useTranslation();
-  const [countryCode, pickCountryCode] = useState<CallingCode>(phoneConfig.countryCode);
+  const [countryCode, pickCountryCode] = useState<CallingCode>(() =>
+    startingCallingCode(appVariant),
+  );
   const [digits, setDigits] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
