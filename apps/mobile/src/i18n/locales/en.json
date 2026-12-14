@@ -1857,12 +1857,14 @@
     "types": {
       "id": "Photo ID",
       "license": "License",
-      "insurance": "Insurance"
+      "insurance": "Insurance",
+      "background_check": "Background check"
     },
     "hints": {
       "id": "A photo of your ID.",
       "license": "A photo of your trade license.",
-      "insurance": "A photo of your proof of insurance."
+      "insurance": "A photo of your proof of insurance.",
+      "background_check": "A photo of your criminal background certificate."
     },
     "status": {
       "missing": "Missing",

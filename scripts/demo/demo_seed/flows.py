@@ -198,12 +198,16 @@ async def set_pro_profile(
 
 
 async def submit_documents(world: World, pro: Actor, person: Person, valid_until: str) -> None:
-    """The pro's photo ID and insurance, as images."""
-    documents = (("id", "Photo ID", "D-4410"), ("insurance", "Liability insurance", "P-88213"))
-    for doc_type, title, number in documents:
+    """The pro's photo ID and criminal background check, as images. The background check
+    carries no expiry date: the API refuses one."""
+    documents = (
+        ("id", "Photo ID", "D-4410", valid_until),
+        ("background_check", "Background check", "BC-88213", None),
+    )
+    for doc_type, title, number, expires_on in documents:
         image = pictures.document(title, f"{person.first} {person.last[0]}.", number, valid_until)
         key = await upload(world, pro, "pro_document", image)
-        body = {"doc_type": doc_type, "file_key": key, "expires_on": valid_until}
+        body = {"doc_type": doc_type, "file_key": key, "expires_on": expires_on}
         await world.call(pro, "POST", "/v1/pros/me/documents", json=body, what="document")
 
 

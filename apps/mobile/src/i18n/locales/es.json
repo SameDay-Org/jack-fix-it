@@ -1857,12 +1857,14 @@
     "types": {
       "id": "Identificación con foto",
       "license": "Licencia",
-      "insurance": "Seguro"
+      "insurance": "Seguro",
+      "background_check": "Antecedentes penales"
     },
     "hints": {
       "id": "Una foto de tu identificación.",
       "license": "Una foto de tu licencia profesional.",
-      "insurance": "Una foto de tu comprobante de seguro."
+      "insurance": "Una foto de tu comprobante de seguro.",
+      "background_check": "Una foto de tu certificado de antecedentes penales."
     },
     "status": {
       "missing": "Falta",
