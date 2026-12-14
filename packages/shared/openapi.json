@@ -1616,7 +1616,7 @@
           "pros"
         ],
         "summary": "My verification documents",
-        "description": "The latest document of each type with presigned URLs, older reviewed ones, the types\nrequired (ID and a background check; a license when one of the pro's categories requires\nit) and the ones still missing.",
+        "description": "The latest document of each type with presigned URLs, older reviewed ones, the types\nrequired (ID and insurance; a license when one of the pro's categories requires it; never\nthe optional background check) and the ones still missing.",
         "operationId": "list_my_documents_v1_pros_me_documents_get",
         "responses": {
           "200": {
@@ -1671,7 +1671,7 @@
           "pros"
         ],
         "summary": "Submit a verification document",
-        "description": "Submits a photo ID, a criminal background check or a license for review. Upload the\nfile first (POST /v1/uploads, purpose pro_document). A pending document of the same type is\nreplaced (superseded); reviewed ones stay as history. Insurance is no longer accepted.",
+        "description": "Submits a photo ID, insurance, a license or an optional criminal background check for\nreview. Upload the file first (POST /v1/uploads, purpose pro_document). A pending document\nof the same type is replaced (superseded); reviewed ones stay as history.",
         "operationId": "submit_document_v1_pros_me_documents_post",
         "requestBody": {
           "content": {
@@ -13203,7 +13203,7 @@
         "properties": {
           "doc_type": {
             "$ref": "#/components/schemas/ProDocumentType",
-            "description": "insurance is no longer accepted (422): background_check replaces it."
+            "description": "background_check is optional: never among the required types."
           },
           "file_key": {
             "type": "string",

@@ -1,5 +1,5 @@
-"""pro_documents.doc_type: a criminal background check, the required document in place of
-insurance (Cesar, 2026-12-14)
+"""pro_documents.doc_type: a criminal background check, an optional document (Cesar,
+2026-12-14)
 
 Revision ID: 43c2072b6e45
 Revises: ba778f3d9578
@@ -24,8 +24,7 @@ TYPE_CHECK = "ck_pro_documents_pro_document_type"
 
 def upgrade() -> None:
     # Expand only: Railway runs this in the pre-deploy step while the previous API keeps
-    # serving. It writes id, license and insurance, which the new CHECK still accepts; existing
-    # insurance rows stay as they are, readable, and are no longer required.
+    # serving. It writes id, license and insurance, which the new CHECK still accepts.
     op.drop_constraint(op.f(TYPE_CHECK), TABLE, type_="check")
     op.create_check_constraint(
         op.f(TYPE_CHECK), TABLE, "doc_type IN ('id', 'license', 'insurance', 'background_check')"

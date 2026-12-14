@@ -363,10 +363,7 @@ async def test_a_whole_run_makes_the_scenes(seeded: Seeded) -> None:
         assert maria["documents"] == {"pending": 2, "approved": 0, "rejected": 0}
         detail = await world.call(admin, "GET", f"/v1/admin/pros/{maria['id']}", what="maria")
         assert detail["missing_types"] == []
-        assert {document["doc_type"] for document in detail["documents"]} == {
-            "id",
-            "background_check",
-        }
+        assert {document["doc_type"] for document in detail["documents"]} == {"id", "insurance"}
         documents = [content for key, content in storage.uploads if "/pro_document/" in key]
         assert documents
         assert set(documents) == {"image/jpeg"}

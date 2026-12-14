@@ -183,12 +183,11 @@ async def serve(session: AsyncSession, pro: Pro, *, zips: int = 1) -> tuple[uuid
 
 
 async def ready_pro(session: AsyncSession, **fields: Any) -> tuple[Pro, uuid.UUID, uuid.UUID]:
-    """A pending pro an approval accepts: ID and background check approved, a category, an
-    area."""
+    """A pending pro an approval accepts: ID and insurance approved, a category, an area."""
     pro = await make_pro(session, **fields)
     category_id, area_id = await serve(session, pro)
     await add_document(session, pro, ProDocumentType.ID, ProDocumentStatus.APPROVED)
-    await add_document(session, pro, ProDocumentType.BACKGROUND_CHECK, ProDocumentStatus.APPROVED)
+    await add_document(session, pro, ProDocumentType.INSURANCE, ProDocumentStatus.APPROVED)
     return pro, category_id, area_id
 
 
@@ -302,7 +301,7 @@ async def test_the_list_shows_pending_pros_newest_first_with_counts_and_no_conta
     )
     category_id, _ = await serve(db_session, newer, zips=3)
     oldest = await add_document(db_session, newer, ProDocumentType.ID, age=timedelta(hours=5))
-    await add_document(db_session, newer, ProDocumentType.BACKGROUND_CHECK, age=timedelta(hours=1))
+    await add_document(db_session, newer, ProDocumentType.INSURANCE, age=timedelta(hours=1))
     await add_document(db_session, newer, ProDocumentType.LICENSE, ProDocumentStatus.APPROVED)
     await add_document(
         db_session, newer, ProDocumentType.ID, ProDocumentStatus.REJECTED, age=timedelta(days=2)
@@ -432,12 +431,12 @@ async def test_the_detail_shows_the_profile_and_documents_and_audits_the_read(
     ]
     assert [(d["id"], d["status"]) for d in body["history"]] == [(str(old_id.id), "rejected")]
     assert body["documents"][0]["url"].endswith(f"{new_id.file_key}?sig=fake")
-    assert body["required_types"] == ["id", "license", "background_check"]
-    assert body["missing_types"] == ["license", "background_check"]
+    assert body["required_types"] == ["id", "license", "insurance"]
+    assert body["missing_types"] == ["license", "insurance"]
     assert body["approval_blockers"] == [
         {"kind": "document_missing", "doc_type": "id"},
         {"kind": "document_missing", "doc_type": "license"},
-        {"kind": "document_missing", "doc_type": "background_check"},
+        {"kind": "document_missing", "doc_type": "insurance"},
     ]
     # Every URL is short-lived by the setting, and no superseded file gets one.
     assert {ttl for _, ttl in storage.gets} == {URL_TTL}
@@ -470,7 +469,7 @@ async def test_a_detail_without_documents_is_audited_too(
     assert (body["name"], body["legal_name"]) == (None, None)
     assert body["approval_blockers"] == [
         {"kind": "document_missing", "doc_type": "id"},
-        {"kind": "document_missing", "doc_type": "background_check"},
+        {"kind": "document_missing", "doc_type": "insurance"},
         {"kind": "no_category", "doc_type": None},
         {"kind": "no_service_area", "doc_type": None},
     ]
@@ -487,17 +486,16 @@ async def test_a_detail_without_documents_is_audited_too(
     ]
 
 
-async def expired_id_pro(session: AsyncSession) -> Pro:
-    """A pro with a category, an area, an approved background check (it has no expiry) and an
-    approved ID that expired yesterday (Foreman decision on #41: it no longer covers its
-    type)."""
+async def expired_insurance_pro(session: AsyncSession) -> Pro:
+    """A pro with a category, an area, an approved ID and an approved insurance that expired
+    yesterday (Foreman decision on #41: it no longer covers its type)."""
     pro = await make_pro(session)
     await serve(session, pro)
-    await add_document(session, pro, ProDocumentType.BACKGROUND_CHECK, ProDocumentStatus.APPROVED)
+    await add_document(session, pro, ProDocumentType.ID, ProDocumentStatus.APPROVED)
     await add_document(
         session,
         pro,
-        ProDocumentType.ID,
+        ProDocumentType.INSURANCE,
         ProDocumentStatus.APPROVED,
         expires_on=TODAY - timedelta(days=1),
         age=timedelta(days=400),
@@ -508,23 +506,23 @@ async def expired_id_pro(session: AsyncSession) -> Pro:
 async def test_the_detail_counts_an_expired_approved_document_as_missing(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
-    pro = await expired_id_pro(db_session)
+    pro = await expired_insurance_pro(db_session)
 
     response = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.agent.headers)
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["missing_types"] == ["id"]
-    assert body["approval_blockers"] == [{"kind": "document_expired", "doc_type": "id"}]
+    assert body["missing_types"] == ["insurance"]
+    assert body["approval_blockers"] == [{"kind": "document_expired", "doc_type": "insurance"}]
 
 
 async def test_the_detail_counts_a_type_covered_again_by_a_valid_replacement(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
-    pro = await expired_id_pro(db_session)
+    pro = await expired_insurance_pro(db_session)
     # Approved and valid through today (an expiry date of today has not passed yet).
     await add_document(
-        db_session, pro, ProDocumentType.ID, ProDocumentStatus.APPROVED, expires_on=TODAY
+        db_session, pro, ProDocumentType.INSURANCE, ProDocumentStatus.APPROVED, expires_on=TODAY
     )
 
     response = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.agent.headers)
@@ -667,52 +665,18 @@ async def test_a_review_is_stored_and_audited_and_its_replay_changes_nothing(
     ]
 
 
-async def test_an_approved_insurance_no_longer_lets_a_pro_be_approved(
-    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
-) -> None:
-    """A pro whose insurance was approved before the background check replaced it (Cesar,
-    2026-12-14): staff still read the insurance, and an approval waits for the background
-    check."""
-    pro = await make_pro(db_session)
-    await serve(db_session, pro)
-    await add_document(db_session, pro, ProDocumentType.ID, ProDocumentStatus.APPROVED)
-    insurance = await add_document(
-        db_session, pro, ProDocumentType.INSURANCE, ProDocumentStatus.APPROVED, expires_on=TODAY
-    )
-
-    detail = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.agent.headers)
-    refused = await db_client.post(decision_url(pro), json=APPROVE, headers=world.admin.headers)
-
-    assert detail.status_code == 200, detail.text
-    body = detail.json()
-    assert [(d["id"], d["doc_type"]) for d in body["documents"] if d["doc_type"] != "id"] == [
-        (str(insurance.id), "insurance")
-    ]
-    assert body["required_types"] == ["id", "background_check"]
-    assert body["missing_types"] == ["background_check"]
-    assert body["approval_blockers"] == [
-        {"kind": "document_missing", "doc_type": "background_check"}
-    ]
-    assert (refused.status_code, refused.json()["error"]["message"]) == (
-        422,
-        "The pro cannot be approved yet: background_check document missing.",
-    )
-    stored = await profile_of(db_session, pro)
-    assert stored.verification_status == ProVerificationStatus.PENDING
-
-
 async def test_the_pro_reads_why_a_document_was_rejected(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
     pro = await make_pro(db_session)
-    document = await add_document(db_session, pro, ProDocumentType.BACKGROUND_CHECK)
+    document = await add_document(db_session, pro, ProDocumentType.INSURANCE)
 
     await db_client.post(review_url(pro, document), json=REJECT, headers=world.agent.headers)
     mine = await db_client.get("/v1/pros/me/documents", headers=pro.headers)
 
     [listed] = mine.json()["documents"]
     assert (listed["status"], listed["rejection_reason"]) == ("rejected", REASON)
-    assert mine.json()["missing_types"] == ["id", "background_check"]
+    assert mine.json()["missing_types"] == ["id", "insurance"]
 
 
 async def test_a_document_rejection_reaches_the_pro_with_its_contacts_masked(
@@ -917,13 +881,13 @@ async def test_an_approved_pro_becomes_a_dispatch_candidate_once_payouts_are_ena
         ("no_id", "id document missing"),
         ("id_only_pending", "id document missing"),
         ("id_only_rejected", "id document missing"),
-        ("id_expired", "id document expired"),
+        ("insurance_expired", "insurance document expired"),
         ("license_missing", "license document missing"),
         ("no_category", "no category"),
         ("no_area", "no service area"),
         (
             "nothing",
-            "id document missing, background_check document missing, no category, no service area",
+            "id document missing, insurance document missing, no category, no service area",
         ),
     ],
 )
@@ -947,16 +911,14 @@ async def test_an_approval_is_refused_with_what_is_missing(
         "id_only_rejected": ProDocumentStatus.REJECTED,
     }.get(gap, ProDocumentStatus.APPROVED)
     if gap not in ("no_id", "nothing"):
+        await add_document(db_session, pro, ProDocumentType.ID, id_status)
+    if gap != "nothing":
         await add_document(
             db_session,
             pro,
-            ProDocumentType.ID,
-            id_status,
-            expires_on=TODAY - timedelta(days=1) if gap == "id_expired" else TODAY,
-        )
-    if gap != "nothing":
-        await add_document(
-            db_session, pro, ProDocumentType.BACKGROUND_CHECK, ProDocumentStatus.APPROVED
+            ProDocumentType.INSURANCE,
+            ProDocumentStatus.APPROVED,
+            expires_on=TODAY - timedelta(days=1) if gap == "insurance_expired" else TODAY,
         )
     await db_session.flush()
 
@@ -978,6 +940,33 @@ async def test_an_approval_is_refused_with_what_is_missing(
     assert await audit_rows(db_session) == []
 
 
+@pytest.mark.parametrize("status", [ProDocumentStatus.PENDING, ProDocumentStatus.REJECTED])
+async def test_an_optional_background_check_never_blocks_an_approval(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    status: ProDocumentStatus,
+) -> None:
+    """Optional (Cesar, 2026-12-14): staff read it in the detail, and a background check still
+    pending or rejected keeps nothing from an approval that has the ID and insurance."""
+    pro, _, _ = await ready_pro(db_session)
+    check = await add_document(db_session, pro, ProDocumentType.BACKGROUND_CHECK, status)
+
+    detail = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.agent.headers)
+    response = await db_client.post(decision_url(pro), json=APPROVE, headers=world.admin.headers)
+
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert (str(check.id), "background_check") in {
+        (d["id"], d["doc_type"]) for d in body["documents"]
+    }
+    assert body["required_types"] == ["id", "insurance"]
+    assert body["missing_types"] == []
+    assert body["approval_blockers"] == []
+    assert response.status_code == 200, response.text
+    assert (await profile_of(db_session, pro)).verification_status is ProVerificationStatus.APPROVED
+
+
 async def test_an_expired_document_does_not_block_while_another_approved_one_is_valid(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
@@ -991,9 +980,7 @@ async def test_an_expired_document_does_not_block_while_another_approved_one_is_
         age=timedelta(days=500),
     )
     # A newer submission the team rejected does not undo the approved one either.
-    await add_document(
-        db_session, pro, ProDocumentType.BACKGROUND_CHECK, ProDocumentStatus.REJECTED
-    )
+    await add_document(db_session, pro, ProDocumentType.INSURANCE, ProDocumentStatus.REJECTED)
 
     response = await db_client.post(decision_url(pro), json=APPROVE, headers=world.admin.headers)
 
