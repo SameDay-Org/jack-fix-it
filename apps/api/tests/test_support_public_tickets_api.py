@@ -1,7 +1,9 @@
 """The public support form (#643): POST /v1/support/public-tickets, no sign-in. A visitor's ticket
 has no user and keeps a contact; staff read it in the ticket's detail; a confirmation goes to
-the email; a filled honeypot writes nothing; per-address and per-email limits."""
+the email; a filled honeypot writes nothing; per-address and per-email limits that fail closed,
+and an hourly cap on confirmation emails across all visitors (#714)."""
 
+import asyncio
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -10,6 +12,7 @@ from typing import Any, Final
 import httpx
 import pytest
 from fastapi import FastAPI
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +21,7 @@ from app.integrations.email import EmailUnavailableError, get_email_sender
 from app.modules.support.email_copy import TICKET_RECEIVED_COPY
 from app.modules.support.models import SupportTicket, TicketRole, TicketStatus, TicketTopic
 from app.observability import JsonFormatter
+from app.rate_limit import RateLimitResult, get_rate_limiter
 from tests.conftest import TEST_WEB_SERVICE_SETTINGS, make_settings
 from tests.job_world import JobWorld, build_world
 from tests.test_support_tickets_api import ITEM_KEYS, RATE_LIMITED, VALIDATION_ERROR
@@ -64,6 +68,42 @@ def settings() -> Settings:
         support_public_ticket_limit=LIMIT,
         support_public_ticket_window_seconds=WINDOW_SECONDS,
     )
+
+
+CAP: Final = 2
+UNAVAILABLE: Final = {
+    "error": {
+        "code": "support_unavailable",
+        "message": "The support form is unavailable right now. Try again later.",
+    }
+}
+
+
+CAPPED: Final = make_settings(
+    **TEST_WEB_SERVICE_SETTINGS,
+    support_public_ticket_limit=LIMIT,
+    support_public_ticket_window_seconds=WINDOW_SECONDS,
+    support_public_confirmation_hourly_cap=CAP,
+    rate_limit_timeout_seconds=0.2,
+)
+
+
+class BrokenLimiter:
+    """Redis as an outage leaves it: every count raises, or hangs past the timeout. `only`
+    breaks one scope and counts the others as allowed."""
+
+    def __init__(self, *, hang: bool = False, only: str | None = None) -> None:
+        self.hang = hang
+        self.only = only
+
+    async def hit(
+        self, scope: str, identifier: str, *, limit: int, window_seconds: int
+    ) -> RateLimitResult:
+        if self.only is not None and scope != self.only:
+            return RateLimitResult(allowed=True, retry_after_seconds=1)
+        if self.hang:
+            await asyncio.sleep(30)
+        raise RedisConnectionError("Error connecting to redis:6379")
 
 
 @pytest.fixture
@@ -299,3 +339,128 @@ async def test_a_bearer_token_changes_nothing(
     assert response.status_code == 201, response.text
     [ticket] = await tickets(db_session)
     assert (ticket.user_id, ticket.role, ticket.contact_email) == (None, TicketRole.VISITOR, EMAIL)
+
+
+# #714: the limits fail closed, and the confirmations have an overall hourly cap.
+
+
+@pytest.mark.parametrize("limiter", [BrokenLimiter(), BrokenLimiter(hang=True)])
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_with_redis_down_or_slow_the_form_refuses_and_stores_and_sends_nothing(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    limiter: BrokenLimiter,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app.dependency_overrides[get_rate_limiter] = lambda: limiter
+    caplog.set_level(logging.INFO)
+
+    responses = [
+        await db_client.post(
+            PATH, json=body(email=f"v{n}@example.com"), headers=visitor("203.0.113.9")
+        )
+        for n in range(LIMIT + 3)
+    ]
+
+    assert [r.status_code for r in responses] == [503] * (LIMIT + 3)
+    assert all(r.json() == UNAVAILABLE for r in responses)
+    assert await tickets(db_session) == []
+    assert sender.sent == []
+    [first, *_] = [r for r in caplog.records if r.message == "rate_limit_unavailable"]
+    assert first.levelno == logging.ERROR
+    assert all(leak.lower() not in logged(caplog).lower() for leak in LEAKS)
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_the_refusal_is_the_same_whichever_limit_cannot_be_counted(
+    app: FastAPI, db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    """The address count answers, the email count is the one that breaks: still a 503 with the
+    one body, and nothing stored."""
+    app.dependency_overrides[get_rate_limiter] = lambda: BrokenLimiter(
+        only="support_public_ticket_email"
+    )
+
+    response = await db_client.post(PATH, json=body(), headers=visitor("203.0.113.9"))
+
+    assert (response.status_code, response.json()) == (503, UNAVAILABLE)
+    assert await tickets(db_session) == []
+    assert sender.sent == []
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_past_the_hourly_cap_the_ticket_is_stored_and_no_confirmation_is_sent(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """CAP confirmations per hour across every visitor (other addresses and emails each time,
+    so no per-visitor limit is involved); past it, the ticket is still stored and the visitor
+    still gets the 201."""
+    caplog.set_level(logging.INFO)
+    emails = [f"v{n}.714@example.com" for n in range(CAP + 2)]
+
+    responses = [
+        await db_client.post(PATH, json=body(email=email), headers=visitor(f"203.0.113.{n}"))
+        for n, email in enumerate(emails, start=20)
+    ]
+
+    assert [r.status_code for r in responses] == [201] * (CAP + 2)
+    assert len(await tickets(db_session)) == CAP + 2
+    assert [sent.to for sent in sender.sent] == emails[:CAP]
+    reached = [r for r in caplog.records if r.message == "support_confirmation_cap_reached"]
+    assert [r.levelno for r in reached] == [logging.WARNING] * 2
+    assert all(leak.lower() not in logged(caplog).lower() for leak in (*LEAKS, *emails))
+    assert {getattr(r, "ticket_id", None) for r in reached} == {
+        response.json()["id"] for response in responses[CAP:]
+    }
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_below_the_hourly_cap_every_confirmation_goes(
+    db_client: httpx.AsyncClient, sender: FakeSender
+) -> None:
+    response = await db_client.post(PATH, json=body(), headers=visitor("203.0.113.40"))
+
+    assert response.status_code == 201
+    assert [sent.to for sent in sender.sent] == [EMAIL]
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_a_filled_honeypot_takes_no_slot_of_the_cap(
+    db_client: httpx.AsyncClient, sender: FakeSender
+) -> None:
+    for n in range(CAP + 1):
+        await db_client.post(
+            PATH,
+            json=body(website="https://spam.example", email=f"bot{n}@example.com"),
+            headers=visitor(f"203.0.113.{n + 50}"),
+        )
+
+    response = await db_client.post(PATH, json=body(), headers=visitor("203.0.113.99"))
+
+    assert response.status_code == 201
+    assert [sent.to for sent in sender.sent] == [EMAIL]
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_when_the_cap_cannot_be_counted_the_ticket_is_stored_and_no_email_goes(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+) -> None:
+    """Only the cap's own count breaks (the visitor limits answer): fails closed for the
+    email, which is what costs; the ticket is never lost."""
+    app.dependency_overrides[get_rate_limiter] = lambda: BrokenLimiter(
+        only="support_public_confirmation"
+    )
+
+    response = await db_client.post(PATH, json=body(), headers=visitor("203.0.113.60"))
+
+    assert response.status_code == 201
+    assert len(await tickets(db_session)) == 1
+    assert sender.sent == []
