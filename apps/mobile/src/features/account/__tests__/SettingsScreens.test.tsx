@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { router } from "expo-router";
+import { openBrowserAsync } from "expo-web-browser";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -19,6 +20,8 @@ jest.mock("expo-router", () => ({
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock("expo-notifications");
+// The root mock, the instance the Legal tests assert on (see __mocks__/expo-web-browser.ts).
+jest.mock("expo-web-browser");
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -111,21 +114,84 @@ describe("SettingsScreen", () => {
 });
 
 describe("LegalScreen", () => {
-  it("says plainly that its content is not ready, with nothing to press but Back", async () => {
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+
+  beforeEach(() => {
+    jest.mocked(openBrowserAsync).mockClear();
+  });
+
+  it("a customer sees the Terms and the Privacy Policy, each opening its page", async () => {
+    jest.mocked(useSession).mockReturnValue(signedIn({ role: "customer" }));
+
     await renderScreen(<LegalScreen />);
 
     expect(screen.getByRole("header", { name: "Legal" })).toBeOnTheScreen();
-    expect(screen.getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual([
+    expect(
+      screen.getByText("The documents that apply to your account. Each one opens on our website."),
+    ).toBeOnTheScreen();
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.props.accessibilityLabel)).toEqual([
       "Back",
+      "Terms of Service",
+      "Privacy Policy",
     ]);
+    for (const button of buttons.slice(1)) {
+      expect(button.props.accessibilityHint).toBe("Opens in the browser");
+    }
+
+    await press("Terms of Service");
+
+    expect(openBrowserAsync).toHaveBeenCalledTimes(1);
+    expect(openBrowserAsync).toHaveBeenCalledWith("https://johngotit.com/terms");
   });
 
-  it("reads in Spanish", async () => {
+  it("a pro also sees the Pro Agreement", async () => {
+    jest.mocked(useSession).mockReturnValue(signedIn({ role: "pro" }));
+
+    await renderScreen(<LegalScreen />);
+
+    expect(screen.getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual([
+      "Back",
+      "Terms of Service",
+      "Privacy Policy",
+      "Pro Agreement",
+    ]);
+
+    await press("Pro Agreement");
+
+    expect(openBrowserAsync).toHaveBeenCalledWith("https://johngotit.com/pro-agreement");
+  });
+
+  it("reads in Spanish and opens the Spanish pages", async () => {
+    jest.mocked(useSession).mockReturnValue(signedIn({ role: "customer" }));
     await i18n.changeLanguage("es");
 
     await renderScreen(<LegalScreen />);
 
     expect(screen.getByRole("header", { name: "Legal" })).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Atrás" })).toBeOnTheScreen();
+    expect(
+      screen.getByRole("button", { name: "Términos de servicio" }).props.accessibilityHint,
+    ).toBe("Se abre en el navegador");
+    expect(screen.getByRole("button", { name: "Política de privacidad" })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Acuerdo para profesionales" })).toBeNull();
+
+    await press("Política de privacidad");
+
+    expect(openBrowserAsync).toHaveBeenCalledWith("https://johngotit.com/es/privacy");
+  });
+
+  it("no line says the texts are still coming", async () => {
+    jest.mocked(useSession).mockReturnValue(signedIn({ role: "pro" }));
+    const coming = /published here|being finalized|publicaremos|terminando/;
+
+    await renderScreen(<LegalScreen />);
+    expect(screen.queryByText(coming)).toBeNull();
+
+    screen.unmount();
+    await i18n.changeLanguage("es");
+    await renderScreen(<LegalScreen />);
+    expect(screen.getByRole("button", { name: "Acuerdo para profesionales" })).toBeOnTheScreen();
+    expect(screen.queryByText(coming)).toBeNull();
   });
 });
