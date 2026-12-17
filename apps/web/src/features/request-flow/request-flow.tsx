@@ -3,6 +3,7 @@
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 
 import type { Locale } from "@/i18n/config";
+import { useRunning } from "@/lib/public-form/running";
 
 import {
   CHOICE,
@@ -582,6 +583,7 @@ function ZipStep({
   const [error, setError] = useState<ZipError | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [pending, startTransition] = useTransition();
+  const running = useRunning();
   const fieldError = error === "invalid" ? text.zip.errors.invalid : null;
 
   function refuse(next: ZipError) {
@@ -614,7 +616,7 @@ function ZipStep({
       title={text.zip.title}
       support={text.zip.support}
     >
-      <form noValidate onSubmit={submit} className="flex flex-col gap-6">
+      <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-6">
         <ProblemBox
           title={text.check}
           attempt={attempt}
@@ -656,7 +658,14 @@ function ZipStep({
           ) : null}
         </div>
         <Actions>
-          <button type="submit" aria-disabled={pending || undefined} className={PRIMARY}>
+          {/* The first step is in the server's HTML: Send waits for the script, or the browser
+              would submit the bare form (#744; the page's noscript line says why). */}
+          <button
+            type="submit"
+            disabled={!running}
+            aria-disabled={pending || undefined}
+            className={PRIMARY}
+          >
             {text.next}
           </button>
         </Actions>
@@ -715,7 +724,7 @@ function DescribeStep({
       support={text.describe.support}
       notice={notice}
     >
-      <form noValidate onSubmit={submit} className="flex flex-col gap-8">
+      <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-8">
         <ProblemBox
           title={text.check}
           attempt={attempt}
@@ -843,7 +852,7 @@ function QuestionsStep({
       support={text.questions.support}
       notice={notice}
     >
-      <form noValidate onSubmit={submit} className="flex flex-col gap-8">
+      <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-8">
         <ProblemBox title={text.check} attempt={attempt} problems={problems} />
         {questions.map((question) => (
           <QuestionField
@@ -969,7 +978,7 @@ function Waitlist({
       title={words.title}
       support={fill(words.body, { zip })}
     >
-      <form noValidate onSubmit={submit} className="flex flex-col gap-6">
+      <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-6">
         <ProblemBox
           title={text.check}
           attempt={attempt}

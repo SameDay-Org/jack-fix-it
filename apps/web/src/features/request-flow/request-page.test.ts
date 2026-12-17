@@ -98,6 +98,9 @@ describe("the request page (#86)", () => {
       expect(html).toContain(catalog.request.zip.title);
       expect(html).toMatch(/<input id="request-zip"[^>]*autoComplete="postal-code"/i);
       expect(html).toContain(catalog.request.noscript);
+      // It posts, never a GET, and Next waits for the script (#744).
+      expect(html.match(/<form[^>]*>/g)).toEqual([expect.stringContaining('method="post"')]);
+      expect(html).toMatch(/<button type="submit" disabled=""/);
       expect(html).toContain('<main id="content"');
       // The language switch leads to the same form in the other language.
       expect(html).toContain(`href="${other}"`);
