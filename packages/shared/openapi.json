@@ -11466,11 +11466,19 @@
               }
             ],
             "title": "Phone",
-            "description": "E.164, when the account has one."
+            "description": "E.164, when the account has one. Null for a deleted account (#594)."
           },
           "email": {
-            "type": "string",
-            "title": "Email"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email",
+            "description": "Null for a deleted account (#594): it has no address to write to, and the placeholder it keeps is never shown."
           },
           "language": {
             "type": "string",
