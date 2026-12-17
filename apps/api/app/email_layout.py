@@ -1,5 +1,6 @@
 """The branded layout of every email the API sends (#92 part 1, plan D18.4): the password reset
-code (auth) and the receipts (receipts), in English and Spanish by the user's locale.
+code (auth), the receipts (receipts) and the public support form's confirmation (support,
+#643), in English and Spanish by the user's locale.
 
 One layout: the brand's header (the name, green on navy, as the app's tokens), the email's
 paragraphs, and a footer with the email's own reason, the standard service-email line, where
@@ -88,6 +89,7 @@ NO_IDENTITY: Final = SenderIdentity(legal_name=None, support_email=None, mailing
 @dataclass(frozen=True)
 class _FooterCopy:
     service: str
+    service_without_account: str  # an email to someone who may have no account (#643)
     ask_by_email: str  # {email}
     ask_in_app: str
 
@@ -99,6 +101,9 @@ FOOTER: Final = MappingProxyType(
                 "This is a service email about your John Got It account. It is sent even if "
                 "you turned off marketing emails."
             ),
+            service_without_account=(
+                "This is a service email about a message sent to John Got It support."
+            ),
             ask_by_email="Questions? Write to {email} or open Help in the app.",
             ask_in_app="Questions? Open Help in the app.",
         ),
@@ -106,6 +111,9 @@ FOOTER: Final = MappingProxyType(
             service=(
                 "Este es un correo de servicio sobre tu cuenta de John Got It. Se envía aunque "
                 "hayas desactivado los correos de marketing."
+            ),
+            service_without_account=(
+                "Este es un correo de servicio sobre un mensaje enviado al soporte de John Got It."
             ),
             ask_by_email="¿Preguntas? Escribe a {email} o abre Ayuda en la app.",
             ask_in_app="¿Preguntas? Abre Ayuda en la app.",
@@ -119,15 +127,18 @@ def language_of(locale: str) -> str:
     return locale if locale in FOOTER else DEFAULT_LOCALE
 
 
-def _footer(locale: str, reason: str | None, sender: SenderIdentity) -> list[str]:
+def _footer(
+    locale: str, reason: str | None, sender: SenderIdentity, *, about_account: bool
+) -> list[str]:
     copy = FOOTER[language_of(locale)]
+    service = copy.service if about_account else copy.service_without_account
     ask = (
         copy.ask_by_email.format(email=sender.support_email)
         if sender.support_email
         else copy.ask_in_app
     )
     identity = " · ".join(value for value in (sender.legal_name, sender.mailing_address) if value)
-    return [*([reason] if reason else []), copy.service, ask, *([identity] if identity else [])]
+    return [*([reason] if reason else []), service, ask, *([identity] if identity else [])]
 
 
 def _plain(line: Line) -> str:
@@ -161,10 +172,12 @@ def render_email(
     paragraphs: Sequence[Paragraph],
     reason: str | None,
     sender: SenderIdentity,
+    about_account: bool = True,
 ) -> EmailContent:
     """The email in the layout: `paragraphs` are the body, `reason` the email's own footer line
-    (why the user gets it), `sender` the footer's support email and identity."""
-    footer = _footer(locale, reason, sender)
+    (why the user gets it), `sender` the footer's support email and identity. `about_account`
+    False: the footer's service line names no account, for an address that may have none."""
+    footer = _footer(locale, reason, sender, about_account=about_account)
     text = "\n\n".join(
         [BRAND, *("\n".join(_plain(line) for line in paragraph) for paragraph in paragraphs)]
     )
