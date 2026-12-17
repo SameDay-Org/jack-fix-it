@@ -50,6 +50,7 @@ jest.mock(
   () => jest.requireActual("../../../api/__tests__/helpers").secureStoreMock,
 );
 jest.mock("../../phone/config", () => ({
+  ...jest.requireActual("../../phone/config"),
   CODE_LENGTH: 6,
   phoneConfig: { countryCode: "+1", resendSeconds: 0 },
 }));
