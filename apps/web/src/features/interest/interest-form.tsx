@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useRef, useState, useTransition } from "reac
 import { FOCUS_ON_LIGHT, PRIMARY_ACTION } from "@/features/site/ui";
 import type { Locale } from "@/i18n/config";
 import { EMAIL_MAX_LENGTH, emailInput } from "@/lib/public-form/email";
+import { useRunning } from "@/lib/public-form/running";
 
 import type { InterestError, InterestInput, InterestResult, InterestText } from "./types";
 
@@ -35,6 +36,7 @@ export function InterestForm({ locale, text, privacyHref, getToken, join }: Inte
   const [waitMinutes, setWaitMinutes] = useState<number | null>(null);
   const [joined, setJoined] = useState(false);
   const [pending, startTransition] = useTransition();
+  const running = useRunning();
   const token = useRef<Promise<string | null> | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const done = useRef<HTMLParagraphElement>(null);
@@ -94,7 +96,10 @@ export function InterestForm({ locale, text, privacyHref, getToken, join }: Inte
 
   const fieldError = error === "invalid_email";
   return (
+    // It posts, never a GET (which would put the email in the address), and only once its script
+    // runs; without the script it says so (#744).
     <form
+      method="post"
       noValidate
       onSubmit={submit}
       aria-labelledby="interest-title"
@@ -126,12 +131,16 @@ export function InterestForm({ locale, text, privacyHref, getToken, join }: Inte
         />
         <button
           type="submit"
+          disabled={!running}
           aria-disabled={pending || undefined}
           className={`${PRIMARY_ACTION} ${FOCUS_ON_LIGHT} shrink-0`}
         >
           {text.submit}
         </button>
       </div>
+      <noscript>
+        <p className="text-sm font-semibold text-danger">{text.noScript}</p>
+      </noscript>
       {error ? (
         <p
           id="interest-error"
