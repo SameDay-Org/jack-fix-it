@@ -182,6 +182,32 @@ describe("ProReviews", () => {
     expect(calls()).toHaveLength(0);
   });
 
+  // #592: a review whose author deleted their account comes with no name and the flag.
+  it("names a deleted reviewer 'Deleted user'; a false flag keeps 'A customer'", async () => {
+    answers.set(
+      undefined,
+      page([
+        review({ reviewer: null, reviewer_deleted: true, comment: null }),
+        review({
+          reviewer: null,
+          reviewer_deleted: false,
+          comment: null,
+          created_on: "2025-12-30",
+        }),
+      ]),
+    );
+    await renderReviews();
+    const [deleted, unnamed] = await screen.findAllByTestId("pro-profile-review");
+    expect(deleted!.props.accessibilityLabel).toBe("Deleted user, 5 out of 5, Nov 12, 2026");
+    expect(screen.getByText("Deleted user · Nov 12, 2026")).toBeTruthy();
+    expect(unnamed!.props.accessibilityLabel).toBe("A customer, 5 out of 5, Dec 30, 2025");
+
+    await act(() => i18n.changeLanguage("es"));
+    expect(screen.getAllByTestId("pro-profile-review")[0]!.props.accessibilityLabel).toBe(
+      `Usuario eliminado, 5 de 5, ${formatReviewDay("2026-11-12", "es")}`,
+    );
+  });
+
   it("speaks Spanish", async () => {
     await act(() => i18n.changeLanguage("es"));
     await renderReviews();

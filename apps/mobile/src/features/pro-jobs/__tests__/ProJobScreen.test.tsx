@@ -692,6 +692,15 @@ describe("the chat with the customer (#74)", () => {
     expect(screen.queryByTestId("chat-entry-badge")).toBeNull();
   });
 
+  // #592: a deleted customer's account comes with no name and the flag: "Deleted user".
+  it("calls a deleted customer 'Deleted user' in the title, the facts and the message entry", async () => {
+    await open(proJob({ customer_first_name: null, customer_deleted: true }));
+
+    expect(screen.getByRole("header", { name: "Painting for Deleted user" })).toBeTruthy();
+    expect(within(screen.getByTestId("pro-job-customer")).getByText("Deleted user")).toBeTruthy();
+    expect(screen.getByTestId("chat-entry").props.accessibilityLabel).toBe("Message Deleted user");
+  });
+
   it("only offers to read the messages once the job is cancelled", async () => {
     await open(proJob({ status: "cancelled", address: null }));
 

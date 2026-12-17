@@ -245,18 +245,22 @@ function ChatKeyboardView({ children }: { children: ReactNode }) {
 
 type PeerNames = { lead: string; inline: string; role: string };
 
-/** The other side as a sentence starts with them, inside one, and what they are on this job. */
+/**
+ * The other side as a sentence starts with them, inside one, and what they are on this job. A
+ * deleted account (#592) is "Deleted user" in both places.
+ */
 function peerNames(t: TFunction, peer: ChatPeer): PeerNames {
+  const name = peer.deleted ? t("common.deletedUser") : peer.firstName;
   if (peer.role === "pro") {
     return {
-      lead: peer.firstName ?? t("chat.peer.pro.fallback"),
-      inline: peer.firstName ?? t("chat.peer.pro.inline"),
+      lead: name ?? t("chat.peer.pro.fallback"),
+      inline: name ?? t("chat.peer.pro.inline"),
       role: t("chat.peer.pro.role"),
     };
   }
   return {
-    lead: peer.firstName ?? t("chat.peer.customer.fallback"),
-    inline: peer.firstName ?? t("chat.peer.customer.inline"),
+    lead: name ?? t("chat.peer.customer.fallback"),
+    inline: name ?? t("chat.peer.customer.inline"),
     role: t("chat.peer.customer.role"),
   };
 }

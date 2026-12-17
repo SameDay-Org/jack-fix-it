@@ -114,7 +114,7 @@ function EditablePhotos({ job, photos, now, held, saveRef, highlightSave }: Edit
         </Text>
         <Text className="text-callout text-gray-500">
           {t(`proJobs.photos.${kind}.body`, {
-            name: customerName(job) ?? t("proJobs.customerFallback"),
+            name: customerName(t, job) ?? t("proJobs.customerFallback"),
           })}
         </Text>
       </View>

@@ -102,9 +102,14 @@ export function ProReviews({ proId }: { proId: string }) {
   );
 }
 
-/** The reviewer as the API names them, or a plain stand-in when it names nobody. */
+/**
+ * The reviewer as the API names them, "Deleted user" for a deleted account (#592), or a plain
+ * stand-in when it names nobody.
+ */
 const reviewerOf = (t: TFunction, review: PublicReview): string =>
-  review.reviewer?.trim() || t("quotes.profile.reviews.anonymous");
+  review.reviewer_deleted
+    ? t("common.deletedUser")
+    : review.reviewer?.trim() || t("quotes.profile.reviews.anonymous");
 
 /**
  * One review: its stars, who wrote it and when, then their words. Read as one sentence: "María

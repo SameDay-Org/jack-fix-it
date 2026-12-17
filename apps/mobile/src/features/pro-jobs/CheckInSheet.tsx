@@ -28,7 +28,7 @@ export function CheckInSheet() {
   const generation = useSessionGeneration();
   // Read from the screen under the sheet, never fetched here.
   const { data: job } = useQuery({ ...proJobQueryOptions(id, generation), enabled: false });
-  const name = (job && customerName(job)) ?? t("proJobs.customerFallback");
+  const name = (job && customerName(t, job)) ?? t("proJobs.customerFallback");
   const { leave, leaving, sameSession } = useSheetExit(generation);
   const checkIn = useCheckIn(id, name, leave);
   const { phase } = checkIn;

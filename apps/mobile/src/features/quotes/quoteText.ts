@@ -57,12 +57,17 @@ export type QuoteText = {
   summary: string;
 };
 
-/** The pro's name, or the neutral label when the API withholds it; never an empty string. */
-export const displayName = (t: TFunction, name: string | null): string =>
-  name?.trim() || t("quotes.proFallback");
+/**
+ * The pro's name, "Deleted user" for a deleted account (#592), or the neutral label when the API
+ * withholds it; never an empty string.
+ */
+export const displayName = (
+  t: TFunction,
+  pro: Pick<CustomerQuote["pro"], "name" | "pro_deleted">,
+): string =>
+  pro.pro_deleted ? t("common.deletedUser") : pro.name?.trim() || t("quotes.proFallback");
 
-export const proName = (t: TFunction, quote: CustomerQuote): string =>
-  displayName(t, quote.pro.name);
+export const proName = (t: TFunction, quote: CustomerQuote): string => displayName(t, quote.pro);
 
 function expiryText(t: TFunction, quote: CustomerQuote, now: number, locale: string): string {
   const expiry = expiryAt(quote.expires_at, now);

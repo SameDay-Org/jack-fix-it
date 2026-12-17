@@ -31,10 +31,12 @@ export type JobChoice = {
   code?: string;
 };
 
-const customerChoice = (t: TFunction, { id, pro }: CustomerJob): JobChoice => ({
-  id,
-  label: pro.name ? t("support.job.withPro", { name: pro.name }) : t("support.job.own"),
-});
+// A deleted account (#592) is "Deleted user", here and on the pro's jobs below; a name the API
+// withholds leaves "My job".
+const customerChoice = (t: TFunction, { id, pro }: CustomerJob): JobChoice => {
+  const name = pro.pro_deleted ? t("common.deletedUser") : pro.name;
+  return { id, label: name ? t("support.job.withPro", { name }) : t("support.job.own") };
+};
 
 /**
  * The job of the customer's request the form was opened about (`contactAboutHref`, the job
@@ -71,10 +73,10 @@ export function useJobChoices(about: JobChoice | null = null): JobChoice[] {
     const own = active ? [customerChoice(t, active.job)] : [];
     return about ? [about, ...own.filter(({ id }) => id !== about.id)] : own;
   }
-  return (proJobs ?? []).map(({ id, customer_first_name: name }) => ({
-    id,
-    label: name ? t("support.job.forCustomer", { name }) : t("support.job.own"),
-  }));
+  return (proJobs ?? []).map(({ id, customer_first_name, customer_deleted }) => {
+    const name = customer_deleted ? t("common.deletedUser") : customer_first_name;
+    return { id, label: name ? t("support.job.forCustomer", { name }) : t("support.job.own") };
+  });
 }
 
 export type ContactForm = {
