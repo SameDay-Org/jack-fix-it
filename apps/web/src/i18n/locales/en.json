@@ -1567,6 +1567,7 @@
       "message": "Message",
       "messageHint": "Up to {{max}} characters.",
       "submit": "Send message",
+      "noScript": "This form needs JavaScript to send. Turn it on, or write to us at {{email}}",
       "sending": "Sending…",
       "sent": "We got it. Check your email for a confirmation.",
       "honeypot": "Leave this field empty",

@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { SUPPORT_EMAIL } from "@/features/legal/delete-account-page";
@@ -8,6 +9,7 @@ import type { Locale } from "@/i18n/config";
 import { getT } from "@/i18n/server";
 
 import { sendSupportMessage } from "./actions";
+import { supportFormEnabled } from "./config";
 import { MESSAGE_MAX_LENGTH, NAME_MAX_LENGTH, SUPPORT_TOPICS } from "./fields";
 import { SupportForm } from "./support-form";
 import type { SupportFormText, SupportTopic } from "./types";
@@ -46,6 +48,7 @@ function formText(t: TFunction): SupportFormText {
     message: t("support.form.message"),
     messageHint: t("support.form.messageHint", { max: MESSAGE_MAX_LENGTH }),
     submit: t("support.form.submit"),
+    noScript: t("support.form.noScript", { email: SUPPORT_EMAIL }),
     sending: t("support.form.sending"),
     sent: t("support.form.sent"),
     honeypot: t("support.form.honeypot"),
@@ -67,10 +70,12 @@ function formText(t: TFunction): SupportFormText {
  * The public support page (#644; Apple asks for a Support URL): what the team does with a
  * message, the support address, what to check first, then the form, which sends a ticket to the
  * team (`POST /v1/support/public-tickets`, through this server's action). Rendered on the
- * server; only the form runs in the browser. Not linked from the footer or the sitemap until
- * the API's limits fail closed (#714).
+ * server; only the form runs in the browser. Not linked from the footer or the sitemap, and not
+ * indexed (metadata.ts), until the API's limits fail closed (#714). Off (a 404) unless
+ * SUPPORT_FORM_ENABLED (config.ts).
  */
 export async function SupportPage({ locale }: { locale: Locale }) {
+  if (!supportFormEnabled()) notFound();
   const t = await getT(locale);
 
   return (

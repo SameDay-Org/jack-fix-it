@@ -34,6 +34,8 @@ export type SupportFormText = {
   message: string;
   messageHint: string;
   submit: string;
+  /** Shown only without the page's script: the form cannot send then. */
+  noScript: string;
   sending: string;
   sent: string;
   honeypot: string;

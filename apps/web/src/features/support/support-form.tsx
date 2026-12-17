@@ -1,6 +1,13 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import {
+  type FormEvent,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 
 import { FOCUS_ON_LIGHT, PRIMARY_ACTION } from "@/features/site/ui";
 import type { Locale } from "@/i18n/config";
@@ -34,12 +41,27 @@ type SupportFormProps = {
 
 const EMPTY = { name: "", email: "", topic: "", message: "" };
 
+const NO_SUBSCRIPTION = () => () => {};
+
+/**
+ * False in the server's HTML, true once the form runs in the browser. Until then Send stays
+ * disabled: the browser would post the bare form and the message would be lost (Vault on #742).
+ */
+function useRunning(): boolean {
+  return useSyncExternalStore(
+    NO_SUBSCRIPTION,
+    () => true,
+    () => false,
+  );
+}
+
 /**
  * The support form (#644): name, email, topic and message, sent to the team. Fields that are
  * not right are named, and the first takes the focus; a refusal keeps what was typed and says
  * what to do; the button sends once while it waits. Once sent, the form clears and one line
  * says so, taking the focus. The hidden field is a trap for scripts. Nothing typed is ever
- * shown back except in its own field.
+ * shown back except in its own field. The form posts (never a GET, which would put what was
+ * typed in the address), and only once its script runs; without the script it says so.
  */
 export function SupportForm({ locale, text, send }: SupportFormProps) {
   const [values, setValues] = useState(EMPTY);
@@ -48,6 +70,7 @@ export function SupportForm({ locale, text, send }: SupportFormProps) {
   const [error, setError] = useState<SupportError | null>(null);
   const [sent, setSent] = useState(false);
   const [pending, startTransition] = useTransition();
+  const running = useRunning();
   const fields = useRef<Partial<Record<SupportField, HTMLElement | null>>>({});
   const done = useRef<HTMLParagraphElement>(null);
 
@@ -100,6 +123,7 @@ export function SupportForm({ locale, text, send }: SupportFormProps) {
 
   return (
     <form
+      method="post"
       noValidate
       onSubmit={submit}
       aria-labelledby="support-form-title"
@@ -212,8 +236,12 @@ export function SupportForm({ locale, text, send }: SupportFormProps) {
         />
       </div>
 
+      <noscript>
+        <p className={FIELD_ERROR}>{text.noScript}</p>
+      </noscript>
       <button
         type="submit"
+        disabled={!running}
         aria-disabled={pending || undefined}
         className={`${PRIMARY_ACTION} ${FOCUS_ON_LIGHT} mt-3 self-start`}
       >

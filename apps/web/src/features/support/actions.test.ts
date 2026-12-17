@@ -50,6 +50,7 @@ function sent(): { url: string; headers: Headers; body: unknown } {
 }
 
 beforeEach(() => {
+  vi.stubEnv("SUPPORT_FORM_ENABLED", "true");
   vi.stubEnv("API_INTERNAL_URL", "http://api.test.invalid:8000");
   vi.stubEnv("API_TIMEOUT_MS", "1000");
   vi.stubEnv("WEB_SERVICE_KEY", WEB_KEY);
@@ -174,4 +175,38 @@ describe("sendSupportMessage (#644)", () => {
       error: "unavailable",
     });
   });
+
+  it.each(["", "false", "TRUE", "1"])(
+    "sends nothing while the form is off (SUPPORT_FORM_ENABLED=%j, Vault on #742)",
+    async (value) => {
+      vi.stubEnv("SUPPORT_FORM_ENABLED", value);
+      fetchMock.mockResolvedValue(created());
+
+      await expect(sendSupportMessage(input())).resolves.toEqual({
+        kind: "error",
+        error: "unavailable",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["unset", ""],
+    ["shorter than 32 characters", "web-key-too-short"],
+  ])(
+    "sends nothing without this server's web key (%s), and logs a setup problem (Vault on #742)",
+    async (_, key) => {
+      vi.stubEnv("WEB_SERVICE_KEY", key);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      fetchMock.mockResolvedValue(created());
+
+      await expect(sendSupportMessage(input())).resolves.toEqual({
+        kind: "error",
+        error: "unavailable",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith("support_web_key_missing");
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/Ana|example\.com|charged|web-key/);
+    },
+  );
 });

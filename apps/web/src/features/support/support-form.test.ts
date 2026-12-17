@@ -81,6 +81,11 @@ async function press(): Promise<void> {
 }
 
 describe("the support form (#644)", () => {
+  it("lets Send work once the form runs in the browser (Vault on #742)", () => {
+    // The server's HTML has it disabled (support-page.test.ts): nothing goes before the script.
+    expect(submitButton().disabled).toBe(false);
+  });
+
   it("names every field that is not right, focuses the first, and sends nothing", async () => {
     await press();
 

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import EnglishPage from "@/app/(showcase)/support/page";
 import SpanishPage from "@/app/(showcase)/es/support/page";
@@ -23,6 +23,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const SITE = "https://johngotit.com";
 const COPY = { en: en.support, es: es.support } as const;
 const LOCALES = ["en", "es"] as const;
+
+beforeEach(() => {
+  vi.stubEnv("SUPPORT_FORM_ENABLED", "true");
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -48,6 +52,18 @@ function appStrings(locale: Locale): {
 }
 
 describe("the support page (#644)", () => {
+  it.each(LOCALES)(
+    "%s is a 404 while SUPPORT_FORM_ENABLED is off (Vault on #742)",
+    async (locale) => {
+      for (const value of ["", "false", "1", "TRUE"]) {
+        vi.stubEnv("SUPPORT_FORM_ENABLED", value);
+        await expect(SupportPage({ locale }), value).rejects.toMatchObject({
+          digest: expect.stringMatching(/^NEXT_HTTP_ERROR_FALLBACK;404/),
+        });
+      }
+    },
+  );
+
   it.each(LOCALES)(
     "%s shows its title, what happens to a message and the address",
     async (locale) => {
@@ -108,6 +124,22 @@ describe("the support page (#644)", () => {
     expect(html).toContain(`>${form.submit}</button>`);
     expect(html).toContain(form.messageHint.replace("{{max}}", "2000"));
   });
+
+  it.each(LOCALES)(
+    "%s posts the form, never a GET, and sends only once its script runs (Vault on #742)",
+    async (locale) => {
+      const html = await page(locale);
+      const [form] = html.match(/<form[^>]*>/) ?? [];
+      const [button] = html.match(/<button[^>]*type="submit"[^>]*>/) ?? [];
+      const noScript = COPY[locale].form.noScript.replace("{{email}}", "support@johngotit.com");
+
+      // A send before the script would otherwise put what was typed in the address.
+      expect(form).toContain('method="post"');
+      // In the server's HTML Send is disabled, and without the script the page says why.
+      expect(button).toMatch(/\sdisabled=""/);
+      expect(html).toMatch(new RegExp(`<noscript><p[^>]*>${noScript}</p></noscript>`));
+    },
+  );
 
   it.each(LOCALES)(
     "%s keeps the trap field out of sight, of the keyboard and of autofill (Vault on #709)",
@@ -182,6 +214,16 @@ describe("the support page's metadata", () => {
       expect(metadata.description).toBe(COPY[locale].description);
       expect(metadata.alternates?.canonical).toBe(own);
       expect(Object.values(metadata.alternates?.languages ?? {})).toContain(twin);
+    },
+  );
+
+  it.each(LOCALES)(
+    "%s is not indexed until the footer links the page (#714, Vault on #742)",
+    async (locale) => {
+      for (const site of ["", SITE]) {
+        vi.stubEnv("SITE_URL", site);
+        expect((await supportMetadata(locale)).robots).toEqual({ index: false, follow: false });
+      }
     },
   );
 });

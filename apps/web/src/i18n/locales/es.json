@@ -1567,6 +1567,7 @@
       "message": "Mensaje",
       "messageHint": "Hasta {{max}} caracteres.",
       "submit": "Enviar mensaje",
+      "noScript": "Este formulario necesita JavaScript para enviarse. Actívalo o escríbenos a {{email}}",
       "sending": "Enviando…",
       "sent": "Lo recibimos. Revisa tu correo para ver la confirmación.",
       "honeypot": "Deja este campo vacío",
