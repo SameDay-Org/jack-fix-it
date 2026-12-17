@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeCookieJar, routeFetch } from "@/lib/test-helpers";
 
-const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
+const { jar, controlTexts } = vi.hoisted(() => ({
+  jar: { current: null as unknown },
+  // The text each decision control gets from the page, its error messages included.
+  controlTexts: [] as { errors: Record<string, string> }[],
+}));
 
 vi.mock("next/headers", () => ({
   cookies: async () => jar.current,
@@ -22,6 +26,17 @@ vi.mock("next/navigation", async () => {
   };
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("../decision-control", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../decision-control")>();
+  const { createElement } = await import("react");
+  return {
+    ...real,
+    DecisionControl: (props: Parameters<typeof real.DecisionControl>[0]) => {
+      controlTexts.push(props.text);
+      return createElement(real.DecisionControl, props);
+    },
+  };
+});
 
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../../support/support-test-helpers";
 import {
@@ -39,6 +54,7 @@ const fetchMock = vi.fn<typeof fetch>();
 let cookies: FakeCookieJar;
 
 beforeEach(() => {
+  controlTexts.length = 0;
   cookies = new FakeCookieJar();
   jar.current = cookies;
   signIn(cookies);
@@ -246,6 +262,63 @@ describe("pro page", () => {
     expect(page).toMatch(/<h1[^>]*>Deleted user<\/h1>/);
     expect(page).not.toContain("No name on file");
   });
+
+  it.each([
+    [
+      "en",
+      "This account was deleted. There is nothing to review.",
+      ["Decision", "Before this pro can be approved", "Review: Photo ID"],
+    ],
+    [
+      "es",
+      "Esta cuenta fue eliminada. No hay nada que revisar.",
+      ["Decisión", "Antes de aprobar a este profesional", "Revisar: Identificación con foto"],
+    ],
+  ] as const)(
+    "offers no decision and no document review for a deleted pro (%s, #607)",
+    async (locale, deletedWords, hidden) => {
+      // Still pending, with a pending document and blockers: the flag alone decides.
+      api(() => Response.json(pro({ name: null, legal_name: null, pro_deleted: true })), locale);
+
+      const page = await render();
+
+      expect(buttons(page)).toEqual([]);
+      expect(page).not.toContain('role="group"');
+      for (const words of hidden) expect(page).not.toContain(words);
+      expect(page).toContain(deletedWords);
+      // The documents are still listed, with their link.
+      expect(page).toContain(`href="/admin/pros/${PRO_ID}/files/${DOCUMENT_ID}"`);
+    },
+  );
+
+  it("keeps the decision and the document review for a live pro (#607)", async () => {
+    api(() => Response.json(pro({ pro_deleted: false })));
+
+    const page = await render();
+
+    expect(buttons(page)).toEqual(["Approve", "Reject", "Approve pro", "Reject pro"]);
+    expect(page).toContain("Before this pro can be approved");
+    expect(page).not.toContain("This account was deleted.");
+  });
+
+  it.each([
+    ["en", "This account was deleted. There is nothing to review."],
+    ["es", "Esta cuenta fue eliminada. No hay nada que revisar."],
+  ] as const)(
+    "words a refusal because the pro was deleted as such, not as already reviewed (%s, #607)",
+    async (locale, deletedWords) => {
+      api(() => Response.json(pro()), locale);
+
+      await render();
+
+      // The document's control and the pro's: both say the account was deleted.
+      expect(controlTexts).toHaveLength(2);
+      for (const text of controlTexts) {
+        expect(text.errors.pro_deleted).toBe(deletedWords);
+        expect(text.errors.pro_deleted).not.toBe(text.errors.already_reviewed);
+      }
+    },
+  );
 
   it("is in Spanish for a Spanish-speaking staff member", async () => {
     api(() => Response.json(pro()), "es");
