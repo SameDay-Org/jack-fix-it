@@ -315,6 +315,12 @@ turning the switch on. Turning it off takes the variable change and
 the restart of api and worker that follows it: from then on no call is made, jobs already
 queued included. It cannot undo a call already sent; the points kept so far stay in use.
 
+**Confirmation emails of the public support form (#714, #753).** `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP`
+(default `10`) and `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default `30`) cap the confirmation emails
+the form sends across all visitors; past either the ticket is still stored and no email goes. The
+defaults fit the free Resend plan (100 emails a day and 3,000 a month, shared with the password
+reset codes): raise both caps when the plan is upgraded.
+
 ### worker
 
 The worker builds the same settings when `app/worker.py` is imported, so the same validators

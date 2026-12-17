@@ -738,10 +738,12 @@ class Settings(BaseSettings):
     # Both fail closed (#714): when Redis cannot count, the form answers 503 and stores nothing.
     support_public_ticket_limit: int = Field(default=5, gt=0)
     support_public_ticket_window_seconds: int = Field(default=3_600, gt=0)
-    # Confirmation emails the public form sends per hour across all visitors (#714), so a flood
-    # cannot spend the email account the password reset codes share. Past it the ticket is still
-    # stored and no confirmation is sent.
-    support_public_confirmation_hourly_cap: int = Field(default=60, gt=0)
+    # Confirmation emails the public form sends per hour and per day across all visitors (#714,
+    # #753), so a flood cannot spend the email account the password reset codes share (the free
+    # Resend plan allows 100 a day and 3,000 a month for both). Past either the ticket is still
+    # stored and no confirmation is sent. Raise both when the plan is upgraded.
+    support_public_confirmation_hourly_cap: int = Field(default=10, gt=0)
+    support_public_confirmation_daily_cap: int = Field(default=30, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)
