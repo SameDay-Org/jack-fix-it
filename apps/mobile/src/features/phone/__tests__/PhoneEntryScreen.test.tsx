@@ -270,6 +270,35 @@ describe("the calling code by build (Cesar, 2026-12-14: production offers only t
     expect(phoneFlowStore.getState().pendingNumber).toBe(E164);
   });
 
+  it("production: a pasted +1 number and plain digits read as the US number they are (#705)", async () => {
+    mockAppVariant = "production";
+    await renderScreen(<PhoneEntryScreen />);
+
+    await fireEvent.changeText(field(), "+1 (415) 555-0123");
+    expect(field().props.value).toBe("(415) 555-0123");
+    await fireEvent.changeText(field(), "2125550199");
+    expect(field().props.value).toBe("(212) 555-0199");
+    expect(screen.queryByText("Enter a valid 10-digit US phone number.")).toBeNull();
+  });
+
+  it("production: a pasted +55 number is refused with the US message, the field keeps its number (#705)", async () => {
+    mockAppVariant = "production";
+    await renderScreen(<PhoneEntryScreen />);
+    const message = "Enter a valid 10-digit US phone number.";
+
+    await fireEvent.changeText(field(), "+55 47 91234-5678");
+    expect(field().props.value).toBe("");
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith(message);
+
+    await fireEvent.changeText(field(), DIGITS);
+    expect(screen.queryByText(message)).toBeNull(); // typing a number clears it
+    await fireEvent.changeText(field(), "+5547912345678");
+    expect(field().props.value).toBe("(415) 555-0123"); // never (554) 791-2345
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each<[string, AppVariant | null]>([
     ["development", "development"],
     ["preview", "preview"],

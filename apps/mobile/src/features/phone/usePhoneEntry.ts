@@ -29,6 +29,10 @@ export type PhoneEntry = {
   setCountryCode: (code: CallingCode) => void;
   /** What the field shows: the national number formatted as typed. */
   text: string;
+  /**
+   * The field's new text. One that names another calling code (a pasted `+55 …` while +1 is
+   * picked) is refused with the invalid-number message, and the field keeps its number.
+   */
   setText: (next: string) => void;
   error: string | null;
   sending: boolean;
@@ -60,9 +64,20 @@ export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry 
   // `sending` is render state; the ref closes the gap between two taps in the same turn.
   const inFlight = useRef(false);
 
+  const fail = (message: string) => {
+    setError(message);
+    AccessibilityInfo.announceForAccessibility(message);
+  };
+
   const text = formatNational(digits, countryCode);
   const setText = (next: string) => {
-    setDigits(editNationalDigits(text, next, countryCode));
+    const edited = editNationalDigits(text, next, countryCode);
+    if (edited === null) {
+      // A number with another calling code: the field keeps its number and says what it takes.
+      fail(t(INVALID_NUMBER[countryCode]));
+      return;
+    }
+    setDigits(edited);
     setError(null);
   };
   const setCountryCode = (code: CallingCode) => {
@@ -70,11 +85,6 @@ export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry 
     pickCountryCode(code);
     setDigits(fitNational(digits, code));
     setError(null);
-  };
-
-  const fail = (message: string) => {
-    setError(message);
-    AccessibilityInfo.announceForAccessibility(message);
   };
 
   const submit = async () => {
