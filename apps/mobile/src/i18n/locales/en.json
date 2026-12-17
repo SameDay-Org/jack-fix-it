@@ -42,6 +42,11 @@
     "asPro": "As a pro",
     "submit": "Create account",
     "progress": "Step {{step}} of {{total}}",
+    "consent": {
+      "customer": "I agree to the <terms>Terms of Service</terms> and the <privacy>Privacy Policy</privacy>",
+      "pro": "I agree to the <terms>Terms of Service</terms>, the <privacy>Privacy Policy</privacy> and the <proAgreement>Pro Agreement</proAgreement>",
+      "required": "To create your account, check the box to agree."
+    },
     "account": {
       "title": "Let's start with your email"
     },
