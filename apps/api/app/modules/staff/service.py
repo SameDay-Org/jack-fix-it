@@ -1,0 +1,355 @@
+"""Staff accounts: an admin invites a BDC agent (#721, plan D16.1, Cesar 2026-12-17).
+
+- create: an admin posts the agent's name, email and language. The account is made with a
+  password nobody knows (a fresh Argon2 hash of a random value, thrown away: a login takes the
+  same time as for any account and no password verifies), one `staff_invites` row and one audit
+  row, in one commit. Then one email carries a link, `<PANEL_INVITE_URL>#token=<token>`: the
+  token is 256 random bits, in the fragment so no server log or Referer holds it, and only its
+  SHA-256 digest is stored (as a refresh token's). A failed send is logged and the records stand.
+- accept: the public route spends the token, sets the password the agent chose, revokes every
+  session of the account and audits it. Every problem with the token is one 400 invalid_invite.
+- resend: replaces the agent's pending or expired invite with a new one (the old link dies).
+  At most STAFF_INVITE_DAILY_LIMIT invites per agent per 24 hours, counted in the database: the
+  email account is shared with the password reset codes.
+
+Lock order, for every writer of an invite: the agent's users row first (get_for_update), then
+the agent's staff_invites rows. The accept finds the invite by digest without a lock, locks the
+user, then reads the invite again FOR UPDATE.
+
+Logs carry ids and reasons only: never the email, the names, the token, the link or a password.
+"""
+
+import asyncio
+import logging
+import math
+import secrets
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import NoReturn
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings
+from app.email_layout import SenderIdentity
+from app.errors import ForbiddenError, NotFoundError
+from app.integrations.email import EmailSender, EmailUnavailableError
+from app.modules.audit.service import AuditService
+from app.modules.audit.types import (
+    AuditAction,
+    AuditEntity,
+    AuditEntityType,
+    Operator,
+    OperatorNotAdminError,
+    timestamp,
+)
+from app.modules.auth import security
+from app.modules.auth.errors import PasswordTooShortError
+from app.modules.auth.service import revoke_all_sessions
+from app.modules.staff.email_copy import staff_invite_email
+from app.modules.staff.errors import (
+    AgentInactiveError,
+    InvalidInviteError,
+    InviteNotPendingError,
+    InvitesUnavailableError,
+)
+from app.modules.staff.models import StaffInvite
+from app.modules.staff.repository import StaffInviteRepository
+from app.modules.staff.schemas import (
+    AgentCreatedOut,
+    AgentIn,
+    InviteOut,
+    InviteResentOut,
+    InviteState,
+    StaffListOut,
+    StaffMemberOut,
+)
+from app.modules.users.service import UserService
+from app.modules.users.types import UserAccount, UserRole, UserStatus
+from app.rate_limit import RateLimitedError
+
+logger = logging.getLogger(__name__)
+
+# The window of STAFF_INVITE_DAILY_LIMIT.
+DAILY_WINDOW = timedelta(hours=24)
+
+
+@dataclass(frozen=True)
+class StaffConfig:
+    panel_invite_url: str | None
+    invite_ttl_seconds: int
+    invite_daily_limit: int
+    password_min_length: int
+    sender: SenderIdentity  # the invite email's footer
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "StaffConfig":
+        return cls(
+            panel_invite_url=settings.panel_invite_url,
+            invite_ttl_seconds=settings.staff_invite_ttl_seconds,
+            invite_daily_limit=settings.staff_invite_daily_limit,
+            password_min_length=settings.password_min_length,
+            sender=SenderIdentity.from_settings(settings),
+        )
+
+
+def invite_state(invite: StaffInvite, now: datetime) -> InviteState:
+    if invite.accepted_at is not None:
+        return InviteState.ACCEPTED
+    if invite.revoked_at is not None:
+        return InviteState.REVOKED
+    if invite.expires_at <= now:
+        return InviteState.EXPIRED
+    return InviteState.PENDING
+
+
+def _invite_out(invite: StaffInvite, now: datetime) -> InviteOut:
+    return InviteOut(
+        state=invite_state(invite, now),
+        sent_at=invite.created_at,
+        expires_at=invite.expires_at,
+        accepted_at=invite.accepted_at,
+    )
+
+
+class StaffInviteService:
+    def __init__(self, session: AsyncSession, config: StaffConfig) -> None:
+        self._session = session
+        self._config = config
+        self._invites = StaffInviteRepository(session)
+        self._users = UserService(session)
+        self._audit = AuditService(session)
+
+    async def create(
+        self, admin: UserAccount, data: AgentIn, sender: EmailSender
+    ) -> AgentCreatedOut:
+        """The agent's account and invite, committed with their audit row, then the email."""
+        url = self._invite_url()
+        await self._require_active_admin(admin)
+        # A password nobody knows: a real Argon2 hash, so a login against it costs the same.
+        password_hash = await asyncio.to_thread(security.hash_password, secrets.token_urlsafe(32))
+        account = await self._users.create_user(
+            email=data.email,
+            password_hash=password_hash,
+            role=UserRole.AGENT,
+            locale=data.locale,
+            first_name=data.first_name,
+            last_name=data.last_name,
+        )
+        invite, token = await self._new_invite(account.id, admin.id)
+        try:
+            await self._audit.record(
+                Operator(user_id=admin.id),
+                AuditAction.STAFF_INVITE,
+                AuditEntity(AuditEntityType.USER, account.id),
+                {},
+                {
+                    "role": UserRole.AGENT.value,
+                    "invite_id": str(invite.id),
+                    "expires_at": timestamp(invite.expires_at),
+                },
+            )
+        except OperatorNotAdminError:
+            raise ForbiddenError from None
+        await self._session.commit()
+        logger.info(
+            "staff_invite_created",
+            extra={"user_id": str(account.id), "invite_id": str(invite.id)},
+        )
+        sent = await self._send(sender, account.locale, account.email, url, token, invite)
+        return AgentCreatedOut(
+            id=account.id,
+            first_name=data.first_name,
+            last_name=data.last_name,
+            email=account.email,
+            role=UserRole.AGENT,
+            status=account.status,
+            created_at=account.created_at,
+            invite=_invite_out(invite, datetime.now(UTC)),
+            invite_email_sent=sent,
+        )
+
+    async def resend(
+        self, admin: UserAccount, agent_id: uuid.UUID, sender: EmailSender
+    ) -> InviteResentOut:
+        """Replaces the agent's pending or expired invite with a new one and emails it."""
+        url = self._invite_url()
+        await self._require_active_admin(admin)
+        # The users row first, then the invite rows.
+        credentials = await self._users.get_for_update(agent_id)
+        if credentials is None or credentials.account.role is not UserRole.AGENT:
+            raise NotFoundError
+        agent = credentials.account
+        if agent.status is not UserStatus.ACTIVE:
+            raise AgentInactiveError
+        latest = await self._invites.latest_for_user_for_update(agent.id)
+        now = datetime.now(UTC)
+        if latest is None or invite_state(latest, now) in (
+            InviteState.ACCEPTED,
+            InviteState.REVOKED,
+        ):
+            raise InviteNotPendingError
+        await self._enforce_daily_limit(agent.id, now)
+        await self._invites.revoke(latest.id, now)
+        invite, token = await self._new_invite(agent.id, admin.id)
+        try:
+            await self._audit.record(
+                Operator(user_id=admin.id),
+                AuditAction.STAFF_INVITE_RESEND,
+                AuditEntity(AuditEntityType.USER, agent.id),
+                {"invite_id": str(latest.id)},
+                {"invite_id": str(invite.id), "expires_at": timestamp(invite.expires_at)},
+            )
+        except OperatorNotAdminError:
+            raise ForbiddenError from None
+        await self._session.commit()
+        logger.info(
+            "staff_invite_resent", extra={"user_id": str(agent.id), "invite_id": str(invite.id)}
+        )
+        sent = await self._send(sender, agent.locale, agent.email, url, token, invite)
+        return InviteResentOut(
+            invite=_invite_out(invite, datetime.now(UTC)), invite_email_sent=sent
+        )
+
+    async def accept(self, token: str, new_password: str) -> None:
+        """Spends the token: sets the password, revokes every session, audits, commits."""
+        if len(new_password) < self._config.password_min_length:
+            raise PasswordTooShortError
+        digest = security.hash_refresh_token(token)
+        found = await self._invites.by_digest(digest)
+        if found is None:
+            self._refuse("unknown", None)
+        # The users row first; then the invite again, locked: of two accepts racing, the second
+        # waits here and finds the invite spent.
+        credentials = await self._users.get_for_update(found.user_id)
+        invite = await self._invites.by_digest_for_update(digest)
+        if credentials is None or invite is None:
+            self._refuse("unknown", found.id)
+        now = datetime.now(UTC)
+        state = invite_state(invite, now)
+        if state is not InviteState.PENDING:
+            self._refuse(state.value, invite.id)
+        account = credentials.account
+        if account.role is not UserRole.AGENT or account.status is not UserStatus.ACTIVE:
+            self._refuse("inactive", invite.id)
+        password_hash = await asyncio.to_thread(security.hash_password, new_password)
+        await self._users.update_password_hash(account.id, password_hash)
+        if not await self._invites.accept(invite.id, now):
+            self._refuse("accepted", invite.id)
+        await revoke_all_sessions(self._session, account.id)
+        await self._audit.record_staff_action(
+            account.id,
+            AuditAction.STAFF_INVITE_ACCEPT,
+            AuditEntity(AuditEntityType.USER, account.id),
+            {"invite_id": str(invite.id)},
+            {"accepted_at": timestamp(now)},
+        )
+        await self._session.commit()
+        logger.info(
+            "staff_invite_accepted",
+            extra={"user_id": str(account.id), "invite_id": str(invite.id)},
+        )
+
+    async def team(self) -> StaffListOut:
+        """Every agent and admin, oldest first, each with their latest invite."""
+        accounts = await self._users.staff_accounts()
+        latest = await self._invites.latest_for_users([account.id for account in accounts])
+        now = datetime.now(UTC)
+        return StaffListOut(
+            staff=[
+                StaffMemberOut(
+                    id=account.id,
+                    first_name=account.first_name,
+                    last_name=account.last_name,
+                    email=account.email,
+                    role=UserRole.ADMIN if account.role is UserRole.ADMIN else UserRole.AGENT,
+                    status=account.status,
+                    created_at=account.created_at,
+                    invite=_invite_out(latest[account.id], now) if account.id in latest else None,
+                )
+                for account in accounts
+            ]
+        )
+
+    # --- helpers ------------------------------------------------------------------------------
+
+    def _invite_url(self) -> str:
+        if self._config.panel_invite_url is None:
+            raise InvitesUnavailableError
+        return self._config.panel_invite_url
+
+    async def _require_active_admin(self, admin: UserAccount) -> None:
+        """Starts the writing transaction with a share-locked read of the committed account: an
+        admin suspended or demoted since they signed in is refused, and cannot be before the
+        commit (#433 round 2)."""
+        if not await self._audit.active_admin(admin.id):
+            raise ForbiddenError
+
+    async def _new_invite(
+        self, user_id: uuid.UUID, created_by: uuid.UUID
+    ) -> tuple[StaffInvite, str]:
+        """Inserts an invite and returns it with its raw token, which exists nowhere else."""
+        token = secrets.token_urlsafe(32)
+        # created_at is the app's clock, not the transaction's: "the latest invite" and the
+        # daily count then follow the order the invites were made in, and expires_at is exactly
+        # the TTL after it.
+        now = datetime.now(UTC)
+        invite = await self._invites.add(
+            StaffInvite(
+                user_id=user_id,
+                created_by=created_by,
+                token_hash=security.hash_refresh_token(token),
+                created_at=now,
+                expires_at=now + timedelta(seconds=self._config.invite_ttl_seconds),
+            )
+        )
+        return invite, token
+
+    async def _enforce_daily_limit(self, agent_id: uuid.UUID, now: datetime) -> None:
+        """RateLimitedError when STAFF_INVITE_DAILY_LIMIT invites were made for the agent in the
+        last 24 hours (the first one counts); Retry-After is the time until the oldest of them
+        is 24 hours old."""
+        recent = await self._invites.created_since(agent_id, now - DAILY_WINDOW)
+        if len(recent) >= self._config.invite_daily_limit:
+            oldest = recent[len(recent) - self._config.invite_daily_limit]
+            wait = (oldest + DAILY_WINDOW - now).total_seconds()
+            logger.warning("staff_invite_daily_cap_reached", extra={"user_id": str(agent_id)})
+            raise RateLimitedError(max(1, math.ceil(wait)))
+
+    async def _send(
+        self,
+        sender: EmailSender,
+        locale: str,
+        to: str,
+        url: str,
+        token: str,
+        invite: StaffInvite,
+    ) -> bool:
+        """The invite email, after the commit: once per invite, however often the provider is
+        asked. A failure is logged with the invite id and the records stand."""
+        content = staff_invite_email(
+            locale,
+            f"{url}#token={token}",
+            self._config.invite_ttl_seconds,
+            sender=self._config.sender,
+        )
+        try:
+            await sender.send(
+                to,
+                content.subject,
+                content.text,
+                content.html,
+                idempotency_key=f"staff_invite:{invite.id}",
+            )
+        except EmailUnavailableError:
+            logger.error("staff_invite_email_unavailable", extra={"invite_id": str(invite.id)})
+            return False
+        return True
+
+    @staticmethod
+    def _refuse(reason: str, invite_id: uuid.UUID | None) -> NoReturn:
+        extra: dict[str, str] = {"reason": reason}
+        if invite_id is not None:
+            extra["invite_id"] = str(invite_id)
+        logger.info("staff_invite_refused", extra=extra)
+        raise InvalidInviteError

@@ -1658,6 +1658,74 @@ export interface paths {
         patch: operations["staff_set_ticket_status_v1_admin_support_tickets__ticket_id__patch"];
         trace?: never;
     };
+    "/v1/admin/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The team: agents and admins, with each invite's state
+         * @description Every agent and admin, any status, oldest first (at most 500).
+         */
+        get: operations["list_staff_v1_admin_agents_get"];
+        put?: never;
+        /**
+         * Invite a BDC agent
+         * @description Creates the agent's account with no usable password and emails a one-time link to
+         *     choose it, valid STAFF_INVITE_TTL_SECONDS. `invite_email_sent` is false when the email
+         *     provider failed: the account stands, and the invite can be sent again.
+         */
+        post: operations["invite_agent_v1_admin_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{user_id}/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an agent's invite again
+         * @description Replaces the agent's pending or expired invite with a new one: the old link stops
+         *     working, and the new one is emailed.
+         */
+        post: operations["resend_invite_v1_admin_agents__user_id__invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff-invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose a password with an invite link
+         * @description Sets the password with the emailed token. No bearer token is needed. The agent then
+         *     signs in to the panel as any staff member.
+         */
+        post: operations["accept_invite_v1_staff_invites_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/requests": {
         parameters: {
             query?: never;
@@ -2616,6 +2684,58 @@ export interface components {
             state: string;
             /** Zip Code */
             zip_code: string;
+        };
+        /** AgentCreatedOut */
+        AgentCreatedOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** First Name */
+            first_name: string;
+            /** Last Name */
+            last_name: string;
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @constant
+             */
+            role: "agent";
+            status: components["schemas"]["UserStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            invite: components["schemas"]["InviteOut"];
+            /**
+             * Invite Email Sent
+             * @description False when the email provider failed: the account and invite stand, and POST /v1/admin/agents/{id}/invite sends it again.
+             */
+            invite_email_sent: boolean;
+        };
+        /**
+         * AgentIn
+         * @description The only thing this route can create is an agent: the role is not a field.
+         */
+        AgentIn: {
+            /** First Name */
+            first_name: string;
+            /** Last Name */
+            last_name: string;
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /**
+             * Locale
+             * @default en
+             * @enum {string}
+             */
+            locale: "en" | "es";
         };
         /** AmountMetric */
         AmountMetric: {
@@ -4040,6 +4160,46 @@ export interface components {
          * @enum {string}
          */
         InterestSource: "showcase";
+        /** InviteAcceptIn */
+        InviteAcceptIn: {
+            /**
+             * Token
+             * @description From the link's fragment.
+             */
+            token: string;
+            /**
+             * New Password
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration.
+             */
+            new_password: string;
+        };
+        /** InviteOut */
+        InviteOut: {
+            state: components["schemas"]["InviteState"];
+            /**
+             * Sent At
+             * Format: date-time
+             */
+            sent_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Accepted At */
+            accepted_at: string | null;
+        };
+        /** InviteResentOut */
+        InviteResentOut: {
+            invite: components["schemas"]["InviteOut"];
+            /** Invite Email Sent */
+            invite_email_sent: boolean;
+        };
+        /**
+         * InviteState
+         * @enum {string}
+         */
+        InviteState: "pending" | "expired" | "accepted" | "revoked";
         /**
          * JobAddress
          * @description Where the job is: the pro of a paid job sees the whole address, to get there.
@@ -7198,24 +7358,12 @@ export interface components {
              * Staff
              * @description By first name.
              */
-            staff: components["schemas"]["StaffMemberOut"][];
+            staff: components["schemas"]["app__modules__ops__schemas__StaffMemberOut"][];
         };
-        /**
-         * StaffMemberOut
-         * @description An active agent or admin, as the panel's assignee pickers list them (#82): no contact.
-         */
-        StaffMemberOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * First Name
-             * @description Null when missing or showing a contact.
-             */
-            first_name: string | null;
-            role: components["schemas"]["UserRole"];
+        /** StaffListOut */
+        StaffListOut: {
+            /** Staff */
+            staff: components["schemas"]["app__modules__staff__schemas__StaffMemberOut"][];
         };
         /**
          * StaffProDecisionOut
@@ -8114,6 +8262,50 @@ export interface components {
             id: string;
             /** Zip Code */
             zip_code: string;
+        };
+        /**
+         * StaffMemberOut
+         * @description An active agent or admin, as the panel's assignee pickers list them (#82): no contact.
+         */
+        app__modules__ops__schemas__StaffMemberOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * First Name
+             * @description Null when missing or showing a contact.
+             */
+            first_name: string | null;
+            role: components["schemas"]["UserRole"];
+        };
+        /** StaffMemberOut */
+        app__modules__staff__schemas__StaffMemberOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** First Name */
+            first_name: string | null;
+            /** Last Name */
+            last_name: string | null;
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "agent" | "admin";
+            status: components["schemas"]["UserStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description The latest invite, or null for an account that never had one. */
+            invite: components["schemas"]["InviteOut"] | null;
         };
     };
     responses: never;
@@ -13097,6 +13289,256 @@ export interface operations {
             };
             /** @description validation_error: an unknown status, a field other than status, or a ticket_id that is not a UUID. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_staff_v1_admin_agents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffListOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    invite_agent_v1_admin_agents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCreatedOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description email_already_registered: the email has an account. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a name or email that is invalid, an unknown locale, or any other field (the role cannot be chosen). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invites_unavailable: PANEL_INVITE_URL is not set; nothing was created. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resend_invite_v1_admin_agents__user_id__invite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteResentOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description agent_inactive: the account is suspended. invite_not_pending: the invite was accepted, or the agent has none. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: STAFF_INVITE_DAILY_LIMIT invites in 24 hours for this agent. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invites_unavailable: PANEL_INVITE_URL unset. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    accept_invite_v1_staff_invites_accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteAcceptIn"];
+            };
+        };
+        responses: {
+            /** @description The password is set; all sessions ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_invite: unknown, expired, already used or replaced link, or the account is no longer an active agent. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a token that is not 43 URL-safe characters, or the password length. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many attempts. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -6971,6 +6971,312 @@
         }
       }
     },
+    "/v1/admin/agents": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "The team: agents and admins, with each invite's state",
+        "description": "Every agent and admin, any status, oldest first (at most 500).",
+        "operationId": "list_staff_v1_admin_agents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffListOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Invite a BDC agent",
+        "description": "Creates the agent's account with no usable password and emails a one-time link to\nchoose it, valid STAFF_INVITE_TTL_SECONDS. `invite_email_sent` is false when the email\nprovider failed: the account stands, and the invite can be sent again.",
+        "operationId": "invite_agent_v1_admin_agents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCreatedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a name or email that is invalid, an unknown locale, or any other field (the role cannot be chosen).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "email_already_registered: the email has an account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "invites_unavailable: PANEL_INVITE_URL is not set; nothing was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/agents/{user_id}/invite": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Send an agent's invite again",
+        "description": "Replaces the agent's pending or expired invite with a new one: the old link stops\nworking, and the new one is emailed.",
+        "operationId": "resend_invite_v1_admin_agents__user_id__invite_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteResentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no agent with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "agent_inactive: the account is suspended. invite_not_pending: the invite was accepted, or the agent has none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited: STAFF_INVITE_DAILY_LIMIT invites in 24 hours for this agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "invites_unavailable: PANEL_INVITE_URL unset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff-invites/accept": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Choose a password with an invite link",
+        "description": "Sets the password with the emailed token. No bearer token is needed. The agent then\nsigns in to the panel as any staff member.",
+        "operationId": "accept_invite_v1_staff_invites_accept_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteAcceptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The password is set; all sessions ended."
+          },
+          "422": {
+            "description": "validation_error: a token that is not 43 URL-safe characters, or the password length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_invite: unknown, expired, already used or replaced link, or the account is no longer an active agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited: too many attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/requests": {
       "get": {
         "tags": [
@@ -11118,6 +11424,100 @@
         ],
         "title": "AddressOut"
       },
+      "AgentCreatedOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "first_name": {
+            "type": "string",
+            "title": "First Name"
+          },
+          "last_name": {
+            "type": "string",
+            "title": "Last Name"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "const": "agent",
+            "title": "Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "invite": {
+            "$ref": "#/components/schemas/InviteOut"
+          },
+          "invite_email_sent": {
+            "type": "boolean",
+            "title": "Invite Email Sent",
+            "description": "False when the email provider failed: the account and invite stand, and POST /v1/admin/agents/{id}/invite sends it again."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "first_name",
+          "last_name",
+          "email",
+          "role",
+          "status",
+          "created_at",
+          "invite",
+          "invite_email_sent"
+        ],
+        "title": "AgentCreatedOut"
+      },
+      "AgentIn": {
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "First Name"
+          },
+          "last_name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Last Name"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es"
+            ],
+            "title": "Locale",
+            "default": "en"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ],
+        "title": "AgentIn",
+        "description": "The only thing this route can create is an agent: the role is not a field."
+      },
       "AmountMetric": {
         "properties": {
           "formula": {
@@ -13991,6 +14391,93 @@
           "showcase"
         ],
         "title": "InterestSource"
+      },
+      "InviteAcceptIn": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Token",
+            "description": "From the link's fragment."
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "New Password",
+            "description": "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token",
+          "new_password"
+        ],
+        "title": "InviteAcceptIn"
+      },
+      "InviteOut": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/InviteState"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sent At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "accepted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "sent_at",
+          "expires_at",
+          "accepted_at"
+        ],
+        "title": "InviteOut"
+      },
+      "InviteResentOut": {
+        "properties": {
+          "invite": {
+            "$ref": "#/components/schemas/InviteOut"
+          },
+          "invite_email_sent": {
+            "type": "boolean",
+            "title": "Invite Email Sent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invite",
+          "invite_email_sent"
+        ],
+        "title": "InviteResentOut"
+      },
+      "InviteState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "expired",
+          "accepted",
+          "revoked"
+        ],
+        "title": "InviteState"
       },
       "JobAddress": {
         "properties": {
@@ -20702,7 +21189,7 @@
         "properties": {
           "staff": {
             "items": {
-              "$ref": "#/components/schemas/StaffMemberOut"
+              "$ref": "#/components/schemas/app__modules__ops__schemas__StaffMemberOut"
             },
             "type": "array",
             "title": "Staff",
@@ -20715,37 +21202,21 @@
         ],
         "title": "StaffList"
       },
-      "StaffMemberOut": {
+      "StaffListOut": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "first_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Name",
-            "description": "Null when missing or showing a contact."
-          },
-          "role": {
-            "$ref": "#/components/schemas/UserRole"
+          "staff": {
+            "items": {
+              "$ref": "#/components/schemas/app__modules__staff__schemas__StaffMemberOut"
+            },
+            "type": "array",
+            "title": "Staff"
           }
         },
         "type": "object",
         "required": [
-          "id",
-          "first_name",
-          "role"
+          "staff"
         ],
-        "title": "StaffMemberOut",
-        "description": "An active agent or admin, as the panel's assignee pickers list them (#82): no contact."
+        "title": "StaffListOut"
       },
       "StaffProDecisionOut": {
         "properties": {
@@ -22666,6 +23137,112 @@
           "zip_code"
         ],
         "title": "ZipOut"
+      },
+      "app__modules__ops__schemas__StaffMemberOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name",
+            "description": "Null when missing or showing a contact."
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "first_name",
+          "role"
+        ],
+        "title": "StaffMemberOut",
+        "description": "An active agent or admin, as the panel's assignee pickers list them (#82): no contact."
+      },
+      "app__modules__staff__schemas__StaffMemberOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "admin"
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "invite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InviteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest invite, or null for an account that never had one."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "first_name",
+          "last_name",
+          "email",
+          "role",
+          "status",
+          "created_at",
+          "invite"
+        ],
+        "title": "StaffMemberOut"
       }
     },
     "securitySchemes": {

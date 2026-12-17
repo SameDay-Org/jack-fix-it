@@ -2,7 +2,8 @@
 
 Public registration only creates customers and pros, by design (#25), so the first admin and
 every BDC agent come from here, run by someone with database access (#155). There is no HTTP
-endpoint.
+endpoint for admins, which only come from here; agents can also be invited from the panel (an
+admin's POST /v1/admin/agents, #721).
 
 - Interactive (no --password-env): asks for the email and the role, then the password twice
   with getpass (never echoed).

@@ -1,6 +1,6 @@
 """The branded layout of every email the API sends (#92 part 1, plan D18.4): the password reset
-code (auth), the receipts (receipts) and the public support form's confirmation (support,
-#643), in English and Spanish by the user's locale.
+code (auth), the receipts (receipts), the public support form's confirmation (support, #643)
+and the staff invite (staff, #721), in English and Spanish by the user's locale.
 
 One layout: the brand's header (the name, green on navy, as the app's tokens), the email's
 paragraphs, and a footer with the email's own reason, the standard service-email line, where
@@ -9,8 +9,9 @@ sends it (RECEIPT_LEGAL_NAME and RECEIPT_MAILING_ADDRESS, those set). Every emai
 text part with the same words.
 
 - Transactional only: no unsubscribe link (none is needed for service mail), no marketing.
-- Nothing is fetched when the email opens: no image, no remote stylesheet or font, no link,
-  no script, so no tracking pixel. Inline styles and tables only, as email clients need.
+- Nothing is fetched when the email opens: no image, no remote stylesheet or font, no script,
+  so no tracking pixel. No email has a link except the staff invite (#721), which has exactly
+  one (`Link`), to the panel's invite page. Inline styles and tables only, as email clients need.
 - Every value that did not come from this file is HTML-escaped (`html.escape`, quotes too):
   names, the category, the city, the amounts, the codes, the subject, the settings. A test
   renders sentinels through every value (tests/test_email_layout.py).
@@ -24,6 +25,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
+from urllib.parse import urlsplit
 
 from app.config import Settings
 
@@ -53,8 +55,24 @@ class Strong:
     text: str
 
 
-# A line is plain text, or segments of which some are bold; a paragraph is one or more lines.
-Line = str | tuple[str | Strong, ...]
+@dataclass(frozen=True)
+class Link:
+    """A link: `text` in the HTML part as an anchor to `url`, `text: url` in the text part. Only
+    the staff invite uses it (#721). The URL must be absolute http(s)."""
+
+    text: str
+    url: str
+
+    def __post_init__(self) -> None:
+        parts = urlsplit(self.url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError("a link must be an absolute http(s) URL")
+
+
+Segment = str | Strong | Link
+# A line is plain text, or segments of which some are bold or a link; a paragraph is one or more
+# lines.
+Line = str | tuple[Segment, ...]
 Paragraph = tuple[Line, ...]
 
 
@@ -144,18 +162,27 @@ def _footer(
 def _plain(line: Line) -> str:
     if isinstance(line, str):
         return line
-    return "".join(part.text if isinstance(part, Strong) else part for part in line)
+    return "".join(_plain_segment(part) for part in line)
+
+
+def _plain_segment(part: Segment) -> str:
+    if isinstance(part, Link):
+        return f"{part.text}: {part.url}"
+    return part.text if isinstance(part, Strong) else part
+
+
+def _escaped_segment(part: Segment) -> str:
+    if isinstance(part, Link):
+        return f'<a href="{html.escape(part.url)}">{html.escape(part.text)}</a>'
+    if isinstance(part, Strong):
+        return f"<strong>{html.escape(part.text)}</strong>"
+    return html.escape(part)
 
 
 def _escaped(line: Line) -> str:
     if isinstance(line, str):
         return html.escape(line)
-    return "".join(
-        f"<strong>{html.escape(part.text)}</strong>"
-        if isinstance(part, Strong)
-        else html.escape(part)
-        for part in line
-    )
+    return "".join(_escaped_segment(part) for part in line)
 
 
 def _paragraphs(paragraphs: Sequence[Paragraph], style: str) -> str:

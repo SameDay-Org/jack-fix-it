@@ -71,6 +71,9 @@ environment as **shared variables** referenced from both services, so the two ne
 | `RATE_LIMIT_KEY_SECRET`            | required; random, at least 32 characters, one per environment               | yes             | #137       |
 | `WEB_SERVICE_KEY`                  | required; random, at least 32 characters; the web's own key, the same       | yes             | #409       |
 | `REFRESH_ROTATION_SECRET`          | required; random, at least 32 characters, one per environment               | yes             | #152       |
+| `PANEL_INVITE_URL`                 | the panel's `/admin/invite` page, e.g. `https://<web domain>/admin/invite`, no query or fragment, https in staging and production; unset: an admin cannot invite an agent (503). Resend click tracking must stay off, or the token passes through Resend's redirect | no | #721 |
+| `STAFF_INVITE_TTL_SECONDS`         | optional; `259200` (72 hours) by default                                    | no              | #721       |
+| `STAFF_INVITE_DAILY_LIMIT`         | optional; `5` invites per agent per 24 hours by default                     | no              | #721       |
 | `REFRESH_REUSE_GRACE_SECONDS`      | optional; `30` by default                                                   | no              | #152       |
 | `TWILIO_ACCOUNT_SID`               | required                                                                    | no              | D4.3 (#26) |
 | `TWILIO_AUTH_TOKEN`                | required                                                                    | yes             | D4.3 (#26) |

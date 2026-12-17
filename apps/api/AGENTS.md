@@ -258,6 +258,20 @@ them idempotent: they can run twice.
   accept terms and privacy, pros also the pro agreement (`terms.types.KINDS_BY_ROLE`).
   `GET /v1/me/terms`, `POST /v1/me/terms-acceptance` (idempotent per user, kind and version) and
   `UserOut.terms_required`, which every `UserOut` carries (register, login, refresh, `/me`).
+- **Staff accounts (#721).** An admin invites a BDC agent (`app/modules/staff/`): `POST
+  /v1/admin/agents` (`AdminUser`) makes the account with a password nobody knows (a throwaway
+  Argon2 hash, so a login costs the same) and one `staff_invites` row, audited by `record`
+  (`staff.invite`), then emails `<PANEL_INVITE_URL>#token=<token>`. The token is
+  `secrets.token_urlsafe(32)`, in the fragment so no log or Referer holds it; only its SHA-256
+  hex is stored (as a refresh token) and the raw value exists only in the email. `POST
+  /v1/staff-invites/accept` (public, `PUBLIC_ROUTES`, `limit_per_caller_ip`) spends it: one 400
+  `invalid_invite` for every bad token, the password length checked first, every session
+  revoked, audited by the agent (`record_staff_action`). `POST /v1/admin/agents/{id}/invite`
+  replaces the open invite (the old link dies; at most `STAFF_INVITE_DAILY_LIMIT` per agent per
+  24 h, counted in the database) and `GET /v1/admin/agents` lists the team. Lock order for every
+  writer of an invite: the agent's users row (`get_for_update`), then its invite rows. The invite
+  email is the one email with a link (`email_layout.Link`); Resend click tracking must stay off.
+  Admins are still made only by `scripts/create_staff_user.py`.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the
