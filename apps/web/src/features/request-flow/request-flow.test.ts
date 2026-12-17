@@ -991,6 +991,8 @@ describe("posting, never a GET (#744)", () => {
     await mount();
     expect(method()).toBe("post");
     expect(button(TEXT.next).disabled).toBe(false);
+    // The server's "not ready" line is gone once the script runs (#750).
+    expect(text()).not.toContain(TEXT.notReady);
   });
 
   it("posts every step's form on the way to the review", async () => {

@@ -18,6 +18,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/input";
+import { useRunning } from "@/lib/public-form/running";
 
 import { FOLLOWUP_NOTE_MAX_LENGTH, NOTE_MAX_LENGTH, type OpsError, type OpsState } from "../ops";
 
@@ -324,7 +325,7 @@ function NoteForm({
   const { state, pending, submit } = useOps(action, () => setBody(""));
   const id = useId();
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-2">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-2">
       <Label htmlFor={`${id}-body`}>{text.note.label}</Label>
       <textarea
         id={`${id}-body`}
@@ -365,7 +366,7 @@ function ClassifyForm({
   const { state, pending, submit } = useOps(action);
   const id = useId();
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-2">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-2">
       <Label htmlFor={`${id}-category`}>{text.classify.label}</Label>
       <select
         id={`${id}-category`}
@@ -410,7 +411,7 @@ function FollowupForm({
   const { state, pending, submit } = useOps(action, () => setNote(""));
   const id = useId();
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-3">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-3">
       <p className="text-sm text-gray-500">{text.followup.zone}</p>
       <div className="flex flex-wrap gap-3">
         <div className="flex flex-col gap-1">
@@ -476,12 +477,15 @@ function FollowupForm({
 /** One press records the first contact (the API keeps the first one if pressed again). */
 function ContactedButton({ action, text }: { action: PressAction; text: ActionBarText }) {
   const { state, pending, submit } = useOps(() => action());
+  const running = useRunning();
   return (
-    <form onSubmit={submit} className="flex flex-col items-start gap-1">
+    <form method="post" onSubmit={submit} className="flex flex-col items-start gap-1">
+      {/* In the server's HTML: the press waits for the script (#750). */}
       <Button
         type="submit"
         size="sm"
         variant="secondary"
+        disabled={!running}
         aria-disabled={pending ? true : undefined}
         className={pending ? "cursor-default opacity-60" : undefined}
       >
@@ -542,12 +546,15 @@ export function FollowupDone({
     () => keep?.(id, null),
     (error) => keep?.(id, error),
   );
+  const running = useRunning();
   return (
-    <form onSubmit={submit} className="flex flex-col items-start gap-1">
+    <form method="post" onSubmit={submit} className="flex flex-col items-start gap-1">
+      {/* In the server's HTML: the press waits for the script (#750). */}
       <Button
         type="submit"
         size="sm"
         variant="secondary"
+        disabled={!running}
         aria-disabled={pending ? true : undefined}
         className={pending ? "cursor-default opacity-60" : undefined}
       >
