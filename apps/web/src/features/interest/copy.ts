@@ -11,7 +11,7 @@ export function interestText(t: TFunction): InterestText {
     consent: t("showcase.interest.consent"),
     privacy: t("showcase.interest.privacy"),
     submit: t("showcase.interest.submit"),
-    noScript: t("showcase.interest.noScript"),
+    notReady: t("showcase.interest.notReady"),
     sending: t("showcase.interest.sending"),
     joined: t("showcase.interest.joined"),
     honeypot: t("showcase.interest.honeypot"),

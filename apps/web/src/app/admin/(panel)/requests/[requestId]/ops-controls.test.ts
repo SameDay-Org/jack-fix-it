@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
@@ -72,29 +73,28 @@ afterEach(() => {
   refresh.mockReset();
 });
 
-async function mount(props: Partial<Parameters<typeof ActionBar>[0]> = {}): Promise<void> {
+function barProps(): Parameters<typeof ActionBar>[0] {
   const idle = vi.fn<FormAction>(async () => ({ error: null, saved: true }));
-  await act(async () =>
-    root.render(
-      createElement(ActionBar, {
-        allowed: true,
-        heldText: "Sam holds this request: take it to act on it.",
-        addNote: idle,
-        markContacted: async () => ({ error: null, saved: true }),
-        classify: idle,
-        schedule: idle,
-        contacted: false,
-        canClassify: true,
-        categories: CATEGORIES,
-        currentCategoryId: "c2",
-        staff: null,
-        selfId: SELF,
-        days: { min: "2026-11-19", max: "2026-12-19" },
-        text: TEXT,
-        ...props,
-      }),
-    ),
-  );
+  return {
+    allowed: true,
+    heldText: "Sam holds this request: take it to act on it.",
+    addNote: idle,
+    markContacted: async () => ({ error: null, saved: true }),
+    classify: idle,
+    schedule: idle,
+    contacted: false,
+    canClassify: true,
+    categories: CATEGORIES,
+    currentCategoryId: "c2",
+    staff: null,
+    selfId: SELF,
+    days: { min: "2026-11-19", max: "2026-12-19" },
+    text: TEXT,
+  };
+}
+
+async function mount(props: Partial<Parameters<typeof ActionBar>[0]> = {}): Promise<void> {
+  await act(async () => root.render(createElement(ActionBar, { ...barProps(), ...props })));
 }
 
 function button(label: string): HTMLButtonElement {
@@ -331,5 +331,37 @@ describe("a Mark done refusal once the refresh takes the row away (#499 round 1)
     await click(button("Mark done"));
     expect(alerts()).toEqual([]);
     expect(container.textContent).toContain("Saved.");
+  });
+});
+
+describe("posting, never a GET (#750)", () => {
+  const forms = (html: string) => html.match(/<form[^>]*>/g) ?? [];
+
+  it("in the server's HTML, Mark contacted and Mark done post and wait for the script", () => {
+    const bar = renderToStaticMarkup(createElement(ActionBar, barProps()));
+    const done = renderToStaticMarkup(
+      createElement(FollowupDone, { id: "f1", action: vi.fn(), label: "Mark done", text: TEXT }),
+    );
+
+    // The bar's panels are closed: its one form is Mark contacted's.
+    for (const html of [bar, done]) {
+      expect(forms(html)).toEqual([expect.stringContaining('method="post"')]);
+      // Its one submit button waits for the script; the panel openers are plain buttons.
+      expect(html.match(/<button[^>]*type="submit"[^>]*>/g)).toEqual([
+        expect.stringMatching(/\sdisabled=""/),
+      ]);
+    }
+  });
+
+  it("in the browser, every form posts and the presses work", async () => {
+    await mount();
+    expect(button("Mark contacted").disabled).toBe(false);
+    const methods = [button("Mark contacted").closest("form")?.getAttribute("method")];
+    for (const opener of [TEXT.note.open, TEXT.classify.open, TEXT.followup.open]) {
+      await click(button(opener));
+      const panel = document.getElementById(button(opener).getAttribute("aria-controls") ?? "");
+      methods.push(panel?.querySelector("form")?.getAttribute("method"));
+    }
+    expect(methods).toEqual(["post", "post", "post", "post"]);
   });
 });

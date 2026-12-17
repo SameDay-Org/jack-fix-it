@@ -107,6 +107,11 @@ export type RequestFlowText = {
   check: string;
   /** While the later steps are on their way (a slow connection). */
   loading: string;
+  /**
+   * Shown until the form's script runs: while it loads, and for good if scripting is off or the
+   * script never arrives (Send stays disabled then).
+   */
+  notReady: string;
   /** When the later steps' code did not come: what to do, and the button that asks again. */
   loadFailed: { title: string; body: string; retry: string };
   zip: {
