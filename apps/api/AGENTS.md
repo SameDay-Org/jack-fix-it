@@ -338,6 +338,14 @@ them idempotent: they can run twice.
   forwarded address behind a valid key, else the socket's, never a 401.
   `POST /v1/web/requests` checks the key and caps the body (`Content-Length`,
   `WEB_REQUEST_MAX_BODY_BYTES`) before FastAPI reads it (`WebServiceBodyRoute`).
+- **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
+  and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
+  than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
+  unlike the auth limits, which fail open: each ticket costs a confirmation email on the account
+  the password reset codes share. `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP` (default 60) caps the
+  confirmations across all visitors per hour (`ConfirmationBudget`, taken after the ticket is
+  stored): past it the ticket stays, no email goes, and `support_confirmation_cap_reached` is
+  logged (ticket id only); a count that cannot be taken sends no email either.
 
 ## Stripe webhooks (#40, #280)
 
