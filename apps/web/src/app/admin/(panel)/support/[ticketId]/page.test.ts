@@ -180,6 +180,69 @@ describe("support ticket page", () => {
     expect(page).not.toContain("No name on file");
   });
 
+  /** A visitor's ticket from the public form (#643): no account, the contact they gave. */
+  const visitorTicket = (extra: Parameters<typeof ticket>[0] = {}) =>
+    ticket({
+      user_id: null,
+      user_first_name: null,
+      role: "visitor",
+      contact_name: "Ana Visitor",
+      contact_email: "ana.visitor+1@example.com",
+      ...extra,
+    });
+
+  /** The href of every link that is not a page of the panel. */
+  const outsideLinks = (page: string) =>
+    [...page.matchAll(/<a [^>]*href="([^"]+)"/g)]
+      .map(([, href]) => href ?? "")
+      .filter((href) => !href.startsWith("/"));
+
+  it.each([
+    ["en", "From", "Email", "Visitor"],
+    ["es", "De", "Correo", "Visitante"],
+  ] as const)(
+    "names a visitor's contact, with an email link and no phone (%s, #710)",
+    async (locale, from, email, role) => {
+      api(() => Response.json(visitorTicket()), locale);
+
+      const page = await render();
+      const text = page.replaceAll(/<[^>]+>/g, " ").replaceAll(/\s+/g, " ");
+
+      expect(text).toContain(`${from} Ana Visitor ${role}`);
+      expect(text).toContain(`${email} ana.visitor+1@example.com`);
+      expect(outsideLinks(page)).toEqual(["mailto:ana.visitor%2B1@example.com"]);
+      expect(page).not.toMatch(/href="(tel|sms):/);
+      expect(text).not.toContain("No name on file");
+      expect(text).not.toContain("Sin nombre registrado");
+    },
+  );
+
+  it("shows a visitor's name and email as text: markup stays inert (#710)", async () => {
+    api(() =>
+      Response.json(
+        visitorTicket({ contact_name: "<b>Ana</b>", contact_email: "a<i>x</i>@example.com" }),
+      ),
+    );
+
+    const html = await markup();
+
+    expect(html).toContain("&lt;b&gt;Ana&lt;/b&gt;");
+    expect(html).not.toContain("<b>Ana</b>");
+    expect(html).not.toContain("<i>x</i>");
+  });
+
+  it("names no contact on a customer's ticket, even if the API sent one (#710)", async () => {
+    api(() =>
+      Response.json(ticket({ contact_name: "Someone Else", contact_email: "else@example.com" })),
+    );
+
+    const page = await render();
+
+    expect(page).not.toContain("Someone Else");
+    expect(page).not.toContain("else@example.com");
+    expect(page).not.toContain("mailto:");
+  });
+
   it("speaks the staff member's language", async () => {
     api(() => Response.json(ticket({ user_first_name: null })), "es");
 

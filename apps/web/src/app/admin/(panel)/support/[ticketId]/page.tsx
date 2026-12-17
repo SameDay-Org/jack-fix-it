@@ -10,13 +10,15 @@ import { ApiError, apiGet } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 
 import { LocalTime } from "../../local-time";
-import { requestHref } from "../../queue/queue";
+import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, SUPPORT_PATH, type Ticket } from "../tickets";
 import { StatusControl } from "./status-control";
 
 const REQUEST_LINK =
   "rounded-sm font-mono font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+const EMAIL_LINK =
+  "rounded-sm font-semibold break-all text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
 /** The ticket, or why there is none to show. */
 async function loadTicket(
@@ -35,7 +37,9 @@ async function loadTicket(
 
 /**
  * One support ticket: who wrote it, about what, the message as they typed it, and the status
- * control. An id that is not a UUID never reaches the API.
+ * control. A visitor's ticket (the public form, #643) has no account: it names the contact the
+ * visitor gave, with an email link to answer at (no phone: the form asks for none). An id that
+ * is not a UUID never reaches the API.
  */
 export default async function TicketPage({ params }: { params: Promise<{ ticketId: string }> }) {
   // Cached per request: the layout already asked the API who this is.
@@ -46,6 +50,9 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   const ticket = isUuid(ticketId) ? await loadTicket(await staffAuth(), ticketId) : "not_found";
   // A ticket that does not exist answers 404, with its own heading (not-found.tsx, #494).
   if (ticket === "not_found") notFound();
+  const visitor = ticket !== "error" && ticket.role === "visitor";
+  const email = visitor ? ticket.contact_email : null;
+  const mailto = email ? contactLinks({ phone: null, email }).mailto : null;
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
@@ -73,12 +80,28 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
               <dt className="text-gray-500">{t("admin.support.detail.from")}</dt>
               <dd className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="font-semibold break-words">
-                  {ticket.user_deleted
-                    ? t("admin.deletedUser")
-                    : (ticket.user_first_name ?? t("admin.support.noName"))}
+                  {visitor
+                    ? (ticket.contact_name ?? t("admin.support.noName"))
+                    : ticket.user_deleted
+                      ? t("admin.deletedUser")
+                      : (ticket.user_first_name ?? t("admin.support.noName"))}
                 </span>
                 <Badge variant="muted">{t(`admin.support.role.${ticket.role}`)}</Badge>
               </dd>
+              {email ? (
+                <>
+                  <dt className="text-gray-500">{t("admin.support.detail.email")}</dt>
+                  <dd className="min-w-0">
+                    {mailto ? (
+                      <a href={mailto} className={EMAIL_LINK}>
+                        {email}
+                      </a>
+                    ) : (
+                      <span className="break-all">{email}</span>
+                    )}
+                  </dd>
+                </>
+              ) : null}
               <dt className="text-gray-500">{t("admin.support.detail.sent")}</dt>
               <dd>
                 <LocalTime iso={ticket.created_at} locale={locale} />
