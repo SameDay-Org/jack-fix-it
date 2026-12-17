@@ -312,11 +312,11 @@ describe("SignUpScreen: consent (#599)", () => {
     jest
       .mocked(register)
       .mockImplementation(async () => signIn({ ...user, role: "pro", terms_required: true }));
-    jest.mocked(apiPost).mockImplementation(async (_path, body) => ({
-      ...(body as { kind: TermsDocument["kind"]; version: string }),
-      accepted: true,
+    // The app reads nothing from the acceptance's answer.
+    jest.mocked(apiPost).mockResolvedValue({
+      ...inForce("terms", "terms-v2", true),
       accepted_at: "2026-12-17T00:00:00Z",
-    }));
+    });
   });
 
   it("Create account waits for the box; Return on the password sends nothing and says why", async () => {

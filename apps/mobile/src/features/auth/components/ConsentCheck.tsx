@@ -29,7 +29,8 @@ type ConsentCheckProps = {
 /**
  * The sign-up's consent: an unchecked box and the line it agrees to, each document in the line a
  * link to its published page (in the in-app browser). The box is a 48 dp checkbox named by the
- * whole line; the links stay separate targets, so opening one never checks the box.
+ * whole line, its mark flush with the fields' edge (a circle: the smallest radius token is half of
+ * it); the links stay separate targets, so opening one never checks the box.
  */
 export function ConsentCheck({ role, checked, onChange, disabled, testID }: ConsentCheckProps) {
   const { t } = useTranslation();
@@ -44,14 +45,14 @@ export function ConsentCheck({ role, checked, onChange, disabled, testID }: Cons
   );
 
   return (
-    <View className="-ml-3 flex-row items-start">
+    <View className="flex-row items-start">
       <Pressable
         accessibilityRole="checkbox"
         accessibilityLabel={plainText(t(CONSENT_LINE[role]))}
         accessibilityState={{ checked, disabled: disabled ?? false }}
         disabled={disabled}
         onPress={() => onChange(!checked)}
-        className="h-12 w-12 items-center justify-center"
+        className="h-12 w-12 justify-center"
         testID={testID}
       >
         <View
@@ -63,16 +64,21 @@ export function ConsentCheck({ role, checked, onChange, disabled, testID }: Cons
           {checked ? <ControlIcon name="check" size={20} color={tokens.colors.white} /> : null}
         </View>
       </Pressable>
-      <Text className="flex-1 pt-3 text-callout text-navy-900">
-        <Trans
-          i18nKey={CONSENT_LINE[role]}
-          components={{
-            terms: link("terms"),
-            privacy: link("privacy"),
-            proAgreement: link("pro_agreement"),
-          }}
-        />
-      </Text>
+      {/* The offset sits on a view, never on the text: Android finds the link under a finger
+          without the text's own padding (a tap landed a line below) and dropped the links'
+          underline once the line rendered again. */}
+      <View className="flex-1 pt-3">
+        <Text className="text-callout text-navy-900">
+          <Trans
+            i18nKey={CONSENT_LINE[role]}
+            components={{
+              terms: link("terms"),
+              privacy: link("privacy"),
+              proAgreement: link("pro_agreement"),
+            }}
+          />
+        </Text>
+      </View>
     </View>
   );
 }
