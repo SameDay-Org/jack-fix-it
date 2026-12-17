@@ -1,18 +1,23 @@
-"""Support tickets as their writer and staff see them ("Talk to Jack", #274).
+"""Support tickets as their writer and staff see them ("Talk to Jack", #274), and the public
+form's (#643).
 
 The message is the writer's own text, stored as typed. Only the staff ticket detail returns it:
-no list carries it, not even the writer's own, and no other user ever reads it.
+no list carries it, not even the writer's own, and no other user ever reads it. A visitor's
+contact (name, email) is in the staff detail only too.
 """
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.modules.addresses.schemas import NO_NUL
+from app.modules.auth.schemas import NormalizedEmail
 from app.modules.support.models import (
     APP_VERSION_MAX_LENGTH,
+    CONTACT_EMAIL_MAX_LENGTH,
+    CONTACT_NAME_MAX_LENGTH,
     MESSAGE_MAX_LENGTH,
     TicketPlatform,
     TicketRole,
@@ -36,6 +41,17 @@ AppVersion = Annotated[
         min_length=1,
         max_length=APP_VERSION_MAX_LENGTH,
         pattern=r"^[0-9A-Za-z][0-9A-Za-z .()+_-]*$",
+    ),
+]
+
+
+# The public form's honeypot (#643): a field people never see. Bounded so it carries no body of
+# its own.
+HONEYPOT_MAX_LENGTH: Final = 200
+ContactName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=CONTACT_NAME_MAX_LENGTH, pattern=NO_NUL
     ),
 ]
 
@@ -65,6 +81,34 @@ class SupportTicketIn(BaseModel):
     )
 
 
+class PublicSupportTicketIn(BaseModel):
+    """The public support form (#643): a visitor with no account, or one who cannot sign in."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: ContactName = Field(
+        description=f"Who is writing, trimmed: 1 to {CONTACT_NAME_MAX_LENGTH} characters."
+    )
+    # The address validator refuses one over 254 characters (CONTACT_EMAIL_MAX_LENGTH).
+    email: NormalizedEmail = Field(
+        description="Where the team answers, trimmed and lowercased: a valid address, at most "
+        f"{CONTACT_EMAIL_MAX_LENGTH} characters. A confirmation is sent to it."
+    )
+    topic: TicketTopic = Field(description="What the ticket is about.")
+    message: Message = Field(
+        description="The text, trimmed. Stored as typed and read by the team only."
+    )
+    website: str = Field(
+        default="",
+        max_length=HONEYPOT_MAX_LENGTH,
+        description="The form's honeypot, hidden from people: leave it empty. A request with "
+        "it filled in is answered as usual and stored nowhere.",
+    )
+    locale: Literal["en", "es"] = Field(
+        default="en", description="The page's language: the confirmation email's."
+    )
+
+
 class SupportTicketCreatedOut(_Out):
     id: uuid.UUID
     status: TicketStatus = Field(description="open: a new ticket waits for the team.")
@@ -89,13 +133,19 @@ class MySupportTicketPage(_Out):
 
 class StaffSupportTicketItem(_Out):
     id: uuid.UUID
-    user_id: uuid.UUID = Field(description="Who wrote the ticket.")
+    user_id: uuid.UUID | None = Field(
+        description="Who wrote the ticket; null for a visitor's, from the public form (role "
+        "visitor), whose contact is in the ticket's detail."
+    )
     user_first_name: str | None = Field(
         description="The writer's first name alone; null when they have none or it shows a "
         "contact detail."
     )
     user_deleted: bool = deleted_party("writer")
-    role: TicketRole = Field(description="The writer's role when they wrote the ticket.")
+    role: TicketRole = Field(
+        description="The writer's role when they wrote the ticket; visitor: the public form, "
+        "no account."
+    )
     topic: TicketTopic
     job_id: uuid.UUID | None = Field(description="The job the ticket is about, if any.")
     job_request_id: uuid.UUID | None = Field(
@@ -120,6 +170,13 @@ class StaffSupportTicketOut(StaffSupportTicketItem):
     closed_at: datetime | None = Field(description="Set while the ticket is closed.")
     app_version: str | None
     platform: TicketPlatform | None
+    contact_name: str | None = Field(
+        description="A visitor's name as typed in the public form; null for an app user's "
+        "ticket. It may hold contact details."
+    )
+    contact_email: str | None = Field(
+        description="The address to answer a visitor at; null for an app user's ticket."
+    )
     updated_at: datetime
 
 

@@ -1,6 +1,7 @@
 """The branded email layout (#92 part 1, plan D18.4): every email the API sends (the password
-reset code and the receipts) in one layout, English and Spanish by the user's locale, a plain
-text part, a footer from the settings, every dynamic value HTML-escaped, nothing fetched.
+reset code, the receipts and the public support form's confirmation, #643) in one layout,
+English and Spanish by the user's locale, a plain text part, a footer from the settings,
+every dynamic value HTML-escaped, nothing fetched.
 
 Snapshots: tests/email_snapshots/. After a deliberate change to the layout or the copy, run
 `UPDATE_EMAIL_SNAPSHOTS=1 uv run pytest tests/test_email_layout.py` and review the diff.
@@ -32,6 +33,7 @@ from app.modules.receipts.email_copy import (
     payment_receipt_email,
     tip_receipt_email,
 )
+from app.modules.support.email_copy import TICKET_RECEIVED_COPY, ticket_received_email
 from tests.test_receipt_emails import FORBIDDEN
 
 SNAPSHOTS: Final = Path(__file__).parent / "email_snapshots"
@@ -78,7 +80,12 @@ def every_email(locale: str, sender: SenderIdentity = FULL) -> dict[str, EmailCo
         "tip_receipt": tip_receipt_email(
             receipt_facts(locale, sender, lines=((COPY[locale].tip, 1_500),), total_cents=1_500)
         ),
+        "support_ticket_received": ticket_received_email(locale, sender=sender),
     }
+
+
+# The emails to an address that may have no account (#643): their footer names none.
+WITHOUT_ACCOUNT: Final = frozenset({"support_ticket_received"})
 
 
 # --- One layout, both languages, a plain text part -------------------------------------------
@@ -88,16 +95,18 @@ def every_email(locale: str, sender: SenderIdentity = FULL) -> dict[str, EmailCo
 def test_every_email_is_in_the_layout_in_the_users_language(language: str) -> None:
     footer = FOOTER[language]
     for name, email in every_email(language).items():
+        service = footer.service_without_account if name in WITHOUT_ACCOUNT else footer.service
         assert email.html.startswith("<!doctype html>"), name
         assert f'<html lang="{language}">' in email.html
         assert f"<title>{html.escape(email.subject)}</title>" in email.html
         assert f">{BRAND}</td>" in email.html  # the header
-        assert html.escape(footer.service) in email.html
+        assert html.escape(service) in email.html
+        assert (footer.service in email.text) is (name not in WITHOUT_ACCOUNT), name
         assert html.escape(footer.ask_by_email.format(email=FULL.support_email)) in email.html
         assert email.text.startswith(f"{BRAND}\n\n")
         assert "\n\n--\n" in email.text
         assert email.text.endswith(
-            f"{footer.service}\n"
+            f"{service}\n"
             f"{footer.ask_by_email.format(email=FULL.support_email)}\n"
             f"{LEGAL_NAME} · 100 Main St, Orlando FL 32801\n"
         ), name
@@ -159,8 +168,9 @@ def test_a_locale_without_copy_is_english() -> None:
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_without_settings_the_footer_points_to_help_in_the_app(language: str) -> None:
     footer = FOOTER[language]
-    for email in every_email(language, NO_IDENTITY).values():
-        assert email.text.endswith(f"{footer.service}\n{footer.ask_in_app}\n")
+    for name, email in every_email(language, NO_IDENTITY).items():
+        service = footer.service_without_account if name in WITHOUT_ACCOUNT else footer.service
+        assert email.text.endswith(f"{service}\n{footer.ask_in_app}\n")
         assert "@" not in email.text.split("\n--\n")[1]
 
 
@@ -273,6 +283,8 @@ def test_the_layout_and_reset_copy_promise_nothing_the_legal_rule_forbids(langua
     strings = [getattr(FOOTER[language], field.name) for field in fields(FOOTER[language])]
     reset = PASSWORD_RESET_CODE[language]
     strings += [getattr(reset, field.name) for field in fields(reset)]
+    received = TICKET_RECEIVED_COPY[language]
+    strings += [getattr(received, field.name) for field in fields(received)]
     for email in every_email(language).values():
         strings += [email.subject, email.text]
 
@@ -300,6 +312,9 @@ def _snapshots() -> dict[str, str]:
         ).html
         found[f"payment_receipt_injected_{language}.html"] = payment_receipt_email(
             receipt_facts(language, injected, first_name=INJECTION, city=INJECTION)
+        ).html
+        found[f"support_ticket_received_{language}.html"] = ticket_received_email(
+            language, sender=FULL
         ).html
     return found
 

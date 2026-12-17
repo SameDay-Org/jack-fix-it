@@ -407,11 +407,12 @@ class OpsQueueService:
             customer=CardCustomer(
                 id=customer.id,
                 # A deleted account's name is never shown, even one a late write left before
-                # the second erasure: the card's customer_deleted says so (#590, 3B).
+                # the second erasure: the card's customer_deleted says so (#590, 3B). Nor its
+                # contact: no phone, and no placeholder address to write to (#594).
                 first_name=None if item.customer_deleted else customer.first_name,
                 last_name=None if item.customer_deleted else customer.last_name,
-                phone=customer.phone,
-                email=customer.email,
+                phone=None if item.customer_deleted else customer.phone,
+                email=None if item.customer_deleted else customer.email,
                 language=request.language,
                 has_account=True,
             )

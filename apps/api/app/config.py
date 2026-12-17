@@ -734,6 +734,9 @@ class Settings(BaseSettings):
     support_ticket_create_window_seconds: int = Field(default=3_600, gt=0)
     # How long a ticket create's Idempotency-Key answers its retries with the ticket (#380).
     support_ticket_idempotency_window_seconds: int = Field(default=86_400, gt=0)
+    # The public support form (#643): tickets per visitor address, and per email, per window.
+    support_public_ticket_limit: int = Field(default=5, gt=0)
+    support_public_ticket_window_seconds: int = Field(default=3_600, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)

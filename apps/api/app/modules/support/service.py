@@ -3,6 +3,12 @@ team from the app's Help page, and the team works the tickets in the panel.
 
 - Who writes: the app's users (customer, pro). The ticket keeps the writer's role as it was.
   Rate-limited per user (the router).
+- The public form (#643): a visitor with no account, or one who cannot sign in, writes through
+  POST /v1/support/public-tickets. The ticket has no user: its role is visitor and its contact
+  (name, email) is stored with it. Rate-limited per visitor address and per email (the router).
+  A filled honeypot answers as a create would and stores and sends nothing. After the commit a
+  confirmation goes to the email ("support-ticket-received", support.email_copy): fixed words
+  only, nothing the visitor typed. A send that fails is logged and the ticket stands.
 - A create may carry an Idempotency-Key (#380), a UUID the app makes once per draft. Within
   SUPPORT_TICKET_IDEMPOTENCY_WINDOW_SECONDS a repeat of the writer's key answers the ticket it
   made (200, not 201) and writes nothing; the same key with another body is a 409. Two creates
@@ -25,8 +31,8 @@ team from the app's Help page, and the team works the tickets in the panel.
   the ticket is closed.
 - Lists: newest first by (created_at, id), with a cursor.
 
-Never logged: the message, the writer's name or the app version. Logs carry ids, the role, the
-topic and statuses.
+Never logged: the message, the writer's name or the app version, nor a visitor's name or
+email. Logs carry ids, the role, the topic and statuses.
 """
 
 import base64
@@ -42,8 +48,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.db import violated_constraint
+from app.email_layout import SenderIdentity
 from app.errors import ForbiddenError
 from app.idempotency import body_fingerprint, same_body
+from app.integrations.email import EmailSender, EmailUnavailableError
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import (
     ActorNotStaffError,
@@ -54,6 +62,7 @@ from app.modules.audit.types import (
 from app.modules.jobs.service import JobPartiesReader
 from app.modules.pros.service import ProService
 from app.modules.requests.service import CustomerRequestReader
+from app.modules.support.email_copy import TICKET_RECEIVED, ticket_received_email
 from app.modules.support.errors import (
     IdempotencyKeyReusedError,
     InvalidTicketInputError,
@@ -70,6 +79,7 @@ from app.modules.support.repository import Before, JobRequest, SupportTicketRepo
 from app.modules.support.schemas import (
     MySupportTicketOut,
     MySupportTicketPage,
+    PublicSupportTicketIn,
     StaffSupportTicketItem,
     StaffSupportTicketOut,
     StaffSupportTicketPage,
@@ -90,6 +100,7 @@ class SupportConfig:
     list_default_limit: int
     list_max_limit: int
     idempotency_window_seconds: int
+    sender: SenderIdentity  # the confirmation email's footer (#643, #92)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "SupportConfig":
@@ -97,6 +108,7 @@ class SupportConfig:
             list_default_limit=settings.request_list_default_limit,
             list_max_limit=settings.request_list_max_limit,
             idempotency_window_seconds=settings.support_ticket_idempotency_window_seconds,
+            sender=SenderIdentity.from_settings(settings),
         )
 
 
@@ -210,6 +222,53 @@ class SupportTicketService:
         )
         return CreatedTicket(ticket=_created_out(ticket), created=True)
 
+    async def create_public(
+        self, data: PublicSupportTicketIn, email: EmailSender
+    ) -> SupportTicketCreatedOut:
+        """A visitor's ticket from the public form (#643), committed, then its confirmation
+        email; see the module doc. Answers what an app user's create answers: never the
+        message or the email."""
+        if data.website:
+            # A bot filled what people never see: the same answer, nothing stored or sent.
+            logger.info("support_public_ticket_honeypot")
+            return SupportTicketCreatedOut(
+                id=uuid.uuid4(), status=TicketStatus.OPEN, created_at=datetime.now(UTC)
+            )
+        ticket = await self._tickets.add(
+            SupportTicket(
+                user_id=None,
+                role=TicketRole.VISITOR,
+                topic=data.topic,
+                message=data.message,
+                contact_name=data.name,
+                contact_email=data.email,
+            )
+        )
+        await self._session.commit()
+        logger.info(
+            "support_ticket_created",
+            extra={
+                "ticket_id": str(ticket.id),
+                "role": TicketRole.VISITOR.value,
+                "topic": ticket.topic.value,
+            },
+        )
+        content = ticket_received_email(data.locale, sender=self._config.sender)
+        try:
+            # One email per ticket, however many times the provider is asked.
+            await email.send(
+                data.email,
+                content.subject,
+                content.text,
+                content.html,
+                idempotency_key=f"{TICKET_RECEIVED}:{ticket.id}",
+            )
+        except EmailUnavailableError:
+            logger.error(
+                "support_ticket_confirmation_unavailable", extra={"ticket_id": str(ticket.id)}
+            )
+        return _created_out(ticket)
+
     async def mine(
         self, user: UserAccount, *, limit: int | None, cursor: str | None
     ) -> MySupportTicketPage:
@@ -242,7 +301,7 @@ class SupportTicketService:
         size = self._size(limit)
         rows = await self._tickets.page(status=status, limit=size + 1, before=before)
         page, more = rows[:size], len(rows) > size
-        names = await self._users.first_names({ticket.user_id for ticket in page})
+        names = await self._users.first_names(_writers(page))
         requests = await self._job_requests(page)
         return StaffSupportTicketPage(
             items=[_item(ticket, names, _request_of(ticket, requests)) for ticket in page],
@@ -298,7 +357,7 @@ class SupportTicketService:
         return await self._detail(ticket)
 
     async def _detail(self, ticket: SupportTicket) -> StaffSupportTicketOut:
-        names = await self._users.first_names({ticket.user_id})
+        names = await self._users.first_names(_writers([ticket]))
         request = _request_of(ticket, await self._job_requests([ticket]))
         return StaffSupportTicketOut(
             **_item(ticket, names, request).model_dump(),
@@ -306,6 +365,8 @@ class SupportTicketService:
             closed_at=ticket.closed_at,
             app_version=ticket.app_version,
             platform=ticket.platform,
+            contact_name=ticket.contact_name,
+            contact_email=ticket.contact_email,
             updated_at=ticket.updated_at,
         )
 
@@ -322,6 +383,11 @@ class SupportTicketService:
         return min(limit or self._config.list_default_limit, self._config.list_max_limit)
 
 
+def _writers(tickets: list[SupportTicket]) -> set[uuid.UUID]:
+    """The app users who wrote `tickets`: a visitor's ticket has none (#643)."""
+    return {ticket.user_id for ticket in tickets if ticket.user_id is not None}
+
+
 def _request_of(ticket: SupportTicket, requests: dict[uuid.UUID, JobRequest]) -> JobRequest | None:
     return None if ticket.job_id is None else requests.get(ticket.job_id)
 
@@ -329,11 +395,13 @@ def _request_of(ticket: SupportTicket, requests: dict[uuid.UUID, JobRequest]) ->
 def _item(
     ticket: SupportTicket, names: PartyNames, request: JobRequest | None
 ) -> StaffSupportTicketItem:
+    writer = ticket.user_id
     return StaffSupportTicketItem(
         id=ticket.id,
-        user_id=ticket.user_id,
-        user_first_name=names.get(ticket.user_id),
-        user_deleted=names.is_deleted(ticket.user_id),
+        user_id=writer,
+        # A visitor's ticket (#643): no user, so no name here; its contact is in the detail.
+        user_first_name=None if writer is None else names.get(writer),
+        user_deleted=writer is not None and names.is_deleted(writer),
         role=ticket.role,
         topic=ticket.topic,
         job_id=ticket.job_id,

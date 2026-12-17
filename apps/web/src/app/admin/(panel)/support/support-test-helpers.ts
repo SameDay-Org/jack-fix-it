@@ -46,6 +46,8 @@ export function ticket(extra: Partial<Ticket> = {}): Ticket {
     closed_at: null,
     app_version: null,
     platform: null,
+    contact_name: null,
+    contact_email: null,
     updated_at: "2026-11-07T14:30:00Z",
     ...extra,
   };

@@ -59,7 +59,15 @@ ITEM_KEYS = {
     "status",
     "created_at",
 }
-DETAIL_KEYS = ITEM_KEYS | {"message", "closed_at", "app_version", "platform", "updated_at"}
+DETAIL_KEYS = ITEM_KEYS | {
+    "message",
+    "closed_at",
+    "app_version",
+    "platform",
+    "contact_name",  # a visitor's ticket's (#643): null here
+    "contact_email",
+    "updated_at",
+}
 MINE_KEYS = {"id", "topic", "job_id", "status", "created_at", "closed_at"}
 
 
@@ -243,8 +251,8 @@ async def test_writes_are_rate_limited_per_user(db_session: AsyncSession, world:
     assert int(limited.headers["Retry-After"]) > 0
     # Another user has their own count, and reading is not limited.
     assert (other.status_code, mine.status_code) == (201, 200)
-    assert sorted(ticket.user_id for ticket in await rows(db_session)) == sorted(
-        [world.customer.id, world.pro.id]
+    assert sorted((ticket.user_id for ticket in await rows(db_session)), key=str) == sorted(
+        [world.customer.id, world.pro.id], key=str
     )
 
 
