@@ -44,7 +44,9 @@ export function TermsGate() {
   // Set at the Log out press. The sign-out first waits for this device's push token removal (up
   // to its timeout) with the session still current; from the press on, the gate stops: Agree is
   // disabled, the acceptance in flight is cancelled and sends nothing after it (`exit`), and no
-  // account is read or stored, so the app never opens on the way out.
+  // account is read or stored. At the session level, `logout` publishes no account from the press
+  // on (a token refresh landing meanwhile included), so the layout keeps the gate and the app
+  // never opens on the way out.
   const [leaving, setLeaving] = useState(false);
   const [exit] = useState(() => new AbortController());
 

@@ -10,6 +10,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { beforeSignOut, setSessionUser } from "@/api";
 
 import {
+  authResponse,
   callBody,
   callPath,
   callsTo,
@@ -18,6 +19,7 @@ import {
   installFetchMock,
   jsonResponse,
   resetSecureStore,
+  seedRefreshToken,
   user,
   type FetchMock,
 } from "../../../api/__tests__/helpers";
@@ -363,6 +365,59 @@ describe("the terms gate (#673)", () => {
     expect(await screen.findByTestId("public-welcome")).toBeTruthy();
     expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
     expect(homeRendered).not.toHaveBeenCalled();
+    unregister();
+  });
+
+  it("a token refresh that lands after the Log out press opens nothing: the account is not published", async () => {
+    // The access token expired while the gate was open: the acceptance waits for the shared
+    // refresh, which lands while the sign-out still waits for the push token removal, with the
+    // session current. It answers an account no longer required (#757 review).
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    const refreshed = heldAnswer({
+      ...authResponse(9),
+      user: { ...user, role: "customer", terms_required: false },
+    });
+    api([doc("terms", false), doc("privacy", false)]);
+    const standard = fetchMock.getMockImplementation();
+    if (!standard) throw new Error("api() routes every call");
+    fetchMock.mockImplementation((url, init) =>
+      new URL(url).pathname === "/v1/auth/refresh" ? refreshed.promise : standard(url, init),
+    );
+    const homeRendered = jest.fn();
+    function CountedHome() {
+      homeRendered();
+      return <Text testID="app-home">Home</Text>;
+    }
+    signIn({}, "customer");
+    seedRefreshToken("refresh-before");
+    await renderRouter({ ...routes, "(app)/(tabs)/index": CountedHome }, { initialUrl: "/" });
+    await fireEvent.press(await consent());
+    await act(async () => sessionStore.setState({ accessTokenExpiresAt: 0 }));
+    await fireEvent.press(agree());
+    await waitFor(() => expect(callsTo(fetchMock, "/v1/auth/refresh")).toHaveLength(1));
+
+    await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+    refreshed.release();
+    await settle(refreshed);
+
+    // The tokens are stored (the sign-out's own calls and its revoke use them); the account is not.
+    await waitFor(() => expect(sessionStore.getState().accessToken).toBe("access-9"));
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn" });
+    expect(sessionStore.getState().user?.terms_required).toBe(true);
+    expect(homeRendered).not.toHaveBeenCalled();
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(0);
+    expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(0);
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(screen.getByTestId("terms-gate-log-out")).toBeBusy();
+
+    await act(async () => removal.resolve());
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+    expect(homeRendered).not.toHaveBeenCalled();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(callsTo(fetchMock, "/v1/auth/logout").map(callBody)).toEqual([
+      { refresh_token: "refresh-9" },
+    ]);
     unregister();
   });
 

@@ -114,6 +114,14 @@ export const isCurrentGeneration = (startedIn: number): boolean => isCurrent(sta
 let signingOut: number | null = null;
 const isSigningOut = (): boolean => signingOut === generation;
 
+// The session a logout was asked for (#752). Between the press and the sign-out, the tasks of
+// `beforeSignOut` run with the session still current, and a refresh may land meanwhile: it stores
+// its tokens (those tasks and the revoke need them), but no account is published for a leaving
+// session, by a refresh or by `setSessionUser`, so nothing on screen moves on the way out (a gate
+// the account was behind stays). Keyed by generation: the next session never inherits it.
+let leavingIn: number | null = null;
+const isLeaving = (startedIn: number): boolean => leavingIn === startedIn;
+
 /** Refuses auth work started while the current session is signing out. */
 function ensureNotSigningOut(): void {
   if (isSigningOut()) throw new SessionExpiredError("superseded");
@@ -181,11 +189,14 @@ async function applyAuth(
   if (!written || !isCurrent(startedIn)) return false;
   const previous = sessionStore.getState();
   if (previous.user && previous.user.id !== auth.user.id) forgetSessionData();
+  // A logout was asked for this session: its tokens are kept, its account stays as it was.
+  const account =
+    isLeaving(startedIn) && previous.user?.id === auth.user.id ? previous.user : auth.user;
   const onboardingUserId =
     onboarding || previous.onboardingUserId === auth.user.id ? auth.user.id : null;
   sessionStore.setState({
     status: "signedIn",
-    user: auth.user,
+    user: account,
     accessToken: auth.access_token,
     accessTokenExpiresAt: Date.now() + auth.expires_in * MS_PER_SECOND,
     cleanupPending: false,
@@ -243,11 +254,12 @@ async function signIn<P extends SignInPath>(
 /**
  * Replaces the signed-in user with a fresher copy from the server (after a phone verification).
  * Applied only to the same account while it is still signed in: a response that lands after a
- * sign-out or another sign-in is dropped.
+ * sign-out or another sign-in is dropped, and so is one that lands once a logout was asked for
+ * the session (#752).
  */
 export function setSessionUser(user: SessionUser): void {
   const state = sessionStore.getState();
-  if (state.status !== "signedIn" || state.user?.id !== user.id) return;
+  if (state.status !== "signedIn" || state.user?.id !== user.id || isLeaving(generation)) return;
   sessionStore.setState({ user });
 }
 
@@ -338,10 +350,13 @@ function runSignOutTasks(): Promise<void> | null {
  * `onSignOut` registered are cleared before the next await; the stored token is deleted and
  * revoked on the server (best effort), with the barrier up until the revoke settles. Rejects with
  * `LocalCleanupError` when the stored token could not be deleted; `cleanupPending` is set in that
- * case. A sign-in that completes meanwhile owns the session and is left alone.
+ * case. A sign-in that completes meanwhile owns the session and is left alone. From the call on,
+ * the session publishes no account (`leavingIn`): what lands while the tasks run changes nothing
+ * on screen.
  */
 export function logout(): Promise<void> {
   const startedIn = generation;
+  leavingIn = startedIn;
   const tasks = runSignOutTasks();
   if (!tasks) return endSession();
   // The session may have ended meanwhile (the server rejected a refresh) and another signed in:

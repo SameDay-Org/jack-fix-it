@@ -5,12 +5,17 @@ import {
   attachQueryClient,
   beforeSignOut,
   logout,
+  refreshSession,
   sessionGeneration,
   sessionStore,
+  setSessionUser,
 } from "../session";
 import {
+  authResponse,
+  callBody,
   callHeader,
   callPath,
+  callsTo,
   deferred,
   installFetchMock,
   jsonResponse,
@@ -176,6 +181,48 @@ describe("beforeSignOut", () => {
 
     expect(task).toHaveBeenCalledTimes(1);
     expect(sessionStore.getState().status).toBe("signedOut");
+  });
+
+  it("a refresh that lands while the tasks run keeps its tokens but publishes no account (#752)", async () => {
+    signIn();
+    const task = deferred<void>();
+    register(() => task.promise);
+    const refreshed = deferred<Response>();
+    fetchMock.mockImplementation(async (url) =>
+      new URL(url).pathname === "/v1/auth/refresh" ? refreshed.promise : jsonResponse(204),
+    );
+    const before = sessionStore.getState().user;
+    const refreshing = refreshSession();
+
+    const leaving = logout();
+    refreshed.resolve(
+      jsonResponse(200, { ...authResponse(2), user: { ...user, first_name: "Renamed" } }),
+    );
+
+    await expect(refreshing).resolves.toBe("access-2");
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", accessToken: "access-2" });
+    expect(sessionStore.getState().user).toBe(before);
+    expect(storedRefreshToken()).toBe("refresh-2");
+    setSessionUser({ ...user, first_name: "Again" });
+    expect(sessionStore.getState().user).toBe(before);
+
+    task.resolve();
+    await leaving;
+    expect(sessionStore.getState().status).toBe("signedOut");
+    // The revoke carries the rotated token, so no live token family is left behind.
+    expect(callsTo(fetchMock, "/v1/auth/logout").map(callBody)).toEqual([
+      { refresh_token: "refresh-2" },
+    ]);
+  });
+
+  it("the next session publishes its account again", async () => {
+    signIn();
+    await logout();
+
+    signIn();
+    setSessionUser({ ...user, first_name: "Fresh" });
+
+    expect(sessionStore.getState().user?.first_name).toBe("Fresh");
   });
 
   it("an unregistered task is not run", async () => {
