@@ -14,7 +14,15 @@ import { useInForeground } from "@/features/jobs/api";
 import { useRefetchOnReturn } from "@/features/quotes/useRequestQuotes";
 
 import { chatConfig } from "./config";
-import { addSent, appendOlder, mergeNewest, type ChatMessage, type Thread } from "./thread";
+import {
+  addSent,
+  appendOlder,
+  mergeAfter,
+  mergeNewest,
+  type ChatMessage,
+  type ChatPage,
+  type Thread,
+} from "./thread";
 
 type ChatHref = {
   pathname: "/jobs/[id]/chat";
@@ -41,31 +49,54 @@ export const chatQueryKey = (jobId: string, generation: number) =>
 export const isChatGone = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 404;
 
+const MESSAGES = "/v1/jobs/{job_id}/messages";
+
 const held = (client: QueryClient, jobId: string, generation: number): Thread | undefined =>
   client.getQueryData<Thread>(chatQueryKey(jobId, generation));
 
+/** The API refused the position the poll asked from (422): an old or malformed cursor. */
+const isStaleCursor = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === 422;
+
 /**
- * The newest page, folded into the messages already held (`mergeNewest`): asked when the chat
- * opens and again on every poll. The page size is the API's own default.
+ * The thread as the API has it now (#73). With a position held (`newestCursor`), only what came
+ * after it (`after`), a page at a time while the answer says more is waiting (`more_after`), each
+ * folded in with its receipts (`mergeAfter`). Without one (the chat opens, or was empty), or when
+ * the API refuses the position (422), the newest page (`mergeNewest`). Each answer is folded into
+ * the thread held once it lands. The page size is the API's own default.
  */
 export const chatQueryOptions = (client: QueryClient, jobId: string, generation: number) =>
   queryOptions({
     queryKey: chatQueryKey(jobId, generation),
     queryFn: async ({ signal }): Promise<Thread> => {
-      const page = await apiGet("/v1/jobs/{job_id}/messages", {
-        auth: true,
-        signal,
-        generation,
-        params: { job_id: jobId },
-      });
-      return mergeNewest(held(client, jobId, generation), page);
+      const pinned = { auth: true, signal, generation, params: { job_id: jobId } } as const;
+      const now = () => held(client, jobId, generation);
+      const newest = async () => mergeNewest(now(), await apiGet(MESSAGES, pinned));
+      const start = now();
+      if (!start?.newestCursor) return newest();
+      const pages: ChatPage[] = [];
+      try {
+        let after = start.newestCursor;
+        for (;;) {
+          const page = await apiGet(MESSAGES, { ...pinned, query: { after } });
+          pages.push(page);
+          // A position that did not move would ask the same again: the next poll goes on.
+          if (!page.more_after || !page.newest_cursor || page.newest_cursor === after) break;
+          after = page.newest_cursor;
+        }
+      } catch (error) {
+        if (isStaleCursor(error)) return newest();
+        throw error;
+      }
+      return pages.reduce(mergeAfter, now() ?? start);
     },
     retry: false,
   });
 
 /**
- * The chat, kept fresh without live updates (#73 is not built): asked when it opens, again when
- * the screen comes back into focus or the app to the foreground, and every `chatConfig.pollMs`
+ * The chat, kept fresh by a short poll (#73: no live connection; a push reaches the other side
+ * when it is away): asked when it opens, then only for what is new (`chatQueryOptions`) when the
+ * screen comes back into focus or the app to the foreground, and every `chatConfig.pollMs`
  * while the screen is focused and the app in the foreground. A blur, the background or a sign-out
  * stops the asking: the signed-out shell unmounts the screen, and a key from a signed-out session
  * is never enabled. A chat that answered 404 is gone for this caller: nothing asks again.
