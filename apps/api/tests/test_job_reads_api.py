@@ -73,6 +73,7 @@ PRO_KEYS = {
     "address",
     "customer_first_name",
     "customer_deleted",
+    "customer_photo_url",
     "eta_at",
     "checked_in_at",
     "arrival_code_locked",
@@ -137,6 +138,7 @@ async def test_customer_sees_own_job(
         "years_of_experience": 7,
         "verified": True,
         "pro_deleted": False,
+        "photo_url": None,
     }
     assert body["eta_at"] is None
     assert body["arrival_code"] is None

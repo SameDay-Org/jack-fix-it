@@ -107,7 +107,7 @@ afterEach(() => announceSpies.forEach((spy) => spy.mockRestore()));
 
 jest.mock("expo-image-picker", () => ({}));
 jest.mock("expo-image-manipulator", () => ({}));
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock("expo-glass-effect", () => ({
   GlassView: () => null,
   isLiquidGlassAvailable: () => false,

@@ -32,7 +32,10 @@ jest.mock("@/components/ui", () => ({
   ...jest.requireActual("@/components/ui"),
   moveAccessibilityFocus: jest.fn(),
 }));
-jest.mock("expo-status-bar", () => ({ StatusBar: jest.fn(() => null) }));
+jest.mock("expo-status-bar", () => ({
+  StatusBar: jest.fn(() => null),
+  useVerticalBarEdgeIOS: () => null,
+}));
 jest.mock("react-native-reanimated", () => {
   const actual =
     jest.requireActual<typeof import("react-native-reanimated")>("react-native-reanimated");

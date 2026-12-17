@@ -43,7 +43,7 @@ jest.mock("expo-router", () => ({
 }));
 // Root manual mock (apps/mobile/__mocks__): named here so the test and the screen share one instance.
 jest.mock("expo-haptics");
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -97,6 +97,8 @@ const OFFLINE = "You're offline. Check your connection and try again.";
 const UPLOAD_KEY = "uploads/pro-document/new";
 /** A day that is never in the past, whenever the suite runs. */
 const LATER = "12/31/2999";
+/** The API's rule before Cesar's change back (#667): it required a background check. */
+const BACKGROUND_REQUIRED = documents([], ["id", "background_check"]);
 
 /** What GET /v1/pros/me/documents answers now. */
 let server: MyDocuments;
@@ -203,6 +205,29 @@ describe("ProDocumentsScreen", () => {
     expect(labelOf("pro-document-id")).toBe("Photo ID: Missing");
     expect(labelOf("pro-document-insurance")).toBe("Insurance: Missing");
     expect(screen.queryByTestId("pro-document-license")).toBeNull();
+  });
+
+  it("lists the background check last, as optional", async () => {
+    await openList();
+
+    expect(labelOf("pro-document-background_check")).toBe("Background check (optional): Missing");
+    expect(
+      screen.getByText("Background check (optional)", { includeHiddenElements: true }),
+    ).toBeTruthy();
+    const order = screen
+      .getAllByTestId(/^pro-document-(id|insurance|background_check)$/)
+      .map((row) => row.props.testID as string);
+    expect(order).toEqual([
+      "pro-document-id",
+      "pro-document-insurance",
+      "pro-document-background_check",
+    ]);
+  });
+
+  it("does not call the background check optional when the API requires it", async () => {
+    await openList(BACKGROUND_REQUIRED);
+
+    expect(labelOf("pro-document-background_check")).toBe("Background check: Missing");
   });
 
   it("adds the license when the API requires it, between the ID and the insurance", async () => {
@@ -312,6 +337,25 @@ describe("DocumentScreen", () => {
 
     expect(mockRedirect).toHaveBeenCalledWith({ href: "/pro/documents" });
     expect(screen.queryByTestId("pro-document-submit")).toBeNull();
+  });
+
+  it("an optional background check asks for no expiry date: Submit sends its type and key", async () => {
+    await openType("background_check");
+
+    expect(screen.getByRole("header", { name: "Background check (optional)" })).toBeTruthy();
+    expect(screen.getByText("A photo of your criminal background certificate.")).toBeTruthy();
+    expect(screen.queryByTestId("pro-document-expiry")).toBeNull();
+    jest.mocked(apiPost).mockResolvedValueOnce(document({ doc_type: "background_check" }) as never);
+    await addPhoto();
+    await submit();
+
+    expect(posts()).toEqual([{ doc_type: "background_check", file_key: UPLOAD_KEY }]);
+  });
+
+  it("a background check the API requires is not marked optional", async () => {
+    await openType("background_check", BACKGROUND_REQUIRED);
+
+    expect(screen.getByRole("header", { name: "Background check" })).toBeTruthy();
   });
 
   it("Submit with no photo says so and asks nothing", async () => {

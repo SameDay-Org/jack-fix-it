@@ -49,6 +49,11 @@ class UserRepository:
         return select(User.photo_key).where(User.photo_key.in_(keys))
 
     @staticmethod
+    def deleted_ids() -> Select[uuid.UUID]:
+        """The deleted accounts' ids (#97), as a statement for another module's query."""
+        return select(User.id).where(User.status == UserStatus.DELETED)
+
+    @staticmethod
     def active_ids_of_role(role: UserRole) -> Select[uuid.UUID]:
         """The ids of the active accounts with `role`, as a statement."""
         return select(User.id).where(User.role == role, User.status == UserStatus.ACTIVE)
@@ -122,6 +127,19 @@ class UserRepository:
             (row[0], row[1], row[2], row[3], row[4], row[5])
             for row in (await self._session.execute(statement)).all()
         ]
+
+    @staticmethod
+    def customer_photos(
+        user_ids: Collection[uuid.UUID] | None,
+    ) -> Select[uuid.UUID, str | None]:
+        """(owner_id, file_key) of the customers with an ID photo among `user_ids` (None: all),
+        deleted accounts left out (#97), as a statement."""
+        statement = select(User.id.label("owner_id"), User.photo_key.label("file_key")).where(
+            User.role == UserRole.CUSTOMER,
+            User.photo_key.is_not(None),
+            User.status != UserStatus.DELETED,
+        )
+        return statement if user_ids is None else statement.where(User.id.in_(user_ids))
 
     async def get_by_id_for_deletion(self, user_id: uuid.UUID) -> User | None:
         """FOR UPDATE, not FOR NO KEY UPDATE (#97): until the deletion commits, a row that

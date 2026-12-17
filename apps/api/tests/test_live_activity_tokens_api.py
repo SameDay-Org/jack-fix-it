@@ -11,7 +11,9 @@ from fastapi import FastAPI
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.live_updates import AppVariant
 from app.modules.devices.models import Device, DevicePlatform
+from app.modules.devices.service import DeviceService
 from app.modules.jobs.models import JobStatus, LiveActivityToken
 from tests.job_world import JobWorld, Party, build_world, make_job, record_pushes
 from tests.test_pro_location_api import FORBIDDEN, NOT_FOUND
@@ -60,7 +62,12 @@ async def a_device(session: AsyncSession, party: Party) -> str:
 
 
 def body(expo_token: str, token: str = TOKEN, **extra: Any) -> dict[str, Any]:
-    return {"expo_push_token": expo_token, "live_activity_token": token, **extra}
+    return {
+        "expo_push_token": expo_token,
+        "live_activity_token": token,
+        "app_variant": "production",
+        **extra,
+    }
 
 
 async def send(
@@ -184,6 +191,33 @@ async def test_the_device_must_be_the_callers(
     assert await kept(db_session, job.id) == []
 
 
+async def test_a_device_deleted_mid_request_is_404(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The device is found, then deleted (signed out elsewhere) before the token is written: the
+    foreign key refuses the row, and the answer is the same 404 device_not_found, nothing kept
+    (#628 Gatekeeper round 1)."""
+    job = await make_job(db_session, world, JobStatus.ON_THE_WAY)
+    iphone = await a_device(db_session, world.customer)
+    found = DeviceService.own_device_id
+
+    async def deleted_meanwhile(
+        self: DeviceService, user_id: uuid.UUID, token: str
+    ) -> uuid.UUID | None:
+        device_id = await found(self, user_id, token)
+        await db_session.execute(delete(Device).where(Device.id == device_id))
+        return device_id
+
+    monkeypatch.setattr(DeviceService, "own_device_id", deleted_meanwhile)
+    response = await send(db_client, job.id, world.customer, body(iphone))
+
+    assert (response.status_code, response.json()) == (404, DEVICE_NOT_FOUND)
+    assert await kept(db_session, job.id) == []
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -192,8 +226,18 @@ async def test_the_device_must_be_the_callers(
         {"live_activity_token": "ab" * 257},  # 514 characters: over 512
         {"expo_push_token": "not-an-expo-token"},
         {"extra": "field"},
+        {"app_variant": "staging"},
+        {"app_variant": None},
     ],
-    ids=["not_hex", "too_short", "too_long", "bad_expo_token", "unknown_field"],
+    ids=[
+        "not_hex",
+        "too_short",
+        "too_long",
+        "bad_expo_token",
+        "unknown_field",
+        "unknown_build",
+        "no_build",
+    ],
 )
 async def test_a_token_of_the_wrong_shape_is_422(
     db_client: httpx.AsyncClient,
@@ -221,3 +265,30 @@ async def test_the_devices_delete_takes_its_tokens(
     await db_session.execute(delete(Device).where(Device.expo_push_token == iphone))
 
     assert await kept(db_session, job.id) == []
+
+
+async def test_the_token_keeps_the_build_that_sent_it(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """The build picks the APNs topic (#597): kept with the token, and replaced with it."""
+    job = await make_job(db_session, world, JobStatus.ON_THE_WAY)
+    iphone = await a_device(db_session, world.customer)
+
+    first = await send(db_client, job.id, world.customer, body(iphone, app_variant="development"))
+    stored = await db_session.scalar(
+        select(LiveActivityToken.app_variant)
+        .where(LiveActivityToken.job_id == job.id)
+        .execution_options(populate_existing=True)
+    )
+    again = await send(
+        db_client, job.id, world.customer, body(iphone, NEW_TOKEN, app_variant="preview")
+    )
+    rows = await db_session.execute(
+        select(LiveActivityToken.token, LiveActivityToken.app_variant)
+        .where(LiveActivityToken.job_id == job.id)
+        .execution_options(populate_existing=True)
+    )
+
+    assert (first.status_code, again.status_code) == (204, 204)
+    assert stored is AppVariant.DEVELOPMENT
+    assert list(rows) == [(NEW_TOKEN, AppVariant.PREVIEW)]

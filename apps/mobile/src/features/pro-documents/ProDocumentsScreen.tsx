@@ -33,7 +33,8 @@ const VISUAL_ONLY = {
 /** One type as a white bubble that opens it: its name, its state as a pill, then its facts. */
 function Row({ row, onPress }: { row: DocumentRow; onPress: () => void }) {
   const { t } = useTranslation();
-  const name = t(`proDocuments.types.${row.type}`);
+  const type = t(`proDocuments.types.${row.type}`);
+  const name = row.required ? type : t("common.optionalLabel", { label: type });
   const status = t(`proDocuments.status.${row.state}`);
   const facts = documentFacts(t, row);
   const hint = row.state === "missing" ? t(`proDocuments.hints.${row.type}`) : undefined;

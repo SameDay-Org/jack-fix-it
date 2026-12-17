@@ -12,6 +12,7 @@ from typing import Annotated, Final
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
+from app.integrations.live_updates import AppVariant
 from app.modules.cancellations.views import CustomerJobCancellation, ProJobCancellation
 from app.modules.devices.schemas import ExpoPushToken
 from app.modules.disputes.outcomes import DisputeResolution, DisputeStatus
@@ -28,7 +29,7 @@ ETA_MAX_MINUTES: Final = 240
 ACCURACY_MAX_M: Final = 10_000
 
 
-# A Live Activity push token (#596): hex, as ActivityKit gives it (32 bytes and up).
+# A Live Activity push token (#596): hex, as ActivityKit gives it (32 characters and up).
 LIVE_ACTIVITY_TOKEN_MIN_LENGTH: Final = 32
 LIVE_ACTIVITY_TOKEN_PATTERN: Final = "^[0-9A-Fa-f]+$"  # noqa: S105 - a format, not a secret
 
@@ -104,7 +105,10 @@ class CustomerJob(_Out):
         description="The i18n key of the status the customer sees (docs/glossary.md).",
     )
     scheduled_start_at: datetime = Field(description="The accepted quote's proposed start.")
-    pro: QuotePro = Field(description="The pro's public card, as the quote list shows it.")
+    pro: QuotePro = Field(
+        description="The pro's public card, as the quote list shows it, plus their profile "
+        "photo (photo_url)."
+    )
     eta_at: datetime | None = Field(
         description="When the pro expects to arrive: set by On my way; null before."
     )
@@ -197,6 +201,14 @@ class ProJob(_Out):
         "contact detail."
     )
     customer_deleted: bool = deleted_party("customer")
+    customer_photo_url: str | None = Field(
+        default=None,
+        description="The customer's photo (the ID photo of their account) as a presigned GET "
+        "URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy: an opaque key, metadata "
+        "stripped. Null when they have none, until the copy is ready (minutes after the photo is "
+        "set), when their account was deleted, and when the storage cannot sign it (logged). "
+        "Always sent; optional in the schema so clients built before it keep compiling.",
+    )
     eta_at: datetime | None = Field(description="The ETA the pro gave at On my way.")
     checked_in_at: datetime | None = Field(
         description="When the pro checked in with the customer's arrival code (Arrived)."
@@ -392,7 +404,8 @@ class JobLiveOut(_Out):
 
 class LiveActivityTokenIn(BaseModel):
     """The push token of the Live Activity the customer's iPhone started for the job (#596),
-    with the device's own Expo push token, so the API knows which device it is."""
+    with the device's own Expo push token, so the API knows which device it is, and the build
+    that started it, whose APNs topic its updates use (#597)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -402,6 +415,10 @@ class LiveActivityTokenIn(BaseModel):
         max_length=LIVE_ACTIVITY_TOKEN_MAX_LENGTH,
         pattern=LIVE_ACTIVITY_TOKEN_PATTERN,
         description="ActivityKit's push token for this activity, as hex.",
+    )
+    app_variant: AppVariant = Field(
+        description="The app build that started the activity (APP_VARIANT): the updates go "
+        "to that build's bundle id."
     )
 
 

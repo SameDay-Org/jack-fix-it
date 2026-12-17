@@ -34,7 +34,7 @@ jest.mock("expo-splash-screen", () => ({
   preventAutoHideAsync: jest.fn(async () => true),
   hideAsync: jest.fn(async () => true),
 }));
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 // Every stack renders through a recording wrapper, so a navigator's options can be asserted.
 jest.mock("expo-router", () => {
   const actual = jest.requireActual<typeof import("expo-router")>("expo-router");

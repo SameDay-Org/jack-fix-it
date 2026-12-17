@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -27,6 +27,16 @@ export type SheetContentProps = {
    * (`flex: 1`) root.
    */
   fitToContents?: boolean;
+  /**
+   * With `fitToContents`, for a short sheet of choices: the body is a plain view, and the whole
+   * sheet turns into one scroll view only once the body outgrows the cap (a large font). An iOS
+   * form sheet draws a scroll view that sits under a title at the sheet's top-left, over the title
+   * (react-native-screens resizes the sheet's scroll view to the whole sheet); as the sheet's only
+   * child, the scroll view is where that puts it.
+   */
+  scrollWhenOverflowing?: boolean;
+  /** The white surface even where the system draws Liquid Glass, so the page never shows through. */
+  opaque?: boolean;
   testID?: string;
 };
 
@@ -43,41 +53,78 @@ export function SheetContent({
   children,
   actions,
   fitToContents = false,
+  scrollWhenOverflowing = false,
+  opaque = false,
   testID,
 }: SheetContentProps) {
-  const { bottom } = useSafeAreaInsets();
+  const { top, bottom } = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const glass = useLiquidGlass();
-  const bodyStyle = fitToContents
-    ? { maxHeight: windowHeight * tokens.sheet.fitBodyMaxFraction }
-    : undefined;
+  const [overflowing, setOverflowing] = useState(false);
+  const bodyCap = windowHeight * tokens.sheet.fitBodyMaxFraction;
+  const bodyStyle = fitToContents ? { maxHeight: bodyCap } : undefined;
+  const plain = fitToContents && scrollWhenOverflowing;
+  const heading = title ? <Text className="text-title-2 text-navy-900">{title}</Text> : null;
+  const actionRow = actions ? (
+    <View className="flex-row justify-end gap-2 pt-2">{actions}</View>
+  ) : null;
 
   return (
     // iOS needs the padding; Android resizes the window for the keyboard on its own.
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       testID={testID}
-      className={cx(fitToContents ? "shrink" : "flex-1", !glass && "bg-white")}
+      className={cx(fitToContents ? "shrink" : "flex-1", (!glass || opaque) && "bg-white")}
     >
-      <View
-        className="shrink"
-        style={{ paddingBottom: bottom }}
-        testID={testID && `${testID}-inset`}
-      >
-        <View className="shrink gap-4 px-4 pb-4 pt-6">
-          {title ? <Text className="text-title-2 text-navy-900">{title}</Text> : null}
-          <ScrollView
-            className="shrink"
-            style={bodyStyle}
-            contentContainerClassName="gap-3"
-            keyboardShouldPersistTaps="handled"
-            bounces={false}
-          >
-            {children}
-          </ScrollView>
-          {actions ? <View className="flex-row justify-end gap-2 pt-2">{actions}</View> : null}
+      {plain && overflowing ? (
+        // The whole sheet scrolls, as tall as the screen allows; the bottom inset is in the scroll.
+        <ScrollView
+          className="shrink"
+          style={{ maxHeight: windowHeight - top }}
+          contentContainerStyle={{ paddingBottom: bottom }}
+          keyboardShouldPersistTaps="handled"
+          bounces={false}
+          testID={testID && `${testID}-scroll`}
+        >
+          <View className="gap-4 px-4 pb-4 pt-6">
+            {heading}
+            <View className="gap-3">{children}</View>
+            {actionRow}
+          </View>
+        </ScrollView>
+      ) : (
+        <View
+          className="shrink"
+          style={{ paddingBottom: bottom }}
+          testID={testID && `${testID}-inset`}
+        >
+          <View className="shrink gap-4 px-4 pb-4 pt-6">
+            {heading}
+            {plain ? (
+              <View
+                className="gap-3"
+                onLayout={(event) => {
+                  if (event.nativeEvent.layout.height > bodyCap) setOverflowing(true);
+                }}
+                testID={testID && `${testID}-body`}
+              >
+                {children}
+              </View>
+            ) : (
+              <ScrollView
+                className="shrink"
+                style={bodyStyle}
+                contentContainerClassName="gap-3"
+                keyboardShouldPersistTaps="handled"
+                bounces={false}
+              >
+                {children}
+              </ScrollView>
+            )}
+            {actionRow}
+          </View>
         </View>
-      </View>
+      )}
     </KeyboardAvoidingView>
   );
 }

@@ -40,7 +40,7 @@ import json
 import logging
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final, Protocol
@@ -330,7 +330,12 @@ def location_backend(settings: Settings, shared: Redis) -> LocationBackend | Non
 def get_job_location_store(
     request: Request, settings: Annotated[Settings, Depends(get_app_settings)]
 ) -> JobLocationStore:
-    backend: LocationBackend | None = request.app.state.location_backend
+    return location_store_of(request.app.state.location_backend, settings)
+
+
+def location_store_of(backend: LocationBackend | None, settings: Settings) -> JobLocationStore:
+    """The positions' store on `backend` (the app's, or the worker's for the live updates,
+    #596): behind the check of what that Redis keeps; none without a backend."""
     if backend is None:
         return NoJobLocationStore()
     timeout = settings.pro_location_timeout_seconds
@@ -394,11 +399,15 @@ class ProLocationService:
         config: ProLocationConfig,
         store: JobLocationStore,
         clock: Callable[[], datetime] = utc_now,
+        on_kept: Callable[[uuid.UUID], Awaitable[None]] | None = None,
     ) -> None:
         self._session = session
         self._config = config
         self._store = store
         self._clock = clock
+        # Told of each position kept, after the commit: the live updates near the customer
+        # (#597, live_updates.kick_near_live_update). It never raises.
+        self._on_kept = on_kept
         self._jobs = JobRepository(session)
         self._pros = ProService(session)
 
@@ -443,6 +452,8 @@ class ProLocationService:
             raise ProLocationUnavailableError from None
         await self._session.commit()  # nothing changed: ends the transaction and its lock
         logger.debug("pro_location_updated" if kept else "pro_location_ignored", extra=ids)
+        if kept and self._on_kept is not None:
+            await self._on_kept(job.id)
 
     async def last_position(self, user: UserAccount, job_id: uuid.UUID) -> ProLocationOut:
         """The latest position of the pro of the customer's own job, while it is tracked and a

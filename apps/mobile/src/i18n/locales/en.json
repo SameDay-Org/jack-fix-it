@@ -164,7 +164,48 @@
       "paymentMethods": "Payment methods",
       "help": "Help",
       "legal": "Legal",
-      "logOut": "Log out"
+      "logOut": "Log out",
+      "deleteAccount": "Delete account"
+    },
+    "delete": {
+      "title": "Delete your account",
+      "intro": "This signs you out everywhere and deletes your account. It can't be undone.",
+      "removedTitle": "What is deleted",
+      "removed": "Your name, email, phone number, addresses, photos, documents, devices and saved cards.",
+      "removedRequests": "Requests you haven't started yet are cancelled.",
+      "keptTitle": "What stays",
+      "kept": "Your jobs, payments, reviews and receipts stay, and so do the photos from jobs and disputes, for the other side and for tax. They show as \"Deleted user\".",
+      "password": "Current password",
+      "passwordMissing": "Enter your current password.",
+      "wrongPassword": "That password isn't right.",
+      "cancel": "Cancel",
+      "confirm": "Delete account",
+      "supportLead": "Can't open the app? Email",
+      "supportFailed": "We couldn't open your email app.",
+      "done": "Your account is deleted.",
+      "failure": {
+        "unknown": {
+          "title": "We couldn't confirm the result",
+          "body": "Check again in a moment, or email support if you're not sure."
+        },
+        "rateLimited": {
+          "title": "Too many tries",
+          "body": "Wait a few minutes, then try again. Nothing was deleted."
+        },
+        "staff": {
+          "title": "This account can't be deleted here",
+          "body": "An administrator removes staff accounts. Email support to ask."
+        }
+      },
+      "blocked": {
+        "title": "Your account can't be deleted yet",
+        "activeJob": "You have a job in progress, waiting for confirmation or for its payout. Finish it, then try again.",
+        "openDispute": "A dispute is still open. Once it is settled, you can delete your account.",
+        "refundPending": "A payment back to your card hasn't arrived yet. Try again once it has.",
+        "paymentInProgress": "A payment is still being made. Try again in a few minutes.",
+        "payoutPending": "A payout is still on its way. Try again once it has arrived.",
+        "activeQuote": "You have a quote that is still open or being paid. Try again once it has closed."
+      }
     },
     "logOut": {
       "title": "Log out?",
@@ -521,6 +562,11 @@
     "title": "Verify your phone",
     "subtitle": "We'll text a {{length}}-digit code to this number.",
     "numberLabel": "Phone number",
+    "countryCode": "Country code",
+    "callingCodes": {
+      "us": "US +1",
+      "br": "Brazil +55"
+    },
     "send": "Send code",
     "codeTitle": "Enter the code",
     "codeSubtitle": "We sent it to {{phone}}.",
@@ -533,6 +579,7 @@
     "verified": "Phone verified",
     "errors": {
       "invalidNumber": "Enter a valid 10-digit US phone number.",
+      "invalidNumberBr": "Enter a valid Brazilian number: the area code, then 8 or 9 digits.",
       "invalidCode": "That code isn't right. Check it and try again.",
       "numberUnavailable": "This number can't be used. Try another one.",
       "serviceUnavailable": "We couldn't send or check the code right now. Try again soon."
@@ -546,8 +593,7 @@
   },
   "launch": {
     "headline": "Whatever happens at home, we {{word}} it.",
-    "words": ["fix", "clean", "paint", "mow", "move"],
-    "skip": "Skip intro"
+    "words": ["fix", "clean", "paint", "mow", "move"]
   },
   "media": {
     "add": "Add photos",
@@ -577,7 +623,8 @@
       "camera": "Take a photo",
       "library": "Choose from library",
       "titleMedia": "Add photos or videos",
-      "bodyMedia": "Use the camera, or pick photos and videos from this phone."
+      "bodyMedia": "Use the camera, or pick photos and videos from this phone.",
+      "cancel": "Cancel"
     },
     "permission": {
       "cameraTitle": "Camera access is off",
@@ -816,7 +863,12 @@
       "pending_one": "{{count}} more being prepared",
       "pending_other": "{{count}} more being prepared",
       "refreshFailed": "We couldn't refresh the photos and videos.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "photo": "Photo {{number}} of {{total}}",
+      "video": "Video {{number}} of {{total}}",
+      "openHint": "Opens it full screen",
+      "page": "{{number}} of {{total}}",
+      "close": "Close photos"
     },
     "gone": {
       "title": "This request is no longer available",
@@ -1280,6 +1332,7 @@
     }
   },
   "support": {
+    "entry": "Contact support",
     "title": "Talk to John",
     "intro": "Tell us what's going on. The John Got It team reads every message.",
     "topic": {
@@ -1296,7 +1349,8 @@
       "none": "Not about a job",
       "withPro": "My job with {{name}}",
       "forCustomer": "My job for {{name}}",
-      "own": "My current job"
+      "own": "My current job",
+      "code": "Request {{code}}"
     },
     "message": {
       "label": "Your message",
@@ -1507,13 +1561,12 @@
       "recenter": "Recenter the map",
       "miles": "{{miles}} mi",
       "onStreet": "On {{street}}",
-      "waiting": "Waiting for location",
+      "lastSeen": "Last position at {{time}}",
       "summary": {
         "etaStreet": "{{name}} is {{span}} away, on {{street}}",
         "eta": "{{name}} is {{span}} away",
         "street": "{{name}} is on {{street}}",
-        "moving": "{{name}} is on the way",
-        "waiting": "Waiting for {{name}}'s location"
+        "moving": "{{name}} is on the way"
       },
       "placeholder": {
         "loading": {
@@ -1534,6 +1587,18 @@
         }
       }
     }
+  },
+  "liveActivity": {
+    "stage": {
+      "on_the_way": "On the way",
+      "arrived": "Your pro has arrived",
+      "working": "Work in progress",
+      "done_waiting_confirm": "Done, ready to confirm"
+    },
+    "eta": "Arriving in {{minutes}} min",
+    "etaShort": "{{minutes}} min",
+    "etaUnknown": "Your pro is on the way",
+    "distance": "{{miles}} mi away"
   },
   "chat": {
     "peer": {
@@ -1792,12 +1857,14 @@
     "types": {
       "id": "Photo ID",
       "license": "License",
-      "insurance": "Insurance"
+      "insurance": "Insurance",
+      "background_check": "Background check"
     },
     "hints": {
       "id": "A photo of your ID.",
       "license": "A photo of your trade license.",
-      "insurance": "A photo of your proof of insurance."
+      "insurance": "A photo of your proof of insurance.",
+      "background_check": "A photo of your criminal background certificate."
     },
     "status": {
       "missing": "Missing",
@@ -2078,7 +2145,21 @@
         "body": "It was cancelled by {{name}}. Nothing more is needed from you."
       }
     },
-    "newRequest": "New request"
+    "newRequest": "New request",
+    "request": {
+      "entry": "Cancel request",
+      "title": "Cancel this request?",
+      "body": "It's free: nothing was charged. Pros won't be able to send you quotes for it anymore.",
+      "keep": "Keep it",
+      "confirm": "Cancel request",
+      "done": "Your request was cancelled.",
+      "failure": {
+        "offline": "We couldn't confirm the cancel: the connection dropped. Try again when you're back online.",
+        "closed": "This request can't be cancelled anymore.",
+        "rateLimited": "That's a lot of tries at once. Nothing was cancelled. Try again a little later.",
+        "failed": "We couldn't confirm the cancel. Try again in a moment."
+      }
+    }
   },
   "disputes": {
     "entry": "Report a problem",

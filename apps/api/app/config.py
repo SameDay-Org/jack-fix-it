@@ -37,6 +37,9 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
     "redispatch_max_age_days": None,
     "redispatch_batch_size": None,
     "redispatch_retry_minutes": None,
+    "profile_photo_copy_minutes": 60,
+    "profile_photo_copy_batch_size": None,
+    "profile_photo_copy_timeout_seconds": None,
 }
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
@@ -362,6 +365,15 @@ class Settings(BaseSettings):
     media_sanitize_resweep_after_minutes: int = Field(default=60, gt=0)
     media_sanitize_resweep_batch_size: int = Field(default=100, gt=0)
     media_sanitize_resweep_timeout_seconds: int = Field(default=120, gt=0)
+    # Profile photos' safe copies (#655): the other party of a job is shown a profile photo only
+    # as its safe copy. Every PROFILE_PHOTO_COPY_MINUTES (a cron, minutes of the hour) the
+    # worker adds the copy of up to PROFILE_PHOTO_COPY_BATCH_SIZE photos that have none (the
+    # backfill of existing photos, then each new one) and queues it, then deletes up to as many
+    # copies of photos no longer shown, in at most PROFILE_PHOTO_COPY_TIMEOUT_SECONDS. An
+    # invalid value is the default (_FALLBACK_INT_SETTINGS).
+    profile_photo_copy_minutes: int = Field(default=5, ge=1, le=60)
+    profile_photo_copy_batch_size: int = Field(default=100, gt=0)
+    profile_photo_copy_timeout_seconds: int = Field(default=240, gt=0)
     # Characters of a request's description shown in a pro's opportunities list (#49).
     opportunity_excerpt_chars: int = Field(default=160, gt=0)
     # Pro profile (D6.1, #36): the most categories and service areas one pro may list.
@@ -657,6 +669,27 @@ class Settings(BaseSettings):
     route_max_steps: int = Field(default=30, gt=0)
     # The live job view (#596): an ETA from a pro's position older than this is not shown.
     live_position_max_age_seconds: int = Field(default=120, gt=0)
+    # The live updates (#596 PR 2b): an ETA change in whole minutes goes out at most this often
+    # (a stage change at once); what was last sent is kept this long per job.
+    live_update_interval_seconds: int = Field(default=60, gt=0)
+    live_update_state_ttl_seconds: int = Field(default=86_400, gt=0)
+    # How long one run of the live updates' cron may take (it runs every minute).
+    live_update_sweep_timeout_seconds: int = Field(default=50, gt=0)
+    # Near the customer (#597, Cesar 2026-12-06): while the road left is at most this many
+    # metres, each position the pro sends may bring an update, at most one per job every
+    # LIVE_UPDATE_NEAR_INTERVAL_SECONDS, moved or not.
+    live_update_near_meters: int = Field(default=2000, gt=0)
+    live_update_near_interval_seconds: int = Field(default=15, gt=0)
+    # APNs for the Live Activities (#597), on the worker: the key's id, the team's id, the
+    # production build's bundle id (the other builds add their suffix,
+    # integrations/live_updates.py) and the .p8 key's contents. Until all four are set no
+    # Live Activity update is sent (logged). True sends to APNs's sandbox: only for builds
+    # signed for development (installed from Xcode).
+    apns_key_id: str | None = None
+    apns_team_id: str | None = None
+    apns_bundle_id: str | None = None
+    apns_private_key: SecretStr | None = None
+    apns_use_sandbox: bool = False
     # Geocode on save (#384): true gives a request's address its point once, when the request
     # is made, with Mapbox's PERMANENT geocoding (the only kind that may be stored), so its
     # route asks for no geocoding. Mapbox bills that kind apart and refuses it to an account
@@ -851,6 +884,10 @@ class Settings(BaseSettings):
         "public_api_url",
         "location_redis_url",
         "mapbox_access_token",
+        "apns_key_id",
+        "apns_team_id",
+        "apns_bundle_id",
+        "apns_private_key",
         mode="before",
     )
     @classmethod

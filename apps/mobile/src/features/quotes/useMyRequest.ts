@@ -6,9 +6,10 @@ import { apiGet } from "@/api";
 export const myRequestQueryKey = (requestId: string) => ["requests", requestId, "detail"] as const;
 
 /**
- * One of the customer's requests as they sent it. Only what never changes after the send is read
- * from it (the preferred day and its period), so one answer serves for as long as it is cached,
- * and a failure costs only the line it feeds: the quotes carry the screen's own states.
+ * One of the customer's requests as they sent it. The preferred day and its period never change
+ * after the send, so one answer serves them for as long as it is cached, and a failure costs only
+ * the line it feeds: the quotes carry the screen's own states. Its status does change: the
+ * request's cancel reads it fresh, and an accept or a cancel reads the request again.
  */
 export const myRequestQueryOptions = (requestId: string) =>
   queryOptions({

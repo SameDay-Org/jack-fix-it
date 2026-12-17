@@ -201,6 +201,17 @@ class ProProfileRepository:
             for row in (await self._session.execute(statement)).all()
         ]
 
+    @staticmethod
+    def photos(
+        user_ids: Collection[uuid.UUID] | None, deleted_users: Select[uuid.UUID]
+    ) -> Select[uuid.UUID, str | None]:
+        """(owner_id, file_key) of the profiles with a photo among `user_ids` (None: all),
+        leaving out the accounts among `deleted_users`, as a statement."""
+        statement = select(
+            ProProfile.user_id.label("owner_id"), ProProfile.photo_key.label("file_key")
+        ).where(ProProfile.photo_key.is_not(None), ProProfile.user_id.not_in(deleted_users))
+        return statement if user_ids is None else statement.where(ProProfile.user_id.in_(user_ids))
+
     async def visible_profile(
         self, pro_id: uuid.UUID, active_users: Select[uuid.UUID]
     ) -> tuple[uuid.UUID, str | None, int | None, datetime, list[uuid.UUID]] | None:

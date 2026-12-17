@@ -11,6 +11,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,6 +20,7 @@ import pytest
 import sentry_sdk
 from fastapi import FastAPI
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +44,7 @@ from app.modules.jobs.service import JobStateMachine
 from app.modules.pros.service import ProService
 from app.modules.users.models import User
 from app.modules.users.types import UserAccount
+from app.queue import get_job_queue
 from app.rate_limit import get_rate_limiter
 from tests.conftest import (
     InMemoryJobLocationStore,
@@ -481,6 +484,106 @@ async def test_not_on_the_way_is_409_for_pro_and_empty_for_customer(
     before_first = await read(db_client, waiting.id, world.customer)
     assert (answer.status_code, answer.json()) == (200, NO_POSITION)
     assert (before_first.status_code, before_first.content) == (200, answer.content)
+
+
+# Near the customer (#597): each position kept asks the worker for a live update
+
+
+@dataclass
+class KickedQueue:
+    """The live updates' queue as the pings use it: every call recorded, none deduplicated
+    (ARQ forgets a job id once its job ran: keep_result=0)."""
+
+    failure: Exception | None = None
+    kicks: list[tuple[str, tuple[object, ...], str | None]] = field(default_factory=list)
+
+    async def enqueue_job(self, function: str, *args: object, _job_id: str | None = None) -> object:
+        self.kicks.append((function, args, _job_id))
+        if self.failure is not None:
+            raise self.failure
+        return object()
+
+
+def kicked(app: FastAPI, failure: Exception | None = None) -> KickedQueue:
+    queue = KickedQueue(failure)
+    app.dependency_overrides[get_job_queue] = lambda: queue
+    return queue
+
+
+async def test_each_position_kept_asks_for_a_live_update_and_only_those(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    store: JobLocationStore,
+    clock: list[datetime],
+) -> None:
+    queue = kicked(app)
+    job = await on_the_way_job(db_session, world)
+    kick = ("send_live_update_near", (str(job.id),), f"live-near:{job.id}")
+
+    assert (await ping(db_client, job.id, world.pro)).status_code == 204  # kept
+    clock[0] = NOW + timedelta(seconds=2, milliseconds=999)
+    soon = fix(clock[0], lat=LAT2)
+    assert (await ping(db_client, job.id, world.pro, soon)).status_code == 204  # too soon
+    clock[0] = NOW + timedelta(seconds=10)
+    late = fix(NOW - timedelta(seconds=1), lat=LAT2)
+    assert (await ping(db_client, job.id, world.pro, late)).status_code == 204  # older
+    assert queue.kicks == [kick]
+
+    news = fix(clock[0], lat=LAT2)
+    assert (await ping(db_client, job.id, world.pro, news)).status_code == 204  # kept
+    assert queue.kicks == [kick, kick]
+
+
+async def test_a_refused_position_asks_for_no_live_update(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    store: JobLocationStore,
+) -> None:
+    queue = kicked(app)
+    on_the_way = await on_the_way_job(db_session, world)
+    arrived = await on_the_way_job(db_session, world, checked_in_at=NOW)
+    working = await make_job(db_session, world, JobStatus.IN_PROGRESS)
+
+    for job in (arrived, working):
+        refused = await ping(db_client, job.id, world.pro)
+        assert refused.status_code == 409, refused.text
+    assert (await ping(db_client, on_the_way.id, world.customer)).status_code == 403
+    assert (await ping(db_client, uuid.uuid4(), world.pro)).status_code == 404
+
+    assert queue.kicks == []
+
+
+@pytest.mark.parametrize(
+    "failure", [RedisError("probe: gone"), TimeoutError(), OSError("probe: refused")]
+)
+async def test_a_queue_that_fails_never_fails_the_position(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    store: JobLocationStore,
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
+) -> None:
+    """The position is kept and the pro gets the same answer; the failure is logged with the
+    job's id only."""
+    kicked(app, failure)
+    job = await on_the_way_job(db_session, world)
+
+    with caplog.at_level(logging.INFO):
+        response = await ping(db_client, job.id, world.pro)
+
+    assert (response.status_code, response.content) == (204, b"")
+    assert await store.get(job.id) == position(NOW)
+    failed = [r for r in caplog.records if r.getMessage() == "live_update_near_enqueue_failed"]
+    assert [(r.levelname, r.__dict__.get("job_id")) for r in failed] == [("ERROR", str(job.id))]
+    wire = json.dumps(log_fields(caplog.records))
+    for needle in NEEDLES:
+        assert needle not in wire, needle
 
 
 # Criterion 5: the position ends with the tracking

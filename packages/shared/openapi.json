@@ -1616,7 +1616,7 @@
           "pros"
         ],
         "summary": "My verification documents",
-        "description": "The latest document of each type with presigned URLs, older reviewed ones, the types\nrequired (ID and insurance; a license when one of the pro's categories requires it) and\nthe ones still missing.",
+        "description": "The latest document of each type with presigned URLs, older reviewed ones, the types\nrequired (ID and insurance; a license when one of the pro's categories requires it; never\nthe optional background check) and the ones still missing.",
         "operationId": "list_my_documents_v1_pros_me_documents_get",
         "responses": {
           "200": {
@@ -1671,7 +1671,7 @@
           "pros"
         ],
         "summary": "Submit a verification document",
-        "description": "Submits a photo ID, insurance or license for review. Upload the file first\n(POST /v1/uploads, purpose pro_document). A pending document of the same type is replaced\n(superseded); reviewed ones stay as history.",
+        "description": "Submits a photo ID, insurance, a license or an optional criminal background check for\nreview. Upload the file first (POST /v1/uploads, purpose pro_document). A pending document\nof the same type is replaced (superseded); reviewed ones stay as history.",
         "operationId": "submit_document_v1_pros_me_documents_post",
         "requestBody": {
           "content": {
@@ -9440,6 +9440,105 @@
         }
       }
     },
+    "/v1/requests/{request_id}/cancel": {
+      "post": {
+        "tags": [
+          "cancellations"
+        ],
+        "summary": "Cancel my request before accepting a quote",
+        "description": "The customer cancels their request while it is received, reviewing, finding a pro or\nhas quotes waiting (none accepted yet). It is free: nothing was paid, so there is no fee\nand no refund. The request is cancelled, no pro can quote on it any more, its pending\nquotes expire, and the pros it was offered to are notified. Cancelling a request already\ncancelled returns the same answer (200) and changes nothing.",
+        "operationId": "cancel_request_v1_requests__request_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestCancellationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a request_id that is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only customers cancel their requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no request of the caller with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "cancel_not_allowed (the job cancel's code): a quote was accepted, and either the request has a job (the message names POST /v1/jobs/{job_id}/cancel, where the fee rule applies) or its payment is in progress; or the request expired. Nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited: too many previews or cancels by this customer in the window; Retry-After says when to try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/pros/me/jobs/{job_id}/dispute": {
       "get": {
         "tags": [
@@ -10978,6 +11077,16 @@
         ],
         "title": "AmountMetric"
       },
+      "AppVariant": {
+        "type": "string",
+        "enum": [
+          "development",
+          "preview",
+          "production"
+        ],
+        "title": "AppVariant",
+        "description": "The app build that started a Live Activity (apps/mobile/app.config.ts VARIANTS): each\nhas its own bundle id, so its own APNs topic."
+      },
       "ApprovalBlocker": {
         "properties": {
           "kind": {
@@ -11800,6 +11909,18 @@
               }
             ],
             "description": "On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered."
+          },
+          "sender_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Photo Url",
+            "description": "On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling."
           }
         },
         "additionalProperties": false,
@@ -12410,7 +12531,7 @@
           },
           "pro": {
             "$ref": "#/components/schemas/QuotePro",
-            "description": "The pro's public card, as the quote list shows it."
+            "description": "The pro's public card, as the quote list shows it, plus their profile photo (photo_url)."
           },
           "eta_at": {
             "anyOf": [
@@ -13089,7 +13210,8 @@
       "DocumentSubmission": {
         "properties": {
           "doc_type": {
-            "$ref": "#/components/schemas/ProDocumentType"
+            "$ref": "#/components/schemas/ProDocumentType",
+            "description": "background_check is optional: never among the required types."
           },
           "file_key": {
             "type": "string",
@@ -13107,7 +13229,7 @@
               }
             ],
             "title": "Expires On",
-            "description": "Today or later (UTC date)."
+            "description": "Today or later (UTC date). None for background_check, which has no expiry."
           }
         },
         "additionalProperties": false,
@@ -14239,16 +14361,21 @@
             "pattern": "^[0-9A-Fa-f]+$",
             "title": "Live Activity Token",
             "description": "ActivityKit's push token for this activity, as hex."
+          },
+          "app_variant": {
+            "$ref": "#/components/schemas/AppVariant",
+            "description": "The app build that started the activity (APP_VARIANT): the updates go to that build's bundle id."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "expo_push_token",
-          "live_activity_token"
+          "live_activity_token",
+          "app_variant"
         ],
         "title": "LiveActivityTokenIn",
-        "description": "The push token of the Live Activity the customer's iPhone started for the job (#596),\nwith the device's own Expo push token, so the API knows which device it is."
+        "description": "The push token of the Live Activity the customer's iPhone started for the job (#596),\nwith the device's own Expo push token, so the API knows which device it is, and the build\nthat started it, whose APNs topic its updates use (#597)."
       },
       "LiveStage": {
         "type": "string",
@@ -15910,7 +16037,8 @@
         "enum": [
           "id",
           "license",
-          "insurance"
+          "insurance",
+          "background_check"
         ],
         "title": "ProDocumentType"
       },
@@ -15972,6 +16100,18 @@
             "type": "boolean",
             "title": "Customer Deleted",
             "description": "True when the customer's account was deleted (#97): the name is then null and the app shows its own words for it (\"Deleted user\", \"Usuario eliminado\"). Absent from an API older than #590: read it as false."
+          },
+          "customer_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Photo Url",
+            "description": "The customer's photo (the ID photo of their account) as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling."
           },
           "eta_at": {
             "anyOf": [
@@ -16487,6 +16627,18 @@
             "title": "Verified",
             "description": "The platform approved the pro's verification."
           },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url",
+            "description": "The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling."
+          },
           "bio": {
             "anyOf": [
               {
@@ -16664,6 +16816,18 @@
             "title": "Verified",
             "description": "The platform approved the pro's verification."
           },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url",
+            "description": "The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling."
+          },
           "bio": {
             "anyOf": [
               {
@@ -16708,7 +16872,7 @@
           "member_since"
         ],
         "title": "ProPublicProfile",
-        "description": "The public profile of the pro behind a quote the customer can choose (#53), before\npaying: the card's fields, the bio, the categories and the month the pro joined. Never a\ncontact, a document, the photo, the service areas, payouts or an internal id (the account,\nStripe)."
+        "description": "The public profile of the pro behind a quote the customer can choose (#53), before\npaying: the card's fields, the bio, the categories and the month the pro joined. Never a\ncontact, a document, the photo (photo_url is null), the service areas, payouts or an\ninternal id (the account, Stripe)."
       },
       "ProReviewIn": {
         "properties": {
@@ -17295,6 +17459,18 @@
             "type": "boolean",
             "title": "Verified",
             "description": "The platform approved the pro's verification."
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url",
+            "description": "The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling."
           }
         },
         "additionalProperties": false,
@@ -17308,7 +17484,7 @@
           "verified"
         ],
         "title": "QuotePro",
-        "description": "The pro behind a quote, as the customer sees them before paying: never a contact, a\ndocument, the photo or an internal id (the account, Stripe)."
+        "description": "The pro behind a quote, as the customer sees them before paying: never a contact, a\ndocument or an internal id (the account, Stripe). The photo only once paid: photo_url is\nset on the job's card alone (GET /v1/requests/{id}/job)."
       },
       "QuoteStatus": {
         "type": "string",
@@ -18003,6 +18179,39 @@
           "role"
         ],
         "title": "RegisterRequest"
+      },
+      "RequestCancellationOut": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
+          "public_code": {
+            "type": "string",
+            "title": "Public Code",
+            "description": "The code shown to the customer, e.g. JF-000124."
+          },
+          "request_status": {
+            "$ref": "#/components/schemas/RequestStatus",
+            "description": "cancelled."
+          },
+          "customer_status": {
+            "type": "string",
+            "title": "Customer Status",
+            "description": "The glossary i18n key the customer sees: customerStatus.cancelled."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "public_code",
+          "request_status",
+          "customer_status"
+        ],
+        "title": "RequestCancellationOut",
+        "description": "A request its customer cancelled before accepting a quote: free, since nothing was\npaid, so there is no fee and no refund. Every cancel of the request answers the same."
       },
       "RequestCard": {
         "properties": {
@@ -19354,6 +19563,18 @@
               }
             ],
             "description": "On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered."
+          },
+          "sender_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Photo Url",
+            "description": "On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling."
           },
           "warning": {
             "anyOf": [

@@ -96,6 +96,13 @@ class ProDocumentType(StrEnum):
     ID = "id"
     LICENSE = "license"
     INSURANCE = "insurance"
+    # A criminal background certificate: optional, never required (Cesar, 2026-12-14). It has
+    # no expiry.
+    BACKGROUND_CHECK = "background_check"
+
+
+# Types that carry no expiry date: a submission with one is refused.
+UNDATED_DOCUMENT_TYPES: Final = frozenset({ProDocumentType.BACKGROUND_CHECK})
 
 
 class ProDocumentStatus(StrEnum):

@@ -82,7 +82,7 @@ the quote reopens (pending, or expired past its `expires_at`) and the request go
 | `pending`   | Sent to the customer, who has not decided yet.   |
 | `accepted`  | The customer accepted it; payment follows.       |
 | `rejected`  | The customer declined it.                        |
-| `expired`   | Its `expires_at` passed without a decision.      |
+| `expired`   | Past its `expires_at`, or its request cancelled. |
 | `withdrawn` | The pro withdrew it before the customer decided. |
 
 **Job** (`jobs.status`). A job is created when the payment succeeds (`payment_intent.succeeded`),

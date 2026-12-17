@@ -27,26 +27,26 @@ beforeEach(() => {
   jest.mocked(useSession).mockReturnValue({ ...SESSION_SIGNED_OUT, status: "signedOut" });
 });
 
-it("while running, Skip is there and the tap layer takes touches", async () => {
+it("while running, the tap layer takes touches and nothing else is a control", async () => {
   jest.mocked(useLaunchIntro).mockReturnValue({ phase: "running", skip: jest.fn() });
   await render(
     <SafeAreaProvider initialMetrics={METRICS}>
       <LaunchIntro onReady={jest.fn()} onDone={jest.fn()} />
     </SafeAreaProvider>,
   );
-  expect(screen.getByRole("button", { name: "Skip intro" })).toBeTruthy();
+  // No Skip button: a tap anywhere is the one way past the intro.
+  expect(screen.queryAllByRole("button")).toHaveLength(0);
+  expect(screen.queryByTestId("launch-hero-skip-row", HIDDEN)).toBeNull();
   expect(screen.getByTestId("launch-intro").props.pointerEvents).toBe("auto");
 });
 
-it("the moment the exit starts, Skip is gone while the hero still fades: Welcome's second action lands on its row", async () => {
+it("the moment the exit starts, the tap layer lets touches through while the hero still fades", async () => {
   jest.mocked(useLaunchIntro).mockReturnValue({ phase: "exiting", skip: jest.fn() });
   await render(
     <SafeAreaProvider initialMetrics={METRICS}>
       <LaunchIntro onReady={jest.fn()} onDone={jest.fn()} />
     </SafeAreaProvider>,
   );
-  expect(screen.queryByRole("button", { name: "Skip intro" })).toBeNull();
-  expect(screen.queryByTestId("launch-hero-skip-row", HIDDEN)).toBeNull();
   expect(screen.getByTestId("launch-hero-headline", HIDDEN)).toBeTruthy();
   expect(screen.getByTestId("launch-intro").props.pointerEvents).toBe("none");
 });

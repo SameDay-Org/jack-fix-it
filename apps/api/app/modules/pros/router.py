@@ -133,9 +133,9 @@ async def submit_document(
     user: ProUser,
     documents: Annotated[ProDocumentService, Depends(get_document_service)],
 ) -> DocumentOut:
-    """Submits a photo ID, insurance or license for review. Upload the file first
-    (POST /v1/uploads, purpose pro_document). A pending document of the same type is replaced
-    (superseded); reviewed ones stay as history."""
+    """Submits a photo ID, insurance, a license or an optional criminal background check for
+    review. Upload the file first (POST /v1/uploads, purpose pro_document). A pending document
+    of the same type is replaced (superseded); reviewed ones stay as history."""
     return await documents.submit(user, data)
 
 
@@ -150,8 +150,8 @@ async def list_my_documents(
     documents: Annotated[ProDocumentService, Depends(get_document_service)],
 ) -> DocumentsOut:
     """The latest document of each type with presigned URLs, older reviewed ones, the types
-    required (ID and insurance; a license when one of the pro's categories requires it) and
-    the ones still missing."""
+    required (ID and insurance; a license when one of the pro's categories requires it; never
+    the optional background check) and the ones still missing."""
     return await documents.list_own(user)
 
 

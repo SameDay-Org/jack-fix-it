@@ -22,11 +22,16 @@ const states = (data: Parameters<typeof documentRows>[0]) =>
 
 describe("documentRows", () => {
   it("lists the required types in the API's order, missing until one is sent", () => {
-    expect(states(NOTHING_SENT)).toEqual(["id:missing", "insurance:missing"]);
+    expect(states(NOTHING_SENT)).toEqual([
+      "id:missing",
+      "insurance:missing",
+      "background_check:missing",
+    ]);
     expect(states({ ...NOTHING_SENT, required_types: ["id", "license", "insurance"] })).toEqual([
       "id:missing",
       "license:missing",
       "insurance:missing",
+      "background_check:missing",
     ]);
   });
 
@@ -40,20 +45,61 @@ describe("documentRows", () => {
       ["id", "license", "insurance"],
     );
 
-    expect(states(data)).toEqual(["id:approved", "license:rejected", "insurance:pending"]);
+    expect(states(data)).toEqual([
+      "id:approved",
+      "license:rejected",
+      "insurance:pending",
+      "background_check:missing",
+    ]);
     expect(documentRow(data, "license").document?.rejection_reason).toBe("Blurry");
   });
 
   it("lists a type that is not required when the pro has a document of it", () => {
     const data = documents([document({ doc_type: "license", status: "approved" })]);
 
-    expect(states(data)).toEqual(["id:missing", "insurance:missing", "license:approved"]);
+    expect(states(data)).toEqual([
+      "id:missing",
+      "insurance:missing",
+      "license:approved",
+      "background_check:missing",
+    ]);
+  });
+
+  it("an ID and an insurance policy are required; the background check is listed as optional", () => {
+    const required = documentRows(NOTHING_SENT).map(({ type, required }) => [type, required]);
+
+    expect(required).toEqual([
+      ["id", true],
+      ["insurance", true],
+      ["background_check", false],
+    ]);
+  });
+
+  it("follows the API: a background check it requires is not optional", () => {
+    const data = documents([], ["id", "background_check"]);
+
+    expect(documentRows(data).map(({ type, required }) => [type, required])).toEqual([
+      ["id", true],
+      ["background_check", true],
+    ]);
+  });
+
+  it("a background check sent while optional is listed with its state", () => {
+    const data = documents([document({ doc_type: "background_check", status: "pending" })]);
+
+    expect(states(data)).toEqual(["id:missing", "insurance:missing", "background_check:pending"]);
+    expect(documentRow(data, "background_check").required).toBe(false);
   });
 
   it("reads a superseded document as none", () => {
     const data = documents([document({ doc_type: "id", status: "superseded" })]);
 
-    expect(documentRow(data, "id")).toEqual({ type: "id", state: "missing", document: undefined });
+    expect(documentRow(data, "id")).toEqual({
+      type: "id",
+      state: "missing",
+      document: undefined,
+      required: true,
+    });
   });
 });
 
@@ -80,9 +126,11 @@ describe("withSubmitted", () => {
 });
 
 describe("the expiry date", () => {
-  it("only a license and an insurance policy take one", () => {
+  it("only a license and an insurance policy take one: not an ID, not a background check", () => {
     expect(
-      ["id", "license", "insurance"].filter((type) => isDocumentType(type) && takesExpiry(type)),
+      ["id", "license", "insurance", "background_check"].filter(
+        (type) => isDocumentType(type) && takesExpiry(type),
+      ),
     ).toEqual(["license", "insurance"]);
     expect(isDocumentType("passport")).toBe(false);
   });

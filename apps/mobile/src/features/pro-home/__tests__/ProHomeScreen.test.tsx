@@ -68,7 +68,7 @@ jest.mock("@/features/earnings", () => ({
   EarningsCard: () => null,
   useRefreshEarningsTotals: () => mockRefreshEarnings,
 }));
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock("expo-notifications");
 jest.mock(
   "react-native-safe-area-context",

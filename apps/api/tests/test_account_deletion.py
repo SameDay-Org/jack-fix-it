@@ -66,6 +66,7 @@ from app.modules.payments.models import (
     Transfer,
     TransferStatus,
 )
+from app.modules.profile_photos.models import ProfilePhotoCopy
 from app.modules.pros.models import (
     ProCategory,
     ProDocument,
@@ -115,6 +116,7 @@ from tests.conftest import (
 from tests.helpers import as_status_writer
 from tests.job_world import headers_for
 from tests.test_payment_methods_api import FakeStripePaymentMethods
+from tests.test_profile_photo_copies import add_copy, candidate_keys
 from tests.test_requests_api import RecordingQueue
 
 PASSWORD = "correct horse battery"
@@ -1453,6 +1455,35 @@ async def test_a_copy_still_being_made_keeps_the_files_last_pass_for_after_it(
     assert early.storage_keys == expected
     assert storage.deleted == [expected, expected]
     assert (await cleanup_row(world, world.customer.id)).storage_deleted_at is not None
+
+
+async def test_the_copies_of_the_accounts_photos_go_with_it(world: World, settings: Any) -> None:
+    """The safe copies of the account's photos shown to the other party of a job (#655): the
+    rows go at once, their files with the account's; one still being made delays the files'
+    last pass, as a request's media copy does."""
+    methods, storage = FakeStripePaymentMethods(), FakeStorage()
+    async with world.sessions() as session:
+        ready = await add_copy(session, world.customer.id, MediaSafeStatus.READY)
+        copying = await add_copy(session, world.customer.id, MediaSafeStatus.PENDING)
+        expected = sorted({safe_key_for(ready.id, ".jpg"), *candidate_keys(copying.id)})
+        await session.commit()
+    started = datetime.now(UTC)
+    assert (await delete_account(world.client, world.customer)).status_code == 204
+
+    await clean_up_deleted_account(
+        worker_ctx(world, settings, storage, methods), str(world.customer.id)
+    )
+
+    early = await cleanup_row(world, world.customer.id)
+    assert sorted(early.storage_keys) == expected
+    copy_settle = timedelta(seconds=settings.media_sanitize_job_timeout_seconds)
+    assert early.storage_settled_after >= started + copy_settle
+    assert storage.deleted == [expected]
+    async with world.sessions() as session:
+        rows = await session.scalars(
+            select(ProfilePhotoCopy.id).where(ProfilePhotoCopy.owner_id == world.customer.id)
+        )
+        assert list(rows) == []
 
 
 async def test_a_lost_queue_leaves_the_cleanup_to_the_sweep(

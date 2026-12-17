@@ -232,6 +232,79 @@ describe("MediaPicker", () => {
     expect(router.back).not.toHaveBeenCalled();
   });
 
+  it("Cancel closes the sheet once and adds nothing; Add is free again once the sheet is gone", async () => {
+    const upload = makeUpload();
+    // One tree, so the picker stays queryable while the sheet comes and goes.
+    const picker = <MediaPicker upload={upload} sourceSheet="/dev/media-source" />;
+    const view = await render(
+      <>
+        {picker}
+        <MediaSourceSheet />
+      </>,
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "Add photos or videos" }));
+
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await fireEvent.press(cancel);
+    await fireEvent.press(cancel); // a second tap must not close the screen under the sheet
+    await fireEvent.press(screen.getByRole("button", { name: "Choose from library" }));
+    expect(router.back).toHaveBeenCalledTimes(1);
+    // Add stays busy while the sheet is still going, so a new sheet cannot open under it.
+    expect(screen.getByTestId("media-add")).toBeBusy();
+
+    await view.rerender(<>{picker}</>); // the sheet is gone
+
+    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(upload.add).not.toHaveBeenCalled();
+    expect(screen.getByTestId("media-add")).not.toBeBusy();
+  });
+
+  it("after a choice, Cancel does nothing: the sheet closes once the picker returns", async () => {
+    let finishPicking!: () => void;
+    const upload = makeUpload({
+      add: jest.fn(() => new Promise<void>((resolve) => (finishPicking = resolve))),
+    });
+    await renderPicker(upload);
+    await fireEvent.press(screen.getByRole("button", { name: "Add photos or videos" }));
+
+    const sheet = await render(<MediaSourceSheet />);
+    await fireEvent.press(sheet.getByRole("button", { name: "Take a photo" }));
+    await fireEvent.press(sheet.getByRole("button", { name: "Cancel" }));
+    expect(router.back).not.toHaveBeenCalled();
+
+    await act(async () => finishPicking());
+    expect(upload.add).toHaveBeenCalledWith("camera");
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it("the sheet: an opaque surface, a plain body, and three labelled choices with Cancel last", async () => {
+    await renderPicker(makeUpload());
+    await fireEvent.press(screen.getByRole("button", { name: "Add photos or videos" }));
+
+    const sheet = await render(<MediaSourceSheet />);
+
+    expect(sheet.getByTestId("media-source-sheet").props.className).toContain("bg-white");
+    expect(sheet.getByTestId("media-source-sheet-body")).toBeTruthy();
+    expect(sheet.queryByTestId("media-source-sheet-scroll")).toBeNull();
+    const names = sheet
+      .getAllByRole("button")
+      .map((button) => button.props.accessibilityLabel as unknown);
+    expect(names).toEqual(["Choose from library", "Take a photo", "Cancel"]);
+    expect(sheet.getByText("Cancel").props.numberOfLines).toBeUndefined(); // wraps at a large font
+  });
+
+  it("Cancel is Cancelar in Spanish", async () => {
+    await i18n.changeLanguage("es");
+    try {
+      await renderPicker(makeUpload());
+      await fireEvent.press(screen.getByRole("button", { name: "Añadir fotos o videos" }));
+      const sheet = await render(<MediaSourceSheet />);
+      expect(sheet.getByRole("button", { name: "Cancelar" })).toBeTruthy();
+    } finally {
+      await act(async () => i18n.changeLanguage("en"));
+    }
+  });
+
   it("a second tap while the sheet opens opens nothing more", async () => {
     await renderPicker(makeUpload());
 

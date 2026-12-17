@@ -13,6 +13,7 @@ import {
   jobPhase,
   jobText,
   milestoneOf,
+  routeEtaOf,
   MILESTONES,
   pickActive,
   proNames,
@@ -225,6 +226,60 @@ describe("etaOf", () => {
   it("is due once the time has come or passed", () => {
     expect(etaOf(iso(0), NOW, CLOSE)).toEqual({ kind: "due", at: NOW });
     expect(etaOf(iso(-7), NOW, CLOSE)).toEqual({ kind: "due", at: at(-7) });
+  });
+});
+
+describe("arrival bands (#6, Cesar 2026-12-03): due at or below DUE minutes, close to CLOSE, then later", () => {
+  const DUE = 5;
+
+  it("the pro's ETA: due within DUE minutes, as before once it passed", () => {
+    expect(etaOf(iso(3), NOW, CLOSE, DUE)).toEqual({ kind: "due", at: at(3) });
+    expect(etaOf(iso(DUE), NOW, CLOSE, DUE)).toEqual({ kind: "due", at: at(DUE) });
+    expect(etaOf(iso(DUE + 1), NOW, CLOSE, DUE)).toEqual({
+      kind: "close",
+      at: at(DUE + 1),
+      minutes: DUE + 1,
+    });
+    expect(etaOf(iso(-20), NOW, CLOSE, DUE)).toEqual({ kind: "due", at: at(-20) });
+    // Without a due window (the banner and the map), only a passed ETA is due.
+    expect(etaOf(iso(3), NOW, CLOSE)).toEqual({ kind: "close", at: at(3), minutes: 3 });
+  });
+
+  it.each<[string, number, ReturnType<typeof routeEtaOf>]>([
+    ["2 min: due", 2 * 60, { kind: "due", at: at(2) }],
+    ["5 min: due (the band's edge)", 5 * 60, { kind: "due", at: at(5) }],
+    ["6 min: close", 6 * 60, { kind: "close", at: at(6), minutes: 6 }],
+    ["35 min: close", 35 * 60, { kind: "close", at: at(35), minutes: 35 }],
+    ["90 min: later", 90 * 60, { kind: "later", at: at(90) }],
+    // The map's card rounds the same way and never says less than a minute.
+    ["20 s: due, at least a minute away", 20, { kind: "due", at: at(1) }],
+    ["5 min 29 s rounds to 5: due", 5 * 60 + 29, { kind: "due", at: at(5) }],
+  ])("the live route: %s", (_, seconds, expected) => {
+    expect(routeEtaOf(seconds, NOW, CLOSE, DUE)).toEqual(expected);
+  });
+
+  it("on the way, a route 35 min out never says 'any minute now', even past the ETA the pro gave", () => {
+    const late = { ...JOBS.onTheWay, eta_at: iso(-40) };
+    const live = { routeSeconds: 35 * 60, dueMinutes: DUE };
+    expect(plain(jobText(t, late, NOW, CLOSE, EN, live).support)).toBe(
+      "Arriving around 2:35 PM · in 35 min",
+    );
+    // The same job without a route still reads its passed ETA as due.
+    expect(jobText(t, late, NOW, CLOSE, EN, { dueMinutes: DUE }).support).toBe(
+      "Arriving any minute now",
+    );
+  });
+
+  it("on the way, a route 2 min out says 'any minute now'", () => {
+    const live = { routeSeconds: 2 * 60, dueMinutes: DUE };
+    expect(jobText(t, JOBS.onTheWay, NOW, CLOSE, EN, live).support).toBe("Arriving any minute now");
+  });
+
+  it("on the way, a route past the close window gives the time alone", () => {
+    const live = { routeSeconds: 90 * 60, dueMinutes: DUE };
+    expect(plain(jobText(t, JOBS.onTheWay, NOW, CLOSE, EN, live).support)).toBe(
+      "Arriving around 3:30 PM",
+    );
   });
 });
 

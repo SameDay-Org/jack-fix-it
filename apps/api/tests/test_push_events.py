@@ -46,6 +46,8 @@ CALLERS = (
         "/opportunities/{dispatch_id}",
     ),
     Caller("push_new_quote", "customer_id", "quote:{quote_id}", "/requests/{request_id}"),
+    # Home: the opportunity 404s once its request is cancelled.
+    Caller("push_request_cancelled", "pro_user_id", "request_cancelled:{dispatch_id}", "/"),
     Caller(
         "push_quote_accepted",
         "pro_user_id",

@@ -48,7 +48,7 @@ export function useDocumentSubmit({
 }): DocumentSubmit {
   const { t } = useTranslation();
   const send = useSubmitDocument();
-  // An ID, a license or an insurance policy: the app's copies of the photo leave the phone as soon
+  // An ID, a license, an insurance policy or a background check: the app's copies of the photo leave the phone as soon
   // as nothing needs them (on the storage, set aside, the screen left, the account changed).
   const photo = useSinglePhoto({
     purpose: "pro_document",

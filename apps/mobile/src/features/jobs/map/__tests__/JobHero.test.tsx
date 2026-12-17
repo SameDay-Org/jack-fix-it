@@ -1,14 +1,20 @@
 import "@/i18n";
 
 import { act, screen } from "@testing-library/react-native";
-import { AppState as appStateApi, Image, type AppStateStatus } from "react-native";
+import { AppState as appStateApi, Image, Text, type AppStateStatus } from "react-native";
 import { useReducedMotion as reduceMotionMock } from "react-native-reanimated";
 
 import { ApiError, apiGet, NetworkError } from "@/api";
 
 import { navigation, newQueryClient, renderWithQuery } from "../../../quotes/__tests__/helpers";
 import type { JobPhase } from "../../phase";
-import { proLocationQueryKey, jobRouteQueryKey, type JobRoute, type ProPosition } from "../api";
+import {
+  proLocationQueryKey,
+  jobRouteQueryKey,
+  useRouteSeconds,
+  type JobRoute,
+  type ProPosition,
+} from "../api";
 import { liveMapConfig } from "../config";
 import { JobHero } from "../LiveMapSection";
 
@@ -102,7 +108,7 @@ const appState = {
   },
 };
 
-function hero(phase: JobPhase, refetch = jest.fn(async () => undefined)) {
+function hero(phase: JobPhase, refetch: () => Promise<unknown> = jest.fn(async () => undefined)) {
   return (
     <JobHero
       jobId={JOB_ID}
@@ -161,8 +167,8 @@ describe("JobHero's live map", () => {
     expect(await screen.findByTestId("live-map")).toBeTruthy();
     expect(screen.getByTestId("live-map-eta").props.children).toBe("6 min");
     expect(screen.getByTestId("live-map-facts").props.children).toBe("1.2 mi · On Oak Street");
-    expect(screen.getByTestId("live-map-cards").props.accessibilityLabel).toBe(
-      "Dan is 6 min away, on Oak Street",
+    expect(screen.getByTestId("live-map-cards").props.accessibilityLabel).toMatch(
+      /^Dan is 6\s?min away, on Oak Street\. Last position at \d{1,2}:\d{2}\s[AP]M$/,
     );
     expect(screen.queryByTestId("live-map-waiting")).toBeNull();
   });
@@ -216,8 +222,8 @@ describe("JobHero's live map", () => {
     expect(await screen.findByTestId("live-map")).toBeTruthy();
     expect(screen.getByTestId("live-map-eta").props.children).toBe("12 min");
     expect(screen.queryByTestId("live-map-facts")).toBeNull();
-    expect(screen.getByTestId("live-map-cards").props.accessibilityLabel).toBe(
-      "Dan is 12 min away",
+    expect(screen.getByTestId("live-map-cards").props.accessibilityLabel).toMatch(
+      /^Dan is 12\s?min away\. Last position at \d{1,2}:\d{2}\s[AP]M$/,
     );
 
     api.route = () => Promise.resolve({ route: null });
@@ -225,23 +231,26 @@ describe("JobHero's live map", () => {
     expect(screen.getByTestId("live-map-eta").props.children).toBe("12 min");
   });
 
-  it("says it is waiting once the same position has been shown for a minute", async () => {
+  it("keeps the last position once it is a minute old: dimmed, with its time, and no waiting text", async () => {
     const same = position();
     api.position = () => Promise.resolve({ position: same });
     await renderWithQuery(hero("onTheWay"));
     await screen.findByTestId("live-map");
     await advance(liveMapConfig.staleMs - POLL_MS);
-    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
+    expect(lastVan().opacity).toBe(1);
     await advance(POLL_MS);
-    expect(screen.getByTestId("live-map-waiting")).toBeTruthy();
-    expect(screen.getByText("Waiting for location")).toBeTruthy();
+    expect(lastVan().opacity).toBeLessThan(1);
+    expect(screen.getByTestId("live-map-last-seen").props.children).toMatch(/\d{1,2}:\d{2}/);
+    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
+    expect(screen.queryByText("Waiting for location")).toBeNull();
   });
 
-  it("calls a position that arrives 90 s old waiting at once", async () => {
+  it("shows a position that arrives 90 s old on the map at once, dimmed, with no waiting text", async () => {
     api.position = () => Promise.resolve({ position: position(90) });
     await renderWithQuery(hero("onTheWay"));
     await screen.findByTestId("live-map-view");
-    expect(screen.getByTestId("live-map-waiting")).toBeTruthy();
+    expect(screen.getByTestId("live-map-last-seen")).toBeTruthy();
+    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
     expect(lastVan().opacity).toBeLessThan(1);
   });
 
@@ -251,7 +260,9 @@ describe("JobHero's live map", () => {
     api.position = () => Promise.reject(new NetworkError(false));
     await renderWithQuery(hero("onTheWay"), client);
     await screen.findByTestId("live-map-view");
-    expect(screen.getByTestId("live-map-waiting")).toBeTruthy();
+    expect(screen.getByTestId("live-map-last-seen")).toBeTruthy();
+    expect(lastVan().opacity).toBeLessThan(1);
+    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
   });
 
   it("times the age from the position's own time: 40 s old on arrival, waiting 20 s later", async () => {
@@ -260,9 +271,10 @@ describe("JobHero's live map", () => {
     await renderWithQuery(hero("onTheWay"));
     await screen.findByTestId("live-map-view");
     await advance(liveMapConfig.staleMs - 40_000 - 1000);
-    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
+    expect(lastVan().opacity).toBe(1);
     await advance(1000);
-    expect(screen.getByTestId("live-map-waiting")).toBeTruthy();
+    expect(lastVan().opacity).toBeLessThan(1);
+    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
   });
 
   it("counts a position from ahead of the phone's clock as new: a negative age is zero", async () => {
@@ -274,9 +286,10 @@ describe("JobHero's live map", () => {
     expect(screen.queryByTestId("live-map-waiting")).toBeNull();
     // It turns old a minute after its own time, on the phone's clock.
     await advance(300_000 + liveMapConfig.staleMs - POLL_MS);
-    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
+    expect(lastVan().opacity).toBe(1);
     await advance(POLL_MS);
-    expect(screen.getByTestId("live-map-waiting")).toBeTruthy();
+    expect(lastVan().opacity).toBeLessThan(1);
+    expect(screen.queryByTestId("live-map-waiting")).toBeNull();
   });
 
   it("keeps the last position, dimmed, once the API stops sending one, and asks for the job again", async () => {
@@ -286,8 +299,8 @@ describe("JobHero's live map", () => {
     api.position = () => Promise.resolve({ position: null });
     await advance(POLL_MS);
     expect(screen.getByTestId("live-map")).toBeTruthy();
-    expect(screen.getByTestId("live-map-cards").props.accessibilityLabel).toBe(
-      "Waiting for Dan's location",
+    expect(screen.getByTestId("live-map-cards").props.accessibilityLabel).toMatch(
+      /Last position at \d{1,2}:\d{2}/,
     );
     expect(refetch).toHaveBeenCalledTimes(1);
     await advance(POLL_MS);
@@ -319,11 +332,13 @@ describe("JobHero's placeholders", () => {
     expect(screen.getByText("Loading the live map")).toBeTruthy();
   });
 
-  it("before the pro shares a position", async () => {
+  it("says Waiting only when no position exists at all: no map, no last position yet", async () => {
     api.position = () => Promise.resolve({ position: null });
     await renderWithQuery(hero("onTheWay"));
     expect(await screen.findByTestId("live-map-placeholder-waiting")).toBeTruthy();
     expect(screen.getByText("Waiting for Dan's location")).toBeTruthy();
+    expect(screen.queryByTestId("live-map")).toBeNull();
+    expect(screen.queryByTestId("live-map-last-seen")).toBeNull();
   });
 
   it("offline, and the map comes once a position does", async () => {
@@ -504,6 +519,31 @@ describe("JobHero's live map when the API says no", () => {
     expect(screen.queryByTestId("live-map-view")).toBeNull();
   });
 
+  it("on 409 for the route: the arrival words drop its time at once, even when the job's refresh fails (#6)", async () => {
+    const client = newQueryClient();
+    // The job's refresh fails (offline): it draws nothing new, so only the route's removal can.
+    const refetch = jest.fn(async () => ({ status: "error", error: new NetworkError(false) }));
+    // The job screen's arrival line reads the route's time left beside the map, not through it.
+    function Arrival() {
+      return <Text testID="arrival-seconds">{String(useRouteSeconds(JOB_ID, true))}</Text>;
+    }
+    await renderWithQuery(
+      <>
+        {hero("onTheWay", refetch)}
+        <Arrival />
+      </>,
+      client,
+    );
+    await screen.findByTestId("live-map-view");
+    expect(screen.getByTestId("arrival-seconds").props.children).toBe(String(ROUTE.duration_s));
+
+    api.route = refuse(409);
+    await advance(POLL_MS);
+    expect(client.getQueryData(jobRouteQueryKey(JOB_ID, 1))).toBeUndefined();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("arrival-seconds").props.children).toBe("null");
+  });
+
   it("refused from the first answer: no map, nothing kept, no second request", async () => {
     const client = newQueryClient();
     api.position = refuse(403);
@@ -567,7 +607,8 @@ describe("JobHero's live map when the API says no", () => {
       // Poll by poll (each failure lands before the next is due) until the position is a minute old.
       for (let due = POLL_MS; due < liveMapConfig.staleMs; due += POLL_MS) await advance(POLL_MS);
       expect(screen.getByTestId("live-map-view")).toBeTruthy();
-      expect(screen.getByTestId("live-map-waiting")).toBeTruthy();
+      expect(screen.getByTestId("live-map-last-seen")).toBeTruthy();
+      expect(screen.queryByTestId("live-map-waiting")).toBeNull();
       expect(lastVan().opacity).toBeLessThan(1);
       expect(client.getQueryData(proLocationQueryKey(JOB_ID, 1))).toBeDefined();
       expect(refetch).not.toHaveBeenCalled();

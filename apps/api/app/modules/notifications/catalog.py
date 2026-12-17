@@ -1,7 +1,9 @@
 """Push copy in English and Spanish (D10.3, #54). Titles and bodies show on lock screens, so
 they carry no personal data: placeholders are limited to PLACEHOLDERS (a test scans for it).
 #55 adds a new request (to a dispatched pro), a new quote (to the customer) and a quote
-accepted (to its pro); #65 the job's steps and a booking whose payment was canceled; #66/#67 the
+accepted (to its pro), and a request its customer cancelled before accepting a quote (to the
+pros whose offer or quote it closed); #65 the job's steps and a booking whose payment was
+canceled; #66/#67 the
 job confirmed (to its pro); #69 a job cancelled by its customer (to the pro, and to the
 customer with the refund in neutral words, no timing); #75 a problem reported (to the pro);
 #76 its resolution (to both sides, one message per decision, never the admin's note); #280
@@ -31,6 +33,10 @@ CATALOG: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
                 "push.new_request.body": "Request {public_code} is waiting for your quote.",
                 "push.new_quote.title": "You have a new quote",
                 "push.new_quote.body": "A pro sent a quote for {public_code}.",
+                "push.request_cancelled.title": "Request cancelled",
+                "push.request_cancelled.body": (
+                    "The customer cancelled request {public_code}. It no longer needs a quote."
+                ),
                 "push.quote_accepted.title": "Your quote was accepted",
                 "push.quote_accepted.body": (
                     "The customer accepted your quote for {public_code}. "
@@ -119,6 +125,10 @@ CATALOG: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
                 "push.new_request.body": "La solicitud {public_code} espera tu presupuesto.",
                 "push.new_quote.title": "Tienes un nuevo presupuesto",
                 "push.new_quote.body": "Un profesional envió un presupuesto para {public_code}.",
+                "push.request_cancelled.title": "Solicitud cancelada",
+                "push.request_cancelled.body": (
+                    "El cliente canceló la solicitud {public_code}. Ya no necesita presupuesto."
+                ),
                 "push.quote_accepted.title": "Aceptaron tu presupuesto",
                 "push.quote_accepted.body": (
                     "El cliente aceptó tu presupuesto para {public_code}. "

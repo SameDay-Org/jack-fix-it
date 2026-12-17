@@ -78,6 +78,11 @@ NOT_UPLOAD_KEYS = {
     "request_media.safe_key",
     "job_photos.safe_key",
     "dispute_photos.safe_key",
+    # Profile photos' safe copies (#655): the copy under m/, which the sweep never lists, and
+    # the original a copy was made from. The original stays alive only while users.photo_key or
+    # pro_profiles.photo_key holds it: a replaced photo's upload is swept like any other.
+    "profile_photo_copies.safe_key",
+    "profile_photo_copies.file_key",
     "service_requests.idempotency_key",
     "support_tickets.idempotency_key",
     "disputes.idempotency_key",

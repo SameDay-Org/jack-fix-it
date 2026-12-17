@@ -38,7 +38,7 @@ jest.mock("expo-router", () => {
       mockRoute.params ?? { id: helpers.REQUEST_ID, quoteId: helpers.QUOTES[1].id },
   };
 });
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 // The reviews section reads its own pages (`ProReviews.test.tsx`): here only where it goes, and
 // for which pro. A View says nothing, so the page's reading order below is the profile's own.
 jest.mock("../ProReviews", () => {

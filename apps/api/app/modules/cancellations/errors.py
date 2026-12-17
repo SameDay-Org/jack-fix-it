@@ -1,3 +1,5 @@
+import uuid
+
 from app.errors import AppError, ConflictError
 
 
@@ -11,6 +13,33 @@ class CancelNotAllowedError(ConflictError):
 
     def __init__(self, status: str) -> None:
         super().__init__(f"This job can no longer be cancelled: it is {status}.")
+
+
+class RequestCancelNotAllowedError(ConflictError):
+    """A request its customer can no longer cancel with POST /v1/requests/{id}/cancel, with
+    the job cancel's code so the app handles one refusal: its quote was accepted (with a job,
+    the message names the job's own cancel, where the fee rule applies; without one, its
+    payment is still open), or it expired. Nothing changed."""
+
+    code = "cancel_not_allowed"
+    message = "This request can no longer be cancelled."
+
+    @classmethod
+    def has_job(cls, job_id: uuid.UUID) -> "RequestCancelNotAllowedError":
+        return cls(
+            f"This request has a booked job: cancel the job with POST /v1/jobs/{job_id}/cancel."
+        )
+
+    @classmethod
+    def payment_open(cls) -> "RequestCancelNotAllowedError":
+        return cls(
+            "A quote on this request was accepted and its payment is in progress: the request "
+            "can no longer be cancelled."
+        )
+
+    @classmethod
+    def closed(cls, status: str) -> "RequestCancelNotAllowedError":
+        return cls(f"This request can no longer be cancelled: it is {status}.")
 
 
 class CancelFeeChangedError(ConflictError):

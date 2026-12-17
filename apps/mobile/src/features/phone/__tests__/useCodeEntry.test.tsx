@@ -17,7 +17,7 @@ import {
 import { login, sessionStore } from "../../../api/session";
 import { phoneConfig } from "../config";
 import { useCodeEntry } from "../useCodeEntry";
-import { CODE, DIGITS, E164, signIn } from "./helpers";
+import { CODE, E164, signIn } from "./helpers";
 
 jest.mock(
   "../../../api/config",
@@ -46,7 +46,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   </QueryClientProvider>
 );
 const renderEntry = async () => {
-  const view = await renderHook(() => useCodeEntry(DIGITS, jest.fn()), { wrapper });
+  const view = await renderHook(() => useCodeEntry(E164, jest.fn()), { wrapper });
   await act(async () => jest.advanceTimersByTime(phoneConfig.resendSeconds * 1000));
   return view;
 };
@@ -110,7 +110,7 @@ describe("useCodeEntry: a resend's held digits stay with the resend's session (#
     const verifying: boolean[] = [];
     const { result } = await renderHook(
       () => {
-        const entry = useCodeEntry(DIGITS, onVerified); // no generation, as on the code screen
+        const entry = useCodeEntry(E164, onVerified); // no generation, as on the code screen
         verifying.push(entry.verifying);
         return entry;
       },

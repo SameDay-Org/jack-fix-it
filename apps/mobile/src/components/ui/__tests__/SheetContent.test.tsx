@@ -1,6 +1,7 @@
-import { render, screen, type RenderResult } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, type RenderResult } from "@testing-library/react-native";
+import { isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
 import type { ReactElement } from "react";
-import { Dimensions, Text } from "react-native";
+import { AccessibilityInfo, Dimensions, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { tokens } from "@/theme";
@@ -107,5 +108,67 @@ describe("SheetContent", () => {
     expect(bodyStyle(fitted.getByTestId("sheet"))?.maxHeight).toBe(
       height * tokens.sheet.fitBodyMaxFraction,
     );
+  });
+
+  it("scrollWhenOverflowing: a plain body, and the whole sheet scrolls once the body outgrows the cap", async () => {
+    const { height } = Dimensions.get("window");
+    await renderInSafeArea(
+      <SheetContent title="Add photos" testID="sheet" fitToContents scrollWhenOverflowing>
+        <Text>Body</Text>
+      </SheetContent>,
+    );
+    // No scroll view at all while the body fits: an iOS form sheet moves one over the title.
+    expect(bodyStyle(screen.getByTestId("sheet"))).toBeUndefined();
+    const body = screen.getByTestId("sheet-body");
+    expect(screen.getByTestId("sheet-inset").props.style).toMatchObject({ paddingBottom: 34 });
+
+    await fireEvent(body, "layout", {
+      nativeEvent: {
+        layout: { x: 0, y: 0, width: 320, height: height * tokens.sheet.fitBodyMaxFraction },
+      },
+    });
+    expect(screen.queryByTestId("sheet-scroll")).toBeNull();
+
+    await fireEvent(body, "layout", {
+      nativeEvent: {
+        layout: { x: 0, y: 0, width: 320, height: height * tokens.sheet.fitBodyMaxFraction + 1 },
+      },
+    });
+    // The scroll view is the sheet's only child, title and bottom inset inside it.
+    const scroll = screen.getByTestId("sheet-scroll");
+    expect(bodyStyle(screen.getByTestId("sheet"))).toMatchObject({ maxHeight: height - 24 });
+    expect(scroll.props.contentContainerStyle).toMatchObject({ paddingBottom: 34 });
+    expect(screen.getByText("Add photos")).toBeTruthy();
+    expect(screen.getByText("Body")).toBeTruthy();
+    expect(screen.queryByTestId("sheet-inset")).toBeNull();
+  });
+
+  it("opaque keeps the white surface where the system draws glass", async () => {
+    jest.mocked(isLiquidGlassAvailable).mockReturnValue(true);
+    jest.mocked(isGlassEffectAPIAvailable).mockReturnValue(true);
+    const reduce = jest
+      .spyOn(AccessibilityInfo, "isReduceTransparencyEnabled")
+      .mockResolvedValue(false);
+    try {
+      const glass = await renderInSafeArea(
+        <SheetContent testID="sheet" fitToContents>
+          <Text>Body</Text>
+        </SheetContent>,
+      );
+      await act(async () => undefined);
+      expect(glass.getByTestId("sheet").props.className).not.toContain("bg-white");
+
+      const opaque = await renderInSafeArea(
+        <SheetContent testID="opaque" fitToContents opaque>
+          <Text>Body</Text>
+        </SheetContent>,
+      );
+      await act(async () => undefined);
+      expect(opaque.getByTestId("opaque").props.className).toContain("bg-white");
+    } finally {
+      reduce.mockRestore();
+      jest.mocked(isLiquidGlassAvailable).mockReturnValue(false);
+      jest.mocked(isGlassEffectAPIAvailable).mockReturnValue(false);
+    }
   });
 });

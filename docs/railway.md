@@ -20,7 +20,8 @@ names, so set **Config-as-code file path** in every service's settings.
 | Postgres | Railway Postgres 16 | -                               | -          | -                                   | -             |
 | Redis    | Railway Redis       | -                               | -          | -                                   | -             |
 
-- **redis-location** is a second Redis, for the pros' live positions only (#350):
+- **redis-location** is a second Redis, for the pros' live positions and what comes from them
+  only (#350): routes, and each job's last live update sent (#596). api and worker use it:
   no volume, no backups, its own start command. See "Live positions" under the api variables.
 - **api** runs these as its pre-deploy command, in order, on every deploy:
 
@@ -160,9 +161,10 @@ that Redis writes the position nowhere else, so the positions get a Redis servic
 
 - No volume, no backups and no replica on that service: what it holds must end with the
   container. The API's check does not cover these three; they are the deployer's to keep.
-- Set `LOCATION_REDIS_URL` on api to
+- Set `LOCATION_REDIS_URL` on api and on worker to
   `redis://:${{redis-location.REDIS_PASSWORD}}@${{redis-location.RAILWAY_PRIVATE_DOMAIN}}:6379`.
-  Never point it at `Redis`, the queue's. The worker does not use it.
+  Never point it at `Redis`, the queue's. The worker's live updates (#596) read positions and
+  routes there, and keep each job's last update sent.
 
 The API asks that Redis what it keeps (`CONFIG GET save`, `appendonly`,
 `slowlog-log-slower-than`) before a position goes in or out, and again every
@@ -192,6 +194,34 @@ never in `Redis`: a route starts at the pro's position and ends at the customer'
 Without the token that route answers 503 `route_unavailable` (WARNING `mapbox_not_configured`)
 and nothing else changes; in the three refused states above it answers 503
 `location_unavailable` (ERROR `job_route_store_refused`).
+
+The worker's live updates of an ongoing job (#596: `send_live_update` on each stage change,
+the `send_live_updates` cron every minute) read the same positions and routes, ask Mapbox for
+the ETA, and keep in `redis-location` what each job was last sent: its stage, ETA minute and
+time, for `LIVE_UPDATE_STATE_TTL_SECONDS`. Near the customer (#597) each position the api keeps
+also queues `send_live_update_near`: within `LIVE_UPDATE_NEAR_METERS` of road left it sends an
+update at most every `LIVE_UPDATE_NEAR_INTERVAL_SECONDS` per job, moved or not (4 a minute with
+the defaults, the cron's included). That needs `LOCATION_REDIS_URL` and `MAPBOX_ACCESS_TOKEN` on
+the worker too:
+
+| On the worker                                    | Live updates  | Log, per update (a stage change; each job on the way, each minute; each position kept)                         |
+| ------------------------------------------------ | ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `LOCATION_REDIS_URL` unset (staging, production) | none are sent | ERROR `live_update_guard_refused` (`not_configured`) and `job_live_store_refused`                              |
+| that Redis refused by the check above            | none are sent | ERROR `live_update_guard_refused` and `job_live_store_refused`, with the reason                                |
+| `MAPBOX_ACCESS_TOKEN` unset                      | stages only   | WARNING `mapbox_not_configured`; the updates carry no ETA                                                      |
+| any of the four `APNS_*` credentials unset       | Android only  | INFO `live_update_apns_not_configured` (WARNING `apns_partially_configured` at startup when only some are set) |
+
+A guard that cannot answer sends nothing, by design: an update is never worth a flood. The job
+steps and the app's own live view are not affected.
+
+The iPhone Live Activities get their updates from APNs (#597), with the `APNS_*` variables on the
+**worker** (the api sends none). The topic is per activity: the app sends its build with the
+activity's token (`app_variant`), and the worker adds that build's suffix to `APNS_BUNDLE_ID`
+(`.dev`, `.preview`, none for production; `apps/mobile/app.config.ts`). When a job is confirmed,
+cancelled or disputed, the minute's cron sends its activities an `end` (dismissed at once), then
+deletes the tokens whose end APNs accepted or answered 410. It tries the others again each
+minute, for at most 12 hours after the token was kept (ActivityKit's limit). A token APNs
+answers 410 is deleted at once. Sentry's breadcrumbs name a push as `[apns]`, never its URL.
 
 Verify after the first deploy, from a shell in `redis-location` (`railway ssh --service
 redis-location`; the image has `redis-cli`, and the shell has the service's `REDIS_PASSWORD`):
@@ -318,7 +348,13 @@ never logs `worker_started`. Use the same values as api.
 | `ORPHAN_UPLOAD_MODE`               | optional; `delete` by default (#529); in `dry_run`, it only counts and logs (see below) | no              | #191, #529  |
 | `JOB_PHOTO_ATTACH_MAX_AGE_MINUTES` | same as api (shared variable)                                                           | no              | #298        |
 | `GEOCODE_ON_SAVE`                  | same as api (shared variable); see "Geocode on save"                                    | no              | #384        |
-| `MAPBOX_ACCESS_TOKEN`              | same as api; only needed with `GEOCODE_ON_SAVE=true`                                    | yes             | #384        |
+| `LOCATION_REDIS_URL`               | same as api; without it no live update is sent (see "Live positions")                   | yes (reference) | #596        |
+| `MAPBOX_ACCESS_TOKEN`              | same as api; for the live updates' ETA, and for `GEOCODE_ON_SAVE=true`                  | yes             | #384, #596  |
+| `APNS_KEY_ID`                      | the APNs key's id (Apple developer account, Keys); worker only                          | no              | #597        |
+| `APNS_TEAM_ID`                     | the Apple team's id; worker only                                                        | no              | #597        |
+| `APNS_BUNDLE_ID`                   | `com.jackfixit.app`, the production build's; worker only (see "Live positions")         | no              | #597        |
+| `APNS_PRIVATE_KEY`                 | the .p8 key's contents; worker only; never in chat, a PR or a log                       | yes             | #597        |
+| `APNS_USE_SANDBOX`                 | optional, `false`; `true` only for builds signed for development (run from Xcode)       | no              | #597        |
 
 `ORPHAN_UPLOAD_MIN_AGE_HOURS` and `JOB_PHOTO_ATTACH_MAX_AGE_MINUTES` must hold the same values
 on api and worker: the api refuses job photo uploads older than the window, and the worker's
@@ -340,6 +376,31 @@ photos do (else 422 `upload_expired`), so the sweep never deletes a file a reque
 attaches. **Cesar (ops):**
 a worker that has `ORPHAN_UPLOAD_MODE=dry_run` set by hand keeps it: delete the variable (or set
 `delete`), staging first, then production.
+
+The worker makes the profile photos' safe copies (#655, Cesar 2026-12-04): the other party of a
+job is shown a profile photo only as its copy, under an opaque key with no user id, metadata
+stripped. The `copy_profile_photos` cron, every `PROFILE_PHOTO_COPY_MINUTES` (5), adds the copy
+of up to `PROFILE_PHOTO_COPY_BATCH_SIZE` (100) photos without one (the existing ones first: the
+backfill) and deletes the copies of photos no longer shown, once each has been settled for
+`MEDIA_SANITIZE_JOB_TIMEOUT_SECONDS` (a timed-out upload can land late); `apps/api/.env.example`
+explains each setting. Until a photo's copy is ready, the other party sees no photo. The originals stay where
+they are, and their owner still sees them (expand only). The backfill is complete when this
+returns 0 (run it on staging, then production, before any contract step; a copy that failed,
+a file that cannot be made safe, keeps it above 0 and shows as `safe_status = 'failed'`):
+
+```sql
+SELECT count(*) FROM (
+  SELECT photo_key FROM users
+  WHERE role = 'customer' AND status <> 'deleted' AND photo_key IS NOT NULL
+  UNION ALL
+  SELECT p.photo_key FROM pro_profiles p JOIN users u ON u.id = p.user_id
+  WHERE u.status <> 'deleted' AND p.photo_key IS NOT NULL
+) shown
+WHERE NOT EXISTS (
+  SELECT 1 FROM profile_photo_copies c
+  WHERE c.file_key = shown.photo_key AND c.safe_status = 'ready'
+);
+```
 
 The worker makes the transfers to the pros (D13.3, #68) with the same `STRIPE_SECRET_KEY` it
 cancels unpaid payments with: a task queued when a job is confirmed, and the

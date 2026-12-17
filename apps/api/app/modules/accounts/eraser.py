@@ -20,6 +20,7 @@ from app.modules.interest.erasure import forget_interest
 from app.modules.jobs.erasure import JobErasure
 from app.modules.ops.erasure import erase_notes
 from app.modules.payments.erasure import request_ids_with_an_open_payment
+from app.modules.profile_photos.erasure import erase_profile_photo_copies
 from app.modules.pros.erasure import ProErasure
 from app.modules.requests.erasure import HeldRequest, RequestErasure
 from app.modules.support.erasure import erase_messages
@@ -87,6 +88,10 @@ class AccountEraser:
             erased.keys.extend(await ProErasure(self._session).erase(account.id))
         if account.photo_key is not None:
             erased.keys.append(account.photo_key)
+        # The safe copies of the account's photos (#655), shown to the other party of a job.
+        copies = await erase_profile_photo_copies(self._session, account.id)
+        erased.keys.extend(copies.keys)
+        erased.copy_in_flight = erased.copy_in_flight or copies.copy_in_flight
         counts["devices"] = await forget_devices(self._session, account.id)
         counts["waitlist_entries"] = await forget_entries(
             self._session, account.id, account.email, account.phone

@@ -46,7 +46,7 @@ jest.mock("expo-router", () => ({
   },
   useLocalSearchParams: () => ({ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7" }),
 }));
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,

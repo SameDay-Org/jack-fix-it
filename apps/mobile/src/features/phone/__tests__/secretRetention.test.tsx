@@ -82,7 +82,7 @@ describe("the phone number and the code end with the screen (#178 Vault round 1)
         ? jsonResponse(200, VERIFIED)
         : errorResponse(status, status === 400 ? "invalid_code" : "verification_unavailable"),
     );
-    const view = await renderHook(() => useCodeEntry(DIGITS, jest.fn()), { wrapper });
+    const view = await renderHook(() => useCodeEntry(E164, jest.fn()), { wrapper });
     await act(async () => view.result.current.setCode(CODE));
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
@@ -96,7 +96,7 @@ describe("the phone number and the code end with the screen (#178 Vault round 1)
   it("a verify still pending when the screen goes leaves nothing cached", async () => {
     const answer = deferred<Response>();
     fetchMock.mockReturnValue(answer.promise);
-    const view = await renderHook(() => useCodeEntry(DIGITS, jest.fn()), { wrapper });
+    const view = await renderHook(() => useCodeEntry(E164, jest.fn()), { wrapper });
     await act(async () => view.result.current.setCode(CODE));
 
     await view.unmount();
@@ -122,7 +122,7 @@ describe("the phone number and the code end with the screen (#178 Vault round 1)
 
   it("verifying writes neither the number nor the code to the secure store", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, VERIFIED));
-    const view = await renderHook(() => useCodeEntry(DIGITS, jest.fn()), { wrapper });
+    const view = await renderHook(() => useCodeEntry(E164, jest.fn()), { wrapper });
     await act(async () => view.result.current.setCode(CODE));
 
     expect(sessionStore.getState().user).toEqual(VERIFIED);

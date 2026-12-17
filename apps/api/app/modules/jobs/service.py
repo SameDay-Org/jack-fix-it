@@ -274,6 +274,11 @@ class JobScheduler:
         """Whether the request has a job already (one per request)."""
         return await self._jobs.exists_for_request(request_id)
 
+    async def job_id_of(self, request_id: uuid.UUID) -> uuid.UUID | None:
+        """The request's job's id, or None when it has none yet."""
+        job = await self._jobs.get_of_request(request_id)
+        return None if job is None else job.id
+
     async def schedule(self, new: NewJob) -> uuid.UUID:
         """Inserts the job, scheduled (the column's default), and its `created` event by the
         system; returns the job's id."""

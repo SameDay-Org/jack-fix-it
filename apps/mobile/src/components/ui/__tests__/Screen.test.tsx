@@ -7,7 +7,10 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Screen } from "../Screen";
 
 // The StatusBar renders no host view, so the mock exposes the props it was given.
-jest.mock("expo-status-bar", () => ({ StatusBar: jest.fn(() => null) }));
+jest.mock("expo-status-bar", () => ({
+  StatusBar: jest.fn(() => null),
+  useVerticalBarEdgeIOS: () => null,
+}));
 jest.mock("react-native-safe-area-context", () => {
   const mock = jest.requireActual("react-native-safe-area-context/jest/mock").default;
   const { View } = jest.requireActual<typeof import("react-native")>("react-native");

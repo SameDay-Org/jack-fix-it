@@ -1,10 +1,14 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
-import { isCurrentGeneration, sessionGeneration, useSessionGeneration } from "@/api";
+import { isCurrentGeneration, sessionGeneration, useSession, useSessionGeneration } from "@/api";
 import { useActiveJob } from "@/features/jobs";
+import { customerJobQueryOptions } from "@/features/jobs/api";
+import type { CustomerJob } from "@/features/jobs/phase";
 import { useProJobs } from "@/features/pro-jobs";
+import { myRequestQueryOptions } from "@/features/quotes/useMyRequest";
 
 import { sendFailureOf, sendTicket, type SendFailure, type Ticket } from "./api";
 import {
@@ -20,22 +24,52 @@ import {
   type Draft,
 } from "./draft";
 
-export type JobChoice = { id: string; label: string };
+export type JobChoice = {
+  id: string;
+  label: string;
+  /** The request's code (JF-000124), on the job the form was opened about. */
+  code?: string;
+};
+
+const customerChoice = (t: TFunction, { id, pro }: CustomerJob): JobChoice => ({
+  id,
+  label: pro.name ? t("support.job.withPro", { name: pro.name }) : t("support.job.own"),
+});
+
+/**
+ * The job of the customer's request the form was opened about (`contactAboutHref`, the job
+ * screen's Contact support), with the request's code once it is read: null without a request, for
+ * anyone but a signed-in customer, and until the job is answered. Both reads are the ones the job
+ * screen holds already; the API answers only for the caller's own request.
+ */
+export function useJobAbout(requestId: string | undefined): JobChoice | null {
+  const { t } = useTranslation();
+  const generation = useSessionGeneration();
+  const { status, user } = useSession();
+  const enabled = requestId !== undefined && status === "signedIn" && user?.role === "customer";
+  const { data: job } = useQuery({
+    ...customerJobQueryOptions(requestId ?? "", generation),
+    enabled,
+  });
+  const { data: request } = useQuery({ ...myRequestQueryOptions(requestId ?? ""), enabled });
+  if (!enabled || !job) return null;
+  return { ...customerChoice(t, job), code: request?.public_code };
+}
 
 /**
  * The jobs a message can be about: the customer's job under way, or the pro's current jobs, by
- * the name of the other person. Empty for someone with none, and the form then asks nothing.
+ * the name of the other person. Empty for someone with none, and the form then asks nothing. The
+ * job the form was opened about comes first, with its request's code, even when the tabs' banner
+ * follows another one.
  */
-export function useJobChoices(): JobChoice[] {
+export function useJobChoices(about: JobChoice | null = null): JobChoice[] {
   const { t } = useTranslation();
   const { active } = useActiveJob();
   const { data: proJobs } = useProJobs({ refetchOnReturn: false });
 
-  if (active) {
-    const { id, pro } = active.job;
-    return [
-      { id, label: pro.name ? t("support.job.withPro", { name: pro.name }) : t("support.job.own") },
-    ];
+  if (active || about) {
+    const own = active ? [customerChoice(t, active.job)] : [];
+    return about ? [about, ...own.filter(({ id }) => id !== about.id)] : own;
   }
   return (proJobs ?? []).map(({ id, customer_first_name: name }) => ({
     id,
@@ -74,7 +108,7 @@ export type ContactForm = {
  * - Everything is bound to the session the message was written in: an answer that lands after a
  *   sign-out touches neither the next person's draft nor their screen.
  */
-export function useContactForm(jobs: readonly JobChoice[]): ContactForm {
+export function useContactForm(jobs: readonly JobChoice[], aboutJobId?: string): ContactForm {
   const client = useQueryClient();
   const draft = useDraft();
   const { sendingIn, sent, failure } = useSending();
@@ -82,6 +116,11 @@ export function useContactForm(jobs: readonly JobChoice[]): ContactForm {
 
   // Leaving the form ends the visit: its confirmation or failure notice does not greet the next.
   useEffect(() => dismissOutcome, []);
+
+  // Opened about a job: that job is chosen once it is known. A choice made after it stands.
+  useEffect(() => {
+    if (aboutJobId !== undefined) updateDraft({ jobId: aboutJobId });
+  }, [aboutJobId]);
 
   // A job that ended since it was chosen is no longer offered, so it is not sent either.
   const jobId = jobs.some((job) => job.id === draft.jobId) ? draft.jobId : null;

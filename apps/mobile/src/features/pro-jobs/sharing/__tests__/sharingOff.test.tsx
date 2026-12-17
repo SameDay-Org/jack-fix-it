@@ -29,7 +29,7 @@ jest.mock("@/api", () => ({
 }));
 jest.mock("expo-router", () => jest.requireActual("../../__tests__/helpers").routerMock);
 jest.mock("expo-haptics");
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock("expo-location", () => ({
   getForegroundPermissionsAsync: jest.fn(),
   requestForegroundPermissionsAsync: jest.fn(),

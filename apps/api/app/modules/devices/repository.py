@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import ColumnElement, Select, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,6 +85,16 @@ class DeviceRepository:
     async def delete_by_id(self, device_id: uuid.UUID) -> bool:
         result = await self._session.execute(delete(Device).where(Device.id == device_id))
         return bool(result.rowcount)  # type: ignore[attr-defined]  # as above
+
+    async def list_for_user_on(self, user_id: uuid.UUID, platform: DevicePlatform) -> list[Device]:
+        statement = select(Device).where(Device.user_id == user_id, Device.platform == platform)
+        return list((await self._session.scalars(statement)).all())
+
+    @staticmethod
+    def ids_on(
+        user_id: uuid.UUID | ColumnElement[uuid.UUID], platform: DevicePlatform
+    ) -> Select[uuid.UUID]:
+        return select(Device.id).where(Device.user_id == user_id, Device.platform == platform)
 
     async def list_for_user(self, user_id: uuid.UUID) -> list[Device]:
         statement = select(Device).where(Device.user_id == user_id).order_by(Device.id)

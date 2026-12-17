@@ -252,15 +252,18 @@ export function ProJobScreen() {
             {/* Rating the customer opens once the job is confirmed (#77). */}
             <RateEntry jobId={data.id} side="pro" enabled={RATEABLE.includes(data.status)} />
             <JobFacts job={data} />
-            <ChatEntry
-              jobId={data.id}
-              // The chat's own fallback reads inside "Message …" in both languages ("tu cliente").
-              name={customerName(data) ?? t("chat.peer.customer.inline")}
-              status={data.status}
-              unread={data.unread_messages}
-            />
-            {/* Scheduled or on the way: the job can still be called off (#69). */}
-            <ProCancelEntry job={data} />
+            {/* Message and Cancel job: a pair of buttons of one size, as on the customer's screen. */}
+            <View className="gap-4">
+              <ChatEntry
+                jobId={data.id}
+                // The chat's own fallback reads inside "Message …" in both languages ("tu cliente").
+                name={customerName(data) ?? t("chat.peer.customer.inline")}
+                status={data.status}
+                unread={data.unread_messages}
+              />
+              {/* Scheduled or on the way: the job can still be called off (#69). */}
+              <ProCancelEntry job={data} />
+            </View>
             {photosFirst(data) ? null : <JobAddress job={data} />}
             {photosFirst(data) ? null : <JobAbout job={data} />}
             {/* One place in the tree at every step, so nothing in it starts over on Start job. */}

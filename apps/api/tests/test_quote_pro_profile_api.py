@@ -142,6 +142,7 @@ async def test_customer_sees_the_profile_of_a_pro_who_quoted(
         "years_of_experience": 9,
         "verified": True,
         "pro_deleted": False,
+        "photo_url": None,
         "bio": "Licensed plumber, water heaters and leaks.",
         "member_since": "2025-03-01",
     }

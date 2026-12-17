@@ -16,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IdTimestampsMixin, str_enum
+from app.integrations.live_updates import AppVariant
 from app.modules.media.safe_status import MediaSafeStatus
 
 
@@ -148,3 +149,6 @@ class LiveActivityToken(IdTimestampsMixin, Base):
         ForeignKey("devices.id", ondelete="CASCADE"), index=True
     )
     token: Mapped[str] = mapped_column(String(LIVE_ACTIVITY_TOKEN_MAX_LENGTH))
+    # The app build that started the activity: its APNs topic (#597). None on a token kept
+    # before the build was: nothing is sent to it until the app sends it again.
+    app_variant: Mapped[AppVariant | None] = mapped_column(str_enum(AppVariant, "app_variant"))

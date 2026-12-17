@@ -19,6 +19,7 @@ from app.modules.jobs.errors import ATTEMPTS_REMAINING_HEADER
 from app.modules.jobs.execution import JobExecutionConfig, JobExecutionService
 from app.modules.jobs.live import JobLiveConfig, JobLiveService
 from app.modules.jobs.live_tokens import LiveActivityTokenService
+from app.modules.jobs.live_updates import kick_near_live_update
 from app.modules.jobs.location import (
     JobLocationStore,
     ProLocationConfig,
@@ -93,8 +94,16 @@ def get_pro_location_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
     store: Annotated[JobLocationStore, Depends(get_job_location_store)],
     clock: Annotated[Callable[[], datetime], Depends(get_location_clock)],
+    queue: Annotated[JobQueue, Depends(get_job_queue)],
 ) -> ProLocationService:
-    return ProLocationService(session, ProLocationConfig.from_settings(settings), store, clock)
+    async def kick_near(job_id: uuid.UUID) -> None:
+        await kick_near_live_update(
+            queue, job_id, timeout_seconds=settings.job_enqueue_timeout_seconds
+        )
+
+    return ProLocationService(
+        session, ProLocationConfig.from_settings(settings), store, clock, on_kept=kick_near
+    )
 
 
 Locations = Annotated[ProLocationService, Depends(get_pro_location_service)]

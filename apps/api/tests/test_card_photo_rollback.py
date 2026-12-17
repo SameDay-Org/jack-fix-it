@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.integrations.sms_verify import get_phone_verifier
-from app.integrations.storage import StorageNotConfiguredError
+from app.integrations.storage import StorageMisconfiguredError, StorageNotConfiguredError
 from app.modules.pros.models import ProProfile
 from app.modules.users.models import User
 from tests.conftest import TEST_STORAGE_SETTINGS, Committed, make_settings
@@ -49,8 +49,11 @@ def settings(request: pytest.FixtureRequest) -> Settings:
 
 @pytest.fixture
 def failure(settings: Settings) -> type[Exception]:
-    """What the storage raises under these settings."""
-    return StorageNotConfiguredError if settings.s3_endpoint_url is None else ValueError
+    """What the storage raises under these settings: botocore's ValueError for the endpoint is
+    raised as the storage's own configuration error (#655 round 2)."""
+    if settings.s3_endpoint_url is None:
+        return StorageNotConfiguredError
+    return StorageMisconfiguredError
 
 
 def bearer(body: dict[str, Any]) -> dict[str, str]:

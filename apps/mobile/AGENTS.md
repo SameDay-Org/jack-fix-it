@@ -38,10 +38,10 @@ rules apply.
   deep links included. Routes stay thin: screens, form hooks and error mapping live in
   `src/features/auth`, and screen tests live there too (never under `src/app`).
 - Phone verification (D5.3 OTP, #138): `src/app/(app)/verify-phone` (number, then `code`),
-  screens and hooks in `src/features/phone`. A US number behind `EXPO_PUBLIC_PHONE_COUNTRY_CODE`,
-  sent as E.164; the code in the kit's `CodeInput` (one-time-code autofill), auto-submitted at 6
-  digits, resend after `EXPO_PUBLIC_OTP_RESEND_SECONDS`. The number travels in the flow store,
-  never in a route. A sign-up lands on it with "Skip for now"; home offers it until verified.
+  screens and hooks in `src/features/phone`. A US (+1) or Brazilian (+55) number, the code
+  picked on the step (default `EXPO_PUBLIC_PHONE_COUNTRY_CODE`), sent as E.164; the code in the
+  kit's `CodeInput` (one-time-code autofill), auto-submitted at 6 digits, resend after
+  `EXPO_PUBLIC_OTP_RESEND_SECONDS`. The number travels in the flow store, never in a route. A sign-up lands on it with "Skip for now"; home offers it until verified.
 - Customer home (D8.1, #43): `/` (`HomeScreen`, `src/features/home`) shows customers
   `CustomerHomeScreen` (navy hero: headline + support line, over a 2-column grid of square
   `CategoryCard`s (#208: side from the measured row, icon tile + name, a reserved name slot so the

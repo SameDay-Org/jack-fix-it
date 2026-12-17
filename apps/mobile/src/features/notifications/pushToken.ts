@@ -341,6 +341,17 @@ export function syncPushToken(): Promise<boolean> {
 }
 
 /**
+ * The push token this process registered for the session `generation`, or null: not registered
+ * yet, notifications off, or another session. It names this device to the API when a Live
+ * Activity's token is kept for it (#597).
+ */
+export function registeredPushToken(generation: number): string | null {
+  return registered?.generation === generation && isCurrentGeneration(generation)
+    ? registered.token
+    : null;
+}
+
+/**
  * For a signed-in account with notifications off: whatever the record still marks (the token an
  * account that signed out may hold, or this one did before notifications went off, and every
  * retired token) moves to this account and then comes off it too, so no account keeps this
