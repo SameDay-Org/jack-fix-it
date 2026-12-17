@@ -35,8 +35,11 @@ rules apply.
   holds the signed-in screens. `SessionGate` (`src/features/auth`) is the one gate: `restoring`
   keeps the native splash, `restoreFailure: "offline"` shows the offline screen, and
   `Stack.Protected` guards send `signedIn` to `(app)` and everyone else to `(auth)/welcome`,
-  deep links included. Routes stay thin: screens, form hooks and error mapping live in
-  `src/features/auth`, and screen tests live there too (never under `src/app`).
+  deep links included. A signed-in account with `terms_required` (#673) gets `TermsGate` in
+  place of the `(app)` stack until it accepts the documents in force or logs out; deep links and
+  push taps wait behind it, and an account still on its sign-up flow never sees it. Routes stay
+  thin: screens, form hooks and error mapping live in `src/features/auth`, and screen tests live
+  there too (never under `src/app`).
 - Phone verification (D5.3 OTP, #138): `src/app/(app)/verify-phone` (number, then `code`),
   screens and hooks in `src/features/phone`. A US (+1) or Brazilian (+55) number, the code
   picked on the step (default `EXPO_PUBLIC_PHONE_COUNTRY_CODE`), sent as E.164; the code in the
