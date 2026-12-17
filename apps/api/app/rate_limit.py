@@ -126,6 +126,55 @@ def get_rate_limiter(request: Request) -> RateLimiter:
     return RedisRateLimiter(redis)
 
 
+class RateLimitUnavailableError(Exception):
+    """A count could not be taken (Redis down, erroring or too slow): the caller refuses."""
+
+
+async def hit_closed(
+    limiter: RateLimiter,
+    scope: str,
+    identifier: str,
+    *,
+    limit: int,
+    window_seconds: int,
+    timeout_seconds: float,
+) -> RateLimitResult:
+    """Counts one request like enforce_limit, but fails CLOSED: when Redis is down, errors or
+    does not answer within `timeout_seconds`, raises RateLimitUnavailableError (logged at
+    ERROR) instead of letting the request through. For the routes whose limit is the only thing
+    between a flood and a cost (an email, an SMS): the caller refuses, storing and sending
+    nothing. Never logs the identifier."""
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            return await limiter.hit(scope, identifier, limit=limit, window_seconds=window_seconds)
+    except (RedisError, OSError):  # OSError includes TimeoutError
+        logger.error("rate_limit_unavailable", extra={"scope": scope, "fail": "closed"})
+        raise RateLimitUnavailableError from None
+
+
+async def enforce_limit_closed(
+    limiter: RateLimiter,
+    scope: str,
+    identifier: str,
+    *,
+    limit: int,
+    window_seconds: int,
+    timeout_seconds: float,
+) -> None:
+    """Raises RateLimitedError above the limit, and RateLimitUnavailableError when the count
+    cannot be taken (see hit_closed)."""
+    result = await hit_closed(
+        limiter,
+        scope,
+        identifier,
+        limit=limit,
+        window_seconds=window_seconds,
+        timeout_seconds=timeout_seconds,
+    )
+    if not result.allowed:
+        raise RateLimitedError(result.retry_after_seconds)
+
+
 async def enforce_limit(
     limiter: RateLimiter,
     scope: str,

@@ -6705,6 +6705,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "support_unavailable: the limits could not be checked; nothing was stored or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
