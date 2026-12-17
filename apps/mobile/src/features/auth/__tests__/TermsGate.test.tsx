@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { setSessionUser } from "@/api";
+import { beforeSignOut, setSessionUser } from "@/api";
 
 import {
   callBody,
@@ -321,6 +321,49 @@ describe("the terms gate (#673)", () => {
     expect(setSessionUser).not.toHaveBeenCalled();
     expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
     expect(screen.getByTestId("public-welcome")).toBeTruthy();
+  });
+
+  it("leaves at the Log out press: busy, Agree off, nothing sent or stored while the sign-out waits", async () => {
+    // The sign-out first waits for this device's push token removal, the session still current
+    // meanwhile (#752): here that removal is held until the end.
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    // The first acceptance is held; the fetch mock ignores the abort, so its answer still lands
+    // and only the gate's own stop keeps the next one from going out.
+    const held = heldAnswer(doc("terms", true));
+    let posts = 0;
+    api([doc("terms", false), doc("privacy", false), doc("pro_agreement", false)], {
+      acceptance: () => (++posts === 1 ? held.promise : jsonResponse(200, doc("privacy", true))),
+    });
+    let appRenders = 0;
+    function CountedHome() {
+      appRenders += 1;
+      return <Text testID="app-home">Home</Text>;
+    }
+    signIn();
+    await renderRouter({ ...routes, "(app)/(tabs)/index": CountedHome }, { initialUrl: "/" });
+    await fireEvent.press(await consent());
+    await fireEvent.press(agree());
+    await waitFor(() => expect(screen.getByTestId("terms-gate-agree")).toBeBusy());
+
+    await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+
+    expect(screen.getByTestId("terms-gate-log-out")).toBeBusy();
+    expect(agree()).toBeDisabled();
+    expect(sessionStore.getState().status).toBe("signedIn"); // the sign-out still waits
+    held.release();
+    await settle(held);
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
+    expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(0);
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(screen.queryByText("We couldn't save your agreement. Try again.")).toBeNull();
+    expect(screen.getByTestId("terms-gate-log-out")).toBeBusy();
+
+    await act(async () => removal.resolve());
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
+    expect(appRenders).toBe(0);
+    unregister();
   });
 
   it("logs out while the refresh is in flight; the late account is never stored", async () => {
