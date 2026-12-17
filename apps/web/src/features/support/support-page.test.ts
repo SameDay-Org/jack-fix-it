@@ -141,6 +141,15 @@ describe("the support page (#644)", () => {
     },
   );
 
+  it.each([
+    ["en", "We got your message. We will reply by email."],
+    ["es", "Recibimos tu mensaje. Te responderemos por correo."],
+  ] as const)("%s says it was sent without promising an email (#754)", (locale, sent) => {
+    // Past the confirmation caps, or when the email provider fails, no confirmation goes out.
+    expect(COPY[locale].form.sent).toBe(sent);
+    expect(sent).not.toMatch(/confirm|check your email|revisa tu correo/i);
+  });
+
   it.each(LOCALES)(
     "%s keeps the trap field out of sight, of the keyboard and of autofill (Vault on #709)",
     async (locale) => {

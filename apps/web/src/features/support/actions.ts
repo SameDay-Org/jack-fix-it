@@ -19,8 +19,8 @@ function sendError(error: unknown): SupportError {
   if (!(error instanceof ApiError)) return "unavailable"; // network or configuration
   if (error.status === 422) return "invalid";
   if (error.status === 429) return "rate_limited";
-  // This server's key is wrong: a setup problem, not the visitor's. No detail.
-  if (error.status === 401) console.error("support_ticket_unauthorized");
+  // Anything else, a refused key included, is not the visitor's to fix. The route never refuses
+  // a key (a wrong one only counts this server's own address), so there is no 401 to name.
   return "unavailable";
 }
 
