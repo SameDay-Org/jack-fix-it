@@ -6632,6 +6632,66 @@
         }
       }
     },
+    "/v1/support/public-tickets": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Write to the team without an account (the public support form)",
+        "description": "Opens a support ticket for someone with no account, or who cannot sign in: no sign-in\nneeded. The team reads the message and answers at the email, which gets a confirmation (in\n`locale`). The answer is the ticket's id, status and date, never the message or the\nemail. `website` is the form's honeypot: leave it empty.",
+        "operationId": "create_public_ticket_v1_support_public_tickets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicSupportTicketIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportTicketCreatedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a name empty or longer than 80 characters, an invalid email, an unknown topic or locale, a message empty, blank or longer than 2000 characters, a honeypot over 200 characters, or another field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited: too many tickets; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current limit window ends.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/support/tickets": {
       "get": {
         "tags": [
@@ -16991,6 +17051,63 @@
         ],
         "title": "PublicReviewPage"
       },
+      "PublicSupportTicketIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^\\x00]*$",
+            "title": "Name",
+            "description": "Who is writing, trimmed: 1 to 80 characters."
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email",
+            "description": "Where the team answers, trimmed and lowercased: a valid address, at most 254 characters. A confirmation is sent to it."
+          },
+          "topic": {
+            "$ref": "#/components/schemas/TicketTopic",
+            "description": "What the ticket is about."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "pattern": "^[^\\x00]*$",
+            "title": "Message",
+            "description": "The text, trimmed. Stored as typed and read by the team only."
+          },
+          "website": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Website",
+            "description": "The form's honeypot, hidden from people: leave it empty. A request with it filled in is answered as usual and stored nowhere.",
+            "default": ""
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es"
+            ],
+            "title": "Locale",
+            "description": "The page's language: the confirmation email's.",
+            "default": "en"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "topic",
+          "message"
+        ],
+        "title": "PublicSupportTicketIn",
+        "description": "The public support form (#643): a visitor with no account, or one who cannot sign in."
+      },
       "QueueAgent": {
         "properties": {
           "id": {
@@ -21000,10 +21117,17 @@
             "title": "Id"
           },
           "user_id": {
-            "type": "string",
-            "format": "uuid",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User Id",
-            "description": "Who wrote the ticket."
+            "description": "Who wrote the ticket; null for a visitor's, from the public form (role visitor), whose contact is in the ticket's detail."
           },
           "user_first_name": {
             "anyOf": [
@@ -21024,7 +21148,7 @@
           },
           "role": {
             "$ref": "#/components/schemas/TicketRole",
-            "description": "The writer's role when they wrote the ticket."
+            "description": "The writer's role when they wrote the ticket; visitor: the public form, no account."
           },
           "topic": {
             "$ref": "#/components/schemas/TicketTopic"
@@ -21100,10 +21224,17 @@
             "title": "Id"
           },
           "user_id": {
-            "type": "string",
-            "format": "uuid",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User Id",
-            "description": "Who wrote the ticket."
+            "description": "Who wrote the ticket; null for a visitor's, from the public form (role visitor), whose contact is in the ticket's detail."
           },
           "user_first_name": {
             "anyOf": [
@@ -21124,7 +21255,7 @@
           },
           "role": {
             "$ref": "#/components/schemas/TicketRole",
-            "description": "The writer's role when they wrote the ticket."
+            "description": "The writer's role when they wrote the ticket; visitor: the public form, no account."
           },
           "topic": {
             "$ref": "#/components/schemas/TicketTopic"
@@ -21214,6 +21345,30 @@
               }
             ]
           },
+          "contact_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Name",
+            "description": "A visitor's name as typed in the public form; null for an app user's ticket. It may hold contact details."
+          },
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email",
+            "description": "The address to answer a visitor at; null for an app user's ticket."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",
@@ -21237,6 +21392,8 @@
           "closed_at",
           "app_version",
           "platform",
+          "contact_name",
+          "contact_email",
           "updated_at"
         ],
         "title": "StaffSupportTicketOut"
@@ -21582,10 +21739,11 @@
         "type": "string",
         "enum": [
           "customer",
-          "pro"
+          "pro",
+          "visitor"
         ],
         "title": "TicketRole",
-        "description": "Who wrote the ticket, as they were when they wrote it: the app's users only (agents and\nadmins use the panel and write no tickets)."
+        "description": "Who wrote the ticket, as they were when they wrote it: an app user (agents and admins\nuse the panel and write no tickets), or a visitor with no account, from the public form."
       },
       "TicketStatus": {
         "type": "string",

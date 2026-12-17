@@ -576,7 +576,8 @@
       },
       "role": {
         "customer": "Customer",
-        "pro": "Pro"
+        "pro": "Pro",
+        "visitor": "Visitor"
       },
       "platform": {
         "ios": "iOS",

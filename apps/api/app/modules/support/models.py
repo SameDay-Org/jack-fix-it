@@ -12,6 +12,10 @@ from app.db import Base, IdTimestampsMixin, str_enum
 MESSAGE_MAX_LENGTH: Final = 2000
 # The longest app version the app may report, e.g. "1.4.0 (52)".
 APP_VERSION_MAX_LENGTH: Final = 32
+# A visitor's contact on a ticket from the public form (#643): the name as typed, the email as
+# an address takes at most.
+CONTACT_NAME_MAX_LENGTH: Final = 80
+CONTACT_EMAIL_MAX_LENGTH: Final = 254
 # One ticket per user and Idempotency-Key (#380): the index decides between two creates racing
 # with the same key. Keys are per user, so another user's never collides.
 IDEMPOTENCY_KEY_INDEX: Final = "uq_support_tickets_user_id_idempotency_key"
@@ -35,11 +39,12 @@ class TicketStatus(StrEnum):
 
 
 class TicketRole(StrEnum):
-    """Who wrote the ticket, as they were when they wrote it: the app's users only (agents and
-    admins use the panel and write no tickets)."""
+    """Who wrote the ticket, as they were when they wrote it: an app user (agents and admins
+    use the panel and write no tickets), or a visitor with no account, from the public form."""
 
     CUSTOMER = "customer"
     PRO = "pro"
+    VISITOR = "visitor"  # the public form (#643): no user, a contact name and email instead
 
 
 class TicketPlatform(StrEnum):
@@ -50,10 +55,14 @@ class TicketPlatform(StrEnum):
 
 
 class SupportTicket(IdTimestampsMixin, Base):
-    """One message from a customer or a pro to the team ("Talk to Jack", #274).
+    """One message from a customer or a pro to the team ("Talk to Jack", #274), or from a
+    visitor with no account through the public form (#643).
 
     `message` is stored as typed, not redacted: only staff read it, and the user may need to
     give a phone or an email to be reached. PII: never logged, never shown to another user.
+    A visitor's ticket has no user: `role` is visitor, and `contact_name` and `contact_email`
+    say who wrote it (staff read them in the ticket's detail only). An app user's ticket has
+    neither.
     `role` is the writer's role when the ticket was written (a later role change does not
     rewrite it). `job_id` is a job the writer takes part in, when the ticket is about one.
     `status` changes only by a staff action, audited (audit_log); `closed_at` is set while the
@@ -73,6 +82,24 @@ class SupportTicket(IdTimestampsMixin, Base):
             f"char_length(app_version) BETWEEN 1 AND {APP_VERSION_MAX_LENGTH}",
             name="app_version_length",
         ),
+        # A visitor's ticket and only it has no user, and a contact instead (#643).
+        CheckConstraint("(user_id IS NULL) = (role = 'visitor')", name="visitor_has_no_user"),
+        CheckConstraint(
+            "(user_id IS NULL) = (contact_email IS NOT NULL)", name="visitor_has_contact"
+        ),
+        CheckConstraint(
+            "(contact_name IS NULL) = (contact_email IS NULL)", name="contact_complete"
+        ),
+        CheckConstraint(
+            f"char_length(contact_name) BETWEEN 1 AND {CONTACT_NAME_MAX_LENGTH} "
+            "AND contact_name ~ '[^[:space:]]'",
+            name="contact_name_length",
+        ),
+        CheckConstraint(
+            f"char_length(contact_email) BETWEEN 3 AND {CONTACT_EMAIL_MAX_LENGTH} "
+            "AND contact_email = lower(contact_email)",
+            name="contact_email_form",
+        ),
         # The writer's own list, newest first; also serves the user_id foreign key.
         Index("ix_support_tickets_user_id_created_at", "user_id", "created_at", "id"),
         # The staff list, newest first: one status, or all of them.
@@ -87,7 +114,8 @@ class SupportTicket(IdTimestampsMixin, Base):
         ),
     )
 
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    # NULL for a visitor's ticket (#643).
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     role: Mapped[TicketRole] = mapped_column(str_enum(TicketRole, "role"))
     topic: Mapped[TicketTopic] = mapped_column(str_enum(TicketTopic, "topic"))
     message: Mapped[str] = mapped_column(Text)
@@ -104,3 +132,7 @@ class SupportTicket(IdTimestampsMixin, Base):
     # it again, which clears it from this ticket.
     idempotency_key: Mapped[uuid.UUID | None]
     idempotency_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    # A visitor's ticket only (#643): who to answer, as the public form took them (the email
+    # trimmed and lowercased).
+    contact_name: Mapped[str | None] = mapped_column(String(CONTACT_NAME_MAX_LENGTH))
+    contact_email: Mapped[str | None] = mapped_column(String(CONTACT_EMAIL_MAX_LENGTH))
