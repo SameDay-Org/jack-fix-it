@@ -26,6 +26,7 @@ const PUBLIC_NAMESPACES = [
   "forPros",
   "seo",
   "request",
+  "support",
 ] as const;
 
 const FORBIDDEN: Record<"en" | "es", RegExp[]> = {
