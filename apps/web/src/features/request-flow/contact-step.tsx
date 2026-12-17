@@ -77,7 +77,7 @@ export function ContactStep({
       support={words.support}
       notice={notice}
     >
-      <form noValidate onSubmit={submit} className="flex flex-col gap-6">
+      <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-6">
         <ProblemBox title={text.check} attempt={attempt} problems={problems} />
         <TextField
           id={FIELD_IDS.firstName}

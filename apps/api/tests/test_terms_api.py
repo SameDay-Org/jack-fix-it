@@ -1,6 +1,7 @@
 """The legal documents' acceptances (#97): GET /v1/me/terms, POST /v1/me/terms-acceptance and
 UserOut.terms_required. The versions come from the settings; the texts are the apps'."""
 
+import re
 import uuid
 from typing import Any
 
@@ -10,7 +11,14 @@ from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings, get_app_settings
+from app.config import (
+    PRIVACY_VERSION_IN_FORCE,
+    PRO_AGREEMENT_VERSION_IN_FORCE,
+    TERMS_VERSION_IN_FORCE,
+    TERMS_VERSION_PATTERN,
+    Settings,
+    get_app_settings,
+)
 from app.integrations.sms_verify import get_phone_verifier
 from app.modules.terms.models import TermsAcceptance
 from app.modules.users.models import User
@@ -168,7 +176,10 @@ async def test_the_routes_need_a_signed_in_caller(db_client: httpx.AsyncClient) 
     ).status_code == 401
 
 
-@pytest.mark.parametrize("settings", [make_settings()])
+@pytest.mark.parametrize(
+    "settings",
+    [make_settings(terms_version=None, privacy_version=None, pro_agreement_version=None)],
+)
 async def test_with_no_version_published_nothing_is_required(
     db_client: httpx.AsyncClient,
 ) -> None:
@@ -180,6 +191,67 @@ async def test_with_no_version_published_nothing_is_required(
     assert registered["user"]["terms_required"] is False
     assert terms.json() == {"terms_required": False, "documents": []}
     assert refused.status_code == 409
+
+
+VERSION_ENV = ("TERMS_VERSION", "PRIVACY_VERSION", "PRO_AGREEMENT_VERSION")
+
+
+def test_terms_versions_default_to_the_published_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in VERSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+    settings = make_settings()
+
+    assert settings.terms_version == TERMS_VERSION_IN_FORCE == "terms-v2"
+    assert settings.privacy_version == PRIVACY_VERSION_IN_FORCE == "privacy-v2"
+    assert settings.pro_agreement_version == PRO_AGREEMENT_VERSION_IN_FORCE == "pro-agreement-v2"
+    for version in (
+        settings.terms_version,
+        settings.privacy_version,
+        settings.pro_agreement_version,
+    ):
+        assert re.fullmatch(TERMS_VERSION_PATTERN, version)
+
+
+@pytest.fixture
+def no_version_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in VERSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.usefixtures("no_version_env")
+@pytest.mark.parametrize("settings", [make_settings()])
+async def test_me_terms_lists_documents_without_env(db_client: httpx.AsyncClient) -> None:
+    customer = await sign_up(db_client)
+    pro = await sign_up(db_client, "pro")
+
+    customer_terms = await db_client.get("/v1/me/terms", headers=bearer(customer))
+    pro_terms = await db_client.get("/v1/me/terms", headers=bearer(pro))
+
+    assert customer["user"]["terms_required"] is True
+    assert pro["user"]["terms_required"] is True
+    assert customer_terms.json() == {
+        "terms_required": True,
+        "documents": [
+            {"kind": "terms", "version": "terms-v2", "accepted": False, "accepted_at": None},
+            {"kind": "privacy", "version": "privacy-v2", "accepted": False, "accepted_at": None},
+        ],
+    }
+    assert [(d["kind"], d["version"]) for d in pro_terms.json()["documents"]] == [
+        ("terms", "terms-v2"),
+        ("privacy", "privacy-v2"),
+        ("pro_agreement", "pro-agreement-v2"),
+    ]
+
+
+def test_env_still_overrides_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERMS_VERSION", "terms-v3")
+    monkeypatch.delenv("PRIVACY_VERSION", raising=False)
+
+    settings = make_settings()
+
+    assert settings.terms_version == "terms-v3"
+    assert settings.privacy_version == PRIVACY_VERSION_IN_FORCE
 
 
 def test_a_version_setting_must_be_an_id() -> None:

@@ -111,7 +111,7 @@ export function ReviewStep(props: ReviewStepProps) {
       title={words.title}
       support={words.support}
     >
-      <form noValidate onSubmit={submit} className="flex flex-col gap-6">
+      <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-6">
         <ProblemBox
           title={words.failedTitle}
           attempt={attempt}

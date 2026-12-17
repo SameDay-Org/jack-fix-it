@@ -411,6 +411,7 @@
       "consent": "We'll use your email only to tell you the app is out.",
       "privacy": "Privacy",
       "submit": "Notify me",
+      "noScript": "This form needs JavaScript. Turn it on in your browser to send it.",
       "sending": "Sending…",
       "joined": "You're on the list. We'll email you when the app is in the stores.",
       "honeypot": "Leave this field empty",
@@ -605,6 +606,7 @@
       "detail": {
         "back": "All tickets",
         "from": "From",
+        "email": "Email",
         "sent": "Sent",
         "closed": "Closed",
         "job": "Job",
@@ -1538,6 +1540,50 @@
     "notices": {
       "invalidCategory": "This service isn't available right now. Pick another one, or Not sure.",
       "invalidAnswers": "The questions for this service changed. Check your answers, then continue."
+    }
+  },
+  "support": {
+    "title": "Contact support",
+    "description": "Write to the John Got It team. We read every message and reply by email.",
+    "intro": "Our team reads every message and replies by email.",
+    "emailLine": "You can also write to {{email}}.",
+    "before": {
+      "title": "Before you write",
+      "deleteAccount": "To delete your account, open the app and go to Account > Delete account.",
+      "talkToJohn": "In the app, the Help section has Talk to John."
+    },
+    "form": {
+      "title": "Send us a message",
+      "name": "Your name",
+      "email": "Your email",
+      "topic": "Topic",
+      "topicPlaceholder": "Choose a topic",
+      "topics": {
+        "account": "Account",
+        "payment": "Payment",
+        "job": "Job",
+        "safety": "Safety",
+        "app_problem": "App problem",
+        "other": "Other"
+      },
+      "message": "Message",
+      "messageHint": "Up to {{max}} characters.",
+      "submit": "Send message",
+      "noScript": "This form needs JavaScript to send. Turn it on, or write to us at {{email}}",
+      "sending": "Sending…",
+      "sent": "We got it. Check your email for a confirmation.",
+      "honeypot": "Leave this field empty",
+      "fieldErrors": {
+        "name": "Enter your name, up to {{max}} characters.",
+        "email": "Enter a valid email address.",
+        "topic": "Choose a topic.",
+        "message": "Write your message, up to {{max}} characters."
+      },
+      "errors": {
+        "invalid": "Some fields are not right. Check them and try again.",
+        "rate_limited": "Too many messages from here. Try again later or email {{email}}",
+        "unavailable": "We couldn't send your message. Check your connection and try again."
+      }
     }
   }
 }

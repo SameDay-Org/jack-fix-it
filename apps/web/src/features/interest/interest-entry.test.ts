@@ -53,6 +53,26 @@ describe("the showcase's interest form (#409)", () => {
     },
   );
 
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "in %s posts the form, never a GET, and sends only once its script runs (#744)",
+    async (locale, catalog) => {
+      const html = await page(locale);
+      const [form] = html.match(/<form[^>]*>/) ?? [];
+      const [button] = html.match(/<button[^>]*type="submit"[^>]*>/) ?? [];
+
+      // A send before the script would otherwise put the email in the address.
+      expect(form).toContain('method="post"');
+      // In the server's HTML Send is disabled, and without the script the form says why.
+      expect(button).toMatch(/\sdisabled=""/);
+      expect(html).toMatch(
+        new RegExp(`<noscript><p[^>]*>${catalog.showcase.interest.noScript}</p></noscript>`),
+      );
+    },
+  );
+
   it("fails the page without its secrets: a form that cannot be sent is never shown", async () => {
     vi.stubEnv("INTEREST_FORM_SECRET", "");
     await expect(page("en")).rejects.toThrow(/INTEREST_FORM_SECRET/);

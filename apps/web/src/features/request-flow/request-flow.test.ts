@@ -981,3 +981,58 @@ describe("the browser's Back and Forward (#86)", () => {
     expect(window.location.search).toBe("?service=handyman");
   });
 });
+
+describe("posting, never a GET (#744)", () => {
+  /** The step's one form's method: a GET would put what was typed in the address. */
+  const method = () => container.querySelector("form")?.getAttribute("method");
+
+  it("lets Next work on the ZIP step once the flow runs in the browser", async () => {
+    // The server's HTML has it disabled (request-page.test.ts): nothing goes before the script.
+    await mount();
+    expect(method()).toBe("post");
+    expect(button(TEXT.next).disabled).toBe(false);
+  });
+
+  it("posts every step's form on the way to the review", async () => {
+    const steps: [string | null, string | null | undefined][] = [];
+    const record = () => steps.push([heading().textContent, method()]);
+    await mount();
+    record();
+    await served();
+    record();
+    await type(field(TEXT.describe.label), "The kitchen sink leaks.");
+    await click(button(TEXT.next));
+    record();
+    await fillAddress();
+    await click(button(TEXT.next));
+    record();
+    await type(field(`${TEXT.when.day} (optional)`), "2099-03-14");
+    await click(field(TEXT.when.periods.morning) as HTMLInputElement);
+    await click(button(TEXT.next));
+    record();
+    await fillContact();
+    await click(button(TEXT.next));
+    record();
+
+    // ZIP, description, where, when, contact, review: six steps, each its own form.
+    expect(new Set(steps.map(([title]) => title)).size).toBe(6);
+    expect(steps.map(([, value]) => value)).toEqual(Array(6).fill("post"));
+  });
+
+  it("posts the service's questions", async () => {
+    await mount({ initialCategoryId: HANDYMAN.id });
+    await served();
+    await type(field(TEXT.describe.label), "Mount a TV");
+    await click(button(TEXT.next));
+    expect(field("How many rooms?")).toBeTruthy();
+    expect(method()).toBe("post");
+  });
+
+  it("posts the waitlist", async () => {
+    checkZip.mockResolvedValueOnce({ kind: "not_served", zip: "99999" });
+    await mount();
+    await served("99999");
+    expect(heading().textContent).toBe(TEXT.waitlist.title);
+    expect(method()).toBe("post");
+  });
+});

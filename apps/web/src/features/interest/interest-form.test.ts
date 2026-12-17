@@ -70,6 +70,14 @@ async function send(): Promise<void> {
 }
 
 describe("the interest form (#409)", () => {
+  it("lets Notify me work once the form runs in the browser (#744)", () => {
+    // The server's HTML has it disabled (interest-entry.test.ts): nothing goes before the script.
+    expect(container.querySelector("form")?.getAttribute("method")).toBe("post");
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
+      false,
+    );
+  });
+
   it("asks for its token when the visitor reaches the email, once", async () => {
     expect(getToken).not.toHaveBeenCalled();
     await type("ana@example.com");

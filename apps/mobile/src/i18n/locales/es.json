@@ -104,6 +104,25 @@
       "photoPick": "No pudimos obtener la foto. Inténtalo de nuevo."
     }
   },
+  "termsGate": {
+    "title": "Revisa nuestros términos",
+    "lead": "Para seguir usando la app, acepta los documentos que se aplican a tu cuenta.",
+    "agree": "Aceptar y continuar",
+    "logOut": "Cerrar sesión",
+    "retry": "Reintentar",
+    "offline": {
+      "title": "No podemos conectar con John ahora",
+      "body": "Revisa tu conexión y vuelve a intentarlo."
+    },
+    "generic": {
+      "title": "Algo salió mal",
+      "body": "No pudimos cargar los documentos que debes aceptar. Vuelve a intentarlo."
+    },
+    "notSaved": {
+      "offline": "No podemos conectar con John ahora. Revisa tu conexión y vuelve a intentarlo.",
+      "generic": "No pudimos guardar tu aceptación. Vuelve a intentarlo."
+    }
+  },
   "login": {
     "title": "Hola de nuevo",
     "submit": "Entrar"

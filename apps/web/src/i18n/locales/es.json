@@ -411,6 +411,7 @@
       "consent": "Solo usaremos tu correo para avisarte que la app ya salió.",
       "privacy": "Privacidad",
       "submit": "Avísame",
+      "noScript": "Este formulario necesita JavaScript. Actívalo en tu navegador para enviarlo.",
       "sending": "Enviando…",
       "joined": "Ya estás en la lista. Te escribiremos cuando la app esté en las tiendas.",
       "honeypot": "Deja este campo vacío",
@@ -605,6 +606,7 @@
       "detail": {
         "back": "Todos los tickets",
         "from": "De",
+        "email": "Correo",
         "sent": "Enviado",
         "closed": "Cerrado",
         "job": "Trabajo",
@@ -1538,6 +1540,50 @@
     "notices": {
       "invalidCategory": "Este servicio no está disponible ahora. Elige otro o «No estoy seguro».",
       "invalidAnswers": "Las preguntas de este servicio cambiaron. Revisa tus respuestas y continúa."
+    }
+  },
+  "support": {
+    "title": "Contacta a soporte",
+    "description": "Escribe al equipo de John Got It. Leemos cada mensaje y respondemos por correo.",
+    "intro": "Nuestro equipo lee cada mensaje y responde por correo.",
+    "emailLine": "También puedes escribir a {{email}}.",
+    "before": {
+      "title": "Antes de escribir",
+      "deleteAccount": "Para eliminar tu cuenta, abre la app y ve a Cuenta > Eliminar cuenta.",
+      "talkToJohn": "En la app, la sección Ayuda tiene Habla con John."
+    },
+    "form": {
+      "title": "Envíanos un mensaje",
+      "name": "Tu nombre",
+      "email": "Tu correo",
+      "topic": "Tema",
+      "topicPlaceholder": "Elige un tema",
+      "topics": {
+        "account": "Cuenta",
+        "payment": "Pago",
+        "job": "Trabajo",
+        "safety": "Seguridad",
+        "app_problem": "Problema con la app",
+        "other": "Otro"
+      },
+      "message": "Mensaje",
+      "messageHint": "Hasta {{max}} caracteres.",
+      "submit": "Enviar mensaje",
+      "noScript": "Este formulario necesita JavaScript para enviarse. Actívalo o escríbenos a {{email}}",
+      "sending": "Enviando…",
+      "sent": "Lo recibimos. Revisa tu correo para ver la confirmación.",
+      "honeypot": "Deja este campo vacío",
+      "fieldErrors": {
+        "name": "Escribe tu nombre, hasta {{max}} caracteres.",
+        "email": "Escribe un correo válido.",
+        "topic": "Elige un tema.",
+        "message": "Escribe tu mensaje, hasta {{max}} caracteres."
+      },
+      "errors": {
+        "invalid": "Algunos campos no están bien. Revísalos e inténtalo de nuevo.",
+        "rate_limited": "Demasiados mensajes desde aquí. Inténtalo más tarde o escribe a {{email}}",
+        "unavailable": "No pudimos enviar tu mensaje. Revisa tu conexión e inténtalo de nuevo."
+      }
     }
   }
 }
