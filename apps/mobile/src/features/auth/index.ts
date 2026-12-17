@@ -19,6 +19,7 @@ export { isSignUpRole } from "./roles";
 export type { SignUpRole } from "./roles";
 export { SessionGate } from "./SessionGate";
 export { SignUpScreen } from "./SignUpScreen";
+export { TermsGate } from "./TermsGate";
 export { useContentTransition } from "./useContentTransition";
 export { normalizeEmail, useCredentialsForm } from "./useCredentialsForm";
 export type { Credentials, CredentialsForm, FieldErrors, FormFailure } from "./useCredentialsForm";

@@ -411,6 +411,7 @@
       "consent": "Solo usaremos tu correo para avisarte que la app ya salió.",
       "privacy": "Privacidad",
       "submit": "Avísame",
+      "noScript": "Este formulario necesita JavaScript. Actívalo en tu navegador para enviarlo.",
       "sending": "Enviando…",
       "joined": "Ya estás en la lista. Te escribiremos cuando la app esté en las tiendas.",
       "honeypot": "Deja este campo vacío",

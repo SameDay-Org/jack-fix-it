@@ -253,8 +253,10 @@ them idempotent: they can run twice.
   sweep. A request address keeps its city, state and ZIP and loses its street and point
   (`AddressRepository.erase_for_user`, the one other write `tests/test_address_geocode_guard.py`
   allows). Ids and counts only in the audit row and the logs.
-- **Terms (#97).** `TERMS_VERSION`, `PRIVACY_VERSION` and `PRO_AGREEMENT_VERSION` name the legal
-  texts in force (the apps hold the texts); unset, nothing of that kind is required. Customers
+- **Terms (#97, #674).** `TERMS_VERSION_IN_FORCE`, `PRIVACY_VERSION_IN_FORCE` and
+  `PRO_AGREEMENT_VERSION_IN_FORCE` (`app/config.py`, the versions the website publishes) name the
+  legal texts in force (the apps hold the texts); a new version is a change to them in code, with
+  the web document, and the env variables of the same names only override them. Customers
   accept terms and privacy, pros also the pro agreement (`terms.types.KINDS_BY_ROLE`).
   `GET /v1/me/terms`, `POST /v1/me/terms-acceptance` (idempotent per user, kind and version) and
   `UserOut.terms_required`, which every `UserOut` carries (register, login, refresh, `/me`).

@@ -1,9 +1,10 @@
 """Which legal documents an account must accept, and its acceptances (#97).
 
-The versions in force come from the settings (TERMS_VERSION, PRIVACY_VERSION,
-PRO_AGREEMENT_VERSION), since the texts are Cesar's and live in the apps: the API keeps ids
-only. A kind whose version is unset requires nothing. A new version requires every account it
-applies to to accept it again (KINDS_BY_ROLE). Logs carry the user id, the kind and the version.
+The versions in force come from the settings, whose defaults are the constants in app.config
+(TERMS_VERSION_IN_FORCE and its two siblings, changed in code with the web document): the texts
+live in the apps and the API keeps ids only. A kind whose version is None requires nothing. A
+new version requires every account it applies to to accept it again (KINDS_BY_ROLE). Logs carry
+the user id, the kind and the version.
 """
 
 import logging
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class TermsConfig:
-    # The version in force of each kind; None while none is published.
+    # The version in force of each kind; None requires nothing (tests only).
     versions: Mapping[TermsKind, str | None]
 
     @classmethod

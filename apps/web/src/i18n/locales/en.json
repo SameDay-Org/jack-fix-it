@@ -411,6 +411,7 @@
       "consent": "We'll use your email only to tell you the app is out.",
       "privacy": "Privacy",
       "submit": "Notify me",
+      "noScript": "This form needs JavaScript. Turn it on in your browser to send it.",
       "sending": "Sending…",
       "joined": "You're on the list. We'll email you when the app is in the stores.",
       "honeypot": "Leave this field empty",
