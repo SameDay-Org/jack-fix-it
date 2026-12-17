@@ -165,6 +165,7 @@ describe.each(ACTIONS)("%s", (_, path, run) => {
   it.each([
     [404, "pro_not_found", "not_found"],
     [409, "document_not_pending", "already_reviewed"],
+    [409, "pro_deleted", "pro_deleted"],
     [422, "pro_not_approvable", "not_approvable"],
   ] as const)(
     "reports a refusal that means the page is out of date (%i %s) and reads the page again",

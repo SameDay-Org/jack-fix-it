@@ -28,6 +28,7 @@ const TEXT: DecisionControlText = {
     not_found: "Not found.",
     already_reviewed: "Already reviewed.",
     not_approvable: "Not approvable.",
+    pro_deleted: "Account deleted.",
     forbidden: "Not allowed.",
     unavailable: "Try again.",
   },
@@ -121,5 +122,15 @@ describe("a document's decision by keyboard (#463)", () => {
     expect(document.activeElement).toBe(approve);
     expect(status()).toBe("");
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("Already reviewed.");
+  });
+
+  it("a refusal because the pro was deleted says so, not that it was already reviewed (#607)", async () => {
+    await render(DECISIONS);
+    const approve = button("Approve");
+
+    await act(async () => approve.closest("form")?.requestSubmit(approve));
+    await act(async () => finish({ error: "pro_deleted", saved: false }));
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Account deleted.");
   });
 });
