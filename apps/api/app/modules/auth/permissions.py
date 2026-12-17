@@ -71,6 +71,10 @@ PUBLIC_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         # writes to the team. Rate-limited per visitor address and per email; answers only the
         # ticket's id, status and date.
         ("POST", "/v1/support/public-tickets"),
+        # An invited agent has no password yet (#721): the one-time token from the invite email
+        # (256 random bits, stored as a digest, single use, 72 hours) is the credential. One
+        # refusal for every bad token; rate-limited per caller address.
+        ("POST", "/v1/staff-invites/accept"),
     }
 )
 
