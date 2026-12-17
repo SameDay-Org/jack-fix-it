@@ -182,10 +182,14 @@ class ChatService:
         cursor: str | None,
         after: str | None = None,
     ) -> ChatPage:
-        if cursor and after:
-            raise InvalidChatInputError  # older or newer: one direction per page
+        # Supplied, not truthy: an empty value is a value (#747 B1). Older or newer, one
+        # direction per page, so `after` beside any `cursor` (an empty one too) is a 422, and an
+        # empty `after` is no position at all (a 422). An empty `cursor` alone still asks for the
+        # first page, as before the poll.
+        if cursor is not None and after is not None:
+            raise InvalidChatInputError
         before = _decode_cursor(cursor) if cursor else None
-        since = _decode_cursor(after) if after else None
+        since = _decode_cursor(after) if after is not None else None
         parties = await self._participant(user, job_id)
         # The app lists the thread only while the chat is on screen: no push to them meanwhile.
         # A poll (`after`) is a listing too.

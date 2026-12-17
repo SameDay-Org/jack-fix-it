@@ -457,6 +457,53 @@ async def test_after_and_cursor_together_is_422(
 
 
 @pytest.mark.parametrize(
+    "case", ["empty_after", "empty_after_with_a_cursor", "after_with_an_empty_cursor"]
+)
+async def test_a_supplied_empty_after_or_cursor_is_422_and_writes_nothing(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, case: str
+) -> None:
+    """#747 B1: an empty value is supplied, not absent. Each case, read as absent, answered a
+    page that delivered the pro's message to the customer."""
+    job = await make_job(db_session, world)
+    message = await seed(db_session, job, world.pro, "hi", at=T0)
+    before_it = _encode_position(T0 - minutes(1), message.id)  # `after` it: the message
+    past_it = _encode_position(T0 + minutes(1), message.id)  # `cursor` it: the message
+    params = {
+        "empty_after": {"after": ""},
+        "empty_after_with_a_cursor": {"after": "", "cursor": past_it},
+        "after_with_an_empty_cursor": {"after": before_it, "cursor": ""},
+    }[case]
+
+    with counted_statements(db_session) as statements:
+        response = await db_client.get(
+            messages_path(job.id), params=params, headers=world.customer.headers
+        )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == VALIDATION
+    assert no_changes(statements)
+    assert await positions(db_session, job, world.customer) == (set(), None)
+    assert await marker_rows(db_session) == 0
+
+
+async def test_an_empty_cursor_alone_is_still_the_first_page(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """The legacy page (#71): `cursor=` with nothing else answers as no cursor at all."""
+    job = await make_job(db_session, world)
+    await seed(db_session, job, world.pro, "p1", at=T0)
+    await seed(db_session, job, world.pro, "p2", at=T0 + minutes(1))
+    path, headers = messages_path(job.id), world.customer.headers
+
+    plain = await db_client.get(path, headers=headers)
+    empty = await db_client.get(path, params={"cursor": ""}, headers=headers)
+
+    assert (plain.status_code, empty.status_code) == (200, 200)
+    assert empty.json() == plain.json()
+    assert bodies(empty.json()) == ["p2", "p1"]
+
+
+@pytest.mark.parametrize(
     "after",
     [
         "not-base64!",
