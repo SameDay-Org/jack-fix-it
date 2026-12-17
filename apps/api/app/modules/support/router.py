@@ -11,6 +11,7 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.email import EmailSender, get_email_sender
 from app.modules.auth.permissions import AppUser, PanelUser
+from app.modules.support.errors import SupportUnavailableError
 from app.modules.support.models import MESSAGE_MAX_LENGTH, TicketStatus
 from app.modules.support.schemas import (
     MySupportTicketPage,
@@ -21,11 +22,18 @@ from app.modules.support.schemas import (
     SupportTicketIn,
     SupportTicketStatusIn,
 )
-from app.modules.support.service import SupportConfig, SupportTicketService
+from app.modules.support.service import (
+    CONFIRMATION_WINDOW_SECONDS,
+    ConfirmationBudget,
+    SupportConfig,
+    SupportTicketService,
+)
 from app.rate_limit import (
     IdentifierHasher,
     RateLimiter,
+    RateLimitUnavailableError,
     enforce_limit,
+    enforce_limit_closed,
     get_identifier_hasher,
     get_rate_limiter,
 )
@@ -104,16 +112,35 @@ async def limit_public_ticket_creates(
     """SUPPORT_PUBLIC_TICKET_LIMIT tickets per visitor address, then as many per email, per
     SUPPORT_PUBLIC_TICKET_WINDOW_SECONDS (#643). The address is the web service's forwarded
     one behind its key, else the caller's (caller_ip); the email enters the key only as a
-    keyed hash. A filled honeypot counts too: it looks like any other create."""
+    keyed hash. A filled honeypot counts too: it looks like any other create. Fails CLOSED
+    (#714), unlike the auth limits: when a count cannot be taken (Redis down or slower than
+    RATE_LIMIT_TIMEOUT_SECONDS) the route answers 503 support_unavailable and stores and sends
+    nothing, since each ticket costs a confirmation email on an account shared with the
+    password reset codes."""
     for kind, identifier in (("ip", caller_ip(request, settings)), ("email", hasher(data.email))):
-        await enforce_limit(
-            limiter,
-            f"support_public_ticket_{kind}",
-            identifier,
-            limit=settings.support_public_ticket_limit,
-            window_seconds=settings.support_public_ticket_window_seconds,
-            timeout_seconds=settings.rate_limit_timeout_seconds,
-        )
+        try:
+            await enforce_limit_closed(
+                limiter,
+                f"support_public_ticket_{kind}",
+                identifier,
+                limit=settings.support_public_ticket_limit,
+                window_seconds=settings.support_public_ticket_window_seconds,
+                timeout_seconds=settings.rate_limit_timeout_seconds,
+            )
+        except RateLimitUnavailableError:
+            raise SupportUnavailableError from None
+
+
+def get_confirmation_budget(
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> ConfirmationBudget:
+    return ConfirmationBudget(
+        limiter=limiter,
+        limit=settings.support_public_confirmation_hourly_cap,
+        window_seconds=CONFIRMATION_WINDOW_SECONDS,
+        timeout_seconds=settings.rate_limit_timeout_seconds,
+    )
 
 
 _RATE_LIMITED: dict[str, Any] = {
@@ -206,18 +233,22 @@ async def create_ticket(
             "characters, a honeypot over 200 characters, or another field."
         ),
         status.HTTP_429_TOO_MANY_REQUESTS: _RATE_LIMITED,
+        status.HTTP_503_SERVICE_UNAVAILABLE: _error(
+            "support_unavailable: the limits could not be checked; nothing was stored or sent."
+        ),
     },
 )
 async def create_public_ticket(
     data: PublicSupportTicketIn,
     tickets: Tickets,
     email: Annotated[EmailSender, Depends(get_email_sender)],
+    budget: Annotated[ConfirmationBudget, Depends(get_confirmation_budget)],
 ) -> SupportTicketCreatedOut:
     """Opens a support ticket for someone with no account, or who cannot sign in: no sign-in
     needed. The team reads the message and answers at the email, which gets a confirmation (in
     `locale`). The answer is the ticket's id, status and date, never the message or the
     email. `website` is the form's honeypot: leave it empty."""
-    return await tickets.create_public(data, email)
+    return await tickets.create_public(data, email, budget)
 
 
 @router.get(

@@ -41,6 +41,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Final
 
 from sqlalchemy import Select
 from sqlalchemy.exc import IntegrityError
@@ -88,6 +89,7 @@ from app.modules.support.schemas import (
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import PartyNames, UserAccount, UserRole
+from app.rate_limit import RateLimiter, RateLimitUnavailableError, hit_closed
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +112,38 @@ class SupportConfig:
             idempotency_window_seconds=settings.support_ticket_idempotency_window_seconds,
             sender=SenderIdentity.from_settings(settings),
         )
+
+
+# The window of the public form's confirmation cap (SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP).
+CONFIRMATION_WINDOW_SECONDS: Final = 3_600
+
+
+@dataclass(frozen=True)
+class ConfirmationBudget:
+    """How many confirmation emails the public form may send per window across all visitors
+    (#714). One shared counter, taken after the ticket is stored: past the cap the ticket stays
+    and no email goes out."""
+
+    limiter: RateLimiter
+    limit: int
+    window_seconds: int
+    timeout_seconds: float
+
+    async def take(self) -> bool:
+        """One slot for one email; False when the cap is reached or cannot be counted (fails
+        closed: no email is sent without a count)."""
+        try:
+            result = await hit_closed(
+                self.limiter,
+                "support_public_confirmation",
+                "all",
+                limit=self.limit,
+                window_seconds=self.window_seconds,
+                timeout_seconds=self.timeout_seconds,
+            )
+        except RateLimitUnavailableError:
+            return False
+        return result.allowed
 
 
 @dataclass(frozen=True)
@@ -223,11 +257,12 @@ class SupportTicketService:
         return CreatedTicket(ticket=_created_out(ticket), created=True)
 
     async def create_public(
-        self, data: PublicSupportTicketIn, email: EmailSender
+        self, data: PublicSupportTicketIn, email: EmailSender, budget: ConfirmationBudget
     ) -> SupportTicketCreatedOut:
         """A visitor's ticket from the public form (#643), committed, then its confirmation
-        email; see the module doc. Answers what an app user's create answers: never the
-        message or the email."""
+        email unless the hourly cap across all visitors is reached (#714: the ticket stays, no
+        email goes, a warning with the ticket id and no address is logged); see the module
+        doc. Answers what an app user's create answers: never the message or the email."""
         if data.website:
             # A bot filled what people never see: the same answer, nothing stored or sent.
             logger.info("support_public_ticket_honeypot")
@@ -253,6 +288,9 @@ class SupportTicketService:
                 "topic": ticket.topic.value,
             },
         )
+        if not await budget.take():
+            logger.warning("support_confirmation_cap_reached", extra={"ticket_id": str(ticket.id)})
+            return _created_out(ticket)
         content = ticket_received_email(data.locale, sender=self._config.sender)
         try:
             # One email per ticket, however many times the provider is asked.
