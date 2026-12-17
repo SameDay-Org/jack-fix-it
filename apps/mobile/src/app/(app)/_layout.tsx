@@ -2,7 +2,7 @@ import { Stack } from "expo-router";
 import { View } from "react-native";
 
 import { useSession } from "@/api";
-import { PanelHandoffProvider } from "@/features/auth";
+import { PanelHandoffProvider, TermsGate } from "@/features/auth";
 import { JobLiveActivity, liveActivitiesAvailable } from "@/features/jobs";
 import { useOpenPushTaps, usePushRegistration } from "@/features/notifications";
 import { LocationSharing, sharingConfig } from "@/features/pro-jobs/sharing";
@@ -31,24 +31,36 @@ export const unstable_settings = { anchor: "(tabs)" };
  * is shared while on the way to a job, when the build turns sharing on (`LocationSharing`, #352).
  * A customer's ongoing job shows on the iPhone's lock screen, in builds with the module
  * (`JobLiveActivity`, #597).
+ *
+ * An account with a document in force to accept (`terms_required`, #673) gets the terms gate in
+ * place of the stack: no app screen until it agrees or logs out. The route it was opened on (a
+ * deep link) stays in the group's navigation state and opens once the stack mounts, and tapped
+ * pushes wait the same way (`PushTaps` mounts with the stack). The work that draws no screen
+ * (push registration, location sharing, the Live Activity) goes on meanwhile.
  */
 export default function AppLayout() {
-  const { status } = useSession();
+  const { status, user } = useSession();
   if (status !== "signedIn") return <SessionShell />;
   return (
     <PanelHandoffProvider>
-      <PushTaps />
       <PushRegistration />
       {sharingConfig.enabled ? <LocationSharing /> : null}
       {liveActivitiesAvailable ? <JobLiveActivity /> : null}
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="request/(flow)" options={requestFlowOptions} />
-        {/* A request's photos full screen for the pro, over the request (as a job's photos). */}
-        <Stack.Screen
-          name="opportunities/[id]/photos"
-          options={{ presentation: "fullScreenModal" }}
-        />
-      </Stack>
+      {user?.terms_required ? (
+        <TermsGate />
+      ) : (
+        <>
+          <PushTaps />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="request/(flow)" options={requestFlowOptions} />
+            {/* A request's photos full screen for the pro, over the request (as a job's photos). */}
+            <Stack.Screen
+              name="opportunities/[id]/photos"
+              options={{ presentation: "fullScreenModal" }}
+            />
+          </Stack>
+        </>
+      )}
     </PanelHandoffProvider>
   );
 }

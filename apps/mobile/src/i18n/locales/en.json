@@ -104,6 +104,25 @@
       "photoPick": "We couldn't get the photo. Try again."
     }
   },
+  "termsGate": {
+    "title": "Review our terms",
+    "lead": "To keep using the app, agree to the documents that apply to your account.",
+    "agree": "Agree and continue",
+    "logOut": "Log out",
+    "retry": "Try again",
+    "offline": {
+      "title": "Can't reach John right now",
+      "body": "Check your connection, then try again."
+    },
+    "generic": {
+      "title": "Something went wrong",
+      "body": "We couldn't load the documents to agree to. Try again."
+    },
+    "notSaved": {
+      "offline": "Can't reach John right now. Check your connection, then try again.",
+      "generic": "We couldn't save your agreement. Try again."
+    }
+  },
   "login": {
     "title": "Welcome back",
     "submit": "Log in"
