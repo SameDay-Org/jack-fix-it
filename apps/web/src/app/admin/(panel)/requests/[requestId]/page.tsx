@@ -143,10 +143,13 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
     );
   }
 
-  const links = contactLinks(card.customer);
-  // A deleted customer's email comes as null (#594), so the card says so and offers no link.
-  // Typed as nullable here so the page handles it whatever the generated type says.
-  const email: string | null = card.customer.email;
+  // A deleted customer (#594) is not to be reached: the card shows neither phone nor email and
+  // offers no Call, Text or Email link, even if the payload still carries them. Typed as
+  // nullable here so the page handles a null email whatever the generated type says.
+  const contact: { phone: string | null; email: string | null } = card.customer_deleted
+    ? { phone: null, email: null }
+    : { phone: card.customer.phone, email: card.customer.email };
+  const links = contactLinks(contact);
   // A deleted account (#97) has no name any more: the API flags it and the card says so.
   const name = card.customer_deleted
     ? t("admin.deletedUser")
@@ -279,11 +282,9 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
           <dt className={TERM}>{t("admin.requests.customer.name")}</dt>
           <dd className="font-semibold break-words">{name}</dd>
           <dt className={TERM}>{t("admin.requests.customer.phone")}</dt>
-          <dd className="break-words">
-            {card.customer.phone ?? t("admin.requests.customer.noPhone")}
-          </dd>
+          <dd className="break-words">{contact.phone ?? t("admin.requests.customer.noPhone")}</dd>
           <dt className={TERM}>{t("admin.requests.customer.email")}</dt>
-          <dd className="break-all">{email ?? t("admin.requests.customer.noEmail")}</dd>
+          <dd className="break-all">{contact.email ?? t("admin.requests.customer.noEmail")}</dd>
           <dt className={TERM}>{t("admin.requests.customer.language")}</dt>
           <dd>{card.customer.language.toUpperCase()}</dd>
           <dt className={TERM}>{t("admin.requests.customer.address")}</dt>

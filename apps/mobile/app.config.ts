@@ -52,8 +52,13 @@ const VARIANTS: Record<AppVariant, { nameSuffix: string; idSuffix: string }> = {
   production: { nameSuffix: "", idSuffix: "" },
 };
 
-// TODO(needs-human): confirm the bundle id / package name before the first store build.
+// The store ids differ by platform, and neither can change once the app is published: the Google
+// Play Console app was created with the package `johngotit.app`, App Store Connect's app with the
+// bundle id `com.jackfixit.app` (Cesar, 2026-12-17, #671). Development and preview keep
+// `com.jackfixit.app` plus their suffix on both platforms, so their installed builds stay. The
+// Apple merchant id (below) comes from the iOS id.
 const BASE_APP_ID = "com.jackfixit.app";
+const ANDROID_PRODUCTION_PACKAGE = "johngotit.app";
 
 // Public EAS identifiers, not secrets: the project under the johngotitcom EAS account.
 const EAS_OWNER = "johngotitcom";
@@ -143,6 +148,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const variantName = appVariant();
   const variant = VARIANTS[variantName];
   const appId = `${BASE_APP_ID}${variant.idSuffix}`;
+  const androidPackage = variantName === "production" ? ANDROID_PRODUCTION_PACKAGE : appId;
 
   // Keeps the pro's location fixes out of persisted Android jobs (#352): see withoutBootCompleted.
   return withStripePushProvisioningDontWarn(
@@ -169,7 +175,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           },
         },
         android: {
-          package: appId,
+          package: androidPackage,
           ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
           // expo-sensors declares the step counter's permission; the ID card only reads the gyroscope.
           blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],

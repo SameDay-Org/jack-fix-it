@@ -1396,8 +1396,14 @@
   },
   "legal": {
     "title": "Legal",
-    "lead": "Our Terms of Service and Privacy Policy will be published here.",
-    "body": "They're being finalized. Once they're ready, you'll be able to read them in full on this page."
+    "lead": "The documents that apply to your account. Each one opens on our website.",
+    "documents": {
+      "terms": "Terms of Service",
+      "privacy": "Privacy Policy",
+      "proAgreement": "Pro Agreement"
+    },
+    "opensInBrowser": "Opens in the browser",
+    "openFailed": "We couldn't open the page. Try again."
   },
   "jobs": {
     "loading": "Loading your job",

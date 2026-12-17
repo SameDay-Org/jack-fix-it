@@ -15,8 +15,8 @@ import { usePhoneEntry } from "./usePhoneEntry";
 
 /**
  * The phone step for an account that has none verified (from Account): the calling code (+1 or
- * +55), the number behind it, then "Send code". A sign-up verifies its phone inside its own flow
- * (#295).
+ * +55; the production build offers only +1 and shows no choice), the number behind it, then "Send
+ * code". A sign-up verifies its phone inside its own flow (#295).
  */
 export function PhoneEntryScreen() {
   // The number typed belongs to the account it was typed for: another account signing in while
