@@ -2,15 +2,18 @@ import "@/i18n";
 
 import type { ApiSchema } from "@jack/shared";
 import { useLocalSearchParams } from "expo-router";
-import { fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { createElement } from "react";
 import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+
+import { setSessionUser } from "@/api";
 
 import {
   callBody,
   callPath,
   callsTo,
+  deferred,
   errorResponse,
   installFetchMock,
   jsonResponse,
@@ -34,6 +37,11 @@ jest.mock(
 );
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock("expo-web-browser");
+// The real session, with a spy on the one door the gate stores the refreshed account through.
+jest.mock("@/api", () => {
+  const actual = jest.requireActual<typeof import("@/api")>("@/api");
+  return { ...actual, setSessionUser: jest.fn(actual.setSessionUser) };
+});
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -79,13 +87,14 @@ function api(
   {
     terms = () => jsonResponse(200, { terms_required: true, documents }),
     acceptance = () => jsonResponse(200, doc("terms", true)),
-  }: { terms?: Answer; acceptance?: Answer } = {},
+    me = () => jsonResponse(200, { ...user, terms_required: false }),
+  }: { terms?: Answer; acceptance?: Answer; me?: Answer } = {},
 ) {
   fetchMock.mockImplementation(async (url) => {
     const path = new URL(url).pathname;
     if (path === "/v1/me/terms") return terms();
     if (path === "/v1/me/terms-acceptance") return acceptance();
-    if (path === "/v1/auth/me") return jsonResponse(200, { ...user, terms_required: false });
+    if (path === "/v1/auth/me") return me();
     return jsonResponse(204);
   });
 }
@@ -109,7 +118,36 @@ beforeEach(() => {
   resetSecureStore();
   sessionStore.setState(SIGNED_OUT);
   fetchMock = installFetchMock();
+  jest.mocked(setSessionUser).mockClear();
 });
+
+/**
+ * An answer the test holds: the app waits on it until `release`, and `state.read` turns true once
+ * the app has read its body, after which only microtasks are left of what that answer starts.
+ */
+function heldAnswer(body: unknown) {
+  const gate = deferred<void>();
+  const state = { read: false };
+  const answer = jsonResponse(200, body);
+  const read = <T,>(value: Promise<T>) => {
+    state.read = true;
+    return value;
+  };
+  const response = {
+    ...answer,
+    json: () => read(answer.json()),
+    text: () => read(answer.text()),
+  } as Response;
+  return { state, release: () => gate.resolve(), promise: gate.promise.then(() => response) };
+}
+
+/** Lets a released answer be read and whatever it would start run to its end. */
+async function settle(answer: { state: { read: boolean } }) {
+  await waitFor(() => expect(answer.state.read).toBe(true));
+  await act(async () => {
+    for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+  });
+}
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -242,6 +280,67 @@ describe("the terms gate (#673)", () => {
     expect(screen.queryByTestId("app-home")).toBeNull();
     await waitFor(() => expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(2));
     expect(sessionStore.getState().user?.terms_required).toBe(true);
+  });
+
+  it("with nothing left but the account still required, shows the error, not the app", async () => {
+    api([], { me: () => jsonResponse(200, { ...user, role: "pro", terms_required: true }) });
+    signIn();
+
+    await renderRouter(routes, { initialUrl: "/" });
+
+    expect(await screen.findByText("Something went wrong")).toBeTruthy();
+    expect(screen.queryByTestId("app-home")).toBeNull();
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(0);
+  });
+
+  it("logs out while an acceptance is in flight; its late answer sends and restores nothing", async () => {
+    const held = heldAnswer(doc("terms", true));
+    let posts = 0;
+    api([doc("terms", false), doc("privacy", false), doc("pro_agreement", false)], {
+      acceptance: () => (++posts === 1 ? held.promise : jsonResponse(200, doc("privacy", true))),
+    });
+    signIn();
+    await renderRouter(routes, { initialUrl: "/" });
+    await fireEvent.press(await consent());
+    await fireEvent.press(agree());
+    await waitFor(() => expect(posts).toBe(1));
+    // The acceptance is pending on screen: Agree and continue shows its spinner.
+    await waitFor(() => expect(screen.getByTestId("terms-gate-agree")).toBeBusy());
+
+    const logOut = screen.getByRole("button", { name: "Log out" });
+    expect(logOut).toBeEnabled();
+    await fireEvent.press(logOut);
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+
+    held.release();
+    await settle(held);
+
+    // The answer belonged to the session that left: the next two are never sent, nor /me.
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
+    expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(0);
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(screen.getByTestId("public-welcome")).toBeTruthy();
+  });
+
+  it("logs out while the refresh is in flight; the late account is never stored", async () => {
+    const held = heldAnswer({ ...user, terms_required: false });
+    api([doc("terms", true), doc("privacy", true)], { me: () => held.promise });
+    signIn({}, "customer");
+    await renderRouter(routes, { initialUrl: "/" });
+    await waitFor(() => expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(1));
+
+    const logOut = screen.getByRole("button", { name: "Log out" });
+    expect(logOut).toBeEnabled();
+    await fireEvent.press(logOut);
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+
+    held.release();
+    await settle(held);
+
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(screen.queryByTestId("app-home")).toBeNull();
   });
 
   it("is not shown to an account still in its sign-up flow, which asks on its own", async () => {

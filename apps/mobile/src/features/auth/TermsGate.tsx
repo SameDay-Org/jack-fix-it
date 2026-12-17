@@ -65,11 +65,13 @@ export function TermsGate() {
     void terms.refetch();
   };
 
+  // The way out in every state, an acceptance or a refresh in flight included: each call is pinned
+  // to this session's generation, so what answers after the sign-out is discarded by the API layer
+  // (`superseded`) before the next acceptance is sent or the account is stored.
   const logOut = (
     <Button
       label={t("termsGate.logOut")}
       variant="ghost"
-      disabled={isPending}
       onPress={leave}
       testID="terms-gate-log-out"
     />
