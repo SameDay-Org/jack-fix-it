@@ -335,9 +335,9 @@ describe("the terms gate (#673)", () => {
     api([doc("terms", false), doc("privacy", false), doc("pro_agreement", false)], {
       acceptance: () => (++posts === 1 ? held.promise : jsonResponse(200, doc("privacy", true))),
     });
-    let appRenders = 0;
+    const homeRendered = jest.fn();
     function CountedHome() {
-      appRenders += 1;
+      homeRendered();
       return <Text testID="app-home">Home</Text>;
     }
     signIn();
@@ -362,7 +362,7 @@ describe("the terms gate (#673)", () => {
     await act(async () => removal.resolve());
     expect(await screen.findByTestId("public-welcome")).toBeTruthy();
     expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
-    expect(appRenders).toBe(0);
+    expect(homeRendered).not.toHaveBeenCalled();
     unregister();
   });
 
