@@ -1595,6 +1595,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/support/public-tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write to the team without an account (the public support form)
+         * @description Opens a support ticket for someone with no account, or who cannot sign in: no sign-in
+         *     needed. The team reads the message and answers at the email, which gets a confirmation (in
+         *     `locale`). The answer is the ticket's id, status and date, never the message or the
+         *     email. `website` is the form's honeypot: leave it empty.
+         */
+        post: operations["create_public_ticket_v1_support_public_tickets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/support/tickets": {
         parameters: {
             query?: never;
@@ -5575,6 +5598,43 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        /**
+         * PublicSupportTicketIn
+         * @description The public support form (#643): a visitor with no account, or one who cannot sign in.
+         */
+        PublicSupportTicketIn: {
+            /**
+             * Name
+             * @description Who is writing, trimmed: 1 to 80 characters.
+             */
+            name: string;
+            /**
+             * Email
+             * Format: email
+             * @description Where the team answers, trimmed and lowercased: a valid address, at most 254 characters. A confirmation is sent to it.
+             */
+            email: string;
+            /** @description What the ticket is about. */
+            topic: components["schemas"]["TicketTopic"];
+            /**
+             * Message
+             * @description The text, trimmed. Stored as typed and read by the team only.
+             */
+            message: string;
+            /**
+             * Website
+             * @description The form's honeypot, hidden from people: leave it empty. A request with it filled in is answered as usual and stored nowhere.
+             * @default
+             */
+            website: string;
+            /**
+             * Locale
+             * @description The page's language: the confirmation email's.
+             * @default en
+             * @enum {string}
+             */
+            locale: "en" | "es";
+        };
         /** QueueAgent */
         QueueAgent: {
             /**
@@ -7358,10 +7418,9 @@ export interface components {
             id: string;
             /**
              * User Id
-             * Format: uuid
-             * @description Who wrote the ticket.
+             * @description Who wrote the ticket; null for a visitor's, from the public form (role visitor), whose contact is in the ticket's detail.
              */
-            user_id: string;
+            user_id: string | null;
             /**
              * User First Name
              * @description The writer's first name alone; null when they have none or it shows a contact detail.
@@ -7372,7 +7431,7 @@ export interface components {
              * @description True when the writer's account was deleted (#97): the name is then null and the app shows its own words for it ("Deleted user", "Usuario eliminado"). Absent from an API older than #590: read it as false.
              */
             user_deleted?: boolean;
-            /** @description The writer's role when they wrote the ticket. */
+            /** @description The writer's role when they wrote the ticket; visitor: the public form, no account. */
             role: components["schemas"]["TicketRole"];
             topic: components["schemas"]["TicketTopic"];
             /**
@@ -7406,10 +7465,9 @@ export interface components {
             id: string;
             /**
              * User Id
-             * Format: uuid
-             * @description Who wrote the ticket.
+             * @description Who wrote the ticket; null for a visitor's, from the public form (role visitor), whose contact is in the ticket's detail.
              */
-            user_id: string;
+            user_id: string | null;
             /**
              * User First Name
              * @description The writer's first name alone; null when they have none or it shows a contact detail.
@@ -7420,7 +7478,7 @@ export interface components {
              * @description True when the writer's account was deleted (#97): the name is then null and the app shows its own words for it ("Deleted user", "Usuario eliminado"). Absent from an API older than #590: read it as false.
              */
             user_deleted?: boolean;
-            /** @description The writer's role when they wrote the ticket. */
+            /** @description The writer's role when they wrote the ticket; visitor: the public form, no account. */
             role: components["schemas"]["TicketRole"];
             topic: components["schemas"]["TicketTopic"];
             /**
@@ -7457,6 +7515,16 @@ export interface components {
             /** App Version */
             app_version: string | null;
             platform: components["schemas"]["TicketPlatform"] | null;
+            /**
+             * Contact Name
+             * @description A visitor's name as typed in the public form; null for an app user's ticket. It may hold contact details.
+             */
+            contact_name: string | null;
+            /**
+             * Contact Email
+             * @description The address to answer a visitor at; null for an app user's ticket.
+             */
+            contact_email: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -7624,11 +7692,11 @@ export interface components {
         TicketPlatform: "ios" | "android";
         /**
          * TicketRole
-         * @description Who wrote the ticket, as they were when they wrote it: the app's users only (agents and
-         *     admins use the panel and write no tickets).
+         * @description Who wrote the ticket, as they were when they wrote it: an app user (agents and admins
+         *     use the panel and write no tickets), or a visitor with no account, from the public form.
          * @enum {string}
          */
-        TicketRole: "customer" | "pro";
+        TicketRole: "customer" | "pro" | "visitor";
         /**
          * TicketStatus
          * @enum {string}
@@ -12847,6 +12915,50 @@ export interface operations {
             /** @description validation_error: a bad cursor or limit. */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_public_ticket_v1_support_public_tickets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicSupportTicketIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportTicketCreatedOut"];
+                };
+            };
+            /** @description validation_error: a name empty or longer than 80 characters, an invalid email, an unknown topic or locale, a message empty, blank or longer than 2000 characters, a honeypot over 200 characters, or another field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many tickets; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds until the current limit window ends. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

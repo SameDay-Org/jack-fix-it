@@ -67,6 +67,10 @@ PUBLIC_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         # device secret the app sends only from that device, is the credential, and only its
         # one row can go. Rate-limited per IP; answers the same whether or not it was registered.
         ("POST", "/v1/devices/unregister"),
+        # The public support form (#643): someone with no account, or who cannot sign in,
+        # writes to the team. Rate-limited per visitor address and per email; answers only the
+        # ticket's id, status and date.
+        ("POST", "/v1/support/public-tickets"),
     }
 )
 
