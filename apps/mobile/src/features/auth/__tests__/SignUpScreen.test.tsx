@@ -1,6 +1,6 @@
 import type { ApiSchema } from "@jack/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { openBrowserAsync } from "expo-web-browser";
 import { AccessibilityInfo, ScrollView } from "react-native";
@@ -87,7 +87,7 @@ jest.mock("expo-haptics", () => ({
   NotificationFeedbackType: { Success: "success" },
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
-// The root mock, the instance the consent links are checked against.
+// The root mock, the instance the consent's document rows are checked against.
 jest.mock("expo-web-browser");
 jest.mock(
   "react-native-safe-area-context",
@@ -339,11 +339,21 @@ describe("SignUpScreen: consent (#599)", () => {
     expect(button("Create account")).toBeEnabled();
   });
 
-  it("each role's line names its documents, each a link to its page that leaves the box as it is", async () => {
+  it("each role's documents are 48 dp rows under the line, apart from the box, each opening its page", async () => {
     await renderFlow();
+    const rows = () => screen.getAllByRole("link");
 
+    expect(rows().map((row) => row.props.accessibilityLabel)).toEqual([
+      "Terms of Service",
+      "Privacy Policy",
+      "Pro Agreement",
+    ]);
+    for (const target of [consentBox(), ...rows()]) {
+      expect(target.props.className).toContain("min-h-12"); // the 48 dp target
+    }
+    // Targets side by side, never one inside the other: a row opens its page, the box stays.
+    expect(within(consentBox()).queryAllByRole("link")).toHaveLength(0);
     await fireEvent.press(screen.getByRole("link", { name: "Pro Agreement" }));
-
     expect(openBrowserAsync).toHaveBeenCalledWith("https://johngotit.com/pro-agreement");
     expect(consentBox()).not.toBeChecked();
 
@@ -356,7 +366,10 @@ describe("SignUpScreen: consent (#599)", () => {
         name: "Acepto los Términos de servicio y la Política de privacidad",
       }),
     ).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Acuerdo para profesionales" })).toBeNull();
+    expect(rows().map((row) => row.props.accessibilityLabel)).toEqual([
+      "Términos de servicio",
+      "Política de privacidad",
+    ]);
     await fireEvent.press(screen.getByRole("link", { name: "Política de privacidad" }));
     expect(openBrowserAsync).toHaveBeenLastCalledWith("https://johngotit.com/es/privacy");
   });

@@ -43,8 +43,8 @@
     "submit": "Crear cuenta",
     "progress": "Paso {{step}} de {{total}}",
     "consent": {
-      "customer": "Acepto los <terms>Términos de servicio</terms> y la <privacy>Política de privacidad</privacy>",
-      "pro": "Acepto los <terms>Términos de servicio</terms>, la <privacy>Política de privacidad</privacy> y el <proAgreement>Acuerdo para profesionales</proAgreement>",
+      "customer": "Acepto los Términos de servicio y la Política de privacidad",
+      "pro": "Acepto los Términos de servicio, la Política de privacidad y el Acuerdo para profesionales",
       "required": "Para crear tu cuenta, marca la casilla para aceptar."
     },
     "account": {

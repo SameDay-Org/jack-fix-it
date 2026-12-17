@@ -43,8 +43,8 @@
     "submit": "Create account",
     "progress": "Step {{step}} of {{total}}",
     "consent": {
-      "customer": "I agree to the <terms>Terms of Service</terms> and the <privacy>Privacy Policy</privacy>",
-      "pro": "I agree to the <terms>Terms of Service</terms>, the <privacy>Privacy Policy</privacy> and the <proAgreement>Pro Agreement</proAgreement>",
+      "customer": "I agree to the Terms of Service and the Privacy Policy",
+      "pro": "I agree to the Terms of Service, the Privacy Policy and the Pro Agreement",
       "required": "To create your account, check the box to agree."
     },
     "account": {
