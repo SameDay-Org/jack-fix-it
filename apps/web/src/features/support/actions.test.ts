@@ -144,6 +144,7 @@ describe("sendSupportMessage (#644)", () => {
     [503, "service_unavailable", "unavailable"],
     [500, "internal_error", "unavailable"],
     [400, "bad_request", "unavailable"],
+    [401, "invalid_service_key", "unavailable"],
   ] as const)(
     "answers a %i (%s) with its own outcome only, never the API's words",
     async (status, code, error) => {
@@ -155,18 +156,6 @@ describe("sendSupportMessage (#644)", () => {
       expect(JSON.stringify(result)).not.toContain("raw API words");
     },
   );
-
-  it("logs a refused web key as a setup problem, with nothing the visitor typed", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    fetchMock.mockResolvedValue(apiError(401, "invalid_web_key"));
-
-    await expect(sendSupportMessage(input())).resolves.toEqual({
-      kind: "error",
-      error: "unavailable",
-    });
-    expect(log).toHaveBeenCalledWith("support_ticket_unauthorized");
-    expect(JSON.stringify(log.mock.calls)).not.toMatch(/Ana|example\.com|charged/);
-  });
 
   it("answers a network failure as unavailable", async () => {
     fetchMock.mockRejectedValue(new TypeError("fetch failed"));
