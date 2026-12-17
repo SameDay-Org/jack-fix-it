@@ -259,12 +259,12 @@ them idempotent: they can run twice.
   `GET /v1/me/terms`, `POST /v1/me/terms-acceptance` (idempotent per user, kind and version) and
   `UserOut.terms_required`, which every `UserOut` carries (register, login, refresh, `/me`).
 - **Staff accounts (#721).** An admin invites a BDC agent (`app/modules/staff/`): `POST
-  /v1/admin/agents` (`AdminUser`) makes the account with a password nobody knows (a throwaway
+/v1/admin/agents` (`AdminUser`) makes the account with a password nobody knows (a throwaway
   Argon2 hash, so a login costs the same) and one `staff_invites` row, audited by `record`
   (`staff.invite`), then emails `<PANEL_INVITE_URL>#token=<token>`. The token is
   `secrets.token_urlsafe(32)`, in the fragment so no log or Referer holds it; only its SHA-256
   hex is stored (as a refresh token) and the raw value exists only in the email. `POST
-  /v1/staff-invites/accept` (public, `PUBLIC_ROUTES`, `limit_per_caller_ip`) spends it: one 400
+/v1/staff-invites/accept` (public, `PUBLIC_ROUTES`, `limit_per_caller_ip`) spends it: one 400
   `invalid_invite` for every bad token, the password length checked first, every session
   revoked, audited by the agent (`record_staff_action`). `POST /v1/admin/agents/{id}/invite`
   replaces the open invite (the old link dies; at most `STAFF_INVITE_DAILY_LIMIT` per agent per

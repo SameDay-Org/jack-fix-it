@@ -71,7 +71,7 @@ environment as **shared variables** referenced from both services, so the two ne
 | `RATE_LIMIT_KEY_SECRET`            | required; random, at least 32 characters, one per environment               | yes             | #137       |
 | `WEB_SERVICE_KEY`                  | required; random, at least 32 characters; the web's own key, the same       | yes             | #409       |
 | `REFRESH_ROTATION_SECRET`          | required; random, at least 32 characters, one per environment               | yes             | #152       |
-| `PANEL_INVITE_URL`                 | the panel's `/admin/invite` page, e.g. `https://<web domain>/admin/invite`, no query or fragment, https in staging and production; unset: an admin cannot invite an agent (503). Resend click tracking must stay off, or the token passes through Resend's redirect | no | #721 |
+| `PANEL_INVITE_URL`                 | the panel's invite page (https); unset: no invites, see below               | no              | #721       |
 | `STAFF_INVITE_TTL_SECONDS`         | optional; `259200` (72 hours) by default                                    | no              | #721       |
 | `STAFF_INVITE_DAILY_LIMIT`         | optional; `5` invites per agent per 24 hours by default                     | no              | #721       |
 | `REFRESH_REUSE_GRACE_SECONDS`      | optional; `30` by default                                                   | no              | #152       |
@@ -318,6 +318,10 @@ turning the switch on. Turning it off takes the variable change and
 the restart of api and worker that follows it: from then on no call is made, jobs already
 queued included. It cannot undo a call already sent; the points kept so far stay in use.
 
+`PANEL_INVITE_URL` (#721) is the panel's `/admin/invite` page, e.g. `https://<web domain>/admin/invite`
+(no query or fragment): the invite email's link adds `#token=...`. Resend click tracking must stay off, or
+the token passes through Resend's redirect.
+
 ### worker
 
 The worker builds the same settings when `app/worker.py` is imported, so the same validators
@@ -455,6 +459,7 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `PHONE_COUNTRY_CODE`            | optional: the calling code the flow's phone numbers are sent with; one of the api's `PHONE_ALLOWED_COUNTRY_CODES` (unset: `+1`)                                                                                                                                                                                     | no     | #86             |
 | `APP_STORE_URL`                 | optional, https: the app's App Store page for the request flow's "sent" screen; set it and `PLAY_STORE_URL` once the app is in the stores (unset: the screen links to `/app`)                                                                                                                                       | no     | #86             |
 | `PLAY_STORE_URL`                | optional, https: the app's Google Play page, as `APP_STORE_URL`                                                                                                                                                                                                                                                     | no     | #86             |
+| `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
 
 The web server calls the API over the private network; browsers and the mobile app use the
 api's public domain. `SITE_URL` is read when the site is built: it gives the showcase page

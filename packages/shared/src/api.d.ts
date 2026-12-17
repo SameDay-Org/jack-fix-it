@@ -7358,12 +7358,24 @@ export interface components {
              * Staff
              * @description By first name.
              */
-            staff: components["schemas"]["app__modules__ops__schemas__StaffMemberOut"][];
+            staff: components["schemas"]["StaffMemberOut"][];
         };
-        /** StaffListOut */
-        StaffListOut: {
-            /** Staff */
-            staff: components["schemas"]["app__modules__staff__schemas__StaffMemberOut"][];
+        /**
+         * StaffMemberOut
+         * @description An active agent or admin, as the panel's assignee pickers list them (#82): no contact.
+         */
+        StaffMemberOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * First Name
+             * @description Null when missing or showing a contact.
+             */
+            first_name: string | null;
+            role: components["schemas"]["UserRole"];
         };
         /**
          * StaffProDecisionOut
@@ -7720,6 +7732,38 @@ export interface components {
         SupportTicketStatusIn: {
             /** @description The ticket's new status. Any status may follow any other (a closed ticket can be reopened); the same status again changes nothing. */
             status: components["schemas"]["TicketStatus"];
+        };
+        /** TeamListOut */
+        TeamListOut: {
+            /** Staff */
+            staff: components["schemas"]["TeamMemberOut"][];
+        };
+        /** TeamMemberOut */
+        TeamMemberOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** First Name */
+            first_name: string | null;
+            /** Last Name */
+            last_name: string | null;
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "agent" | "admin";
+            status: components["schemas"]["UserStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description The latest invite, or null for an account that never had one. */
+            invite: components["schemas"]["InviteOut"] | null;
         };
         /** TermsAcceptanceIn */
         TermsAcceptanceIn: {
@@ -8262,50 +8306,6 @@ export interface components {
             id: string;
             /** Zip Code */
             zip_code: string;
-        };
-        /**
-         * StaffMemberOut
-         * @description An active agent or admin, as the panel's assignee pickers list them (#82): no contact.
-         */
-        app__modules__ops__schemas__StaffMemberOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * First Name
-             * @description Null when missing or showing a contact.
-             */
-            first_name: string | null;
-            role: components["schemas"]["UserRole"];
-        };
-        /** StaffMemberOut */
-        app__modules__staff__schemas__StaffMemberOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** First Name */
-            first_name: string | null;
-            /** Last Name */
-            last_name: string | null;
-            /** Email */
-            email: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "agent" | "admin";
-            status: components["schemas"]["UserStatus"];
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** @description The latest invite, or null for an account that never had one. */
-            invite: components["schemas"]["InviteOut"] | null;
         };
     };
     responses: never;
@@ -13313,7 +13313,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StaffListOut"];
+                    "application/json": components["schemas"]["TeamListOut"];
                 };
             };
             /** @description invalid_token: missing, invalid or expired token. */

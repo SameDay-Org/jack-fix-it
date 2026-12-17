@@ -59,7 +59,7 @@ class InviteResentOut(BaseModel):
     invite_email_sent: bool
 
 
-class StaffMemberOut(BaseModel):
+class TeamMemberOut(BaseModel):
     id: uuid.UUID
     first_name: str | None
     last_name: str | None
@@ -72,8 +72,8 @@ class StaffMemberOut(BaseModel):
     )
 
 
-class StaffListOut(BaseModel):
-    staff: list[StaffMemberOut]
+class TeamListOut(BaseModel):
+    staff: list[TeamMemberOut]
 
 
 class InviteAcceptIn(BaseModel):

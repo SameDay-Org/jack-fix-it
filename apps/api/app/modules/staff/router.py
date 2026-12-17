@@ -15,7 +15,7 @@ from app.modules.staff.schemas import (
     AgentIn,
     InviteAcceptIn,
     InviteResentOut,
-    StaffListOut,
+    TeamListOut,
 )
 from app.modules.staff.service import StaffConfig, StaffInviteService
 from app.web_service import limit_per_caller_ip
@@ -99,11 +99,11 @@ async def resend_invite(
 
 @router.get(
     "",
-    response_model=StaffListOut,
+    response_model=TeamListOut,
     summary="The team: agents and admins, with each invite's state",
     responses=_ADMIN_ACCESS,
 )
-async def list_staff(admin: AdminUser, invites: Invites) -> StaffListOut:
+async def list_staff(admin: AdminUser, invites: Invites) -> TeamListOut:
     """Every agent and admin, any status, oldest first (at most 500)."""
     return await invites.team()
 

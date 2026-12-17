@@ -6985,7 +6985,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StaffListOut"
+                  "$ref": "#/components/schemas/TeamListOut"
                 }
               }
             }
@@ -21189,7 +21189,7 @@
         "properties": {
           "staff": {
             "items": {
-              "$ref": "#/components/schemas/app__modules__ops__schemas__StaffMemberOut"
+              "$ref": "#/components/schemas/StaffMemberOut"
             },
             "type": "array",
             "title": "Staff",
@@ -21202,21 +21202,37 @@
         ],
         "title": "StaffList"
       },
-      "StaffListOut": {
+      "StaffMemberOut": {
         "properties": {
-          "staff": {
-            "items": {
-              "$ref": "#/components/schemas/app__modules__staff__schemas__StaffMemberOut"
-            },
-            "type": "array",
-            "title": "Staff"
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name",
+            "description": "Null when missing or showing a contact."
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
           }
         },
         "type": "object",
         "required": [
-          "staff"
+          "id",
+          "first_name",
+          "role"
         ],
-        "title": "StaffListOut"
+        "title": "StaffMemberOut",
+        "description": "An active agent or admin, as the panel's assignee pickers list them (#82): no contact."
       },
       "StaffProDecisionOut": {
         "properties": {
@@ -22054,6 +22070,96 @@
           "status"
         ],
         "title": "SupportTicketStatusIn"
+      },
+      "TeamListOut": {
+        "properties": {
+          "staff": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberOut"
+            },
+            "type": "array",
+            "title": "Staff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "staff"
+        ],
+        "title": "TeamListOut"
+      },
+      "TeamMemberOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "admin"
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "invite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InviteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest invite, or null for an account that never had one."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "first_name",
+          "last_name",
+          "email",
+          "role",
+          "status",
+          "created_at",
+          "invite"
+        ],
+        "title": "TeamMemberOut"
       },
       "TermsAcceptanceIn": {
         "properties": {
@@ -23137,112 +23243,6 @@
           "zip_code"
         ],
         "title": "ZipOut"
-      },
-      "app__modules__ops__schemas__StaffMemberOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "first_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Name",
-            "description": "Null when missing or showing a contact."
-          },
-          "role": {
-            "$ref": "#/components/schemas/UserRole"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "first_name",
-          "role"
-        ],
-        "title": "StaffMemberOut",
-        "description": "An active agent or admin, as the panel's assignee pickers list them (#82): no contact."
-      },
-      "app__modules__staff__schemas__StaffMemberOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "first_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Name"
-          },
-          "last_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Name"
-          },
-          "email": {
-            "type": "string",
-            "title": "Email"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "agent",
-              "admin"
-            ],
-            "title": "Role"
-          },
-          "status": {
-            "$ref": "#/components/schemas/UserStatus"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "invite": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/InviteOut"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The latest invite, or null for an account that never had one."
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "first_name",
-          "last_name",
-          "email",
-          "role",
-          "status",
-          "created_at",
-          "invite"
-        ],
-        "title": "StaffMemberOut"
       }
     },
     "securitySchemes": {

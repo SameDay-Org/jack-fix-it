@@ -61,8 +61,8 @@ from app.modules.staff.schemas import (
     InviteOut,
     InviteResentOut,
     InviteState,
-    StaffListOut,
-    StaffMemberOut,
+    TeamListOut,
+    TeamMemberOut,
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
@@ -250,14 +250,14 @@ class StaffInviteService:
             extra={"user_id": str(account.id), "invite_id": str(invite.id)},
         )
 
-    async def team(self) -> StaffListOut:
+    async def team(self) -> TeamListOut:
         """Every agent and admin, oldest first, each with their latest invite."""
         accounts = await self._users.staff_accounts()
         latest = await self._invites.latest_for_users([account.id for account in accounts])
         now = datetime.now(UTC)
-        return StaffListOut(
+        return TeamListOut(
             staff=[
-                StaffMemberOut(
+                TeamMemberOut(
                     id=account.id,
                     first_name=account.first_name,
                     last_name=account.last_name,
