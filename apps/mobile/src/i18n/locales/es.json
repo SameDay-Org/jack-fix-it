@@ -43,6 +43,11 @@
     "asPro": "Como profesional",
     "submit": "Crear cuenta",
     "progress": "Paso {{step}} de {{total}}",
+    "consent": {
+      "customer": "Acepto los Términos de servicio y la Política de privacidad",
+      "pro": "Acepto los Términos de servicio, la Política de privacidad y el Acuerdo para profesionales",
+      "required": "Para crear tu cuenta, marca la casilla para aceptar."
+    },
     "account": {
       "title": "Empecemos con tu correo"
     },

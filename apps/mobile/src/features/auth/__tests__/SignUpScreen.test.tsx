@@ -1,8 +1,8 @@
-import "@/i18n";
-
+import type { ApiSchema } from "@jack/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { openBrowserAsync } from "expo-web-browser";
 import { AccessibilityInfo, ScrollView } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 
@@ -17,6 +17,7 @@ import {
   sessionGeneration,
   type SessionUser,
 } from "@/api";
+import i18n from "@/i18n";
 
 import { deferred, user } from "../../../api/__tests__/helpers";
 import { sessionStore } from "../../../api/session";
@@ -86,6 +87,8 @@ jest.mock("expo-haptics", () => ({
   NotificationFeedbackType: { Success: "success" },
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
+// The root mock, the instance the consent's document rows are checked against.
+jest.mock("expo-web-browser");
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -149,9 +152,13 @@ async function renderFlow() {
   );
 }
 
+const consentBox = () => screen.getByRole("checkbox");
+
+/** Fills the account step, checks the consent box if it is not, and presses Create account. */
 async function createAccount(address = "maria@example.com", secret = "correct horse battery") {
   await fireEvent.changeText(field("Email"), address);
   await fireEvent.changeText(field("Password"), secret);
+  if (!consentBox().props.accessibilityState?.checked) await fireEvent.press(consentBox());
   await fireEvent.press(button("Create account"));
 }
 
@@ -185,9 +192,10 @@ beforeEach(() => {
     .mockImplementation(() => undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
   announce.mockRestore();
   announceQueued.mockRestore();
+  await i18n.changeLanguage("en");
 });
 
 describe("SignUpScreen: the account step", () => {
@@ -275,6 +283,159 @@ describe("SignUpScreen: the account step", () => {
       undefined,
     );
     expect(screen.queryByLabelText("Email")).toBeNull();
+  });
+});
+
+describe("SignUpScreen: consent (#599)", () => {
+  type TermsDocument = ApiSchema<"TermsDocumentOut">;
+  const inForce = (kind: TermsDocument["kind"], version: string, accepted = false) => ({
+    kind,
+    version,
+    accepted,
+    accepted_at: accepted ? "2026-12-01T00:00:00Z" : null,
+  });
+  const PRO_LINE = "I agree to the Terms of Service, the Privacy Policy and the Pro Agreement";
+
+  /** GET /v1/me/terms lists `documents`; GET /v1/auth/me answers the account, all accepted. */
+  function answers(documents: TermsDocument[]) {
+    jest.mocked(apiGet).mockImplementation(async (path) => {
+      if (path === "/v1/me/terms") return { terms_required: true, documents };
+      if (path === "/v1/auth/me") {
+        return { ...(sessionStore.getState().user as SessionUser), terms_required: false };
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+  }
+
+  beforeEach(() => {
+    jest.mocked(openBrowserAsync).mockClear();
+    jest
+      .mocked(register)
+      .mockImplementation(async () => signIn({ ...user, role: "pro", terms_required: true }));
+    // The app reads nothing from the acceptance's answer.
+    jest.mocked(apiPost).mockResolvedValue({
+      ...inForce("terms", "terms-v2", true),
+      accepted_at: "2026-12-17T00:00:00Z",
+    });
+  });
+
+  it("Create account waits for the box; Return on the password sends nothing and says why", async () => {
+    await renderFlow();
+    await fireEvent.changeText(field("Email"), "maria@example.com");
+    await fireEvent.changeText(field("Password"), "correct horse battery");
+
+    expect(screen.getByRole("checkbox", { name: PRO_LINE })).not.toBeChecked();
+    expect(button("Create account")).toBeDisabled();
+    await fireEvent(field("Password"), "submitEditing");
+
+    expect(register).not.toHaveBeenCalled();
+    expect(apiGet).not.toHaveBeenCalled();
+    expect(announceQueued).toHaveBeenCalledWith("To create your account, check the box to agree.", {
+      queue: true,
+    });
+
+    await fireEvent.press(consentBox());
+    expect(consentBox()).toBeChecked();
+    expect(button("Create account")).toBeEnabled();
+  });
+
+  it("each role's documents are 48 dp rows under the line, apart from the box, each opening its page", async () => {
+    await renderFlow();
+    const rows = () => screen.getAllByRole("link");
+
+    expect(rows().map((row) => row.props.accessibilityLabel)).toEqual([
+      "Terms of Service",
+      "Privacy Policy",
+      "Pro Agreement",
+    ]);
+    for (const target of [consentBox(), ...rows()]) {
+      expect(target.props.className).toContain("min-h-12"); // the 48 dp target
+    }
+    // Targets side by side, never one inside the other: a row opens its page, the box stays.
+    expect(within(consentBox()).queryAllByRole("link")).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("link", { name: "Pro Agreement" }));
+    expect(openBrowserAsync).toHaveBeenCalledWith("https://johngotit.com/pro-agreement");
+    expect(consentBox()).not.toBeChecked();
+
+    await screen.unmount();
+    jest.mocked(useLocalSearchParams).mockReturnValue({ role: "customer" });
+    await i18n.changeLanguage("es");
+    await renderFlow();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Acepto los Términos de servicio y la Política de privacidad",
+      }),
+    ).toBeTruthy();
+    expect(rows().map((row) => row.props.accessibilityLabel)).toEqual([
+      "Términos de servicio",
+      "Política de privacidad",
+    ]);
+    await fireEvent.press(screen.getByRole("link", { name: "Política de privacidad" }));
+    expect(openBrowserAsync).toHaveBeenLastCalledWith("https://johngotit.com/es/privacy");
+  });
+
+  it("checked: register, then the documents in force, one acceptance per unaccepted one, then the account", async () => {
+    answers([
+      inForce("terms", "terms-v2"),
+      inForce("privacy", "privacy-v2", true),
+      inForce("pro_agreement", "pro-agreement-v2"),
+    ]);
+    await renderFlow();
+
+    await createAccount();
+    await arrive("Tell us your name!");
+
+    const pinned = { auth: true, generation: sessionGeneration() };
+    expect(jest.mocked(apiGet).mock.calls).toEqual([
+      ["/v1/me/terms", pinned],
+      ["/v1/auth/me", pinned],
+    ]);
+    expect(jest.mocked(apiPost).mock.calls).toEqual([
+      ["/v1/me/terms-acceptance", { kind: "terms", version: "terms-v2" }, pinned],
+      ["/v1/me/terms-acceptance", { kind: "pro_agreement", version: "pro-agreement-v2" }, pinned],
+    ]);
+    const [registered] = jest.mocked(register).mock.invocationCallOrder;
+    const [readTerms, readMe] = jest.mocked(apiGet).mock.invocationCallOrder;
+    const posted = jest.mocked(apiPost).mock.invocationCallOrder;
+    expect([registered, readTerms, ...posted, readMe]).toEqual(
+      [registered, readTerms, ...posted, readMe].sort((a, b) => a - b),
+    );
+    expect(sessionStore.getState().user?.terms_required).toBe(false);
+  });
+
+  it("with no document in force it posts nothing and goes on", async () => {
+    answers([]);
+    await renderFlow();
+
+    await createAccount();
+
+    expect(await arrive("Tell us your name!")).toBeTruthy();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it("a failed acceptance shows nothing on the account step and the flow goes on", async () => {
+    answers([inForce("terms", "terms-v2"), inForce("privacy", "privacy-v2")]);
+    jest.mocked(apiPost).mockRejectedValue(new ApiError(500, "internal_error"));
+    await renderFlow();
+
+    await createAccount();
+
+    expect(await arrive("Tell us your name!")).toBeTruthy();
+    expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
+    expect(announce).not.toHaveBeenCalled();
+    expect(sessionStore.getState().user?.terms_required).toBe(true);
+  });
+
+  it("the box stays checked after a failed register", async () => {
+    jest.mocked(register).mockRejectedValue(new ApiError(500, "internal_error"));
+    await renderFlow();
+
+    await createAccount();
+
+    expect(await screen.findByText("Something went wrong. Try again.")).toBeTruthy();
+    expect(consentBox()).toBeChecked();
+    expect(button("Create account")).toBeEnabled();
+    expect(apiGet).not.toHaveBeenCalled();
   });
 });
 
