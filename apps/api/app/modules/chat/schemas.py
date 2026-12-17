@@ -72,12 +72,42 @@ class SentMessageOut(ChatMessageOut):
     )
 
 
+class ChatReceiptOut(_Out):
+    id: uuid.UUID = Field(description="One of the caller's own messages (sender me).")
+    receipt: Receipt = Field(description="Its receipt now, as `receipt` on a message.")
+
+
 class ChatPage(_Out):
     items: list[ChatMessageOut] = Field(description="Newest first.")
-    next_cursor: str | None = Field(description="Pass as `cursor` for older messages.")
+    next_cursor: str | None = Field(
+        description="Pass as `cursor` for older messages. Always null on an `after` page."
+    )
     unread_count: int = Field(
         description="The other side's messages after the caller's read marker (all of the "
         "chat, not only this page)."
+    )
+    # The poll's fields (#73) have defaults: always sent, optional in the schema so clients
+    # built before them keep compiling. The generated types make a field with a default in its
+    # JSON schema required, so a default other than null comes from a factory, which puts none
+    # there (bool() is False).
+    newest_cursor: str | None = Field(
+        default=None,
+        description="Pass as `after` on the next poll: the position of the newest message in "
+        "`items`; on an `after` page with nothing new, the position it was given. Null on an "
+        "older page (`cursor`) and on the first page of an empty chat. Always sent.",
+    )
+    more_after: bool = Field(
+        default_factory=bool,
+        description="True when this `after` page left newer messages out (more than the page "
+        "size arrived): ask again at once with `newest_cursor`. Always false on other pages. "
+        "Always sent.",
+    )
+    receipts: list[ChatReceiptOut] = Field(
+        default_factory=list,
+        description="On an `after` page: the current receipt of the caller's own newest "
+        "messages (up to the page size, newest first), in `items` or not, so a poll moves the "
+        "ticks of messages the client already holds. Empty on other pages: their items carry "
+        "their receipts. Always sent.",
     )
 
 

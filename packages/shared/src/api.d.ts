@@ -1217,6 +1217,13 @@ export interface paths {
          *     other side's messages this page returns, and only those (their sender's receipt turns
          *     delivered; an older message the page did not return stays sent). It never moves the read
          *     marker: POST .../read does. Readable in every job status.
+         *
+         *     The poll: pass the last page's `newest_cursor` as `after` to get only the messages stored
+         *     since, newest first; nothing new answers an empty `items` and writes nothing. A page holds
+         *     at most `limit` of them, the oldest: with `more_after` true, ask again at once with its
+         *     `newest_cursor`. An `after` page also carries `receipts`, the current receipt of the
+         *     caller's own newest messages, so the app updates the ticks of messages it already holds.
+         *     `cursor` pages back (older messages) and `after` forward: both together are a 422.
          */
         get: operations["list_messages_v1_jobs__job_id__messages_get"];
         put?: never;
@@ -3236,7 +3243,7 @@ export interface components {
             items: components["schemas"]["ChatMessageOut"][];
             /**
              * Next Cursor
-             * @description Pass as `cursor` for older messages.
+             * @description Pass as `cursor` for older messages. Always null on an `after` page.
              */
             next_cursor: string | null;
             /**
@@ -3244,6 +3251,21 @@ export interface components {
              * @description The other side's messages after the caller's read marker (all of the chat, not only this page).
              */
             unread_count: number;
+            /**
+             * Newest Cursor
+             * @description Pass as `after` on the next poll: the position of the newest message in `items`; on an `after` page with nothing new, the position it was given. Null on an older page (`cursor`) and on the first page of an empty chat. Always sent.
+             */
+            newest_cursor?: string | null;
+            /**
+             * More After
+             * @description True when this `after` page left newer messages out (more than the page size arrived): ask again at once with `newest_cursor`. Always false on other pages. Always sent.
+             */
+            more_after?: boolean;
+            /**
+             * Receipts
+             * @description On an `after` page: the current receipt of the caller's own newest messages (up to the page size, newest first), in `items` or not, so a poll moves the ticks of messages the client already holds. Empty on other pages: their items carry their receipts. Always sent.
+             */
+            receipts?: components["schemas"]["ChatReceiptOut"][];
         };
         /** ChatReadIn */
         ChatReadIn: {
@@ -3261,6 +3283,17 @@ export interface components {
              * @description The caller's unread count once the marker moved.
              */
             unread_count: number;
+        };
+        /** ChatReceiptOut */
+        ChatReceiptOut: {
+            /**
+             * Id
+             * Format: uuid
+             * @description One of the caller's own messages (sender me).
+             */
+            id: string;
+            /** @description Its receipt now, as `receipt` on a message. */
+            receipt: components["schemas"]["Receipt"];
         };
         /**
          * ChatWarning
@@ -11820,6 +11853,7 @@ export interface operations {
                 /** @description Page size; capped. */
                 limit?: number | null;
                 cursor?: string | null;
+                after?: string | null;
             };
             header?: never;
             path: {
@@ -11865,7 +11899,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description validation_error: a bad cursor or limit. */
+            /** @description validation_error: a bad cursor, after or limit, or cursor and after together. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -353,7 +353,7 @@ async def test_a_page_that_ends_inside_a_tie_delivers_only_its_side(
 DENIAL_SELECTS = 2
 
 
-@pytest.mark.parametrize("endpoint", ["list", "send", "read"])
+@pytest.mark.parametrize("endpoint", ["list", "list_after", "send", "read"])
 @pytest.mark.parametrize("caller", ["other_customer", "other_pro", "pro_without_profile"])
 async def test_every_denial_does_the_same_reads(
     db_client: httpx.AsyncClient,
