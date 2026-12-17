@@ -160,6 +160,12 @@ def check_public_api_url(value: str) -> str:
 
 # A legal document's version id (#97): letters, digits, ".", "-" and "_", up to 64 characters.
 TERMS_VERSION_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+# The legal documents in force (#97, #674): the ids of the versions the website publishes
+# (apps/web/src/features/legal/documents.ts). A new version is a change to these constants in
+# a PR, together with the web document, never a setting someone has to remember to set.
+TERMS_VERSION_IN_FORCE: Final = "terms-v2"
+PRIVACY_VERSION_IN_FORCE: Final = "privacy-v2"
+PRO_AGREEMENT_VERSION_IN_FORCE: Final = "pro-agreement-v2"
 # The most tool runs one file's safe copy makes (#182): an HEVC video's ffprobe of the original,
 # its ffmpeg remux, then ffprobe of the copy, of its decoder configuration and of its hidden
 # frames. With the download and the upload, each bounded by MEDIA_SANITIZE_TIMEOUT_SECONDS, they
@@ -570,12 +576,17 @@ class Settings(BaseSettings):
     cancel_refund_sweep_timeout_seconds: int = Field(default=270, gt=0)
     cancel_refund_batch_size: int = Field(default=50, gt=0)
     # The versions of the legal documents in force (#97): an id each (letters, digits, ".", "-"
-    # and "_"), never the text, which the apps show. Unset, nothing of that kind is required
-    # yet (Cesar's texts are pending). A new version makes every account it applies to accept
-    # it again: terms and privacy for customers and pros, the pro agreement for pros.
-    terms_version: str | None = Field(default=None, pattern=TERMS_VERSION_PATTERN)
-    privacy_version: str | None = Field(default=None, pattern=TERMS_VERSION_PATTERN)
-    pro_agreement_version: str | None = Field(default=None, pattern=TERMS_VERSION_PATTERN)
+    # and "_"), never the text, which the apps show. They are the constants above, changed in
+    # code with the web document; an environment variable overrides one only in an emergency.
+    # A new version makes every account it applies to accept it again: terms and privacy for
+    # customers and pros, the pro agreement for pros. None (tests only) requires nothing.
+    terms_version: str | None = Field(default=TERMS_VERSION_IN_FORCE, pattern=TERMS_VERSION_PATTERN)
+    privacy_version: str | None = Field(
+        default=PRIVACY_VERSION_IN_FORCE, pattern=TERMS_VERSION_PATTERN
+    )
+    pro_agreement_version: str | None = Field(
+        default=PRO_AGREEMENT_VERSION_IN_FORCE, pattern=TERMS_VERSION_PATTERN
+    )
     # An account deletion (#97) commits at once; the worker then detaches the saved cards in
     # Stripe and deletes the account's files from storage: a task queued after the commit, and
     # a sweep for whatever is left (Stripe or the storage unavailable, a task never queued). How
