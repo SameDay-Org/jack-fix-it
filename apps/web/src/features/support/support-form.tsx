@@ -1,16 +1,10 @@
 "use client";
 
-import {
-  type FormEvent,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  useTransition,
-} from "react";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 
 import { FOCUS_ON_LIGHT, PRIMARY_ACTION } from "@/features/site/ui";
 import type { Locale } from "@/i18n/config";
+import { useRunning } from "@/lib/public-form/running";
 
 import {
   checkFields,
@@ -40,20 +34,6 @@ type SupportFormProps = {
 };
 
 const EMPTY = { name: "", email: "", topic: "", message: "" };
-
-const NO_SUBSCRIPTION = () => () => {};
-
-/**
- * False in the server's HTML, true once the form runs in the browser. Until then Send stays
- * disabled: the browser would post the bare form and the message would be lost (Vault on #742).
- */
-function useRunning(): boolean {
-  return useSyncExternalStore(
-    NO_SUBSCRIPTION,
-    () => true,
-    () => false,
-  );
-}
 
 /**
  * The support form (#644): name, email, topic and message, sent to the team. Fields that are

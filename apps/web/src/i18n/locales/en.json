@@ -1571,7 +1571,7 @@
       "submit": "Send message",
       "noScript": "This form needs JavaScript to send. Turn it on, or write to us at {{email}}",
       "sending": "Sending…",
-      "sent": "We got it. Check your email for a confirmation.",
+      "sent": "We got your message. We will reply by email.",
       "honeypot": "Leave this field empty",
       "fieldErrors": {
         "name": "Enter your name, up to {{max}} characters.",
