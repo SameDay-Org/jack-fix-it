@@ -182,7 +182,13 @@ options={sheetOptions([0.5, 0.95])} />`, or `"fitToContents"`), rendering `Sheet
   language picks the catalog (English is the fallback); signed in, the account's saved `locale`
   does (`features/account/AccountLanguage.tsx`), and Settings changes it (`LanguageSection`).
 - Config: `app.config.ts` reads `APP_VARIANT` (development, preview, production) to suffix the
-  name and bundle id. The EAS owner and project id are public constants there. The API URL is
+  name and bundle id. The Android and iOS ids may differ, and neither can change once published:
+  production's Android package is `johngotit.app` (the Play Console app's,
+  `ANDROID_PRODUCTION_PACKAGE`), its iOS bundle id `com.jackfixit.app` (App Store Connect's,
+  `BASE_APP_ID`, which also gives the Apple merchant id). Development and preview use
+  `com.jackfixit.app.dev` and `.preview` on both platforms. Both are set in `app.config.ts`
+  (`android.package`, `ios.bundleIdentifier`). The EAS owner and project id are public constants
+  there. The API URL is
   `EXPO_PUBLIC_API_URL` (https outside development), set per profile in `eas.json`; the request
   timeout is `EXPO_PUBLIC_API_TIMEOUT_MS`.
 - EAS profiles: `development` (dev client, device), `development-simulator` (iOS simulator,
