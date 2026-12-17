@@ -1,8 +1,13 @@
+import type { AppVariant } from "@/features/jobs/config";
+
 import { CALLING_CODES, isCallingCode, type CallingCode } from "./phoneNumber";
 
 /** Phone verification settings, read once at startup. The server stays the authority on both. */
 export type PhoneConfig = {
-  /** The calling code the phone step starts on, like `+1`; the person can pick another one. */
+  /**
+   * The calling code the phone step starts on, like `+1`; the person can pick another one. The
+   * production build ignores it: see `startingCallingCode`.
+   */
   readonly countryCode: CallingCode;
   /** How long "Resend code" waits after a code was sent, in seconds. */
   readonly resendSeconds: number;
@@ -36,3 +41,21 @@ export const phoneConfig: PhoneConfig = readPhoneConfig({
   countryCode: process.env.EXPO_PUBLIC_PHONE_COUNTRY_CODE,
   resendSeconds: process.env.EXPO_PUBLIC_OTP_RESEND_SECONDS,
 });
+
+/** The one calling code the production build offers: the US (Cesar, 2026-12-14). */
+export const PRODUCTION_COUNTRY_CODE: CallingCode = "+1";
+
+/**
+ * Whether the phone step lets the person pick the calling code. The production build offers only
+ * the US +1, so it shows no choice; development, preview and a build that names no variant keep it.
+ */
+export const picksCallingCode = (variant: AppVariant | null): boolean => variant !== "production";
+
+/**
+ * The calling code the phone step starts on: +1 in the production build, else `configured`
+ * (`phoneConfig.countryCode`, from EXPO_PUBLIC_PHONE_COUNTRY_CODE).
+ */
+export const startingCallingCode = (
+  variant: AppVariant | null,
+  configured: CallingCode,
+): CallingCode => (picksCallingCode(variant) ? configured : PRODUCTION_COUNTRY_CODE);
