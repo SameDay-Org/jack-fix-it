@@ -106,7 +106,7 @@
   },
   "termsGate": {
     "title": "Revisa nuestros términos",
-    "lead": "Para seguir usando la app, acepta los documentos que se aplican a tu cuenta. Cada uno se abre en nuestro sitio web.",
+    "lead": "Para seguir usando la app, acepta los documentos que se aplican a tu cuenta.",
     "agree": "Aceptar y continuar",
     "logOut": "Cerrar sesión",
     "retry": "Reintentar",

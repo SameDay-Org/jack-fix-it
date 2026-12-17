@@ -78,24 +78,55 @@ export function TermsGate() {
   if (terms.isError || (nothingLeft && isError)) {
     const failure = termsFailure(terms.isError ? terms.error : error);
     return (
-      <GateFrame title={t(`termsGate.${failure}.title`)} lead={t(`termsGate.${failure}.body`)}>
-        <View className="gap-3">
-          <Button
-            label={t("termsGate.retry")}
-            size="lg"
-            loading={reading}
-            onPress={retry}
-            testID="terms-gate-retry"
-          />
-          {logOut}
-        </View>
-      </GateFrame>
+      <GateFrame
+        title={t(`termsGate.${failure}.title`)}
+        lead={t(`termsGate.${failure}.body`)}
+        actions={
+          <>
+            <Button
+              label={t("termsGate.retry")}
+              size="lg"
+              loading={reading}
+              onPress={retry}
+              testID="terms-gate-retry"
+            />
+            {logOut}
+          </>
+        }
+      />
     );
   }
 
   const ready = documents !== undefined && !nothingLeft;
   return (
-    <GateFrame title={t("termsGate.title")} lead={t("termsGate.lead")}>
+    <GateFrame
+      title={t("termsGate.title")}
+      lead={t("termsGate.lead")}
+      actions={
+        <>
+          {ready && isError ? (
+            <Text accessibilityLiveRegion="polite" className="text-callout text-danger">
+              {t(`termsGate.notSaved.${termsFailure(error)}`)}
+            </Text>
+          ) : null}
+          {ready ? (
+            <Button
+              label={t("termsGate.agree")}
+              size="lg"
+              // Two lines rather than an ellipsis at the largest text sizes.
+              wrap
+              disabled={!agreed}
+              loading={isPending}
+              onPress={agree}
+              testID="terms-gate-agree"
+            />
+          ) : (
+            <Skeleton height={BUTTON_HEIGHT} radius="pill" testID="terms-gate-loading" />
+          )}
+          {logOut}
+        </>
+      }
+    >
       {ready ? (
         <ConsentCheck
           role={role}
@@ -107,43 +138,28 @@ export function TermsGate() {
       ) : (
         <ConsentSkeleton role={role} />
       )}
-      <View className="gap-3">
-        {ready && isError ? (
-          <Text accessibilityLiveRegion="polite" className="text-callout text-danger">
-            {t(`termsGate.notSaved.${termsFailure(error)}`)}
-          </Text>
-        ) : null}
-        {ready ? (
-          <Button
-            label={t("termsGate.agree")}
-            size="lg"
-            disabled={!agreed}
-            loading={isPending}
-            onPress={agree}
-            testID="terms-gate-agree"
-          />
-        ) : (
-          <Skeleton height={BUTTON_HEIGHT} radius="pill" testID="terms-gate-loading" />
-        )}
-        {logOut}
-      </View>
     </GateFrame>
   );
 }
 
-/** The gate's page: its accent, title and lead, then what it asks. Scrolls at large text sizes. */
+/**
+ * The gate's page: its accent, title and lead, then what it asks, scrolling at large text sizes;
+ * its actions stay under it, in view on the smallest screen.
+ */
 function GateFrame({
   title,
   lead,
   children,
+  actions,
 }: {
   title: string;
   lead: string;
-  children: ReactNode;
+  children?: ReactNode;
+  actions: ReactNode;
 }) {
   return (
     <Screen bar="light" testID="terms-gate">
-      <ScrollView contentContainerClassName="flex-grow justify-center gap-8 px-6 py-8">
+      <ScrollView contentContainerClassName="flex-grow justify-center gap-6 px-6 py-6">
         <View className="gap-3">
           <View className="h-1 w-12 rounded-pill bg-green-500" />
           <Text accessibilityRole="header" className="text-title-1 text-navy-900">
@@ -153,6 +169,7 @@ function GateFrame({
         </View>
         {children}
       </ScrollView>
+      <View className="gap-2 px-6 pb-4 pt-3">{actions}</View>
     </Screen>
   );
 }

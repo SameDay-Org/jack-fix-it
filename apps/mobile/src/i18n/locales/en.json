@@ -106,7 +106,7 @@
   },
   "termsGate": {
     "title": "Review our terms",
-    "lead": "To keep using the app, agree to the documents that apply to your account. Each one opens on our website.",
+    "lead": "To keep using the app, agree to the documents that apply to your account.",
     "agree": "Agree and continue",
     "logOut": "Log out",
     "retry": "Try again",
