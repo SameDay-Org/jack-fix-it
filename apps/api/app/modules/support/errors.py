@@ -17,6 +17,15 @@ class InvalidTicketJobError(AppError):
     message = "The job is not one of yours."
 
 
+class SupportUnavailableError(AppError):
+    """The public form's limits could not be checked (Redis down or too slow): nothing is
+    stored or sent (#714). One body, whichever limit it was."""
+
+    status_code = 503
+    code = "support_unavailable"
+    message = "The support form is unavailable right now. Try again later."
+
+
 class InvalidTicketInputError(AppError):
     """What the schema cannot check alone: a bad cursor. The same body as any other validation
     error."""

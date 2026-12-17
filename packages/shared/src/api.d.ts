@@ -13123,6 +13123,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description support_unavailable: the limits could not be checked; nothing was stored or sent. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     staff_list_tickets_v1_admin_support_tickets_get: {
