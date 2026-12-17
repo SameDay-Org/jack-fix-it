@@ -23,6 +23,11 @@ export const DELETE_ACCOUNT_PATHS: Record<Locale, string> = {
   en: "/delete-account",
   es: "/es/delete-account",
 };
+/**
+ * The public support form (#644): a message to the team, no account needed. Not in the
+ * footer or the sitemap until the API's limits fail closed (#714).
+ */
+export const SUPPORT_PATHS: Record<Locale, string> = { en: "/support", es: "/es/support" };
 
 /**
  * This site's public origin, from SITE_URL (https, no path), or null when it is not set or

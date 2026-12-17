@@ -12,7 +12,7 @@ import { CLEANING, PAINTING, SOUTH_FLORIDA, catalogFetch } from "@/features/seo/
 import { LEGAL_DOCUMENTS, LEGAL_PATHS } from "@/features/legal/documents";
 import { deleteAccountMetadata, legalMetadata } from "@/features/legal/metadata";
 import { showcaseMetadata } from "@/features/showcase/metadata";
-import { DELETE_ACCOUNT_PATHS } from "@/features/site/routes";
+import { DELETE_ACCOUNT_PATHS, SUPPORT_PATHS } from "@/features/site/routes";
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 
@@ -133,6 +133,15 @@ describe("the sitemap", () => {
       const entry = entries.find((item) => item.url === twins[locale]);
       expect(entry?.alternates?.languages).toEqual(twins);
     }
+  });
+
+  // The support form (#644) waits for the API's limits to fail closed (#714) before it is linked.
+  it("leaves the support page out until #714", async () => {
+    vi.stubEnv("SITE_URL", SITE);
+    serveCatalog();
+    const urls = (await sitemap()).map((entry) => entry.url);
+    expect(urls.length).toBeGreaterThan(4);
+    for (const path of Object.values(SUPPORT_PATHS)) expect(urls).not.toContain(`${SITE}${path}`);
   });
 });
 
