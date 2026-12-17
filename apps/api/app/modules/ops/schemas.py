@@ -109,8 +109,13 @@ class CardCustomer(BaseModel):
     id: uuid.UUID
     first_name: str | None
     last_name: str | None
-    phone: str | None = Field(description="E.164, when the account has one.")
-    email: str
+    phone: str | None = Field(
+        description="E.164, when the account has one. Null for a deleted account (#594)."
+    )
+    email: str | None = Field(
+        description="Null for a deleted account (#594): it has no address to write to, and "
+        "the placeholder it keeps is never shown."
+    )
     language: str = Field(description="The language the request was written in, e.g. en or es.")
     has_account: bool = Field(
         description="False for a request made on the web without an account (#86): the name, "

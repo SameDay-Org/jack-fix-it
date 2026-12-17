@@ -25,6 +25,8 @@ VERSIONS = Path(__file__).parents[1] / "alembic" / "versions"
 MIGRATION = VERSIONS / "20261111_73c9a4e17b60_support_tickets.py"
 # A later migration that changes this table (#380): the round trip takes it off first.
 IDEMPOTENCY_MIGRATION = VERSIONS / "20261113_3f4b8f6a2cd8_support_ticket_idempotency_key.py"
+# And the public form's (#643), above it: off first, on last.
+PUBLIC_FORM_MIGRATION = VERSIONS / "20261217_ef346a743863_support_tickets_public_form.py"
 TABLE = "support_tickets"
 COLUMNS = (
     "user_id, role, topic, message, job_id, status, closed_at, app_version, platform, created_at"
@@ -50,6 +52,12 @@ NAMES = {
     "ix_support_tickets_created_at",
     "ix_support_tickets_job_id",
     "uq_support_tickets_user_id_idempotency_key",  # #380
+    # #643
+    "ck_support_tickets_visitor_has_no_user",
+    "ck_support_tickets_visitor_has_contact",
+    "ck_support_tickets_contact_complete",
+    "ck_support_tickets_contact_name_length",
+    "ck_support_tickets_contact_email_form",
 }
 
 
@@ -225,7 +233,8 @@ async def test_the_round_trip_touches_only_the_new_table(db_session: AsyncSessio
     connection = await db_session.connection()
     at_head = await connection.run_sync(schema)
     others = {name: shape for name, shape in at_head.items() if name != TABLE}
-    # The table as this migration makes it, without what #380 added later.
+    # The table as this migration makes it, without what #380 and #643 added later.
+    await step(db_session, "downgrade", PUBLIC_FORM_MIGRATION)
     await step(db_session, "downgrade", IDEMPOTENCY_MIGRATION)
     as_made = await connection.run_sync(schema)
 
@@ -242,4 +251,5 @@ async def test_the_round_trip_touches_only_the_new_table(db_session: AsyncSessio
     assert (await connection.run_sync(schema))[TABLE] == as_made[TABLE]
     assert await db_session.scalar(text("SELECT count(*) FROM support_tickets")) == 0
     await step(db_session, "upgrade", IDEMPOTENCY_MIGRATION)
+    await step(db_session, "upgrade", PUBLIC_FORM_MIGRATION)
     assert await connection.run_sync(schema) == at_head

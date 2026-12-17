@@ -2363,6 +2363,57 @@ async def test_the_staff_and_public_views_flag_a_deleted_customer(
     assert (review["reviewer"], review["reviewer_deleted"]) == (None, True)
 
 
+async def test_no_view_of_a_deleted_customers_job_carries_their_contact(
+    world: World, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#594 (Cesar's option A): the staff request card is the one view with a customer's
+    contact. A live customer's is on it; a deleted customer's is null, a phone a late write
+    left after the erasure included, and no view of their job, the pro's or staff's, carries
+    the placeholder address the account keeps."""
+    async with world.sessions() as session:
+        paid = await add_job(session, world)
+        dispute = await a_resolved_dispute(session, world, paid.job.id)
+        await session.execute(
+            update(User).where(User.id == world.customer.id).values(phone=world.phone)
+        )
+        await session.commit()
+    staff = await an_admin(world, app, monkeypatch)
+    card_path = f"/v1/admin/requests/{paid.request.id}"
+
+    live = await world.client.get(card_path, headers=staff)
+    assert live.status_code == 200, live.text
+    assert live.json()["customer"]["email"] == world.customer.email
+    assert live.json()["customer"]["phone"] == world.phone
+
+    assert (await delete_account(world.client, world.customer)).status_code == 204
+    async with world.sessions() as session:
+        placeholder = await session.scalar(select(User.email).where(User.id == world.customer.id))
+        await session.execute(
+            update(User).where(User.id == world.customer.id).values(phone=world.phone)
+        )
+        await session.commit()
+    assert placeholder is not None
+    assert placeholder.endswith("@deleted.invalid")
+    views = {
+        "card": await world.client.get(card_path, headers=staff),
+        "disputes": await world.client.get("/v1/admin/disputes", headers=staff),
+        "dispute": await world.client.get(f"/v1/admin/disputes/{dispute.id}", headers=staff),
+        "pro_jobs": await world.client.get("/v1/pros/me/jobs", headers=world.pro.headers),
+        "pro_job": await world.client.get(
+            f"/v1/pros/me/jobs/{paid.job.id}", headers=world.pro.headers
+        ),
+    }
+
+    for name, response in views.items():
+        assert response.status_code == 200, (name, response.text)
+        assert "deleted.invalid" not in response.text, name
+        assert placeholder not in response.text, name
+        assert world.phone not in response.text, name
+    customer = views["card"].json()["customer"]
+    assert (customer["email"], customer["phone"]) == (None, None)
+    assert views["card"].json()["customer_deleted"] is True
+
+
 async def test_the_views_flag_a_deleted_pro(
     world: World, app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:

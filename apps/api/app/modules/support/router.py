@@ -4,14 +4,17 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
+from app.integrations.email import EmailSender, get_email_sender
 from app.modules.auth.permissions import AppUser, PanelUser
 from app.modules.support.models import MESSAGE_MAX_LENGTH, TicketStatus
 from app.modules.support.schemas import (
     MySupportTicketPage,
+    PublicSupportTicketIn,
     StaffSupportTicketOut,
     StaffSupportTicketPage,
     SupportTicketCreatedOut,
@@ -19,10 +22,19 @@ from app.modules.support.schemas import (
     SupportTicketStatusIn,
 )
 from app.modules.support.service import SupportConfig, SupportTicketService
-from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
+from app.rate_limit import (
+    IdentifierHasher,
+    RateLimiter,
+    enforce_limit,
+    get_identifier_hasher,
+    get_rate_limiter,
+)
+from app.web_service import caller_ip
 
 # The app's users write to the team and read their own tickets back (#274).
 router = APIRouter(prefix="/support/tickets", tags=["support"])
+# Someone with no account, or who cannot sign in, writes to the team from the web (#643).
+public_router = APIRouter(prefix="/support", tags=["support"])
 # The BDC and admins work the tickets in the panel (#274).
 staff_router = APIRouter(prefix="/admin/support/tickets", tags=["support"])
 
@@ -81,6 +93,38 @@ async def limit_ticket_creates(
     )
 
 
+async def limit_public_ticket_creates(
+    # Same name and model as the route's body, so FastAPI parses the body once.
+    data: PublicSupportTicketIn,
+    request: Request,
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    hasher: Annotated[IdentifierHasher, Depends(get_identifier_hasher)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """SUPPORT_PUBLIC_TICKET_LIMIT tickets per visitor address, then as many per email, per
+    SUPPORT_PUBLIC_TICKET_WINDOW_SECONDS (#643). The address is the web service's forwarded
+    one behind its key, else the caller's (caller_ip); the email enters the key only as a
+    keyed hash. A filled honeypot counts too: it looks like any other create."""
+    for kind, identifier in (("ip", caller_ip(request, settings)), ("email", hasher(data.email))):
+        await enforce_limit(
+            limiter,
+            f"support_public_ticket_{kind}",
+            identifier,
+            limit=settings.support_public_ticket_limit,
+            window_seconds=settings.support_public_ticket_window_seconds,
+            timeout_seconds=settings.rate_limit_timeout_seconds,
+        )
+
+
+_RATE_LIMITED: dict[str, Any] = {
+    **_error("rate_limited: too many tickets; retry later."),
+    "headers": {
+        "Retry-After": {
+            "description": "Seconds until the current limit window ends.",
+            "schema": {"type": "integer"},
+        }
+    },
+}
 _APP_ACCESS: dict[int | str, dict[str, Any]] = {
     status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
     status.HTTP_403_FORBIDDEN: _error("forbidden: only customers and pros write tickets."),
@@ -131,15 +175,7 @@ IdempotencyKey = Annotated[
             f"platform, a message empty, blank or longer than {MESSAGE_MAX_LENGTH} characters, "
             "an app_version out of format, an Idempotency-Key that is not a UUID."
         ),
-        status.HTTP_429_TOO_MANY_REQUESTS: {
-            **_error("rate_limited: too many tickets; retry later."),
-            "headers": {
-                "Retry-After": {
-                    "description": "Seconds until the current limit window ends.",
-                    "schema": {"type": "integer"},
-                }
-            },
-        },
+        status.HTTP_429_TOO_MANY_REQUESTS: _RATE_LIMITED,
     },
 )
 async def create_ticket(
@@ -155,6 +191,33 @@ async def create_ticket(
     if not created.created:
         response.status_code = status.HTTP_200_OK
     return created.ticket
+
+
+@public_router.post(
+    "/public-tickets",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SupportTicketCreatedOut,
+    summary="Write to the team without an account (the public support form)",
+    dependencies=[Depends(limit_public_ticket_creates)],
+    responses={
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a name empty or longer than 80 characters, an invalid email, an "
+            f"unknown topic or locale, a message empty, blank or longer than {MESSAGE_MAX_LENGTH} "
+            "characters, a honeypot over 200 characters, or another field."
+        ),
+        status.HTTP_429_TOO_MANY_REQUESTS: _RATE_LIMITED,
+    },
+)
+async def create_public_ticket(
+    data: PublicSupportTicketIn,
+    tickets: Tickets,
+    email: Annotated[EmailSender, Depends(get_email_sender)],
+) -> SupportTicketCreatedOut:
+    """Opens a support ticket for someone with no account, or who cannot sign in: no sign-in
+    needed. The team reads the message and answers at the email, which gets a confirmation (in
+    `locale`). The answer is the ticket's id, status and date, never the message or the
+    email. `website` is the form's honeypot: leave it empty."""
+    return await tickets.create_public(data, email)
 
 
 @router.get(
