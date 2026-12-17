@@ -1,18 +1,22 @@
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text } from "react-native";
 
-import { Screen } from "@/components/ui";
+import { useSession } from "@/api";
+import { ListGroup, ListRow, Screen } from "@/components/ui";
 import { BackButton } from "@/features/auth/components/BackButton";
+import { LEGAL_LABEL_KEYS, legalKindsFor, useOpenLegalPage } from "@/features/legal";
 
 /*
- * Legal (#293) has no content yet: the final Terms and Privacy Policy are not ready (#97). The
- * screen says so plainly, offers nothing that does not work, and keeps its row's promise of a
- * screen. The texts replace the lines, not the route, when they land. Help is `help/HelpScreen`.
+ * Legal (#293, #599): the documents the account accepts, each opening its published page on the
+ * site in the in-app browser. The site is the only source of the texts and their versions.
+ * Help is `help/HelpScreen`.
  */
 
-/** Legal: a document's page, left-aligned like the texts it will hold. */
+/** Legal: a document's page, left-aligned like the texts it lists. */
 export function LegalScreen() {
   const { t } = useTranslation();
+  const role = useSession().user?.role;
+  const open = useOpenLegalPage();
   return (
     <Screen bar="light" testID="legal-screen">
       <ScrollView contentContainerClassName="gap-4 px-4 pb-6 pt-2">
@@ -21,7 +25,17 @@ export function LegalScreen() {
           {t("legal.title")}
         </Text>
         <Text className="text-body text-navy-900">{t("legal.lead")}</Text>
-        <Text className="text-callout text-gray-500">{t("legal.body")}</Text>
+        <ListGroup testID="legal-documents">
+          {legalKindsFor(role).map((kind) => (
+            <ListRow
+              key={kind}
+              label={t(LEGAL_LABEL_KEYS[kind])}
+              accessibilityHint={t("legal.opensInBrowser")}
+              onPress={() => void open(kind)}
+              testID={`legal-${kind}`}
+            />
+          ))}
+        </ListGroup>
       </ScrollView>
     </Screen>
   );

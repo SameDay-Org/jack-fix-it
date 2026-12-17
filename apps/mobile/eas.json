@@ -14,7 +14,7 @@
       "distribution": "internal",
       "env": {
         "APP_VARIANT": "development",
-        "EXPO_PUBLIC_API_URL": "https://api.staging.jackfixit.invalid"
+        "EXPO_PUBLIC_API_URL": "https://api-staging-development-aed6b584.up.railway.app"
       }
     },
     "development-simulator": {
@@ -31,7 +31,7 @@
       "distribution": "internal",
       "env": {
         "APP_VARIANT": "preview",
-        "EXPO_PUBLIC_API_URL": "https://api.staging.jackfixit.invalid"
+        "EXPO_PUBLIC_API_URL": "https://api-staging-development-aed6b584.up.railway.app"
       }
     },
     "production": {
@@ -39,7 +39,7 @@
       "autoIncrement": true,
       "env": {
         "APP_VARIANT": "production",
-        "EXPO_PUBLIC_API_URL": "https://api.jackfixit.invalid"
+        "EXPO_PUBLIC_API_URL": "https://api-production-d22c.up.railway.app"
       }
     }
   },
