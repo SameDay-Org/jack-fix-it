@@ -141,7 +141,7 @@ describe("sendSupportMessage (#644)", () => {
   it.each([
     [422, "validation_error", "invalid"],
     [429, "rate_limited", "rate_limited"],
-    [503, "service_unavailable", "unavailable"],
+    [503, "support_unavailable", "unavailable"],
     [500, "internal_error", "unavailable"],
     [400, "bad_request", "unavailable"],
     [401, "invalid_service_key", "unavailable"],
