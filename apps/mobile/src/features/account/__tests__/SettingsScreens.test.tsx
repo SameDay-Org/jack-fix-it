@@ -188,7 +188,7 @@ describe("LegalScreen", () => {
     await renderScreen(<LegalScreen />);
     expect(screen.queryByText(coming)).toBeNull();
 
-    screen.unmount();
+    await screen.unmount();
     await i18n.changeLanguage("es");
     await renderScreen(<LegalScreen />);
     expect(screen.getByRole("button", { name: "Acuerdo para profesionales" })).toBeOnTheScreen();
