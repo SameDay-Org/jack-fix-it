@@ -43,6 +43,7 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "pro-agreement",
   "request",
   "showcase",
+  "support",
   "terms",
   "icon",
   "apple-icon",

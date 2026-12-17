@@ -253,8 +253,10 @@ them idempotent: they can run twice.
   sweep. A request address keeps its city, state and ZIP and loses its street and point
   (`AddressRepository.erase_for_user`, the one other write `tests/test_address_geocode_guard.py`
   allows). Ids and counts only in the audit row and the logs.
-- **Terms (#97).** `TERMS_VERSION`, `PRIVACY_VERSION` and `PRO_AGREEMENT_VERSION` name the legal
-  texts in force (the apps hold the texts); unset, nothing of that kind is required. Customers
+- **Terms (#97, #674).** `TERMS_VERSION_IN_FORCE`, `PRIVACY_VERSION_IN_FORCE` and
+  `PRO_AGREEMENT_VERSION_IN_FORCE` (`app/config.py`, the versions the website publishes) name the
+  legal texts in force (the apps hold the texts); a new version is a change to them in code, with
+  the web document, and the env variables of the same names only override them. Customers
   accept terms and privacy, pros also the pro agreement (`terms.types.KINDS_BY_ROLE`).
   `GET /v1/me/terms`, `POST /v1/me/terms-acceptance` (idempotent per user, kind and version) and
   `UserOut.terms_required`, which every `UserOut` carries (register, login, refresh, `/me`).
@@ -338,6 +340,14 @@ them idempotent: they can run twice.
   forwarded address behind a valid key, else the socket's, never a 401.
   `POST /v1/web/requests` checks the key and caps the body (`Content-Length`,
   `WEB_REQUEST_MAX_BODY_BYTES`) before FastAPI reads it (`WebServiceBodyRoute`).
+- **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
+  and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
+  than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
+  unlike the auth limits, which fail open: each ticket costs a confirmation email on the account
+  the password reset codes share. `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP` (default 60) caps the
+  confirmations across all visitors per hour (`ConfirmationBudget`, taken after the ticket is
+  stored): past it the ticket stays, no email goes, and `support_confirmation_cap_reached` is
+  logged (ticket id only); a count that cannot be taken sends no email either.
 
 ## Stripe webhooks (#40, #280)
 

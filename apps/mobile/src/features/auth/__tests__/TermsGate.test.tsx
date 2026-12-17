@@ -1,0 +1,356 @@
+import "@/i18n";
+
+import type { ApiSchema } from "@jack/shared";
+import { useLocalSearchParams } from "expo-router";
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { createElement } from "react";
+import { Text } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+
+import { setSessionUser } from "@/api";
+
+import {
+  callBody,
+  callPath,
+  callsTo,
+  deferred,
+  errorResponse,
+  installFetchMock,
+  jsonResponse,
+  resetSecureStore,
+  user,
+  type FetchMock,
+} from "../../../api/__tests__/helpers";
+import { sessionStore } from "../../../api/session";
+import AppLayout, { unstable_settings as appSettings } from "../../../app/(app)/_layout";
+import AuthLayout, { unstable_settings } from "../../../app/(auth)/_layout";
+import { SessionGate } from "../SessionGate";
+import { METRICS, SIGNED_OUT, WithQuery } from "./helpers";
+
+jest.mock(
+  "../../../api/config",
+  () => jest.requireActual("../../../api/__tests__/helpers").configMock,
+);
+jest.mock(
+  "expo-secure-store",
+  () => jest.requireActual("../../../api/__tests__/helpers").secureStoreMock,
+);
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
+jest.mock("expo-web-browser");
+// The real session, with a spy on the one door the gate stores the refreshed account through.
+jest.mock("@/api", () => {
+  const actual = jest.requireActual<typeof import("@/api")>("@/api");
+  return { ...actual, setSessionUser: jest.fn(actual.setSessionUser) };
+});
+jest.mock(
+  "react-native-safe-area-context",
+  () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
+);
+
+type TermsDocument = ApiSchema<"TermsDocumentOut">;
+
+const doc = (kind: TermsDocument["kind"], accepted: boolean): TermsDocument => ({
+  kind,
+  version: `${kind}-v2`,
+  accepted,
+  accepted_at: accepted ? "2026-12-01T00:00:00Z" : null,
+});
+
+/** A job screen: where a deep link lands once the gate lets the account through. */
+function JobStub() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <Text testID="job-screen">{`job ${id}`}</Text>;
+}
+
+const routes = {
+  _layout: () =>
+    createElement(
+      SafeAreaProvider,
+      { initialMetrics: METRICS },
+      createElement(WithQuery, null, createElement(SessionGate)),
+    ),
+  "(auth)/_layout": { default: AuthLayout, unstable_settings },
+  "(auth)/welcome": () => <Text testID="public-welcome">Welcome</Text>,
+  "(auth)/sign-up": () => <Text testID="sign-up-flow">Sign-up</Text>,
+  "(app)/_layout": { default: AppLayout, unstable_settings: appSettings },
+  "(app)/(tabs)/index": () => <Text testID="app-home">Home</Text>,
+  "(app)/jobs/[id]": JobStub,
+};
+
+let fetchMock: FetchMock;
+
+type Answer = () => Promise<Response> | Response;
+
+/** The API: the documents in force, each acceptance, the account (accepted: none required). */
+function api(
+  documents: TermsDocument[],
+  {
+    terms = () => jsonResponse(200, { terms_required: true, documents }),
+    acceptance = () => jsonResponse(200, doc("terms", true)),
+    me = () => jsonResponse(200, { ...user, terms_required: false }),
+  }: { terms?: Answer; acceptance?: Answer; me?: Answer } = {},
+) {
+  fetchMock.mockImplementation(async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/v1/me/terms") return terms();
+    if (path === "/v1/me/terms-acceptance") return acceptance();
+    if (path === "/v1/auth/me") return me();
+    return jsonResponse(204);
+  });
+}
+
+const signIn = (overrides: { onboardingUserId?: string } = {}, role: "customer" | "pro" = "pro") =>
+  sessionStore.setState({
+    ...SIGNED_OUT,
+    status: "signedIn",
+    user: { ...user, role, terms_required: true },
+    accessToken: "access-terms",
+    accessTokenExpiresAt: Date.now() + 900_000,
+    ...overrides,
+  });
+
+const consent = () => screen.findByRole("checkbox");
+const agree = () => screen.getByRole("button", { name: "Agree and continue" });
+const paths = () => fetchMock.mock.calls.map(callPath);
+
+beforeEach(() => {
+  jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  resetSecureStore();
+  sessionStore.setState(SIGNED_OUT);
+  fetchMock = installFetchMock();
+  jest.mocked(setSessionUser).mockClear();
+});
+
+/**
+ * An answer the test holds: the app waits on it until `release`, and `state.read` turns true once
+ * the app has read its body, after which only microtasks are left of what that answer starts.
+ */
+function heldAnswer(body: unknown) {
+  const gate = deferred<void>();
+  const state = { read: false };
+  const answer = jsonResponse(200, body);
+  const read = <T,>(value: Promise<T>) => {
+    state.read = true;
+    return value;
+  };
+  const response = {
+    ...answer,
+    json: () => read(answer.json()),
+    text: () => read(answer.text()),
+  } as Response;
+  return { state, release: () => gate.resolve(), promise: gate.promise.then(() => response) };
+}
+
+/** Lets a released answer be read and whatever it would start run to its end. */
+async function settle(answer: { state: { read: boolean } }) {
+  await waitFor(() => expect(answer.state.read).toBe(true));
+  await act(async () => {
+    for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+  });
+}
+
+afterEach(() => jest.restoreAllMocks());
+
+describe("the terms gate (#673)", () => {
+  it("comes before any app screen, with the role's consent and its 48 dp document rows", async () => {
+    api([doc("terms", false), doc("privacy", false), doc("pro_agreement", false)]);
+    signIn();
+
+    await renderRouter(routes, { initialUrl: "/" });
+
+    expect(await consent()).not.toBeChecked();
+    expect(screen.getByText("Review our terms")).toBeTruthy();
+    expect(screen.getAllByRole("link").map((row) => row.props.accessibilityLabel)).toEqual([
+      "Terms of Service",
+      "Privacy Policy",
+      "Pro Agreement",
+    ]);
+    expect(screen.queryByTestId("app-home")).toBeNull();
+  });
+
+  it("agrees only once checked: posts what is left, re-reads the account, opens the app", async () => {
+    api([doc("terms", true), doc("privacy", false)]);
+    signIn({}, "customer");
+    const view = await renderRouter(routes, { initialUrl: "/" });
+
+    await fireEvent.press(await consent());
+    expect(agree()).toBeEnabled();
+    await fireEvent.press(await consent()); // unchecked again: disabled
+    expect(agree()).toBeDisabled();
+    await fireEvent.press(await consent());
+    await fireEvent.press(agree());
+
+    expect(await screen.findByTestId("app-home")).toBeTruthy();
+    expect(view.getPathname()).toBe("/");
+    const posts = callsTo(fetchMock, "/v1/me/terms-acceptance");
+    expect(posts.map(callBody)).toEqual([{ kind: "privacy", version: "privacy-v2" }]);
+    expect(paths().indexOf("/v1/auth/me")).toBeGreaterThan(
+      paths().indexOf("/v1/me/terms-acceptance"),
+    );
+    expect(sessionStore.getState().user?.terms_required).toBe(false);
+  });
+
+  it("keeps a deep link waiting behind it, and opens it once agreed", async () => {
+    api([doc("terms", false), doc("privacy", false), doc("pro_agreement", false)]);
+    signIn();
+    const view = await renderRouter(routes, { initialUrl: "/jobs/job-42" });
+
+    await fireEvent.press(await consent());
+    expect(screen.queryByTestId("job-screen")).toBeNull();
+    await fireEvent.press(agree());
+
+    expect(await screen.findByText("job job-42")).toBeTruthy();
+    expect(view.getPathname()).toBe("/jobs/job-42");
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(3);
+  });
+
+  it("lets the account log out instead", async () => {
+    api([doc("terms", false), doc("privacy", false)]);
+    signIn({}, "customer");
+    await renderRouter(routes, { initialUrl: "/" });
+
+    await consent();
+    await fireEvent.press(screen.getByRole("button", { name: "Log out" }));
+
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+    expect(sessionStore.getState().status).toBe("signedOut");
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(0);
+  });
+
+  it("shows placeholders while the documents load, with Log out already there", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => (answer = resolve));
+    api([doc("terms", false), doc("privacy", false)], { terms: () => pending });
+    signIn({}, "customer");
+    await renderRouter(routes, { initialUrl: "/" });
+
+    expect(await screen.findByTestId("terms-gate-loading")).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByRole("button", { name: "Log out" })).toBeEnabled();
+
+    answer(jsonResponse(200, { terms_required: true, documents: [doc("terms", false)] }));
+    expect(await consent()).toBeTruthy();
+  });
+
+  it.each([
+    ["offline", () => Promise.reject(new TypeError("Network request failed")), /reach John/],
+    ["error", () => errorResponse(500, "internal_error"), /Something went wrong/],
+  ])("%s: says so and tries again", async (_state, failure, title) => {
+    let first = true;
+    api([doc("terms", false), doc("privacy", false)], {
+      terms: () => {
+        if (!first) return jsonResponse(200, { terms_required: true, documents: [] });
+        first = false;
+        return failure();
+      },
+    });
+    signIn({}, "customer");
+    await renderRouter(routes, { initialUrl: "/" });
+
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByTestId("app-home")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+
+    // The second read lists nothing left: the account is refreshed and the app opens.
+    expect(await screen.findByTestId("app-home")).toBeTruthy();
+  });
+
+  it("with nothing left to accept, refreshes the account and goes on, posting nothing", async () => {
+    api([doc("terms", true), doc("privacy", true)]);
+    signIn({}, "customer");
+
+    await renderRouter(routes, { initialUrl: "/" });
+
+    expect(await screen.findByTestId("app-home")).toBeTruthy();
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(0);
+    expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(1);
+  });
+
+  it("a failed acceptance keeps the gate, says so, and reads the documents again", async () => {
+    api([doc("terms", false), doc("privacy", false)], {
+      acceptance: () => errorResponse(500, "internal_error"),
+    });
+    signIn({}, "customer");
+    await renderRouter(routes, { initialUrl: "/" });
+
+    await fireEvent.press(await consent());
+    await fireEvent.press(agree());
+
+    expect(await screen.findByText("We couldn't save your agreement. Try again.")).toBeTruthy();
+    expect(screen.queryByTestId("app-home")).toBeNull();
+    await waitFor(() => expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(2));
+    expect(sessionStore.getState().user?.terms_required).toBe(true);
+  });
+
+  it("with nothing left but the account still required, shows the error, not the app", async () => {
+    api([], { me: () => jsonResponse(200, { ...user, role: "pro", terms_required: true }) });
+    signIn();
+
+    await renderRouter(routes, { initialUrl: "/" });
+
+    expect(await screen.findByText("Something went wrong")).toBeTruthy();
+    expect(screen.queryByTestId("app-home")).toBeNull();
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(0);
+  });
+
+  it("logs out while an acceptance is in flight; its late answer sends and restores nothing", async () => {
+    const held = heldAnswer(doc("terms", true));
+    let posts = 0;
+    api([doc("terms", false), doc("privacy", false), doc("pro_agreement", false)], {
+      acceptance: () => (++posts === 1 ? held.promise : jsonResponse(200, doc("privacy", true))),
+    });
+    signIn();
+    await renderRouter(routes, { initialUrl: "/" });
+    await fireEvent.press(await consent());
+    await fireEvent.press(agree());
+    await waitFor(() => expect(posts).toBe(1));
+    // The acceptance is pending on screen: Agree and continue shows its spinner.
+    await waitFor(() => expect(screen.getByTestId("terms-gate-agree")).toBeBusy());
+
+    const logOut = screen.getByRole("button", { name: "Log out" });
+    expect(logOut).toBeEnabled();
+    await fireEvent.press(logOut);
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+
+    held.release();
+    await settle(held);
+
+    // The answer belonged to the session that left: the next two are never sent, nor /me.
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
+    expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(0);
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(screen.getByTestId("public-welcome")).toBeTruthy();
+  });
+
+  it("logs out while the refresh is in flight; the late account is never stored", async () => {
+    const held = heldAnswer({ ...user, terms_required: false });
+    api([doc("terms", true), doc("privacy", true)], { me: () => held.promise });
+    signIn({}, "customer");
+    await renderRouter(routes, { initialUrl: "/" });
+    await waitFor(() => expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(1));
+
+    const logOut = screen.getByRole("button", { name: "Log out" });
+    expect(logOut).toBeEnabled();
+    await fireEvent.press(logOut);
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+
+    held.release();
+    await settle(held);
+
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(screen.queryByTestId("app-home")).toBeNull();
+  });
+
+  it("is not shown to an account still in its sign-up flow, which asks on its own", async () => {
+    api([doc("terms", false), doc("privacy", false)]);
+    signIn({ onboardingUserId: user.id });
+
+    await renderRouter(routes, { initialUrl: "/sign-up" });
+
+    expect(await screen.findByTestId("sign-up-flow")).toBeTruthy();
+    expect(screen.queryByTestId("terms-gate")).toBeNull();
+    expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(0);
+  });
+});

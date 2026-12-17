@@ -104,6 +104,42 @@ describe("the legal pages (#638)", () => {
   });
 });
 
+describe("the privacy policy on support messages (#712)", () => {
+  it.each([
+    [
+      "en",
+      [
+        "Support form:",
+        "without an account, we collect your name, your e-mail address, and your message",
+        "We use them only to answer you, and only our support team sees them.",
+        "We keep them until you ask us to delete them, or for as long as the law requires.",
+        "To ask, write to support@johngotit.com.",
+      ],
+      "Version privacy-v2",
+    ],
+    [
+      "es",
+      [
+        "Formulario de soporte:",
+        "sin una cuenta, recopilamos su nombre, su dirección de correo electrónico y su mensaje",
+        "Los usamos solo para responderle, y solo nuestro equipo de soporte los ve.",
+        "Los conservamos hasta que nos pida eliminarlos, o durante el tiempo que exija la ley.",
+        "Para pedirlo, escriba a support@johngotit.com.",
+      ],
+      "Versión privacy-v2",
+    ],
+  ] as const)(
+    "%s says what the form collects, why, who sees it, how long and how to ask for deletion",
+    async (locale, sentences, version) => {
+      const text = (await page(locale, "privacy")).replace(/<[^>]+>/g, "");
+
+      for (const sentence of sentences) expect(text).toContain(sentence);
+      // The version is kept on purpose: a new one would ask every user to accept again.
+      expect(text).toContain(version);
+    },
+  );
+});
+
 describe("the legal pages' metadata (#638)", () => {
   it.each([
     ["en", "terms", "Terms of Service · John Got It", "/terms", "/es/terms"],

@@ -193,6 +193,24 @@ describe("support list page", () => {
     expect(page).not.toContain("No name on file");
   });
 
+  it("keeps a visitor's contact and message off the list (#710)", async () => {
+    // As if the API sent more than the list's schema: the list still shows none of it.
+    const visitor = {
+      ...item({ user_id: null, user_first_name: null, role: "visitor" }),
+      contact_name: "Ana Visitor",
+      contact_email: "ana.visitor@example.com",
+      message: "My card was charged twice.",
+    };
+    api(() => Response.json({ items: [visitor], next_cursor: null }));
+
+    const page = await render();
+
+    expect(page).toContain("Visitor");
+    for (const text of ["Ana Visitor", "ana.visitor@example.com", "charged twice", "mailto:"]) {
+      expect(page).not.toContain(text);
+    }
+  });
+
   it("speaks the staff member's language", async () => {
     api(() => Response.json({ items: [item({ topic: "safety" })], next_cursor: null }), "es");
 
