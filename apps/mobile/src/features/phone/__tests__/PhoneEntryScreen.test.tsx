@@ -4,6 +4,8 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { AccessibilityInfo } from "react-native";
 
+import type { AppVariant } from "@/features/jobs/config";
+
 import {
   callBody,
   callHeader,
@@ -36,6 +38,15 @@ jest.mock("expo-router", () => ({
   },
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
+// The build's variant, read on each render: each test picks one (none, as in Jest, by default).
+let mockAppVariant: AppVariant | null = null;
+jest.mock("@/features/jobs/config", () =>
+  Object.defineProperty(
+    { ...jest.requireActual<Record<string, unknown>>("@/features/jobs/config") },
+    "appVariant",
+    { get: () => mockAppVariant },
+  ),
+);
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -57,6 +68,7 @@ beforeEach(() => {
     .spyOn(AccessibilityInfo, "announceForAccessibility")
     .mockImplementation(() => undefined);
   phoneFlowStore.setState({ pendingNumber: null });
+  mockAppVariant = null;
   jest.mocked(router.push).mockClear();
   jest.mocked(router.dismissTo).mockClear();
   signIn();
@@ -233,6 +245,48 @@ describe("PhoneEntryScreen", () => {
   it("has a Back button", async () => {
     await renderScreen(<PhoneEntryScreen />);
     expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+  });
+});
+
+describe("the calling code by build (Cesar, 2026-12-14: production offers only the US +1)", () => {
+  it("production: no calling code to pick, and a US number is sent with +1", async () => {
+    mockAppVariant = "production";
+    fetchMock.mockResolvedValue(jsonResponse(202));
+    await renderScreen(<PhoneEntryScreen />);
+
+    expect(screen.queryByTestId("phone-country")).toBeNull();
+    expect(screen.queryByText("Country code")).toBeNull();
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    expect(screen.getByTestId("phone-number-prefix")).toHaveTextContent("+1");
+
+    await fireEvent.changeText(field(), DIGITS);
+    expect(field().props.value).toBe("(415) 555-0123");
+    await fireEvent.press(sendButton());
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/verify-phone/code"));
+    const [call] = fetchMock.mock.calls;
+    expect(callPath(call)).toBe(SEND);
+    expect(callBody(call)).toEqual({ phone: E164 });
+    expect(phoneFlowStore.getState().pendingNumber).toBe(E164);
+  });
+
+  it.each<[string, AppVariant | null]>([
+    ["development", "development"],
+    ["preview", "preview"],
+    ["a build that names no variant", null],
+  ])("%s: the picker offers US +1, picked, and Brazil +55", async (_build, variant) => {
+    mockAppVariant = variant;
+    await renderScreen(<PhoneEntryScreen />);
+    const code = (name: string) => screen.getByRole("radio", { name });
+
+    expect(screen.getByTestId("phone-country")).toBeTruthy();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(code("US +1").props.accessibilityState).toMatchObject({ checked: true });
+    expect(code("Brazil +55").props.accessibilityState).toMatchObject({ checked: false });
+    expect(screen.getByTestId("phone-number-prefix")).toHaveTextContent("+1");
+
+    await fireEvent.press(code("Brazil +55"));
+    expect(screen.getByTestId("phone-number-prefix")).toHaveTextContent("+55");
   });
 });
 

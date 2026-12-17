@@ -7,6 +7,7 @@ import { AccessibilityInfo } from "react-native";
 
 import { ApiError, apiPost, endOnboarding, sessionGeneration, type SessionUser } from "@/api";
 import { moveAccessibilityFocus } from "@/components/ui";
+import type { AppVariant } from "@/features/jobs/config";
 
 import {
   authResponse,
@@ -77,6 +78,15 @@ jest.mock("expo-haptics", () => ({
   NotificationFeedbackType: { Success: "success" },
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
+// The build's variant, read on each render: none, as in Jest, unless a test picks one.
+let mockAppVariant: AppVariant | null = null;
+jest.mock("@/features/jobs/config", () =>
+  Object.defineProperty(
+    { ...jest.requireActual<Record<string, unknown>>("@/features/jobs/config") },
+    "appVariant",
+    { get: () => mockAppVariant },
+  ),
+);
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -187,6 +197,7 @@ let announce: jest.SpyInstance;
 
 beforeEach(() => {
   mockGuard.on = false;
+  mockAppVariant = null;
   sessionStore.setState(SIGNED_OUT);
   phoneFlowStore.setState({ pendingNumber: null });
   jest.mocked(apiPost).mockReset();
@@ -245,6 +256,23 @@ describe("SignUpScreen: the phone step", () => {
     ]);
     expect(await screen.findByText("Account created! Here's your ID:")).toBeTruthy();
     expect(card()).toBe("Ana Cruz|+55 (11) 91234-5678");
+  });
+
+  it("the production build offers only the US +1: no code to pick, the number goes with +1", async () => {
+    mockAppVariant = "production";
+    onFlow();
+    answer({ [SEND]: [accepted] });
+    await renderFlow();
+
+    expect(screen.queryByTestId("sign-up-phone-country")).toBeNull();
+    expect(screen.queryByRole("radio", { name: "US +1" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Brazil +55" })).toBeNull();
+    await fireEvent.changeText(numberField(), DIGITS);
+    expect(card()).toBe(`Ana Cruz|${SHOWN}`);
+    await act(async () => fireEvent.press(button("Send code")));
+    await arrive("Enter the code we sent");
+
+    expect(calls(SEND)).toEqual([[SEND, { phone: E164 }, expect.objectContaining({ auth: true })]]);
   });
 
   it("a number that is not a valid US one is caught before any request", async () => {

@@ -80,6 +80,13 @@ function outsideLinks(page: string): string[] {
     .filter((href) => !href.startsWith("/"));
 }
 
+/** The visible text of every link in the page, trimmed. */
+function linkTexts(page: string): string[] {
+  return [...page.matchAll(/<a [^>]*>([\s\S]*?)<\/a>/g)].map(([, inner]) =>
+    text(inner ?? "").trim(),
+  );
+}
+
 describe("request card page", () => {
   it("shows who to call, the request as typed, the media, the quotes and the claim button", async () => {
     api(() => Response.json(card()));
@@ -295,6 +302,56 @@ describe("request card page", () => {
       expect(words).not.toContain("Enviar correo");
     },
   );
+
+  it.each([
+    ["en", "Email No email on file", "Phone No phone on file", ["Call", "Text", "Email"]],
+    [
+      "es",
+      "Correo Sin correo registrado",
+      "Teléfono Sin teléfono registrado",
+      ["Llamar", "Enviar SMS", "Enviar correo"],
+    ],
+  ] as const)(
+    "offers no way to reach a deleted customer whose payload still carries a phone and an email (%s, #594)",
+    async (locale, noEmail, noPhone, linkLabels) => {
+      const base = card();
+      // The contact is still in the payload: the flag alone decides.
+      api(
+        () => Response.json(card({ customer_name: null, customer_deleted: true })),
+        "agent",
+        locale,
+      );
+
+      const page = await render();
+      const words = text(page);
+
+      expect(base.customer.phone).toBe("+13055550181");
+      expect(base.customer.email).toBe("ana.probe+81@example.com");
+      expect(outsideLinks(page)).toEqual([]);
+      for (const scheme of ["tel:", "sms:", "mailto:"]) expect(page).not.toContain(scheme);
+      for (const label of linkLabels) expect(linkTexts(page)).not.toContain(label);
+      expect(words).toContain(noEmail);
+      expect(words).toContain(noPhone);
+      expect(page).not.toContain("+13055550181");
+      expect(page).not.toContain("ana.probe+81@example.com");
+    },
+  );
+
+  it("keeps the Call, Text and Email links when the customer is not deleted (#594)", async () => {
+    api(() => Response.json(card({ customer_deleted: false })));
+
+    const page = await render();
+    const words = text(page);
+
+    expect(outsideLinks(page)).toEqual([
+      "tel:+13055550181",
+      "sms:+13055550181",
+      "mailto:ana.probe%2B81@example.com",
+    ]);
+    expect(linkTexts(page)).toEqual(expect.arrayContaining(["Call", "Text", "Email"]));
+    expect(words).not.toContain("No phone on file");
+    expect(words).not.toContain("No email on file");
+  });
 
   it("answers 404 when the request does not exist (#494)", async () => {
     api(() => Response.json({ error: { code: "request_not_found" } }, { status: 404 }));
