@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { endOnboarding, isCurrentGeneration, register, sessionGeneration, useSession } from "@/api";
 import {
+  announce,
   Button,
   CodeInput,
   ID_CARD_BASE_WIDTH,
@@ -37,9 +38,11 @@ import {
 import { AddressForm } from "@/features/addresses/AddressForm";
 import { CallingCodePicker } from "@/features/phone/CallingCodePicker";
 import { CODE_LENGTH } from "@/features/phone/config";
+import { legalKindsFor, useRecordConsent } from "@/features/legal";
 import { formatE164 } from "@/features/phone/phoneNumber";
 
 import { BackButton } from "./components/BackButton";
+import { ConsentCheck } from "./components/ConsentCheck";
 import { CredentialsFields } from "./components/CredentialsFields";
 import { FormError } from "./components/FormError";
 import { SelfieFrame } from "./components/SelfieFrame";
@@ -115,6 +118,9 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
   const [moving, setMoving] = useState(false);
   // Back on the first step after the account's: the flow is left for Welcome, the account kept.
   const [left, setLeft] = useState(false);
+  // The consent box of the account step (#599): unchecked until the person checks it, and kept
+  // as it is when creating the account fails.
+  const [consented, setConsented] = useState(false);
   const headings = useRef<Partial<Record<Pane, ComponentRef<typeof Text> | null>>>({});
   const firstFields = useRef<Partial<Record<Pane, InputHandle | null>>>({});
   const lastName = useRef<InputHandle>(null);
@@ -163,14 +169,28 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
   );
 
   // The account step signs the new account in, marked as on its flow: the gate keeps this screen.
+  // Then it records the consent for the new session. The account exists by then, so a failed
+  // record shows nothing here and the flow goes on: the signed-in account is asked again.
+  const { mutateAsync: recordConsent } = useRecordConsent();
   const createAccount = useCallback(
     async (credentials: Credentials) => {
       await register({ ...credentials, role, locale: deviceLocale() }, { onboarding: true });
+      await recordConsent({ kinds: legalKindsFor(role), generation: sessionGeneration() }).catch(
+        () => undefined,
+      );
       advanceFrom("account");
     },
-    [advanceFrom, role],
+    [advanceFrom, recordConsent, role],
   );
-  const account = useCredentialsForm(createAccount);
+  const credentials = useCredentialsForm(createAccount);
+  const { submitForm: submitCredentials } = credentials;
+  // Nothing is sent before the box is checked: Create account is disabled, and Return on the
+  // password says why.
+  const submitAccount = useCallback(async () => {
+    if (consented) await submitCredentials();
+    else announce(t("signUp.consent.required"));
+  }, [consented, submitCredentials, t]);
+  const account = { ...credentials, submitForm: submitAccount };
   const name = useNameStep(useCallback(() => advanceFrom("name"), [advanceFrom]));
   const home = useHomeStep(
     role,
@@ -307,6 +327,13 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
               passwordHint={t("fields.passwordHint", { min: account.passwordMinLength })}
               onLoginInstead={() => router.replace("/(auth)/login")}
               testID="sign-up-screen"
+            />
+            <ConsentCheck
+              role={role}
+              checked={consented}
+              onChange={setConsented}
+              disabled={account.submitting}
+              testID="sign-up-consent"
             />
           </View>
         );
@@ -607,7 +634,8 @@ function SignUpFlow({ role, firstStep }: { role: SignUpRole; firstStep: SignUpSt
               loading={onSteps && busy}
               disabled={
                 onSteps &&
-                ((step === "photo" && photo.action.disabled) ||
+                ((step === "account" && !consented) ||
+                  (step === "photo" && photo.action.disabled) ||
                   (step === "phone" && phone.action.disabled))
               }
               onPress={onAction}
