@@ -605,6 +605,7 @@
       "detail": {
         "back": "Todos los tickets",
         "from": "De",
+        "email": "Correo",
         "sent": "Enviado",
         "closed": "Cerrado",
         "job": "Trabajo",

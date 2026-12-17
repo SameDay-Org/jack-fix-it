@@ -605,6 +605,7 @@
       "detail": {
         "back": "All tickets",
         "from": "From",
+        "email": "Email",
         "sent": "Sent",
         "closed": "Closed",
         "job": "Job",
