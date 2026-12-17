@@ -84,18 +84,32 @@ _RESPONSES: dict[int | str, dict[str, Any]] = {
     summary="Read my job's chat",
     responses={
         **_RESPONSES,
-        status.HTTP_422_UNPROCESSABLE_CONTENT: _error("validation_error: a bad cursor or limit."),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a bad cursor, after or limit, or cursor and after together."
+        ),
     },
 )
 async def list_messages(
-    job_id: uuid.UUID, user: AppUser, chat: Chat, limit: Limit = None, cursor: Cursor = None
+    job_id: uuid.UUID,
+    user: AppUser,
+    chat: Chat,
+    limit: Limit = None,
+    cursor: Cursor = None,
+    after: Cursor = None,
 ) -> ChatPage:
     """The job's messages, newest first, with the caller's unread count and a receipt on each
     of the caller's own messages (sent, delivered, seen). Listing delivers to the caller the
     other side's messages this page returns, and only those (their sender's receipt turns
     delivered; an older message the page did not return stays sent). It never moves the read
-    marker: POST .../read does. Readable in every job status."""
-    return await chat.messages(user, job_id, limit=limit, cursor=cursor)
+    marker: POST .../read does. Readable in every job status.
+
+    The poll: pass the last page's `newest_cursor` as `after` to get only the messages stored
+    since, newest first; nothing new answers an empty `items` and writes nothing. A page holds
+    at most `limit` of them, the oldest: with `more_after` true, ask again at once with its
+    `newest_cursor`. An `after` page also carries `receipts`, the current receipt of the
+    caller's own newest messages, so the app updates the ticks of messages it already holds.
+    `cursor` pages back (older messages) and `after` forward: both together are a 422."""
+    return await chat.messages(user, job_id, limit=limit, cursor=cursor, after=after)
 
 
 @router.post(

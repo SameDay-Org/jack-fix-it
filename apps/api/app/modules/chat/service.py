@@ -34,9 +34,21 @@ any exchange (Cesar, 2026-10-28). Text only here; photos are part 2.
 - Reading: newest first by (created_at, id), with a cursor; plus the caller's unread count. The
   other side's messages carry their photo (Cesar, 2026-12-03): the pro's profile photo for the
   customer, the customer's ID photo for the pro, as its privacy-safe copy (profile_photos),
-  signed (uploads.party_photos) before anything commits; null without one, until the copy is
-  ready, for a deleted account, and (logged) when the storage cannot sign it. The caller's own
-  carry none.
+  signed (uploads.party_photos) before anything commits, and read only for a page that holds
+  one of their messages; null without one, until the copy is ready, for a deleted account, and
+  (logged) when the storage cannot sign it. The caller's own carry none.
+- The poll (#73 part 2; Cesar 2026-11-23: short polling, no WebSocket nor Redis pub/sub, the
+  push stays the fallback): `after`, a position (a cursor), returns only the messages stored
+  strictly after it, the oldest page-size of them, newest first like every page, with
+  `more_after` when more wait (the app asks again at once). The newest page (no cursor) and
+  every `after` page carry `newest_cursor`, the position to poll from next; a poll with nothing
+  new carries the one it was given. A job's messages commit in (created_at, id) order (the
+  lock in `send`), so a poll never skips one. An `after` page also carries the receipts of the
+  caller's own newest page-size messages (ids and receipts only), so the ticks of what the app
+  holds move without the bodies being sent again. A poll is a listing like any other: it
+  counts as the chat being open (no push meanwhile) and delivers what it returns, and only
+  that. With nothing new it writes nothing, and the cost stays the same however long the
+  thread is.
 - Read markers: one per participant per job, moved forward only (never back), idempotent.
 - Receipts (#331, Cesar 2026-11-07: one tick sent, two received, blue seen): a message of the
   other side is delivered to a participant when a page their app lists returns it, recorded
@@ -83,6 +95,7 @@ from app.modules.chat.schemas import (
     ChatOffenderFlagOut,
     ChatOffenderFlagPage,
     ChatPage,
+    ChatReceiptOut,
     ChatWarning,
     Sender,
     SentMessageOut,
@@ -161,16 +174,37 @@ class ChatService:
         self._unread = ChatUnreadReader(session)
 
     async def messages(
-        self, user: UserAccount, job_id: uuid.UUID, *, limit: int | None, cursor: str | None
+        self,
+        user: UserAccount,
+        job_id: uuid.UUID,
+        *,
+        limit: int | None,
+        cursor: str | None,
+        after: str | None = None,
     ) -> ChatPage:
+        if cursor and after:
+            raise InvalidChatInputError  # older or newer: one direction per page
         before = _decode_cursor(cursor) if cursor else None
+        since = _decode_cursor(after) if after else None
         parties = await self._participant(user, job_id)
-        # Read before anything commits; a photo the storage cannot sign is left out, never an
-        # error (uploads.party_photos).
-        peer_photo = await self._peer_photo(parties, viewer=user.id)
         # The app lists the thread only while the chat is on screen: no push to them meanwhile.
+        # A poll (`after`) is a listing too.
         await self._notifier.seen(job_id, user.id)
-        page, next_cursor = await self._page(parties, limit, before)
+        more_after = False
+        next_cursor: str | None = None
+        newest_cursor: str | None = None
+        if since is not None:
+            page, more_after = await self._page_after(parties, limit, since)
+            newest_cursor = _encode_cursor(page[0].message) if page else _encode_position(*since)
+        else:
+            page, next_cursor = await self._page(parties, limit, before)
+            if page and before is None:
+                newest_cursor = _encode_cursor(page[0].message)
+        # Only for a page that holds the other side's messages, read before anything commits; a
+        # photo the storage cannot sign is left out, never an error (uploads.party_photos).
+        peer_photo: str | None = None
+        if any(row.message.sender_id != user.id for row in page):
+            peer_photo = await self._peer_photo(parties, viewer=user.id)
         # The other side's messages in the page are the caller's to receive: their receipt is
         # from the caller's read marker and deliveries, so "sent" means neither covers it yet.
         # Exactly those are delivered now, never a message the page did not return (one older
@@ -184,6 +218,11 @@ class ChatService:
             await self._chat.mark_delivered(user.id, received)
             await self._session.commit()
         unread = await self._unread.unread_counts([job_id], user.id)
+        receipts: list[ChatReceiptOut] = []
+        if since is not None:
+            # The caller's own newest messages, in the page or not: their ticks move on a poll.
+            mine = await self._chat.own_receipts(job_id, _pair(parties), user.id, self._size(limit))
+            receipts = [ChatReceiptOut(id=row.message_id, receipt=row.receipt) for row in mine]
         return ChatPage(
             items=[
                 ChatMessageOut(
@@ -199,6 +238,9 @@ class ChatService:
             ],
             next_cursor=next_cursor,
             unread_count=unread[job_id],
+            newest_cursor=newest_cursor,
+            more_after=more_after,
+            receipts=receipts,
         )
 
     async def send(self, user: UserAccount, job_id: uuid.UUID, body: str) -> SentMessageOut:
@@ -447,16 +489,26 @@ class ChatService:
         customer_photos = await self._profile_photos.of_customers([parties.customer_id])
         return self._photos.url(customer_photos.get(parties.customer_id))
 
+    def _size(self, limit: int | None) -> int:
+        """`limit` above the maximum is capped, not refused."""
+        return min(limit or self._config.list_default_limit, self._config.list_max_limit)
+
     async def _page(
         self, parties: JobParties, limit: int | None, before: tuple[datetime, uuid.UUID] | None
     ) -> tuple[Sequence[MessageRow], str | None]:
-        """`limit` above the maximum is capped, not refused."""
-        size = min(limit or self._config.list_default_limit, self._config.list_max_limit)
-        rows = await self._chat.page(
-            parties.job_id, (parties.customer_id, parties.pro_user_id), size + 1, before
-        )
+        size = self._size(limit)
+        rows = await self._chat.page(parties.job_id, _pair(parties), size + 1, before)
         page, more = rows[:size], len(rows) > size
         return page, _encode_cursor(page[-1].message) if more and page else None
+
+    async def _page_after(
+        self, parties: JobParties, limit: int | None, since: tuple[datetime, uuid.UUID]
+    ) -> tuple[Sequence[MessageRow], bool]:
+        """The page-size of messages right after `since`, newest first, and whether more came
+        after them: the next poll starts from the newest returned, so none is skipped."""
+        size = self._size(limit)
+        rows = await self._chat.page_after(parties.job_id, _pair(parties), size + 1, since)
+        return rows[:size][::-1], len(rows) > size
 
 
 def _side(message: JobMessage, parties: JobParties, *, viewer: uuid.UUID | None) -> Sender:
@@ -465,8 +517,19 @@ def _side(message: JobMessage, parties: JobParties, *, viewer: uuid.UUID | None)
     return Sender.CUSTOMER if message.sender_id == parties.customer_id else Sender.PRO
 
 
+def _pair(parties: JobParties) -> tuple[uuid.UUID, uuid.UUID]:
+    """(customer, pro user): the two participants a receipt reads between."""
+    return parties.customer_id, parties.pro_user_id
+
+
 def _encode_cursor(row: JobMessage | ChatOffenderFlag) -> str:
-    raw = f"{row.created_at.isoformat()}|{row.id}".encode()
+    return _encode_position(row.created_at, row.id)
+
+
+def _encode_position(created_at: datetime, row_id: uuid.UUID) -> str:
+    """A position as a cursor (`_decode_cursor` reads it back): never logged, it holds a
+    timestamp and an id."""
+    raw = f"{created_at.isoformat()}|{row_id}".encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
