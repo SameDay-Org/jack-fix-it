@@ -60,7 +60,7 @@ export function ProCancelScreen() {
   const [reviewFor, setReviewFor] = useState<string | null>(null);
   const cancelled = sentHere ?? job.data?.cancellation ?? null;
   // Inside a sentence in both languages ("tu cliente").
-  const name = (job.data && customerName(job.data)) ?? t("chat.peer.customer.inline");
+  const name = (job.data && customerName(t, job.data)) ?? t("chat.peer.customer.inline");
   const jobBack = proJobHref(id);
   const back = () => (router.canGoBack() ? router.back() : router.replace(jobBack));
 

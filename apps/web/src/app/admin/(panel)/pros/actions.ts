@@ -14,6 +14,7 @@ export type ReviewError =
   | "not_found"
   | "already_reviewed"
   | "not_approvable"
+  | "pro_deleted"
   | "forbidden"
   | "unavailable";
 /** `saved` once a decision went through, so the control can say so. */
@@ -25,6 +26,8 @@ function errorOf(failure: unknown): ReviewError {
   if (!(failure instanceof ApiError)) return "unavailable"; // network or configuration
   if (failure.status === 404) return "not_found";
   if (failure.status === 403) return "forbidden";
+  // The pro's account was deleted (#607): nothing is left to review, whatever was asked.
+  if (failure.status === 409 && failure.code === "pro_deleted") return "pro_deleted";
   if (failure.status === 409) return "already_reviewed";
   if (failure.status === 422 && failure.code === "pro_not_approvable") return "not_approvable";
   return "unavailable";
@@ -52,7 +55,12 @@ function refresh(proId: string): void {
 }
 
 /** The refusals that mean the page is out of date: it is read again, so it shows why. */
-const STALE: readonly ReviewError[] = ["not_approvable", "already_reviewed", "not_found"];
+const STALE: readonly ReviewError[] = [
+  "not_approvable",
+  "already_reviewed",
+  "not_found",
+  "pro_deleted",
+];
 
 /**
  * What a failed call answers. When the API refused because the pro or the document changed

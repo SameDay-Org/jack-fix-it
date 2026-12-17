@@ -46,6 +46,10 @@ export function paymentMethodText(method: ReceiptOut["payment_method"]): string 
   return wallet ? `${wallet} (${card})` : card;
 }
 
+/** The pro on the receipt: "Deleted user" for a deleted account (#592), else the API's name. */
+export const receiptProName = (t: TFunction, receipt: ReceiptOut): string | null =>
+  receipt.pro_deleted ? t("common.deletedUser") : receipt.pro_name;
+
 /** The pro's first name for the tip line ("Dan R." -> "Dan"). */
 export const proFirstName = (proName: string): string => proName.split(" ")[0] ?? proName;
 
@@ -59,6 +63,8 @@ export function lineLabel(t: TFunction, line: ReceiptLine, receipt: ReceiptOut):
     case "tax":
       return t("receipt.tax");
     case "tip":
+      // A deleted account's words go whole, never through proFirstName (#592).
+      if (receipt.pro_deleted) return t("receipt.tip", { name: t("common.deletedUser") });
       return receipt.pro_name
         ? t("receipt.tip", { name: proFirstName(receipt.pro_name) })
         : t("receipt.tipNoName");

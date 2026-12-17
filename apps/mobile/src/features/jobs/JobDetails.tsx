@@ -28,7 +28,7 @@ export type ProRowProps = {
 export function ProRow({ pro, onPress }: ProRowProps) {
   const { t } = useTranslation();
   const [pressed, pressIn, pressOut] = useFlag();
-  const name = displayName(t, pro.name);
+  const name = displayName(t, pro);
   const rating = formatRating(pro.rating_avg);
   const jobs = t("jobs.pro.jobs", { count: pro.jobs_count });
   const facts = joinFacts([...(rating ? [t("jobs.pro.rating", { rating })] : []), jobs]);
@@ -44,7 +44,8 @@ export function ProRow({ pro, onPress }: ProRowProps) {
 
   const content = (
     <>
-      <Avatar name={name} size="md" />
+      {/* A deleted account (#592) has no initials: "Deleted user" is a label, not a name. */}
+      <Avatar name={pro.pro_deleted ? "" : name} size="md" />
       <View className="flex-1 gap-0.5">
         <Text className="text-headline text-navy-900">
           {name}

@@ -81,6 +81,20 @@ describe("format", () => {
     expect(proName(t, quote(1, { pro: { name: null } }))).toBe("Profesional de John");
   });
 
+  // #592: a deleted pro's account sends no name and the flag.
+  it("a deleted pro is 'Deleted user'; a false flag keeps the name or the neutral label", async () => {
+    const deleted = quote(1, { pro: { name: null, pro_deleted: true } });
+    expect(proName(t, deleted)).toBe("Deleted user");
+    expect(proName(t, quote(1, { pro: { name: "María P.", pro_deleted: false } }))).toBe(
+      "María P.",
+    );
+    expect(proName(t, quote(1, { pro: { name: null, pro_deleted: false } }))).toBe(
+      proName(t, quote(1, { pro: { name: null } })),
+    );
+    await i18n.changeLanguage("es");
+    expect(proName(t, deleted)).toBe("Usuario eliminado");
+  });
+
   it("reads a card as one sentence: pro, verified, price, start and the rest", () => {
     const text = quoteText(t, quote(1, { amount_cents: 18_050 }), "open", NOW, "en-US");
 

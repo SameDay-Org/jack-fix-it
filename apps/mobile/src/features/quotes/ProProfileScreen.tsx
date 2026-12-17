@@ -109,7 +109,7 @@ export function ProProfileScreen() {
             <Button
               label={t("quotes.profile.accept", { price: formatMoney(quote.amount_cents) })}
               accessibilityLabel={t("quotes.acceptLabel", {
-                pro: displayName(t, data.name),
+                pro: displayName(t, data),
                 price: formatMoney(quote.amount_cents),
               })}
               size="lg"
@@ -160,7 +160,7 @@ type ProfileProps = { profile: ProPublicProfile };
 function Profile({ profile }: ProfileProps) {
   const { t } = useTranslation();
   const since = formatMonth(profile.member_since);
-  const name = displayName(t, profile.name);
+  const name = displayName(t, profile);
   const years =
     profile.years_of_experience === null
       ? null

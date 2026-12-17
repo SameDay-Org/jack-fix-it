@@ -8,7 +8,14 @@ import { categoryName } from "@/features/home/useCategories";
 import { tokens, withOpacity } from "@/theme";
 
 import type { ReceiptOut } from "./api";
-import { lineLabel, paymentMethodText, receiptDay, receiptMoney, STATUS_TONE } from "./format";
+import {
+  lineLabel,
+  paymentMethodText,
+  receiptDay,
+  receiptMoney,
+  receiptProName,
+  STATUS_TONE,
+} from "./format";
 
 // The torn edge: teeth this wide and this tall, as many as fit the paper's width.
 const TOOTH = 12;
@@ -114,6 +121,7 @@ export function ReceiptPaper({ receipt, withAddress, testID }: ReceiptPaperProps
   const [width, setWidth] = useState(0);
   const money = (cents: number) => receiptMoney(cents, receipt.currency);
   const method = paymentMethodText(receipt.payment_method);
+  const proName = receiptProName(t, receipt);
   const onLayout = (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width);
   const inner = Math.max(0, width - 2 * PAPER_PADDING);
 
@@ -151,9 +159,9 @@ export function ReceiptPaper({ receipt, withAddress, testID }: ReceiptPaperProps
           <Text className="text-headline text-navy-900">
             {receipt.category ? categoryName(receipt.category) : t("receipt.service")}
           </Text>
-          {receipt.pro_name ? (
+          {proName ? (
             <Text className="text-callout text-navy-900">
-              {t("receipt.pro", { name: receipt.pro_name })}
+              {t("receipt.pro", { name: proName })}
             </Text>
           ) : null}
           <Text className="text-footnote text-gray-500">

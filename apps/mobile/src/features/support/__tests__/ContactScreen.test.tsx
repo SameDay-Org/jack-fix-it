@@ -23,6 +23,7 @@ import {
 import { attachQueryClient, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
 import { customerJob } from "../../jobs/__tests__/helpers";
+import { proJob } from "../../pro-jobs/__tests__/helpers";
 import { MESSAGE_MAX, sendFailureOf } from "../api";
 import { ContactScreen } from "../ContactScreen";
 import { forgetForm, updateDraft } from "../draft";
@@ -66,6 +67,10 @@ let posts: Answer[];
 let mine: ServerTicket[] | "down";
 /** Whether the customer has a job under way. */
 let hasJob: boolean;
+/** The customer's job under way, as `GET /v1/requests/{id}/job` answers it. */
+let job: ReturnType<typeof customerJob>;
+/** The pro's current jobs, as `GET /v1/pros/me/jobs` answers them. */
+let proJobs: ReturnType<typeof proJob>[];
 
 // A ticket as `GET /v1/support/tickets/mine` answers it: no text, since #363.
 type ServerTicket = ApiSchema<"MySupportTicketOut">;
@@ -134,6 +139,8 @@ beforeEach(async () => {
   posts = [];
   mine = [];
   hasJob = false;
+  job = JOB;
+  proJobs = [];
   mockParams = {};
   fetchMock = installFetchMock();
   fetchMock.mockImplementation(async (...call) => {
@@ -152,10 +159,12 @@ beforeEach(async () => {
       const items = hasJob ? [{ id: REQUEST_ID, status: "accepted" }] : [];
       return jsonResponse(200, { items, next_cursor: null });
     }
-    if (path === `/v1/requests/${REQUEST_ID}/job`) return jsonResponse(200, JOB);
+    if (path === `/v1/requests/${REQUEST_ID}/job`) return jsonResponse(200, job);
     if (path === `/v1/requests/${REQUEST_ID}`) {
       return jsonResponse(200, { id: REQUEST_ID, public_code: REQUEST_CODE });
     }
+    if (path === "/v1/pros/me/jobs")
+      return jsonResponse(200, { items: proJobs, next_cursor: null });
     if (path === "/v1/auth/logout") return jsonResponse(204);
     return errorResponse(404, "not_found");
   });
@@ -242,6 +251,32 @@ describe("Talk to John: the form", () => {
     expect(topic("My job with Dan K.")).toBeChecked();
   });
 
+  // #592: a deleted account comes with no name and the flag.
+  it("names the job of a deleted pro with 'Deleted user', in Spanish too", async () => {
+    hasJob = true;
+    job = customerJob({
+      status: "in_progress",
+      pro: { ...JOB.pro, name: null, pro_deleted: true },
+    });
+    await renderForm();
+    expect(topic("My job with Deleted user")).toBeOnTheScreen();
+
+    await act(() => i18n.changeLanguage("es"));
+    expect(topic("Mi trabajo con Usuario eliminado")).toBeOnTheScreen();
+  });
+
+  it("names a pro's job for a deleted customer with 'Deleted user'; a false flag keeps the name", async () => {
+    sessionStore.setState({ user: { ...user, role: "pro" } });
+    proJobs = [
+      proJob({ id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427", customer_first_name: "Ana" }),
+      proJob({ customer_first_name: null, customer_deleted: true }),
+    ];
+    await renderForm();
+
+    expect(topic("My job for Ana")).toBeOnTheScreen();
+    expect(topic("My job for Deleted user")).toBeOnTheScreen();
+  });
+
   it("opened about a request (Contact support on its job): its job is chosen, with the code", async () => {
     // The banner follows no job (another request's, say): the job still comes from the request.
     mockParams = { request: REQUEST_ID };
@@ -290,6 +325,24 @@ describe("Talk to John: the form", () => {
 
     expect(screen.getByText(`Solicitud ${REQUEST_CODE}`)).toBeOnTheScreen();
     expect(screen.getByRole("radio", { name: "Mi trabajo con Dan K." })).toBeChecked();
+  });
+
+  // #592 on #661's path: the job screen's Contact support of a job whose pro deleted the account.
+  it("the job opened about a deleted pro reads 'My job with Deleted user'", async () => {
+    job = customerJob({
+      status: "in_progress",
+      pro: { ...JOB.pro, name: null, pro_deleted: true },
+    });
+    mockParams = { request: REQUEST_ID };
+    await renderForm();
+
+    const about = topic("My job with Deleted user");
+    expect(about).toBeChecked();
+    expect(about.props.accessibilityHint).toBe(`Request ${REQUEST_CODE}`);
+    expect(screen.queryByRole("radio", { name: /Dan|My job$/ })).toBeNull();
+
+    await act(() => i18n.changeLanguage("es"));
+    expect(topic("Mi trabajo con Usuario eliminado")).toBeChecked();
   });
 
   it("reads in Spanish", async () => {

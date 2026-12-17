@@ -883,6 +883,18 @@ describe("JobScreen", () => {
     expect(screen.queryByTestId("job-loading")).toBeNull();
   });
 
+  // #592: a deleted pro's account comes with no name and the flag: "Deleted user", whole.
+  it("calls a deleted pro 'Deleted user' in the headline and the pro row, with no initials", async () => {
+    answerJob(job({ pro: { ...SCHEDULED.pro, name: null, pro_deleted: true } }));
+    await renderWithQuery(<JobScreen />);
+
+    expect(await headline("Deleted user is booked")).toBeTruthy();
+    const row = await screen.findByRole("button", { name: /^Deleted user, verified/ });
+    expect(row).toHaveTextContent(/^Deleted user/);
+    expect(within(row).queryByText("DU", HIDDEN)).toBeNull();
+    expect(screen.queryByText(/^Deleted is/)).toBeNull();
+  });
+
   it("reads in Spanish", async () => {
     await act(() => i18n.changeLanguage("es"));
     await renderWithQuery(<JobScreen />);

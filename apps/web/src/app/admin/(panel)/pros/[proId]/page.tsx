@@ -59,6 +59,7 @@ function controlText(t: TFunction): Omit<DecisionControlText, "label" | "approve
       not_found: t("admin.pros.detail.errors.not_found"),
       already_reviewed: t("admin.pros.detail.errors.already_reviewed"),
       not_approvable: t("admin.pros.detail.errors.not_approvable"),
+      pro_deleted: t("admin.pros.detail.deleted"),
       forbidden: t("admin.pros.detail.errors.forbidden"),
       unavailable: t("admin.pros.detail.errors.unavailable"),
     },
@@ -314,7 +315,7 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
                     now={now}
                     locale={locale}
                     t={t}
-                    reviewable
+                    reviewable={!pro.pro_deleted}
                   />
                 ))}
               </ul>
@@ -342,42 +343,50 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
               </section>
             ) : null}
           </Card>
-          <Card className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <CardTitle>{t("admin.pros.detail.decision.title")}</CardTitle>
-              <CardDescription>{t("admin.pros.detail.decision.hint")}</CardDescription>
-            </div>
-            {pro.approval_blockers.length > 0 ? (
-              <section aria-labelledby="pro-blockers" className="flex flex-col gap-2">
-                <h3 id="pro-blockers" className="text-sm font-semibold">
-                  {t("admin.pros.detail.blockers.title")}
-                </h3>
-                <ul className="list-disc pl-5 text-sm">
-                  {pro.approval_blockers.map((blocker) => (
-                    <li key={`${blocker.kind}:${blocker.doc_type ?? ""}`}>
-                      {t(`admin.pros.detail.blockers.${blocker.kind}`, {
-                        type: blocker.doc_type
-                          ? t(`admin.pros.documentType.${blocker.doc_type}`)
-                          : "",
-                      })}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
-            <DecisionControl
-              action={decidePro.bind(null, pro.id)}
-              offered={DECISIONS.filter((decision) => decision !== pro.verification_status)}
-              focusAfter={PRO_HEADING}
-              confirmApproval
-              text={{
-                ...controlText(t),
-                label: t("admin.pros.detail.decision.title"),
-                approve: t("admin.pros.detail.decision.approve"),
-                reject: t("admin.pros.detail.decision.reject"),
-              }}
-            />
-          </Card>
+          {/* A deleted account (#607) has nothing left to review: no decision, no document
+              buttons, whatever its documents' status says. */}
+          {pro.pro_deleted ? (
+            <Card>
+              <p className="font-semibold">{t("admin.pros.detail.deleted")}</p>
+            </Card>
+          ) : (
+            <Card className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <CardTitle>{t("admin.pros.detail.decision.title")}</CardTitle>
+                <CardDescription>{t("admin.pros.detail.decision.hint")}</CardDescription>
+              </div>
+              {pro.approval_blockers.length > 0 ? (
+                <section aria-labelledby="pro-blockers" className="flex flex-col gap-2">
+                  <h3 id="pro-blockers" className="text-sm font-semibold">
+                    {t("admin.pros.detail.blockers.title")}
+                  </h3>
+                  <ul className="list-disc pl-5 text-sm">
+                    {pro.approval_blockers.map((blocker) => (
+                      <li key={`${blocker.kind}:${blocker.doc_type ?? ""}`}>
+                        {t(`admin.pros.detail.blockers.${blocker.kind}`, {
+                          type: blocker.doc_type
+                            ? t(`admin.pros.documentType.${blocker.doc_type}`)
+                            : "",
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              <DecisionControl
+                action={decidePro.bind(null, pro.id)}
+                offered={DECISIONS.filter((decision) => decision !== pro.verification_status)}
+                focusAfter={PRO_HEADING}
+                confirmApproval
+                text={{
+                  ...controlText(t),
+                  label: t("admin.pros.detail.decision.title"),
+                  approve: t("admin.pros.detail.decision.approve"),
+                  reject: t("admin.pros.detail.decision.reject"),
+                }}
+              />
+            </Card>
+          )}
         </>
       )}
     </div>

@@ -23,6 +23,8 @@ export type ChatPeer = {
   firstName: string | null;
   /** The name as the API gives it ("Dan R."), for the initials; null as for `firstName`. */
   fullName: string | null;
+  /** Their account was deleted (#592): the chat calls them "Deleted user", with no initials. */
+  deleted: boolean;
   /** The job view says the chat is read-only. */
   closed: boolean;
   /** The job view has answered (the header stops showing its placeholder). */
@@ -78,6 +80,7 @@ export function useChatPeer(jobId: string, requestId: string | undefined): ChatP
       role: "customer",
       firstName: firstName(proJob?.customer_first_name ?? null),
       fullName: proJob?.customer_first_name?.trim() || null,
+      deleted: proJob?.customer_deleted ?? false,
       closed: proJob ? isChatClosed(proJob.status) : false,
       known: proJob !== undefined || pro.isError,
       onUnread,
@@ -87,6 +90,7 @@ export function useChatPeer(jobId: string, requestId: string | undefined): ChatP
     role: "pro",
     firstName: firstName(customerJob?.pro.name ?? null),
     fullName: customerJob?.pro.name?.trim() || null,
+    deleted: customerJob?.pro.pro_deleted ?? false,
     closed: customerJob ? isChatClosed(customerJob.status) : false,
     known: customerJob !== undefined || customer.isError || customerRequest === "",
     onUnread,
