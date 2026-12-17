@@ -231,6 +231,23 @@ describe("support ticket page", () => {
     expect(html).not.toContain("<i>x</i>");
   });
 
+  it("lets a longest unbroken name and email wrap instead of widening the page (#743)", async () => {
+    // The longest the form allows, with no space: 80 characters of name, a 254-character email.
+    const name = "A".repeat(80);
+    const email = `${"a".repeat(64)}@${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(57)}.com`;
+    expect(email).toHaveLength(254);
+    api(() => Response.json(visitorTicket({ contact_name: name, contact_email: email })));
+
+    const page = await render();
+    const classes = (text: string) =>
+      new RegExp(`class="([^"]*)"[^>]*>${text}<`).exec(page)?.[1].split(" ") ?? [];
+
+    // A flex item does not shrink below its longest word unless it may break anywhere.
+    expect(classes(name)).toEqual(expect.arrayContaining(["min-w-0", "wrap-anywhere"]));
+    expect(classes("Visitor")).toContain("shrink-0");
+    expect(classes(email)).toContain("break-all");
+  });
+
   it("names no contact on a customer's ticket, even if the API sent one (#710)", async () => {
     api(() =>
       Response.json(ticket({ contact_name: "Someone Else", contact_email: "else@example.com" })),

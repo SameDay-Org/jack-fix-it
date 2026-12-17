@@ -79,14 +79,18 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
               <dt className="text-gray-500">{t("admin.support.detail.from")}</dt>
               <dd className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="font-semibold break-words">
+                {/* A name may be one unbroken word (a visitor types up to 80 characters): it
+                    shrinks and wraps anywhere, and the badge keeps its size (#743). */}
+                <span className="min-w-0 font-semibold wrap-anywhere">
                   {visitor
                     ? (ticket.contact_name ?? t("admin.support.noName"))
                     : ticket.user_deleted
                       ? t("admin.deletedUser")
                       : (ticket.user_first_name ?? t("admin.support.noName"))}
                 </span>
-                <Badge variant="muted">{t(`admin.support.role.${ticket.role}`)}</Badge>
+                <Badge variant="muted" className="shrink-0">
+                  {t(`admin.support.role.${ticket.role}`)}
+                </Badge>
               </dd>
               {email ? (
                 <>
