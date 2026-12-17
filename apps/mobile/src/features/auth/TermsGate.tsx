@@ -43,8 +43,8 @@ export function TermsGate() {
   const [agreed, setAgreed] = useState(false);
   // Set at the Log out press. The sign-out first waits for this device's push token removal (up
   // to its timeout) with the session still current; from the press on, the gate stops: Agree is
-  // disabled, the acceptance in flight stops before its next request (`exit`), and no account is
-  // read or stored, so the app never opens on the way out.
+  // disabled, the acceptance in flight is cancelled and sends nothing after it (`exit`), and no
+  // account is read or stored, so the app never opens on the way out.
   const [leaving, setLeaving] = useState(false);
   const [exit] = useState(() => new AbortController());
 
@@ -82,8 +82,8 @@ export function TermsGate() {
     void terms.refetch();
   };
 
-  // The way out in every state, an acceptance or a refresh in flight included: the press stops
-  // that work before its next request (`leave`), and every call is pinned to this session's
+  // The way out in every state, an acceptance or a refresh in flight included: the press cancels
+  // that work and sends nothing after it (`leave`), and every call is pinned to this session's
   // generation, so an answer that lands after the sign-out is discarded by the API layer.
   const logOut = (
     <Button

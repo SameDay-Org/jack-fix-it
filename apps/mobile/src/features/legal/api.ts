@@ -6,7 +6,7 @@ import { apiGet, apiPost, NetworkError, setSessionUser } from "@/api";
 import type { LegalKind } from "./documents";
 
 type TermsDocument = ApiSchema<"TermsDocumentOut">;
-/** Pinned to a session, and stopped by `signal` when the screen that asked is left. */
+/** Pinned to a session, and cancelled by `signal` when the screen that asked is left. */
 type Pinned = { auth: true; generation: number; signal?: AbortSignal };
 
 /** A consent given on screen: the documents its line named, and the session it was given in. */
@@ -14,7 +14,8 @@ export type Consent = { kinds: readonly LegalKind[]; generation: number };
 
 /**
  * A consent given on a list already read: the documents in force, accepted or not. `signal`
- * stops it (the account logs out): no request after it is sent, and the account is not stored.
+ * stops it (the account logs out): the request in flight is cancelled (the server may still have
+ * recorded it), none after it is sent, and the account is not stored.
  */
 export type Acceptance = Consent & { documents: readonly TermsDocument[]; signal?: AbortSignal };
 
@@ -47,7 +48,8 @@ export const documentsLeft = (documents: readonly TermsDocument[], kinds: readon
 /**
  * Accepts each document left, in the version the API reports (the app never picks one), then
  * stores the account as the server now has it, its `terms_required` included, and returns it.
- * Once `options.signal` aborts, it stops at the next step: nothing more is sent, nor stored.
+ * Once `options.signal` aborts, the request in flight is cancelled and, should its answer land
+ * anyway, it stops at the next step: nothing more is sent, nor stored.
  */
 async function acceptAndRefresh(
   documents: readonly TermsDocument[],
