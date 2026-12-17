@@ -7,14 +7,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSessionGeneration } from "@/api";
 import { Button, CodeInput, Screen, showToast } from "@/components/ui";
 
-import { CODE_LENGTH, phoneConfig } from "./config";
+import { CODE_LENGTH } from "./config";
 import {
   forgetPendingNumber,
   leavePhoneFlow,
   usePendingGeneration,
   usePendingNumber,
 } from "./phoneFlow";
-import { formatE164, toE164 } from "./phoneNumber";
+import { formatE164 } from "./phoneNumber";
 import { useCodeEntry } from "./useCodeEntry";
 
 /**
@@ -24,13 +24,13 @@ import { useCodeEntry } from "./useCodeEntry";
  * number; the same account signing in again leaves it stale) the step goes to the phone step too.
  */
 export function CodeEntryScreen() {
-  const digits = usePendingNumber();
+  const phone = usePendingNumber();
   const generation = usePendingGeneration();
   const current = useSessionGeneration();
-  if (digits === null || generation === null || generation !== current) {
+  if (phone === null || generation === null || generation !== current) {
     return <Redirect href="/verify-phone" />;
   }
-  return <CodeEntry digits={digits} generation={generation} />;
+  return <CodeEntry phone={phone} generation={generation} />;
 }
 
 /** "Change number" goes back to the phone step, which still holds the number to edit. */
@@ -39,18 +39,17 @@ const changeNumber = () => {
   else router.replace("/verify-phone");
 };
 
-function CodeEntry({ digits, generation }: { digits: string; generation: number }) {
+function CodeEntry({ phone, generation }: { phone: string; generation: number }) {
   const { t } = useTranslation();
   const { top } = useSafeAreaInsets();
   const entry = useCodeEntry(
-    digits,
+    phone,
     () => {
       showToast({ message: t("phone.verified"), tone: "success" });
       leavePhoneFlow();
     },
     { generation },
   );
-  const { countryCode } = phoneConfig;
   // The number lives as long as this step does.
   useEffect(() => forgetPendingNumber, []);
   const busy = entry.verifying || entry.resending;
@@ -78,7 +77,7 @@ function CodeEntry({ digits, generation }: { digits: string; generation: number 
             </Text>
             <Text className="text-callout text-gray-500" testID="code-sent-to">
               {t("phone.codeSubtitle", {
-                phone: formatE164(toE164(countryCode, digits), countryCode),
+                phone: formatE164(phone),
               })}
             </Text>
           </View>

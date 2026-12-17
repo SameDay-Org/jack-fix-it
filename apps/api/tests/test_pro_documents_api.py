@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.integrations.storage import get_storage
 from app.modules.categories.models import Category
-from app.modules.pros.models import ProDocument, ProDocumentStatus, ProProfile
+from app.modules.pros.models import ProDocument, ProDocumentStatus, ProDocumentType, ProProfile
 from app.modules.users.types import UserRole
 from app.observability import JsonFormatter
 from tests.conftest import Committed, make_settings
@@ -289,6 +289,51 @@ async def test_unknown_type_422(
     response = await submit(db_client, pro, "passport")
 
     assert response.status_code == 422
+
+
+async def test_a_background_check_is_optional(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, storage: FakeStorage
+) -> None:
+    """Never required (Cesar, 2026-12-14): a pro may send one, it is stored and listed, and it
+    neither stands in for a required document nor is missed without one."""
+    pro = await make_caller(db_session)
+
+    check = await submit(db_client, pro, "background_check")
+    only_check = await listing(db_client, pro)
+    await submit(db_client, pro, "id")
+    await submit(db_client, pro, "insurance")
+    all_sent = await listing(db_client, pro)
+
+    assert check.status_code == 201, check.text
+    body = check.json()
+    assert (body["doc_type"], body["status"], body["expires_on"]) == (
+        "background_check",
+        "pending",
+        None,
+    )
+    assert only_check["required_types"] == ["id", "insurance"]
+    assert only_check["missing_types"] == ["id", "insurance"]
+    assert [d["id"] for d in only_check["documents"]] == [body["id"]]
+    assert all_sent["required_types"] == ["id", "insurance"]
+    assert all_sent["missing_types"] == []
+    assert {d["doc_type"] for d in all_sent["documents"]} == {"id", "insurance", "background_check"}
+
+
+async def test_a_background_check_has_no_expiry_date(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, storage: FakeStorage
+) -> None:
+    """An expiry date with a background check is refused (422), not dropped: the pro's app
+    must not believe it was kept."""
+    pro = await make_caller(db_session)
+    future = (datetime.now(UTC).date() + timedelta(days=30)).isoformat()
+
+    dated = await submit(db_client, pro, "background_check", expires_on=future)
+    undated = await submit(db_client, pro, "background_check", expires_on=None)
+
+    assert (dated.status_code, dated.json()) == (422, VALIDATION_ERROR)
+    assert undated.status_code == 201
+    [row] = await documents_of(db_session)
+    assert (row.doc_type, row.expires_on) == (ProDocumentType.BACKGROUND_CHECK, None)
 
 
 @pytest.mark.parametrize("role", [UserRole.CUSTOMER, UserRole.AGENT, UserRole.ADMIN])

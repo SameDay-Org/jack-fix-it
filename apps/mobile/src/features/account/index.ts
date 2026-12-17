@@ -1,6 +1,7 @@
 export { AccountActions } from "./AccountActions";
 export { AccountLanguage } from "./AccountLanguage";
 export { AccountScreen } from "./AccountScreen";
+export { DeleteAccountScreen } from "./DeleteAccountScreen";
 export { cardDetails, fullName, ROLE_TONE } from "./identity";
 export type { CardDetails } from "./identity";
 export { HelpScreen } from "./help/HelpScreen";

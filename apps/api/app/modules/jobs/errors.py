@@ -1,6 +1,6 @@
 from typing import Final
 
-from app.errors import AppError, ConflictError
+from app.errors import AppError, ConflictError, NotFoundError
 
 
 class InvalidTransitionError(ConflictError):
@@ -24,6 +24,22 @@ class NotOnTheWayError(ConflictError):
 
     code = "not_on_the_way"
     message = "The job is not on the way."
+
+
+class JobNotLiveError(ConflictError):
+    """The live view (#596) of a job that is not under way: not on the way yet, or past the
+    customer's confirmation (or cancelled, refunded, disputed)."""
+
+    code = "job_not_live"
+    message = "The job is not under way."
+
+
+class LiveDeviceNotFoundError(NotFoundError):
+    """A Live Activity token sent with a push token that is no device of the caller's (#596):
+    the app registers its device first (PUT /v1/devices)."""
+
+    code = "device_not_found"
+    message = "No device of yours has this push token. Register the device first."
 
 
 class ProLocationUnavailableError(AppError):

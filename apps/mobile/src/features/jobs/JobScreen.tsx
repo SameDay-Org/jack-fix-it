@@ -21,8 +21,10 @@ import { CancelEntry } from "@/features/cancellation/CancelEntry";
 import { CancellationStatus, NewRequestAction } from "@/features/cancellation/CancellationStatus";
 import { hasReport, ReportStatus } from "@/features/disputes/ReportStatus";
 import { useRefreshExpiredMedia } from "@/features/opportunities/useOpportunity";
+import { formatLocale } from "@/features/quotes/format";
 import { isUuid, useGuardedPush } from "@/features/quotes/navigation";
 import { useSettledError } from "@/features/quotes/useRequestQuotes";
+import { ContactSupportEntry } from "@/features/support/ContactSupportEntry";
 import { tokens } from "@/theme";
 
 import { isJobRefusal, isNoJobYet, useCustomerJob, useJobDenied, wasConfirmedHere } from "./api";
@@ -36,6 +38,7 @@ import { JobMap } from "./JobMap";
 import { JobPhotos } from "./JobPhotos";
 import { PaidRow, ProRow } from "./JobDetails";
 import { JobTimeline } from "./JobTimeline";
+import { useRouteSeconds } from "./map/api";
 import { JobHero } from "./map/LiveMapSection";
 import {
   jobPhase,
@@ -86,7 +89,8 @@ const jobProfileHref = (requestId: string, quoteId: string) => ({
  * its `ConfirmDock`, #66, #75), then to the confirmed job (`ConfirmedJob`). A reported job shows
  * its report and where it stands (`ReportStatus`). Until the work starts the customer may cancel
  * it, as the API's preview allows (`CancelEntry`, #69); a cancelled job shows where its money
- * stands (`CancellationStatus`), and one its pro called off offers a new request.
+ * stands (`CancellationStatus`), and one its pro called off offers a new request. While the job is
+ * under way, Contact support opens Talk to John about it (`ContactSupportEntry`).
  */
 export function JobScreen() {
   const { t } = useTranslation();
@@ -234,7 +238,12 @@ function JobView({ job, requestId, updatedAt, refetch, push }: JobViewProps) {
   const justConfirmed = useJustConfirmed(phase, () =>
     wasConfirmedHere(client, requestId, generation),
   );
-  const text = jobText(t, job, ticking, jobsConfig.etaCloseMinutes);
+  // On the way, the arrival line follows the live route's time left, as the map's card does.
+  const routeSeconds = useRouteSeconds(job.id, phase === "onTheWay");
+  const text = jobText(t, job, ticking, jobsConfig.etaCloseMinutes, formatLocale(), {
+    routeSeconds,
+    dueMinutes: jobsConfig.etaDueMinutes,
+  });
   const shown = justConfirmed ? { ...text, headline: t("jobs.headline.thanks") } : text;
   useAnnounceChange(phase, shown.headline);
 
@@ -390,6 +399,7 @@ function JobContent({ job, requestId, updatedAt, refetch, text, now }: JobConten
             status={job.status}
             unread={job.unread_messages}
           />
+          <ContactSupportEntry job={job} requestId={requestId} />
           {mayCancel(job.status) ? (
             <CancelEntry
               job={job}

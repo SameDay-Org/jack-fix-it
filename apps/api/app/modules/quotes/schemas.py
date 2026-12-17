@@ -109,7 +109,8 @@ def _without_default(schema: dict[str, Any]) -> None:
 
 class QuotePro(BaseModel):
     """The pro behind a quote, as the customer sees them before paying: never a contact, a
-    document, the photo or an internal id (the account, Stripe)."""
+    document or an internal id (the account, Stripe). The photo only once paid: photo_url is
+    set on the job's card alone (GET /v1/requests/{id}/job)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -136,13 +137,23 @@ class QuotePro(BaseModel):
     jobs_count: int = Field(description="Jobs completed on the platform (confirmed).")
     years_of_experience: int | None
     verified: bool = Field(description="The platform approved the pro's verification.")
+    photo_url: str | None = Field(
+        default=None,
+        description="The pro's profile photo as a presigned GET URL, valid "
+        "DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), "
+        "on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the "
+        "quotes, the public profile), when the pro has no photo, until the copy is ready "
+        "(minutes after the photo is set), for a deleted pro, and when the storage cannot sign "
+        "it (logged). Always sent; optional in the schema so clients built before it keep "
+        "compiling.",
+    )
 
 
 class ProPublicProfile(QuotePro):
     """The public profile of the pro behind a quote the customer can choose (#53), before
     paying: the card's fields, the bio, the categories and the month the pro joined. Never a
-    contact, a document, the photo, the service areas, payouts or an internal id (the account,
-    Stripe)."""
+    contact, a document, the photo (photo_url is null), the service areas, payouts or an
+    internal id (the account, Stripe)."""
 
     bio: str | None = Field(
         description="What the pro wrote about their work, with contact details masked "

@@ -6,8 +6,8 @@ import { onSignOut } from "@/api";
 
 type PhoneFlowState = {
   /**
-   * The national digits a code was just sent to, for the code step. Held here, not in the route,
-   * so the number never travels in a URL (or anything that records one).
+   * The number a code was just sent to, in E.164 (`+15551234567`), for the code step. Held here,
+   * not in the route, so the number never travels in a URL (or anything that records one).
    */
   pendingNumber: string | null;
   /**
@@ -23,9 +23,9 @@ export const phoneFlowStore = createStore<PhoneFlowState>()(() => ({
   pendingGeneration: null,
 }));
 
-/** A code went out to these digits in the session of `generation`: the code step verifies them. */
-export const startCodeStep = (digits: string, generation: number): void =>
-  phoneFlowStore.setState({ pendingNumber: digits, pendingGeneration: generation });
+/** A code went out to this E.164 number in the session of `generation`: the code step checks it. */
+export const startCodeStep = (phone: string, generation: number): void =>
+  phoneFlowStore.setState({ pendingNumber: phone, pendingGeneration: generation });
 
 /**
  * The code step is gone (verified, or left for the phone step): forget the number. Called when

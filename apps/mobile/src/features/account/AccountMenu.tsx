@@ -141,6 +141,15 @@ export function AccountMenu() {
           testID="account-log-out"
         />
       </ListGroup>
+      {/* Last on the tab, apart from the rest: deleting the account is the one destructive row. */}
+      <ListGroup>
+        <ListRow
+          label={t("account.menu.deleteAccount")}
+          tone="danger"
+          onPress={() => router.push("/account/delete")}
+          testID="account-delete"
+        />
+      </ListGroup>
     </View>
   );
 }

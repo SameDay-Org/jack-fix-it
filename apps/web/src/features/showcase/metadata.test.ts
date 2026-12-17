@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { legalMetadata, showcaseMetadata } from "./metadata";
+import { showcaseMetadata } from "./metadata";
 import { siteUrl } from "@/features/site/routes";
 
 afterEach(() => {
@@ -87,23 +87,6 @@ describe("showcase metadata", () => {
       expect(metadata).not.toHaveProperty("metadataBase");
       expect(metadata).not.toHaveProperty("alternates");
       expect(metadata.openGraph).not.toHaveProperty("url");
-    },
-  );
-});
-
-describe("legal placeholder metadata", () => {
-  it.each([
-    ["en", "terms", "Terms of Service · John Got It"],
-    ["en", "privacy", "Privacy Policy · John Got It"],
-    ["es", "terms", "Términos de servicio · John Got It"],
-    ["es", "privacy", "Política de privacidad · John Got It"],
-  ] as const)(
-    "%s %s has its title and stays out of search indexes",
-    async (locale, document, title) => {
-      const metadata = await legalMetadata(locale, document);
-
-      expect(metadata.title).toBe(title);
-      expect(metadata.robots).toEqual({ index: false, follow: true });
     },
   );
 });

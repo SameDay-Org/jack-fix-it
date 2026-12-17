@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, Text } from "react-native";
 
+import { Button } from "@/components/ui";
 import { RetryLine } from "@/features/disputes/RetryLine";
 import type { CustomerJob } from "@/features/jobs/phase";
 
@@ -15,9 +15,10 @@ type CancelEntryProps = {
 };
 
 /**
- * "Cancel job", a quiet text action among the job's actions, shown only while the API's preview
- * answers (`cancel-preview`): never on the phone's own reckoning. While the preview is unknown
- * the action is left out (loading, a refusal: the job cannot be cancelled now). A read that
+ * "Cancel job" among the job's actions, the same kit button, variant and size as "Message" above
+ * it, shown only while the API's preview answers (`cancel-preview`): never on the phone's own
+ * reckoning. While the preview is unknown the action is left out (loading, a refusal: the job
+ * cannot be cancelled now). A read that
  * failed, over an earlier answer or not, says so with a retry (the API asked to wait, a 429, in
  * its own words) and is read again with each new answer for the job, so the action comes back on
  * its own once the API answers. The job moving on (the pro set off: cancelling now costs a fee)
@@ -54,15 +55,11 @@ export function CancelEntry({ job, updatedAt, onPress }: CancelEntryProps) {
   }
   if (data === undefined || refusalOf(error) !== null) return null;
   return (
-    <Pressable
-      accessibilityRole="button"
+    <Button
+      variant="secondary"
+      label={t("cancellation.entry")}
       onPress={onPress}
-      className="min-h-12 justify-center self-start"
       testID="job-cancel"
-    >
-      <Text className="text-callout font-semibold text-navy-900 underline">
-        {t("cancellation.entry")}
-      </Text>
-    </Pressable>
+    />
   );
 }

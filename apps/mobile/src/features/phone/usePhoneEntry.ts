@@ -8,10 +8,21 @@ import { sendCode } from "./api";
 import { phoneConfig } from "./config";
 import { describePhoneFailure } from "./errors";
 import { startCodeStep } from "./phoneFlow";
-import { editNationalDigits, formatNational, isValidNational, toE164 } from "./phoneNumber";
+import {
+  editNationalDigits,
+  fitNational,
+  formatNational,
+  isValidNational,
+  toE164,
+  type CallingCode,
+} from "./phoneNumber";
 import { useUnmountSignal } from "./useUnmountSignal";
 
 export type PhoneEntry = {
+  /** The calling code picked, `phoneConfig.countryCode` until the person picks another one. */
+  countryCode: CallingCode;
+  /** Another calling code: the digits typed stay, as many as a number with it has. */
+  setCountryCode: (code: CallingCode) => void;
   /** What the field shows: the national number formatted as typed. */
   text: string;
   setText: (next: string) => void;
@@ -22,13 +33,20 @@ export type PhoneEntry = {
 };
 
 /**
- * The phone step: a US number formatted as it is typed, checked on the device, sent as E.164. The
- * number is never logged; it leaves this hook only in the request and in the flow store. Leaving
- * the screen cancels the request, and a late answer neither opens the code step nor says anything.
+ * The phone step: a calling code (+1 or +55) and the national number, formatted as it is typed in
+ * that code's format, checked on the device, sent as E.164. The number is never logged; it leaves
+ * this hook only in the request and in the flow store. Leaving the screen cancels the request, and
+ * a late answer neither opens the code step nor says anything.
  */
+/** What a number the device refuses is told, per calling code: each says what a number has. */
+const INVALID_NUMBER = {
+  "+1": "phone.errors.invalidNumber",
+  "+55": "phone.errors.invalidNumberBr",
+} as const satisfies Record<CallingCode, string>;
+
 export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry {
   const { t } = useTranslation();
-  const { countryCode } = phoneConfig;
+  const [countryCode, pickCountryCode] = useState<CallingCode>(phoneConfig.countryCode);
   const [digits, setDigits] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -36,9 +54,15 @@ export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry 
   // `sending` is render state; the ref closes the gap between two taps in the same turn.
   const inFlight = useRef(false);
 
-  const text = formatNational(digits);
+  const text = formatNational(digits, countryCode);
   const setText = (next: string) => {
     setDigits(editNationalDigits(text, next, countryCode));
+    setError(null);
+  };
+  const setCountryCode = (code: CallingCode) => {
+    if (inFlight.current || code === countryCode) return;
+    pickCountryCode(code);
+    setDigits(fitNational(digits, code));
     setError(null);
   };
 
@@ -49,8 +73,8 @@ export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry 
 
   const submit = async () => {
     if (inFlight.current) return;
-    if (!isValidNational(digits)) {
-      fail(t("phone.errors.invalidNumber"));
+    if (!isValidNational(digits, countryCode)) {
+      fail(t(INVALID_NUMBER[countryCode]));
       return;
     }
     const signal = unmountSignal();
@@ -59,10 +83,11 @@ export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry 
     inFlight.current = true;
     setSending(true);
     try {
-      await sendCode(toE164(countryCode, digits), signal, generation);
+      const phone = toE164(countryCode, digits);
+      await sendCode(phone, signal, generation);
       if (signal.aborted) return; // the user left: this flow is over
       if (!isCurrentGeneration(generation)) return; // sent for a session that is gone
-      startCodeStep(digits, generation);
+      startCodeStep(phone, generation);
       onSent(generation);
     } catch (failure) {
       if (signal.aborted) return;
@@ -74,5 +99,5 @@ export function usePhoneEntry(onSent: (generation: number) => void): PhoneEntry 
     }
   };
 
-  return { text, setText, error, sending, submit };
+  return { countryCode, setCountryCode, text, setText, error, sending, submit };
 }

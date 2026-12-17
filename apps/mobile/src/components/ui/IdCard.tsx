@@ -53,6 +53,8 @@ import {
   MAX_TILT,
   parallaxOffset,
   placeOf,
+  SHADOW_LAYERS,
+  SHADOW_ROOM,
   SHEEN_REST,
   sheenPose,
   type IdCardFace,
@@ -132,19 +134,6 @@ const DEPTH = { print: -5, ink: 4.5 } as const;
 const FOIL_TRAVEL = 0.8;
 /** The plastic's edge shows a little at rest too, as from a camera slightly above the card. */
 const EDGE_REST_DROP = 0.5;
-/** Room around the card for its shadow, in design dp. */
-const SHADOW_ROOM = 28;
-/** The ground shadow's layers: spread and drop in design dp, opacity each (they add up). */
-const SHADOW_LAYERS = [
-  { spread: 0.5, drop: 1, opacity: 0.07 },
-  { spread: 1, drop: 2, opacity: 0.05 },
-  { spread: 2, drop: 3, opacity: 0.04 },
-  { spread: 3, drop: 4.5, opacity: 0.032 },
-  { spread: 4.5, drop: 6, opacity: 0.025 },
-  { spread: 6.5, drop: 8, opacity: 0.018 },
-  { spread: 9, drop: 10.5, opacity: 0.012 },
-] as const;
-
 type Tilt = { x: SharedValue<number>; y: SharedValue<number> };
 
 /** Which face looks out: the front until the turn passes edge-on, then the back. */

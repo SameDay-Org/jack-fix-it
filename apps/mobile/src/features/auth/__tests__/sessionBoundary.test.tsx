@@ -42,7 +42,7 @@ jest.mock(
   "expo-secure-store",
   () => jest.requireActual("../../../api/__tests__/helpers").secureStoreMock,
 );
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -273,7 +273,7 @@ describe("the first signed-out commit holds nothing private (#205, Vault round 1
   it("a refresh the server rejects removes the code step and the typed code at once", async () => {
     signIn();
     seedRefreshToken("refresh-boundary");
-    startCodeStep(TYPED_PHONE, sessionGeneration());
+    startCodeStep(`+1${TYPED_PHONE}`, sessionGeneration());
     const view = await renderRouter(routes, { initialUrl: "/verify-phone/code" });
     await fireEvent.changeText(screen.getByTestId("phone-code"), TYPED_CODE);
     expect(screen.getByDisplayValue(TYPED_CODE)).toBeTruthy();
@@ -294,7 +294,7 @@ describe("the first signed-out commit holds nothing private (#205, Vault round 1
   it("an expired session that cannot refresh removes the code step and the typed code at once", async () => {
     signIn(-1); // the access token has already expired: the next request refreshes first
     seedRefreshToken("refresh-boundary");
-    startCodeStep(TYPED_PHONE, sessionGeneration());
+    startCodeStep(`+1${TYPED_PHONE}`, sessionGeneration());
     const view = await renderRouter(routes, { initialUrl: "/verify-phone/code" });
     await fireEvent.changeText(screen.getByTestId("phone-code"), TYPED_CODE);
     fetchMock.mockResolvedValue(errorResponse(401, "invalid_token"));

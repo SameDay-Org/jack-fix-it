@@ -53,7 +53,7 @@ jest.mock("../../phone/config", () => ({
   CODE_LENGTH: 6,
   phoneConfig: { countryCode: "+1", resendSeconds: 0 },
 }));
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -160,7 +160,7 @@ async function open({ lateLogin = false, loginAs = other }: Options = {}) {
     await fireEvent.changeText(view.getByTestId("phone-number"), NUMBER);
     await fireEvent.press(view.getByTestId("phone-send"));
     expect(view.getByTestId("code-entry-screen")).toBeTruthy();
-    expect(phoneFlowStore.getState().pendingNumber).toBe(NUMBER);
+    expect(phoneFlowStore.getState().pendingNumber).toBe(`+1${NUMBER}`);
   };
   if (!lateLogin) await sendCode();
   // Types the code wherever a code field is still on screen (none, once the step is gone).
@@ -311,8 +311,8 @@ describe("the number a code went to is forgotten at the session boundary itself"
     });
     attachQueryClient(new QueryClient());
     await register(signUp);
-    startCodeStep(NUMBER, sessionGeneration());
-    expect(phoneFlowStore.getState().pendingNumber).toBe(NUMBER);
+    startCodeStep(`+1${NUMBER}`, sessionGeneration());
+    expect(phoneFlowStore.getState().pendingNumber).toBe(`+1${NUMBER}`);
   };
 
   it("on sign-out", async () => {

@@ -1,6 +1,10 @@
 """A pro's verification documents (D6.3, #37): photo ID, insurance, and a license when one of
 their categories requires it. The admin reviews them (#41).
 
+A criminal background check is optional (Cesar, 2026-12-14): a pro may submit one, staff review
+it like any other document, and it is never among the required types, so its absence never
+blocks an approval. It carries no expiry date (DocumentSubmission refuses one).
+
 A pro only ever submits and reads their own documents: the caller is the key. A submission
 checks everything first, then, in one transaction, ensures the profile, marks a pending
 document of the same type superseded and stores the new one; reviewed ones stay as history.
@@ -34,7 +38,8 @@ _COVERING: Final = frozenset({ProDocumentStatus.PENDING, ProDocumentStatus.APPRO
 
 
 def required_types(*, needs_license: bool) -> list[ProDocumentType]:
-    """ID and insurance always; a license when any of the pro's categories requires one."""
+    """ID and insurance always; a license when any of the pro's categories requires one. Never
+    the optional background check."""
     required = list(ALWAYS_REQUIRED)
     if needs_license:
         required.insert(1, ProDocumentType.LICENSE)

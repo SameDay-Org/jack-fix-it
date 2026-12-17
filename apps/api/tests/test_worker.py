@@ -10,22 +10,26 @@ from arq import func
 from arq.connections import ArqRedis
 from arq.worker import Function, Worker, create_worker
 from pydantic import ValidationError
+from redis.asyncio import Redis
 from sqlalchemy.exc import ProgrammingError
 
 import app.worker as app_worker
 from app.config import Settings, get_settings
+from app.integrations.live_updates import PushLiveUpdateSender
 from app.integrations.mapbox import MapboxRouteProvider, UnconfiguredRouteProvider
 from app.integrations.stripe_payments import StripePaymentsClient
 from app.integrations.stripe_transfers import StripeTransfersClient
 from app.modules.accounts.tasks import retry_account_cleanups
 from app.modules.chat.tasks import purge_chat_originals
 from app.modules.dispatch.tasks import dispatch_request, redispatch_stalled_requests
+from app.modules.jobs.live_updates import LiveUpdateDeps, send_live_updates
 from app.modules.jobs.tasks import auto_confirm_jobs
 from app.modules.media.resweep import requeue_stale_media_copies
 from app.modules.notifications.push_tasks import check_push_receipts
 from app.modules.payments.cancel_refund_tasks import retry_cancel_refunds
 from app.modules.payments.tasks import cancel_unpaid_payments
 from app.modules.payments.transfer_tasks import check_transfer_reversals, release_confirmed_jobs
+from app.modules.profile_photos.tasks import copy_profile_photos
 from app.modules.quotes.tasks import expire_quotes
 from app.modules.requests.tasks import SANITIZE_SPARE_TRIES
 from app.modules.tips.tasks import cancel_unpaid_tips
@@ -100,6 +104,10 @@ def test_registration_keeps_names_tries_and_timeouts() -> None:
             get_settings().media_sanitize_max_tries + SANITIZE_SPARE_TRIES,
             get_settings().media_sanitize_job_timeout_seconds,
         ),
+        "sanitize_profile_photos": (
+            get_settings().media_sanitize_max_tries + SANITIZE_SPARE_TRIES,
+            get_settings().media_sanitize_job_timeout_seconds,
+        ),
         "process_stripe_event": (get_settings().stripe_webhook_max_attempts, None),
         # One try: each run that reaches Mapbox is a billed call (#384).
         "geocode_address": (1, None),
@@ -114,6 +122,10 @@ def test_registration_keeps_names_tries_and_timeouts() -> None:
         "refund_cancellation": (1, None),
         # One run per account deletion (#97): the sweep is its retry.
         "clean_up_deleted_account": (1, None),
+        # One try: a live update is best effort, the next one replaces it (#596).
+        "send_live_update": (1, None),
+        # One try per position kept near the customer (#597): the next one is the retry.
+        "send_live_update_near": (1, None),
     }
 
 
@@ -125,6 +137,12 @@ def test_cron_jobs_keep_names_cadences_and_timeouts() -> None:
 
     # max_tries 1: ARQ's own default for a cron; the next run is the retry.
     assert crons == {
+        "cron:send_live_updates": (
+            send_live_updates,
+            every(1),
+            get_settings().live_update_sweep_timeout_seconds,
+            1,
+        ),
         "cron:check_push_receipts": (
             check_push_receipts,
             every(get_settings().push_receipt_check_minutes),
@@ -135,6 +153,13 @@ def test_cron_jobs_keep_names_cadences_and_timeouts() -> None:
             requeue_stale_media_copies,
             every(get_settings().media_sanitize_resweep_minutes),
             get_settings().media_sanitize_resweep_timeout_seconds,
+            1,
+        ),
+        # Profile photos' safe copies (#655): the backfill, each new photo, the unused ones.
+        "cron:copy_profile_photos": (
+            copy_profile_photos,
+            every(get_settings().profile_photo_copy_minutes),
+            get_settings().profile_photo_copy_timeout_seconds,
             1,
         ),
         "cron:sweep_orphan_uploads": (
@@ -331,6 +356,32 @@ def test_auto_confirm_sweep_runs_at_most_hourly() -> None:
 def test_unpaid_cancel_window_must_be_positive(value: str) -> None:
     with pytest.raises(ValidationError):
         make_settings(payment_unpaid_cancel_after_seconds=int(value))
+
+
+async def test_startup_gives_the_live_updates_the_workers_redis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """send_live_update and send_live_updates (#596) read ctx["live_updates"]: built at
+    startup on the worker's session factory and on its Redis (the positions' outside staging
+    and production, LOCATION_REDIS_URL's there), with both senders."""
+    monkeypatch.setattr(app_worker, "configure_logging", lambda level: None)
+    monkeypatch.setattr(app_worker, "init_sentry", lambda settings: None)
+    settings = make_settings()
+    monkeypatch.setattr(app_worker, "get_settings", lambda: settings)
+    redis = Redis.from_url(settings.redis_url)
+    ctx: dict[str, Any] = {"redis": redis}
+    try:
+        await app_worker.startup(ctx)
+        await app_worker.shutdown(ctx)
+    finally:
+        await redis.aclose()
+
+    deps = ctx["live_updates"]
+    assert isinstance(deps, LiveUpdateDeps)
+    assert deps.sessions is ctx["session_factory"]
+    assert deps.backend is not None
+    assert deps.backend.redis is redis
+    assert isinstance(deps.sender, PushLiveUpdateSender)
 
 
 async def test_startup_gives_the_sweep_a_stripe_client_only_with_a_key(

@@ -2,7 +2,13 @@ import type { TFunction } from "i18next";
 import Link from "next/link";
 
 import { LanguageToggle } from "@/features/site/language-toggle";
-import { FOR_PROS_PATHS, PRIVACY_PATHS, TERMS_PATHS } from "@/features/site/routes";
+import {
+  FOR_PROS_PATHS,
+  PRIVACY_PATHS,
+  PRO_AGREEMENT_PATHS,
+  DELETE_ACCOUNT_PATHS,
+  TERMS_PATHS,
+} from "@/features/site/routes";
 import { CONTAINER, FOCUS_ON_NAVY } from "@/features/site/ui";
 import { Wordmark } from "@/features/site/wordmark";
 import type { Locale } from "@/i18n/config";
@@ -14,8 +20,8 @@ const FOOTER_LINK = cn(
 );
 
 /**
- * The footer: the brand and its line, the page for professionals, the legal pages (placeholders
- * until the texts are approved), Contact when CONTACT_EMAIL is set (`contact`; no link
+ * The footer: the brand and its line, the page for professionals, the legal pages (#638),
+ * Contact when CONTACT_EMAIL is set (`contact`; no link
  * otherwise), the language switch (to this page's twin: `paths`) and the copyright. No links to
  * pages that do not exist yet (service areas, help). `year` is the year the page was built.
  */
@@ -57,6 +63,16 @@ export function LandingFooter({
               <li>
                 <Link href={PRIVACY_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
                   {t("landing.footer.privacy")}
+                </Link>
+              </li>
+              <li>
+                <Link href={PRO_AGREEMENT_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
+                  {t("landing.footer.proAgreement")}
+                </Link>
+              </li>
+              <li>
+                <Link href={DELETE_ACCOUNT_PATHS[locale]} prefetch={false} className={FOOTER_LINK}>
+                  {t("landing.footer.deleteAccount")}
                 </Link>
               </li>
               {contact ? (

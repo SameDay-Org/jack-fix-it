@@ -33,6 +33,7 @@ import type { CustomerQuoteList } from "../../quotes/useRequestQuotes";
 import { confirmJob, customerJobQueryKey, refreshCustomerJob } from "../api";
 import { jobsConfig } from "../config";
 import { JobScreen } from "../JobScreen";
+import { jobRouteQueryKey, type JobRoute } from "../map/api";
 import { formatMoment, type CustomerJob, type JobStatus, type JobTimelineEntry } from "../phase";
 
 import { afterPhoto } from "./helpers";
@@ -92,7 +93,7 @@ jest.mock("react-native-reanimated", () => {
     withTiming: jest.fn(actual.withTiming),
   };
 });
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 // No Mapbox token: the live map's own tests (map/__tests__) cover it; here it is its placeholder.
 jest.mock("../map/config", () => ({
   liveMapConfig: { accessToken: null, pollMs: 10_000, staleMs: 60_000 },
@@ -562,11 +563,60 @@ describe("JobScreen", () => {
     await renderWithQuery(<JobScreen />);
     await loaded("Dan is on the way");
     const cancel = await screen.findByRole("button", { name: "Cancel job" });
+    // Message's twin: the same kit button classes (height, width, no self-start) and label style.
+    const message = screen.getByTestId("chat-entry");
+    expect(cancel.props.className).toBe(message.props.className);
+    expect(cancel.props.className).toContain("min-h-12");
+    expect(cancel.props.className).not.toContain("self-start");
+    expect(within(cancel).getByText("Cancel job").props.className).toBe(
+      within(message).getByText(/^Message /).props.className,
+    );
     await act(async () => fireEvent.press(cancel));
     expect(router.push).toHaveBeenCalledWith({
       pathname: "/requests/[id]/cancel",
       params: { id: REQUEST_ID },
     });
+  });
+
+  it("offers Contact support as Message's twin, into Talk to John about this request", async () => {
+    await renderWithQuery(<JobScreen />);
+    await loaded("Dan is on the way");
+    const support = screen.getByRole("button", { name: "Contact support" });
+    const message = screen.getByTestId("chat-entry");
+    expect(support.props.className).toBe(message.props.className);
+    expect(within(support).getByText("Contact support").props.className).toBe(
+      within(message).getByText(/^Message /).props.className,
+    );
+    await act(async () => fireEvent.press(support));
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/help/contact",
+      params: { request: REQUEST_ID },
+    });
+  });
+
+  it.each([
+    ["scheduled", SCHEDULED, "Dan is booked"],
+    ["checked in", ARRIVED, "Dan has arrived"],
+    ["in progress", WORKING, "Dan is working"],
+  ] as const)("offers Contact support while the job is %s", async (_name, item, title) => {
+    answerJob(item);
+    await renderWithQuery(<JobScreen />);
+    await loaded(title);
+    expect(screen.getByRole("button", { name: "Contact support" })).toBeTruthy();
+  });
+
+  it.each([
+    ["finished", COMPLETED, "Dan marked the job done"],
+    ["confirmed", CONFIRMED, "Job confirmed"],
+    ["reported", DISPUTED, "This job needs attention"],
+    ["cancelled", CANCELLED, "This job was cancelled"],
+  ] as const)("offers no Contact support once the job is %s", async (_name, item, title) => {
+    answerJob(item);
+    await renderWithQuery(<JobScreen />);
+    await headline(title);
+    await act(settle);
+    expect(screen.queryByTestId("job-contact-support")).toBeNull();
+    expect(screen.queryByText("Contact support")).toBeNull();
   });
 
   it("offers no Cancel job when the API says the job cannot be cancelled (#69)", async () => {
@@ -699,16 +749,44 @@ describe("JobScreen", () => {
 
   it("the countdown turns with the ETA, not a minute late", async () => {
     fakeClock();
-    // 90 s away: "in 2 min"; 30 s later "in 1 min"; at the ETA "any minute now".
-    answerJob(job({ ...ON_THE_WAY, eta_at: new Date(NOW + 90_000).toISOString() }));
+    // 6.5 min away: "in 7 min"; 30 s later "in 6 min"; at 5 min, the "any minute now" window
+    // (`jobsConfig.etaDueMinutes`, #6) begins.
+    answerJob(job({ ...ON_THE_WAY, eta_at: new Date(NOW + 390_000).toISOString() }));
     await renderWithQuery(<JobScreen />);
     await loaded("Dan is on the way");
     const support = () => screen.getByTestId("job-support").props.children as string;
-    expect(support()).toContain(`in${NBSP}2${NBSP}min`);
+    expect(support()).toContain(`in${NBSP}7${NBSP}min`);
 
     await advance(30_000);
-    await waitFor(() => expect(support()).toContain(`in${NBSP}1${NBSP}min`));
+    await waitFor(() => expect(support()).toContain(`in${NBSP}6${NBSP}min`));
     await advance(60_000);
+    await waitFor(() => expect(support()).toBe("Arriving any minute now"));
+  });
+
+  it("on the way, the arrival line follows the live route's time left, as the map's card does (#6)", async () => {
+    freezeClock();
+    // The ETA the pro gave passed long ago, but the route says 35 min: never "any minute now".
+    const late = job({ ...ON_THE_WAY, eta_at: new Date(NOW - 40 * 60_000).toISOString() });
+    answerJob(late);
+    const client = newQueryClient();
+    client.setQueryData(jobRouteQueryKey(late.id, mockSession.generation), {
+      duration_s: 35 * 60,
+      distance_m: 48_000,
+      steps: [],
+    } as unknown as JobRoute);
+    await renderWithQuery(<JobScreen />, client);
+    await loaded("Dan is on the way");
+    const support = () => screen.getByTestId("job-support").props.children as string;
+    expect(support()).toContain(`in${NBSP}35${NBSP}min`);
+
+    // 2 min left on the route: now it is any minute.
+    await act(async () =>
+      client.setQueryData(jobRouteQueryKey(late.id, mockSession.generation), {
+        duration_s: 2 * 60,
+        distance_m: 900,
+        steps: [],
+      } as unknown as JobRoute),
+    );
     await waitFor(() => expect(support()).toBe("Arriving any minute now"));
   });
 

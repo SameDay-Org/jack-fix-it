@@ -68,6 +68,8 @@ KIND_GROUP: Final[Mapping[str, PreferenceGroup]] = MappingProxyType(
     {
         "new_request": PreferenceGroup.QUOTES_AND_OPPORTUNITIES,  # to a pro
         "new_quote": PreferenceGroup.QUOTES_AND_OPPORTUNITIES,  # to a customer
+        # A request its customer cancelled before accepting a quote: the pro's offer is gone.
+        "request_cancelled": PreferenceGroup.QUOTES_AND_OPPORTUNITIES,  # to a pro
         "quote_accepted": PreferenceGroup.JOB_UPDATES,  # to a pro
         # The job's steps (#65): transactional, so job updates.
         "job_booked": PreferenceGroup.JOB_UPDATES,  # to a customer

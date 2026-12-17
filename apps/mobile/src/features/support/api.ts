@@ -38,6 +38,18 @@ export const TICKET_TOPICS = [
 /** The API's limit for a message (`SupportTicketIn.message`). */
 export const MESSAGE_MAX = 2000;
 
+type ContactHref = { pathname: "/help/contact"; params: { request: string } };
+
+/**
+ * Talk to John about one of the customer's requests (the job screen's Contact support): the form
+ * opens with that request's job chosen and the request's code shown, so the message reaches the
+ * team tied to the job (`job_id`; the team's panel names it by the request's code).
+ */
+export const contactAboutHref = (requestId: string): ContactHref => ({
+  pathname: "/help/contact",
+  params: { request: requestId },
+});
+
 /** What the person wrote, ready to send. */
 export type Ticket = { topic: TicketTopic; message: string; jobId: string | null };
 

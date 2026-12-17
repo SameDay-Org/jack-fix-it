@@ -14,7 +14,9 @@ import es from "./locales/es.json";
  * guaranteed refund. These are the words that make those promises, in each language.
  *
  * Only the public namespaces are read: the staff panel (`admin`) names things like "Held by" or
- * "Insurance" (a document type) as what they are, not as promises.
+ * "Insurance" (a document type) as what they are, not as promises. The legal documents (the
+ * `legal` i18next namespace, #638) are not read either: they are the approved texts these rules
+ * wait for, and they name these subjects to set the terms that apply to them.
  */
 const PUBLIC_NAMESPACES = [
   "brand",

@@ -38,7 +38,7 @@ jest.mock("@/api", () => ({
 }));
 jest.mock("expo-router", () => jest.requireActual("../../__tests__/helpers").routerMock);
 jest.mock("expo-haptics");
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 // The permission and the location task (the helpers' `resetLocation` gives them their behavior).
 jest.mock("expo-location", () => ({
   getForegroundPermissionsAsync: jest.fn(),

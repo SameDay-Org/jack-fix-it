@@ -16,6 +16,7 @@ from app.modules.addresses.schemas import NO_NUL
 from app.modules.categories.schemas import CategorySummary
 from app.modules.pros.models import (
     REVIEW_REASON_MAX_LENGTH,
+    UNDATED_DOCUMENT_TYPES,
     ProDocumentStatus,
     ProDocumentType,
     ProVerificationStatus,
@@ -76,11 +77,23 @@ class DocumentSubmission(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    doc_type: ProDocumentType
+    doc_type: ProDocumentType = Field(
+        description="background_check is optional: never among the required types."
+    )
     file_key: str = Field(
         description="Key of the caller's own pro_document upload (POST /v1/uploads)."
     )
-    expires_on: date | None = Field(default=None, description="Today or later (UTC date).")
+    expires_on: date | None = Field(
+        default=None,
+        description="Today or later (UTC date). None for background_check, which has no expiry.",
+    )
+
+    @model_validator(mode="after")
+    def _dated_as_its_type_is(self) -> Self:
+        # The same 422 as any other invalid body.
+        if self.doc_type in UNDATED_DOCUMENT_TYPES and self.expires_on is not None:
+            raise ValueError("this document type has no expiry date")
+        return self
 
 
 class DocumentOut(BaseModel):

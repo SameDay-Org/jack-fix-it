@@ -1,5 +1,5 @@
 import type { ApiSchema } from "@jack/shared";
-import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, skipToken, useQuery, type QueryClient } from "@tanstack/react-query";
 
 import {
   ApiError,
@@ -14,12 +14,16 @@ import {
 import { invalidateMyRequests } from "@/features/history/useMyRequests";
 import { refreshCustomerJob } from "@/features/jobs/api";
 import { refreshJob } from "@/features/pro-jobs/api";
+import { myRequestQueryKey, myRequestQueryOptions } from "@/features/quotes/useMyRequest";
+import { quotesQueryKey } from "@/features/quotes/useRequestQuotes";
 
 export type CancelPreview = ApiSchema<"CancelPreviewOut">;
 export type Cancellation = ApiSchema<"CancellationOut">;
 export type JobCancellation = ApiSchema<"CustomerJobCancellation">;
 export type CancelReason = ApiSchema<"CustomerCancelReason">;
 export type CancelBody = ApiSchema<"CustomerCancelIn">;
+export type RequestStatus = ApiSchema<"RequestStatus">;
+export type RequestCancellation = ApiSchema<"RequestCancellationOut">;
 
 /** The reasons, in the order the screen lists them (`CustomerCancelReason` in the API). */
 export const CANCEL_REASONS: readonly CancelReason[] = [
@@ -47,6 +51,141 @@ export const PRO_CANCEL_REASONS: readonly ProCancelReason[] = [
  */
 const CANCELLABLE: ReadonlySet<string> = new Set(["scheduled", "on_the_way"]);
 export const mayCancel = (status: string): boolean => CANCELLABLE.has(status);
+
+/**
+ * The request's statuses its customer may cancel with `POST /v1/requests/{id}/cancel` (#652): sent,
+ * no quote accepted yet. Free: nothing was paid. Once a quote is accepted, the job's own cancel
+ * (and its fee rule) takes over.
+ */
+const REQUEST_CANCELLABLE: ReadonlySet<RequestStatus> = new Set<RequestStatus>([
+  "received",
+  "reviewing",
+  "finding_pro",
+  "quote_ready",
+]);
+export const mayCancelRequest = (status: RequestStatus): boolean => REQUEST_CANCELLABLE.has(status);
+
+/**
+ * When the API last refused this request's cancel in this session (409/404: a quote was accepted,
+ * it expired, it is not the caller's). It outlives the request's screen, so leaving and reopening
+ * the request never brings the action back from the status cached before the refusal: only a read
+ * of the request started after it decides again (`cancelHeld`). Kept in the QueryClient under the
+ * session's generation, never fetched and never collected, so a sign-out's `clear()` takes it (as
+ * the job's own refusal, `isJobDenied`).
+ */
+const cancelRefusedKey = (requestId: string, generation: number) =>
+  ["request-cancel-refused", requestId, generation] as const;
+
+/**
+ * Records a refusal, then reads the request again. A read of it still on its way was sent before
+ * the refusal: it is cancelled (`cancelRefetch`) rather than let land after it, so every read that
+ * lands from here on was started after the refusal.
+ */
+export function recordCancelRefused(
+  client: QueryClient,
+  requestId: string,
+  generation: number,
+): void {
+  const queryKey = cancelRefusedKey(requestId, generation);
+  // Built with its gcTime first: `setQueryData` alone would make a query that is collected.
+  client.getQueryCache().build<number>(client, { queryKey, gcTime: Infinity });
+  client.setQueryData<number>(queryKey, Date.now());
+  void client.refetchQueries(
+    { queryKey: myRequestQueryKey(requestId), exact: true },
+    { cancelRefetch: true },
+  );
+}
+
+/**
+ * Whether a refusal still holds the action back over the request read at `readAt` (its
+ * `dataUpdatedAt`). A read that landed in the same millisecond as the refusal landed before it
+ * (the refusal is recorded after the reads it may follow, and a read on its way is cancelled), so
+ * only a later one lifts it.
+ */
+export const cancelHeld = (refusedAt: number | null, readAt: number): boolean =>
+  refusedAt !== null && readAt <= refusedAt;
+
+/** When this session last had the request's cancel refused (`recordCancelRefused`), if ever. */
+export function useCancelRefusedAt(requestId: string): number | null {
+  const generation = useSessionGeneration();
+  const { data } = useQuery<number>({
+    queryKey: cancelRefusedKey(requestId, generation),
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  return data ?? null;
+}
+
+/**
+ * Cancels the customer's request before any quote is accepted. The API takes no body and answers
+ * a request already cancelled with the same 200, so a double tap or a retry cancels once. The
+ * request, its quotes and the request lists are read again. Pinned to the session it was asked in.
+ */
+export async function cancelRequest(
+  client: QueryClient,
+  requestId: string,
+  generation: number,
+): Promise<RequestCancellation> {
+  const answer = await apiPost("/v1/requests/{request_id}/cancel", undefined, {
+    auth: true,
+    generation,
+    params: { request_id: requestId },
+  });
+  if (!isCurrentGeneration(generation)) return answer;
+  void client.invalidateQueries({ queryKey: myRequestQueryKey(requestId) });
+  void client.invalidateQueries({ queryKey: quotesQueryKey(requestId) });
+  void invalidateMyRequests(client);
+  return answer;
+}
+
+/**
+ * Why a request's cancel did not answer as a success, as the toast says it (`null`: the session
+ * ended). Only `closed` (409/404: a quote was accepted, the request expired or is not the caller's)
+ * and `rateLimited` (429, turned away before the cancel ran) are definite. `offline` (no answer, a
+ * timeout) and `failed` (a 5xx) are not: the cancel may have gone through before the answer was
+ * lost, so the request is read again (`rereadAfterUnansweredCancel`) before anything is said.
+ */
+export type RequestCancelFailure = "offline" | "closed" | "rateLimited" | "failed";
+
+export function requestCancelFailureOf(error: unknown): RequestCancelFailure | null {
+  if (error instanceof SessionExpiredError) return null;
+  if (error instanceof NetworkError) return "offline";
+  if (isRateLimited(error)) return "rateLimited";
+  // A quote was accepted, the request expired, or it is no longer the caller's: read it again.
+  if (error instanceof ApiError && (error.status === 409 || error.status === 404)) return "closed";
+  return "failed";
+}
+
+/**
+ * What a fresh read of the request says after a cancel that got no answer (`offline`, `failed`):
+ * `cancelled`, the cancel went through; `closed`, it can no longer be cancelled (a quote was
+ * accepted, it expired); `unconfirmed`, the request still reads as open or could not be read, and
+ * nothing says whether the cancel will land (a timed-out one may still), so trying again is the
+ * way to know: the API answers a repeat cancel with the same 200. `null`: the session ended. The
+ * request's quotes and the request lists are read again too, since they may have changed.
+ */
+export type UnansweredCancelOutcome = "cancelled" | "closed" | "unconfirmed";
+
+export async function rereadAfterUnansweredCancel(
+  client: QueryClient,
+  requestId: string,
+  generation: number,
+): Promise<UnansweredCancelOutcome | null> {
+  let status: RequestStatus | null;
+  try {
+    status = (await client.fetchQuery({ ...myRequestQueryOptions(requestId), staleTime: 0 }))
+      .status;
+  } catch (error) {
+    if (error instanceof SessionExpiredError) return null;
+    status = null;
+  }
+  if (!isCurrentGeneration(generation)) return null;
+  void client.invalidateQueries({ queryKey: quotesQueryKey(requestId) });
+  void invalidateMyRequests(client);
+  if (status === "cancelled") return "cancelled";
+  return status === null || mayCancelRequest(status) ? "unconfirmed" : "closed";
+}
 
 /** The cancel screen's route over the job. */
 export const cancelJobHref = (requestId: string) =>

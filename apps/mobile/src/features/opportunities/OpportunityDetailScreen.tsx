@@ -9,6 +9,7 @@ import { BackButton } from "@/features/auth/components/BackButton";
 import { useCategories } from "@/features/home/useCategories";
 import { markOpportunityViewed } from "@/features/pro-home/useOpportunities";
 import { formatLocale } from "@/features/quotes/format";
+import { useGuardedPush } from "@/features/quotes/navigation";
 import { useSettledError } from "@/features/quotes/useRequestQuotes";
 import { AnswerList, answerRows } from "@/features/request/AnswerList";
 import { withPeriod } from "@/features/request/period";
@@ -55,6 +56,12 @@ export function OpportunityDetailScreen() {
   // A refetch over a loaded request failed: what is on screen stays, and what went missing says so.
   const refreshFailed = !gone && data !== undefined && error !== null;
   const openQuoteForm = useOpenQuoteForm(id);
+  const push = useGuardedPush();
+  const openPhoto = useCallback(
+    (photoIndex: number) =>
+      push({ pathname: "/opportunities/[id]/photos", params: { id, index: String(photoIndex) } }),
+    [id, push],
+  );
 
   // The server marked it viewed on this open: the list behind this screen drops its "New" at once.
   useEffect(() => {
@@ -95,6 +102,7 @@ export function OpportunityDetailScreen() {
             opportunity={data}
             now={now}
             refresh={refreshFailed ? { retry: () => void refetch(), busy: isFetching } : null}
+            onOpenPhoto={openPhoto}
           />
         )}
       </ScrollView>
@@ -139,9 +147,11 @@ type OpportunityBodyProps = {
   opportunity: OpportunityDetail;
   now: number;
   refresh: Refresh | null;
+  /** Opens one of the request's photos full screen. */
+  onOpenPhoto: (photoIndex: number) => void;
 };
 
-function OpportunityBody({ opportunity, now, refresh }: OpportunityBodyProps) {
+function OpportunityBody({ opportunity, now, refresh, onOpenPhoto }: OpportunityBodyProps) {
   const { t } = useTranslation();
   // Expired URLs are never shown; when the refetch that would replace them failed, the notice
   // takes the tiles' place. Fresh tiles and a failure that cost nothing stay as they are.
@@ -204,7 +214,12 @@ function OpportunityBody({ opportunity, now, refresh }: OpportunityBodyProps) {
       {refresh && mediaMissing ? (
         <MediaUnavailable refresh={refresh} />
       ) : (
-        <OpportunityMedia media={opportunity.media} pending={opportunity.media_pending} now={now} />
+        <OpportunityMedia
+          media={opportunity.media}
+          pending={opportunity.media_pending}
+          now={now}
+          onOpenPhoto={onOpenPhoto}
+        />
       )}
     </View>
   );

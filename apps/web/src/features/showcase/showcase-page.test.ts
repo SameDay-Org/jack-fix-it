@@ -7,7 +7,6 @@ import es from "@/i18n/locales/es.json";
 
 import { FAQ_ITEMS } from "./closing";
 import { CUSTOMER_FEATURES } from "./features";
-import { LegalPlaceholder } from "./legal-placeholder";
 import { MEDIA_IDS } from "./media";
 import { ShowcasePage } from "./showcase-page";
 
@@ -198,12 +197,13 @@ describe("showcase page", () => {
     expect(external).toEqual([]);
   });
 
-  it("links the footer to the legal placeholders and notes the sample data", async () => {
+  it("links the footer to the legal pages (#638) and notes the sample data", async () => {
     const html = await page("en");
     const footer = html.slice(html.indexOf("<footer"));
 
     expect(footer).toMatch(/<a[^>]*href="\/terms"[^>]*>Terms of Service<\/a>/);
     expect(footer).toMatch(/<a[^>]*href="\/privacy"[^>]*>Privacy Policy<\/a>/);
+    expect(footer).toMatch(/<a[^>]*href="\/pro-agreement"[^>]*>Pro Agreement<\/a>/);
     expect(footer).toContain("App screens on this page show sample data.");
     expect(footer).toContain(`© ${new Date().getFullYear()} John Got It`);
   });
@@ -219,6 +219,7 @@ describe("showcase page", () => {
     expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/es\/app"/);
     expect(html).toMatch(/<a[^>]*href="\/es\/terms"[^>]*>Términos de servicio<\/a>/);
     expect(html).toMatch(/<a[^>]*href="\/es\/privacy"[^>]*>Política de privacidad<\/a>/);
+    expect(html).toMatch(/<a[^>]*href="\/es\/pro-agreement"[^>]*>Acuerdo para profesionales<\/a>/);
     expect(html).toContain(`alt="${es.showcase.media.track}"`);
     // Nothing English is left in the Spanish page.
     for (const text of [
@@ -289,27 +290,4 @@ describe("showcase copy", () => {
       { en: "Support when you need it", es: "Apoyo cuando lo necesites" }[locale],
     );
   });
-});
-
-describe("legal placeholder", () => {
-  it.each([
-    ["en", "terms", "Terms of Service", "/app", "/es/terms"],
-    ["en", "privacy", "Privacy Policy", "/app", "/es/privacy"],
-    ["es", "terms", "Términos de servicio", "/es/app", "/terms"],
-    ["es", "privacy", "Política de privacidad", "/es/app", "/privacy"],
-  ] as const)(
-    "%s %s says the text is being finalized and leads back to the page",
-    async (locale, document, title, back, other) => {
-      const html = decoded(renderToStaticMarkup(await LegalPlaceholder({ locale, document })));
-      const copy = CATALOGS[locale].showcase.legal;
-
-      expect(html).toMatch(new RegExp(`^<div lang="${locale}"`));
-      expect(html).toMatch(new RegExp(`<h1[^>]*>${title}</h1>`));
-      expect(html).toContain(copy[document].lead);
-      expect(html).toContain(copy[document].body);
-      expect(html).toMatch(new RegExp(`<a[^>]*href="${back}"[^>]*>[\\s\\S]*?${copy.back}</a>`));
-      // The language switch goes to this same document, not to the showcase page.
-      expect(html).toMatch(new RegExp(`<a[^>]*href="${other}"`));
-    },
-  );
 });

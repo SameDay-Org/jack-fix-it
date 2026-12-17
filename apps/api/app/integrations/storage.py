@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Final, Protocol
 
 import boto3
 from boto3.exceptions import Boto3Error
@@ -39,6 +39,7 @@ class PresignedUpload:
 class StoredObject:
     key: str
     last_modified: datetime  # timezone-aware
+    size_bytes: int  # as stored: what the pending uploads' ceiling counts (#529)
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,15 @@ class ObjectPage:
 class DeleteResult:
     deleted: int
     failed: int  # objects the storage answered an error for: they are still there
+
+
+def _stored(item: Mapping[str, Any]) -> StoredObject:
+    """A listing entry, read strictly (#529): one without a size is the storage's error, never a
+    size of zero that the pending uploads' ceiling would count as free."""
+    size = item.get("Size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise StorageUnavailableError("list failed: an entry without a size")
+    return StoredObject(key=item["Key"], last_modified=item["LastModified"], size_bytes=size)
 
 
 # The most keys one DeleteObjects call takes (the S3 API's limit).
@@ -94,6 +104,12 @@ class StorageNotConfiguredError(RuntimeError):
     """S3_* settings are missing (development or test without storage)."""
 
 
+class StorageMisconfiguredError(RuntimeError):
+    """S3_* settings are set but botocore refuses to build a client from them (an endpoint that
+    is not a URL, an invalid region): a configuration error found locally, never a network one.
+    The message never holds a setting's value."""
+
+
 class StorageObjectMissingError(LookupError):
     """No object at the key (never uploaded, or deleted). The message never holds the key."""
 
@@ -101,6 +117,12 @@ class StorageObjectMissingError(LookupError):
 class StorageUnavailableError(RuntimeError):
     """The storage failed or could not be reached: worth a retry. Never holds the key."""
 
+
+# What resolving the requests' storage (get_storage) and signing a GET URL can raise: no S3_*
+# configuration, settings botocore cannot build a client from, or botocore refusing to sign (a
+# presign is computed locally: no network call). A view that shows an optional image catches
+# these to leave it out (uploads.party_photos).
+PRESIGN_GET_ERRORS: Final = (StorageNotConfiguredError, StorageMisconfiguredError, BotoCoreError)
 
 # What S3 answers for a missing object: get_object says NoSuchKey, a HEAD (which download_file
 # sends first) says 404.
@@ -118,27 +140,45 @@ class S3Storage:
         region: str,
         connect_timeout: float,
         read_timeout: float,
+        max_attempts: int | None = None,
     ) -> None:
+        """`max_attempts`: the attempts per call, the first included (botocore's
+        `total_max_attempts`), its own default when None (the worker's)."""
         self._bucket = bucket
         # Path-style (endpoint/bucket/key): R2 and Railway Buckets serve it without a
         # bucket subdomain. Credentials are explicit, so nothing is read from ~/.aws. The
         # timeouts bound the worker's transfers (#173): a stalled one ends its thread by itself.
-        self._client = boto3.client(
-            "s3",
-            endpoint_url=endpoint_url,
-            aws_access_key_id=access_key_id,
-            aws_secret_access_key=secret_access_key,
-            region_name=region,
-            config=Config(
-                signature_version="s3v4",
-                s3={"addressing_style": "path"},
-                connect_timeout=connect_timeout,
-                read_timeout=read_timeout,
-            ),
-        )
+        try:
+            self._client = boto3.client(
+                "s3",
+                endpoint_url=endpoint_url,
+                aws_access_key_id=access_key_id,
+                aws_secret_access_key=secret_access_key,
+                region_name=region,
+                config=Config(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "path"},
+                    connect_timeout=connect_timeout,
+                    read_timeout=read_timeout,
+                    **(
+                        {}
+                        if max_attempts is None
+                        else {"retries": {"total_max_attempts": max_attempts, "mode": "standard"}}
+                    ),
+                ),
+            )
+        except ValueError as error:
+            # botocore validates the settings locally (an invalid endpoint, #655 round 2): a
+            # configuration error, raised as the storage's own. By class only: botocore's
+            # message repeats the endpoint.
+            raise StorageMisconfiguredError(
+                f"S3_* settings refused by botocore: {type(error).__name__}"
+            ) from None
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "S3Storage":
+    def from_settings(cls, settings: Settings, *, for_requests: bool = False) -> "S3Storage":
+        """`for_requests`: the API's client (#529): S3_REQUEST_* timeouts and attempts, so a
+        call inside a request never waits on the worker's long ones."""
         if (
             settings.s3_endpoint_url is None
             or settings.s3_bucket is None
@@ -152,8 +192,17 @@ class S3Storage:
             access_key_id=settings.s3_access_key_id.get_secret_value(),
             secret_access_key=settings.s3_secret_access_key.get_secret_value(),
             region=settings.s3_region,
-            connect_timeout=settings.s3_connect_timeout_seconds,
-            read_timeout=settings.s3_read_timeout_seconds,
+            connect_timeout=(
+                settings.s3_request_connect_timeout_seconds
+                if for_requests
+                else settings.s3_connect_timeout_seconds
+            ),
+            read_timeout=(
+                settings.s3_request_read_timeout_seconds
+                if for_requests
+                else settings.s3_read_timeout_seconds
+            ),
+            max_attempts=settings.s3_request_max_attempts if for_requests else None,
         )
 
     def presign_put(
@@ -209,10 +258,7 @@ class S3Storage:
         )
         try:
             for page in pages:
-                listed = [
-                    StoredObject(key=item["Key"], last_modified=item["LastModified"])
-                    for item in page.get("Contents", [])
-                ]
+                listed = [_stored(item) for item in page.get("Contents", [])]
                 older = [item for item in listed if item.last_modified < before]
                 yield ObjectPage(objects=older, newer=len(listed) - len(older))
         except ClientError as error:
@@ -260,6 +306,6 @@ def get_storage(request: Request) -> Storage:
     """
     storage: Storage | None = getattr(request.app.state, "storage", None)
     if storage is None:
-        storage = S3Storage.from_settings(request.app.state.settings)
+        storage = S3Storage.from_settings(request.app.state.settings, for_requests=True)
         request.app.state.storage = storage
     return storage

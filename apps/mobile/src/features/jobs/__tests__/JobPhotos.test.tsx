@@ -34,7 +34,7 @@ jest.mock("react-native-reanimated", () => {
     jest.requireActual<typeof import("react-native-reanimated")>("react-native-reanimated");
   return { __esModule: true, ...actual, useReducedMotion: jest.fn(() => false) };
 });
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,

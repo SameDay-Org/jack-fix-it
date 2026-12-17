@@ -1,10 +1,11 @@
 import asyncio
+import os
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -24,10 +25,36 @@ from app.modules.chat.notify import ChatNotifier, get_chat_notifier
 from app.modules.chat.presence import PushClaim
 from app.modules.jobs.location import Position, get_job_location_store
 from app.modules.jobs.route import CachedRoute, Turn, get_job_route_cache
+from app.modules.uploads.router import get_upload_grants
 from app.modules.users.models import User
+from app.queue import get_job_queue
 from app.rate_limit import RateLimitResult, get_rate_limiter, window_position
+from tests.sharding import SHARD_ENV, parse_shard, split, weight
 
 API_DIR = Path(__file__).resolve().parents[1]
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """With PYTEST_SHARD set (CI's api jobs, #613), only this share's test files run; the
+    others are reported as deselected. Unset, every collected test runs."""
+    spec = os.environ.get(SHARD_ENV)
+    if not spec:
+        return
+    try:
+        shard, shards = parse_shard(spec)
+    except ValueError:
+        raise pytest.UsageError(
+            f"{SHARD_ENV} must be <index>/<count>, e.g. 1/2; got {spec!r}"
+        ) from None
+    names = {item.path: item.path.relative_to(config.rootpath).as_posix() for item in items}
+    shares = split({name: weight(path) for path, name in names.items()}, shards)
+    kept = [item for item in items if shares[names[item.path]] == shard]
+    dropped = [item for item in items if shares[names[item.path]] != shard]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = kept
+
+
 # Fixture value only; real secrets live in Railway variables.
 TEST_JWT_SECRET = "test-jwt-secret-not-for-real-use-0123456789"
 # Fixture values only: a dummy endpoint (.invalid never resolves) and fake credentials. Signing is
@@ -63,7 +90,7 @@ TEST_REFRESH_SETTINGS: dict[str, object] = {
 # call Resend.
 TEST_EMAIL_SETTINGS: dict[str, object] = {
     "resend_api_key": "re_test_key_not_real",
-    "email_from": "Jack Fix It <no-reply@example.invalid>",
+    "email_from": "John Got It <no-reply@example.invalid>",
 }
 # Fixture values only: test-mode-shaped keys that are not keys (tests never call Stripe), and
 # a public URL that never resolves.
@@ -145,6 +172,7 @@ class InMemoryJobLocationStore:
 
     def __init__(self) -> None:
         self.positions: dict[uuid.UUID, Position] = {}
+        self.trips: dict[uuid.UUID, float] = {}
 
     async def put(
         self, job_id: uuid.UUID, position: Position, *, min_interval: timedelta, ttl_seconds: int
@@ -163,6 +191,14 @@ class InMemoryJobLocationStore:
 
     async def delete(self, job_id: uuid.UUID) -> None:
         self.positions.pop(job_id, None)
+        self.trips.pop(job_id, None)
+
+    async def keep_trip_distance(self, job_id: uuid.UUID, meters: float) -> None:
+        if job_id in self.positions:
+            self.trips.setdefault(job_id, meters)
+
+    async def trip_distance(self, job_id: uuid.UUID) -> float | None:
+        return self.trips.get(job_id)
 
 
 class InMemoryJobRouteCache:
@@ -212,7 +248,57 @@ def make_app(settings: Settings) -> FastAPI:
     # their own (tests/test_chat_push.py).
     notifier = quiet_chat_notifier()
     app.dependency_overrides[get_chat_notifier] = lambda: notifier
+    grants = InMemoryUploadGrants(
+        ttl=timedelta(
+            seconds=settings.upload_url_ttl_seconds + settings.upload_grant_grace_seconds
+        ),
+        max_bytes=settings.upload_pending_max_bytes,
+    )
+    app.dependency_overrides[get_upload_grants] = lambda: grants
+    # ARQ's queue is Redis too: every position the pro sends queues a live update's look
+    # (#597). Tests that look at the queue install their own (job_world.record_pushes).
+    app.dependency_overrides[get_job_queue] = lambda: QUIET_QUEUE
     return app
+
+
+class QuietJobQueue:
+    """Test-only JobQueue that takes every job and keeps none."""
+
+    async def enqueue_job(self, function: str, *args: object, _job_id: str | None = None) -> object:
+        return object()
+
+
+QUIET_QUEUE = QuietJobQueue()
+
+
+class InMemoryUploadGrants:
+    """Test-only UploadGrants: RedisUploadGrants' rules (#529) in a dict, by the caller's
+    clock."""
+
+    def __init__(self, *, ttl: timedelta, max_bytes: int) -> None:
+        self.ttl = ttl
+        self.max_bytes = max_bytes
+        # Per user: key -> (size, expires).
+        self.grants: dict[uuid.UUID, dict[str, tuple[int, datetime]]] = {}
+
+    async def admit(
+        self,
+        user_id: uuid.UUID,
+        key: str,
+        size_bytes: int,
+        *,
+        stored_bytes: int,
+        landed: Sequence[str],
+        now: datetime,
+    ) -> bool:
+        mine = {k: v for k, v in self.grants.get(user_id, {}).items() if v[1] > now}
+        pending = stored_bytes + sum(size for k, (size, _) in mine.items() if k not in landed)
+        if pending + size_bytes > self.max_bytes:
+            self.grants[user_id] = mine
+            return False
+        mine[key] = (size_bytes, now + self.ttl)
+        self.grants[user_id] = mine
+        return True
 
 
 def _reset_sentry() -> None:

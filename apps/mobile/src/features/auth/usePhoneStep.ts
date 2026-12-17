@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { CODE_LENGTH, phoneConfig } from "@/features/phone/config";
+import { CODE_LENGTH } from "@/features/phone/config";
 import { forgetPendingNumber, usePendingNumber } from "@/features/phone/phoneFlow";
 import { useCodeEntry, type CodeEntry } from "@/features/phone/useCodeEntry";
 import { usePhoneEntry, type PhoneEntry } from "@/features/phone/usePhoneEntry";
@@ -12,7 +12,7 @@ export type PhoneStep = {
   pane: PhonePane;
   number: PhoneEntry;
   code: CodeEntry;
-  /** The national digits the code went to, for "We sent it to …"; null before a code is sent. */
+  /** The number the code went to, in E.164; null before a code is sent. */
   sentTo: string | null;
   /** Back to the number, kept as typed; the code sent is forgotten with its digits. */
   changeNumber: () => void;
@@ -73,7 +73,7 @@ export function usePhoneStep(onCodeSent: () => void, onVerified: () => void): Ph
     code,
     sentTo: pane === "code" ? sentTo : null,
     changeNumber,
-    cardPhone: number.text ? `${phoneConfig.countryCode} ${number.text}` : "",
+    cardPhone: number.text ? `${number.countryCode} ${number.text}` : "",
     action,
   };
 }

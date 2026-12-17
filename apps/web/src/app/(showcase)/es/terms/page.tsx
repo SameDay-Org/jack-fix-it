@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 
-import { LegalPlaceholder } from "@/features/showcase/legal-placeholder";
-import { legalMetadata } from "@/features/showcase/metadata";
+import { LegalPage } from "@/features/legal/legal-page";
+import { legalMetadata } from "@/features/legal/metadata";
 
 export function generateMetadata(): Promise<Metadata> {
   return legalMetadata("es", "terms");
 }
 
 export default function Page() {
-  return <LegalPlaceholder locale="es" document="terms" />;
+  return <LegalPage locale="es" document="terms" />;
 }

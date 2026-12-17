@@ -467,16 +467,16 @@ export interface paths {
         /**
          * My verification documents
          * @description The latest document of each type with presigned URLs, older reviewed ones, the types
-         *     required (ID and insurance; a license when one of the pro's categories requires it) and
-         *     the ones still missing.
+         *     required (ID and insurance; a license when one of the pro's categories requires it; never
+         *     the optional background check) and the ones still missing.
          */
         get: operations["list_my_documents_v1_pros_me_documents_get"];
         put?: never;
         /**
          * Submit a verification document
-         * @description Submits a photo ID, insurance or license for review. Upload the file first
-         *     (POST /v1/uploads, purpose pro_document). A pending document of the same type is replaced
-         *     (superseded); reviewed ones stay as history.
+         * @description Submits a photo ID, insurance, a license or an optional criminal background check for
+         *     review. Upload the file first (POST /v1/uploads, purpose pro_document). A pending document
+         *     of the same type is replaced (superseded); reviewed ones stay as history.
          */
         post: operations["submit_document_v1_pros_me_documents_post"];
         delete?: never;
@@ -1152,6 +1152,51 @@ export interface paths {
         get: operations["get_job_route_v1_jobs__job_id__route_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{job_id}/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow an ongoing job at a glance (lock screen)
+         * @description The job's stage, the pro's ETA and road left while on the way, and a progress, for the
+         *     customer's and the pro's lock screens (#596). No name, address, arrival code, amount or
+         *     position. `eta_seconds` and `distance_meters` are null whenever they are unknown: not on
+         *     the way, no route yet, or the pro's position is too old.
+         */
+        get: operations["get_job_live_v1_jobs__job_id__live_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{job_id}/live/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep my iPhone Live Activity's push token for an ongoing job
+         * @description The token ActivityKit gave the Live Activity the customer's iPhone started for their own
+         *     ongoing job (#596): the live view's updates reach the activity through it while the app is
+         *     closed. One per job and device; sending a new one replaces it.
+         */
+        post: operations["keep_live_activity_token_v1_jobs__job_id__live_token_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2127,6 +2172,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/requests/{request_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel my request before accepting a quote
+         * @description The customer cancels their request while it is received, reviewing, finding a pro or
+         *     has quotes waiting (none accepted yet). It is free: nothing was paid, so there is no fee
+         *     and no refund. The request is cancelled, no pro can quote on it any more, its pending
+         *     quotes expire, and the pros it was offered to are notified. Cancelling a request already
+         *     cancelled returns the same answer (200) and changes nothing.
+         */
+        post: operations["cancel_request_v1_requests__request_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pros/me/jobs/{job_id}/dispute": {
         parameters: {
             query?: never;
@@ -2534,6 +2603,13 @@ export interface components {
              */
             value: number;
         };
+        /**
+         * AppVariant
+         * @description The app build that started a Live Activity (apps/mobile/app.config.ts VARIANTS): each
+         *     has its own bundle id, so its own APNs topic.
+         * @enum {string}
+         */
+        AppVariant: "development" | "preview" | "production";
         /** ApprovalBlocker */
         ApprovalBlocker: {
             kind: components["schemas"]["ApprovalBlockerKind"];
@@ -2949,6 +3025,11 @@ export interface components {
             created_at: string;
             /** @description On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered. */
             receipt: components["schemas"]["Receipt"] | null;
+            /**
+             * Sender Photo Url
+             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            sender_photo_url?: string | null;
         };
         /** ChatOffenderFlagOut */
         ChatOffenderFlagOut: {
@@ -3252,7 +3333,7 @@ export interface components {
              * @description The accepted quote's proposed start.
              */
             scheduled_start_at: string;
-            /** @description The pro's public card, as the quote list shows it. */
+            /** @description The pro's public card, as the quote list shows it, plus their profile photo (photo_url). */
             pro: components["schemas"]["QuotePro"];
             /**
              * Eta At
@@ -3573,6 +3654,7 @@ export interface components {
          *     a 422 (extra="forbid").
          */
         DocumentSubmission: {
+            /** @description background_check is optional: never among the required types. */
             doc_type: components["schemas"]["ProDocumentType"];
             /**
              * File Key
@@ -3581,7 +3663,7 @@ export interface components {
             file_key: string;
             /**
              * Expires On
-             * @description Today or later (UTC date).
+             * @description Today or later (UTC date). None for background_check, which has no expiry.
              */
             expires_on?: string | null;
         };
@@ -3966,6 +4048,41 @@ export interface components {
             };
         };
         /**
+         * JobLiveOut
+         * @description An ongoing job as the lock screen shows it (#596): no name, address, arrival code,
+         *     amount or position, the same on both sides.
+         */
+        JobLiveOut: {
+            /**
+             * Job Public Code
+             * @description The request's code, as lock screens show it.
+             */
+            job_public_code: string;
+            /** @description on_the_way until the pro checks in, arrived until the work starts, working until the pro marks it done, done_waiting_confirm until the customer confirms. */
+            stage: components["schemas"]["LiveStage"];
+            /**
+             * Eta Seconds
+             * @description Seconds left to the job's address from the pro's latest position, never negative. null when unknown: not on the way, no route, or the position is too old.
+             */
+            eta_seconds: number | null;
+            /**
+             * Distance Meters
+             * @description Meters of road left to the job's address; null when unknown, as above.
+             */
+            distance_meters: number | null;
+            /**
+             * Progress
+             * @description 0 to 1: on the way 0 to 0.5 by the road left of the trip, arrived 0.5, working 0.75, done 1.
+             */
+            progress: number;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description When this view was put together (server time).
+             */
+            updated_at: string;
+        };
+        /**
          * JobPayout
          * @description The pro's payout for their job (#68), once the job is confirmed.
          */
@@ -4113,6 +4230,32 @@ export interface components {
             transfer: components["schemas"]["TransferOut"] | null;
         };
         JsonValue: unknown;
+        /**
+         * LiveActivityTokenIn
+         * @description The push token of the Live Activity the customer's iPhone started for the job (#596),
+         *     with the device's own Expo push token, so the API knows which device it is, and the build
+         *     that started it, whose APNs topic its updates use (#597).
+         */
+        LiveActivityTokenIn: {
+            /**
+             * Expo Push Token
+             * @description The Expo push token.
+             */
+            expo_push_token: string;
+            /**
+             * Live Activity Token
+             * @description ActivityKit's push token for this activity, as hex.
+             */
+            live_activity_token: string;
+            /** @description The app build that started the activity (APP_VARIANT): the updates go to that build's bundle id. */
+            app_variant: components["schemas"]["AppVariant"];
+        };
+        /**
+         * LiveStage
+         * @description Where an ongoing job stands, for the lock screen (#596).
+         * @enum {string}
+         */
+        LiveStage: "on_the_way" | "arrived" | "working" | "done_waiting_confirm";
         /** LivenessResponse */
         LivenessResponse: {
             /**
@@ -4951,7 +5094,7 @@ export interface components {
          * ProDocumentType
          * @enum {string}
          */
-        ProDocumentType: "id" | "license" | "insurance";
+        ProDocumentType: "id" | "license" | "insurance" | "background_check";
         /**
          * ProJob
          * @description The pro's own job. Never the arrival code, the customer's last name or contacts.
@@ -4987,6 +5130,11 @@ export interface components {
              * @description True when the customer's account was deleted (#97): the name is then null and the app shows its own words for it ("Deleted user", "Usuario eliminado"). Absent from an API older than #590: read it as false.
              */
             customer_deleted?: boolean;
+            /**
+             * Customer Photo Url
+             * @description The customer's photo (the ID photo of their account) as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            customer_photo_url?: string | null;
             /**
              * Eta At
              * @description The ETA the pro gave at On my way.
@@ -5208,6 +5356,11 @@ export interface components {
              */
             verified: boolean;
             /**
+             * Photo Url
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            photo_url?: string | null;
+            /**
              * Bio
              * @description What the pro wrote about their work, with contact details masked (app.redaction), as in a quote's scope: the pro's own email and phone, then every contact pattern; null when the pro wrote none.
              */
@@ -5258,8 +5411,8 @@ export interface components {
          * ProPublicProfile
          * @description The public profile of the pro behind a quote the customer can choose (#53), before
          *     paying: the card's fields, the bio, the categories and the month the pro joined. Never a
-         *     contact, a document, the photo, the service areas, payouts or an internal id (the account,
-         *     Stripe).
+         *     contact, a document, the photo (photo_url is null), the service areas, payouts or an
+         *     internal id (the account, Stripe).
          */
         ProPublicProfile: {
             /**
@@ -5301,6 +5454,11 @@ export interface components {
              * @description The platform approved the pro's verification.
              */
             verified: boolean;
+            /**
+             * Photo Url
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            photo_url?: string | null;
             /**
              * Bio
              * @description What the pro wrote about their work, with contact details masked (app.redaction), as in a quote's scope: the pro's own email and phone, then every contact pattern; null when the pro wrote none.
@@ -5593,7 +5751,8 @@ export interface components {
         /**
          * QuotePro
          * @description The pro behind a quote, as the customer sees them before paying: never a contact, a
-         *     document, the photo or an internal id (the account, Stripe).
+         *     document or an internal id (the account, Stripe). The photo only once paid: photo_url is
+         *     set on the job's card alone (GET /v1/requests/{id}/job).
          */
         QuotePro: {
             /**
@@ -5635,6 +5794,11 @@ export interface components {
              * @description The platform approved the pro's verification.
              */
             verified: boolean;
+            /**
+             * Photo Url
+             * @description The pro's profile photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS, of its privacy-safe copy (an opaque key, metadata stripped), on the card of a paid job only (GET /v1/requests/{id}/job). Null before payment (the quotes, the public profile), when the pro has no photo, until the copy is ready (minutes after the photo is set), for a deleted pro, and when the storage cannot sign it (logged). Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            photo_url?: string | null;
         };
         /**
          * QuoteStatus
@@ -5948,6 +6112,30 @@ export interface components {
              * @description 1 to 60 characters after trimming (inner spaces collapsed): letters, spaces, hyphens, apostrophes and periods. No contact details (an email, phone number, website or handle, even spelled out). Both or neither.
              */
             last_name?: string | null;
+        };
+        /**
+         * RequestCancellationOut
+         * @description A request its customer cancelled before accepting a quote: free, since nothing was
+         *     paid, so there is no fee and no refund. Every cancel of the request answers the same.
+         */
+        RequestCancellationOut: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /**
+             * Public Code
+             * @description The code shown to the customer, e.g. JF-000124.
+             */
+            public_code: string;
+            /** @description cancelled. */
+            request_status: components["schemas"]["RequestStatus"];
+            /**
+             * Customer Status
+             * @description The glossary i18n key the customer sees: customerStatus.cancelled.
+             */
+            customer_status: string;
         };
         /**
          * RequestCard
@@ -6516,6 +6704,11 @@ export interface components {
             created_at: string;
             /** @description On the caller's own messages (sender me): seen once the other side marked it read, delivered once their app fetched it (a page of the chat returned it), sent before that. Null on the other side's messages. A push notification does not count as delivered. */
             receipt: components["schemas"]["Receipt"] | null;
+            /**
+             * Sender Photo Url
+             * @description On the other side's messages: their photo as a presigned GET URL, valid DOWNLOAD_URL_TTL_SECONDS (the pro's profile photo, the customer's ID photo), of its privacy-safe copy: an opaque key, metadata stripped. Null when they have none, until the copy is ready (minutes after the photo is set), when their account was deleted, and when the storage cannot sign it (logged). Null on the caller's own messages (sender me): the app has the caller's photo from GET /v1/auth/me. Always sent; optional in the schema so clients built before it keep compiling.
+             */
+            sender_photo_url?: string | null;
             /** @description contact_details_hidden when something in the text was masked (redacted is true): the app tells the sender that contact details are not shared in the chat. Null otherwise. */
             warning: components["schemas"]["ChatWarning"] | null;
         };
@@ -8472,6 +8665,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description pending_uploads_too_large: this upload would put the account's uploads that nothing uses yet over UPLOAD_PENDING_MAX_BYTES; use them, or wait for unused ones to clear (a day). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description upload_invalid: content type not allowed for the purpose, or size out of range; validation_error: malformed body. */
             422: {
                 headers: {
@@ -8486,6 +8688,15 @@ export interface operations {
                 headers: {
                     /** @description Seconds until the current limit window ends. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description uploads_unavailable: the account's pending uploads could not be counted; retry. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -8666,7 +8877,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description zip_not_served: the address ZIP is outside the active service areas (offer the waitlist); invalid_category: unknown or inactive category, or one whose questions cannot be read right now (send the request without a category); invalid_intake_answers: intake_answers do not fit the category's intake_questions (an unknown key, a missing required one, a value of the wrong type or out of range), or are not empty without a category; invalid_media: a media key that is not the caller's own request_media upload, a duplicate, a key already used, or too many; validation_error: any other invalid field (past date, intake answers too large, address format, unknown fields such as urgency, an Idempotency-Key that is not a UUID). */
+            /** @description zip_not_served: the address ZIP is outside the active service areas (offer the waitlist); invalid_category: unknown or inactive category, or one whose questions cannot be read right now (send the request without a category); invalid_intake_answers: intake_answers do not fit the category's intake_questions (an unknown key, a missing required one, a value of the wrong type or out of range), or are not empty without a category; invalid_media: a media key that is not the caller's own request_media upload, a duplicate, a key already used, or too many; upload_expired: a media upload issued more than JOB_PHOTO_ATTACH_MAX_AGE_MINUTES (12 h) ago, which the orphan sweep may have deleted: upload it again; validation_error: any other invalid field (past date, intake answers too large, address format, unknown fields such as urgency, an Idempotency-Key that is not a UUID). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9513,6 +9724,17 @@ export interface operations {
             /** @description The request is invalid. */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many status reads; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds until the current limit window ends. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -11184,6 +11406,142 @@ export interface operations {
             };
             /** @description route_unavailable: the route cannot be computed right now (the route provider is down, slow or not configured); the pro's position is still there to show. location_unavailable: the store must not hold positions (a deploy problem), as on the position's own route. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_job_live_v1_jobs__job_id__live_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobLiveOut"];
+                };
+            };
+            /** @description invalid_token: missing or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers and pros have jobs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no job with this id of which the caller is the customer or the pro. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description job_not_live: the job is not under way: not on the way yet, or past the customer's confirmation (or cancelled, refunded, disputed). Stop following it. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    keep_live_activity_token_v1_jobs__job_id__live_token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveActivityTokenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_token: missing or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers follow their job this way. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no job of the caller with this id. device_not_found: no device of the caller has this Expo push token; register the device first (PUT /v1/devices). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description job_not_live: the job is not under way; end the activity instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a push token of the wrong shape, or an unknown field. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14354,6 +14712,82 @@ export interface operations {
                 };
             };
             /** @description rate_limited: too many cancels by this pro in the window; Retry-After says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_request_v1_requests__request_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestCancellationOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers cancel their requests. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no request of the caller with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description cancel_not_allowed (the job cancel's code): a quote was accepted, and either the request has a job (the message names POST /v1/jobs/{job_id}/cancel, where the fee rule applies) or its payment is in progress; or the request expired. Nothing was changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a request_id that is not a UUID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many previews or cancels by this customer in the window; Retry-After says when to try again. */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -27,7 +27,7 @@ import {
   type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, Pressable, useColorScheme, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 
@@ -85,6 +85,11 @@ if (liveMapConfig.accessToken) {
 
 /** Mapbox Standard: streets and their names, places, landmarks and 3D buildings. */
 export const STANDARD_STYLE_URL = "mapbox://styles/mapbox/standard";
+/**
+ * The light preset, always: the night preset (the phone's dark mode) draws the map nearly black,
+ * with no streets or labels read at a glance, and the map is the customer's way to the pro.
+ */
+export const LIGHT_PRESET = "day";
 /** Everything Standard can show of the city stays on: the customer finds their way by it. */
 export const STANDARD_CONFIG = {
   showRoadLabels: true,
@@ -200,7 +205,6 @@ export type LiveMapProps = {
 export function LiveMap({ fix, stale, active, route, height, cards, onUnavailable }: LiveMapProps) {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
-  const lightPreset = useColorScheme() === "dark" ? "night" : "day";
   const { width } = useWindowDimensions();
   const camera = useRef<ComponentRef<typeof Camera>>(null);
   const van = useRef<ShapeSource>(null);
@@ -413,7 +417,11 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
         }}
         testID="live-map-view"
       >
-        <StyleImport id="basemap" existing config={{ ...STANDARD_CONFIG, lightPreset }} />
+        <StyleImport
+          id="basemap"
+          existing
+          config={{ ...STANDARD_CONFIG, lightPreset: LIGHT_PRESET }}
+        />
         <Camera ref={camera} defaultSettings={initial.camera} />
         <CameraGestureObserver
           onCameraChanged={({ nativeEvent }) => {

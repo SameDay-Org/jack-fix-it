@@ -11,7 +11,7 @@ import { liftSplash } from "./splash";
 /**
  * What the root layout shows: the session gate, with the toasts over it, under the launch intro.
  * While the intro owns the screen the covered content is hidden from assistive technology, so a
- * screen reader finds one headline and the Skip control. The native splash is released on every
+ * screen reader finds one headline. The native splash is released on every
  * path: the intro's first final frame, its exit (any reason), and a guard here at `launchMaxMs`
  * at the latest, independent of the intro's lifecycle.
  */

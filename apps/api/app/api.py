@@ -8,6 +8,7 @@ from app.modules.addresses.router import router as addresses_router
 from app.modules.auth.router import router as auth_router
 from app.modules.cancellations.router import customer_router as cancel_customer_router
 from app.modules.cancellations.router import pro_router as cancel_pro_router
+from app.modules.cancellations.router import request_router as cancel_request_router
 from app.modules.categories.router import router as categories_router
 from app.modules.chat.router import flags_router as chat_flags_router
 from app.modules.chat.router import router as chat_router
@@ -21,6 +22,7 @@ from app.modules.earnings.router import router as earnings_router
 from app.modules.geo.router import router as geo_router
 from app.modules.interest.router import router as interest_router
 from app.modules.jobs.router import customer_router as customer_jobs_router
+from app.modules.jobs.router import live_router as job_live_router
 from app.modules.jobs.router import location_router as job_location_router
 from app.modules.jobs.router import route_router as job_route_router
 from app.modules.jobs.router import router as jobs_router
@@ -78,6 +80,7 @@ v1_router.include_router(customer_jobs_router)
 v1_router.include_router(jobs_router)
 v1_router.include_router(job_location_router)
 v1_router.include_router(job_route_router)
+v1_router.include_router(job_live_router)
 v1_router.include_router(chat_router)
 v1_router.include_router(staff_chat_router)
 v1_router.include_router(chat_flags_router)
@@ -97,6 +100,7 @@ v1_router.include_router(reviews_router)
 v1_router.include_router(dispute_customer_router)
 v1_router.include_router(cancel_customer_router)
 v1_router.include_router(cancel_pro_router)
+v1_router.include_router(cancel_request_router)
 v1_router.include_router(dispute_pro_router)
 v1_router.include_router(earnings_router)
 v1_router.include_router(staff_disputes_router)

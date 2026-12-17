@@ -3,6 +3,7 @@ import "@/i18n";
 import { waitFor } from "@testing-library/react-native";
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
+import { AppState } from "react-native";
 
 import { ApiError, apiPut, NetworkError, SessionExpiredError } from "@/api";
 import { tokens } from "@/theme";
@@ -150,6 +151,32 @@ describe("the location task", () => {
     at(12 * SECOND);
     await deliver([fix(NOW + 12 * SECOND)]);
     expect(pings()).toHaveLength(2);
+  });
+
+  // #597: the customer's Live Activity follows the pro, so the position must not stop with the app.
+  it("keeps sending the on-the-way job's position while the app is in the background", async () => {
+    const before = AppState.currentState;
+    await shareJob(JOB_ID, 1);
+    Object.defineProperty(AppState, "currentState", { value: "background", configurable: true });
+    try {
+      await deliver([fix(NOW)]);
+      at(10 * SECOND);
+      await deliver([fix(NOW + 10 * SECOND)]);
+      at(20 * SECOND);
+      await deliver([fix(NOW + 20 * SECOND)]);
+
+      expect(pings()).toHaveLength(3);
+      [0, 10, 20].forEach((seconds, index) =>
+        expect(sent(index)).toEqual(
+          expect.objectContaining({ recorded_at: new Date(NOW + seconds * SECOND).toISOString() }),
+        ),
+      );
+      expect(pings().every(([, , options]) => options?.params?.job_id === JOB_ID)).toBe(true);
+      expect(stops()).toBe(0);
+      expect(sharedJobId()).toBe(JOB_ID);
+    } finally {
+      Object.defineProperty(AppState, "currentState", { value: before, configurable: true });
+    }
   });
 
   it("never sends a second ping while one is on its way", async () => {

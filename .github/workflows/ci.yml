@@ -23,9 +23,19 @@ env:
 jobs:
   # Each job's timeout-minutes is about twice its slowest healthy green run (#364), so a
   # stuck job fails instead of blocking reviews for an hour.
+  # The API's tests run in two jobs at once, each with half of the test files (#613: one job
+  # reached its 25-minute limit). tests/sharding.py makes the split from the files alone, so
+  # both jobs agree, and tests/test_sharding.py proves the two halves are the whole suite.
+  # The checks before the tests run once, in the first job. Standard runners only.
   api:
+    name: api (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # green runs: median 7, slowest 12.3 min
+    timeout-minutes: 25 # one job ran all the tests: median 7, slowest 23 min (#613)
+    strategy:
+      # Both halves report even when one fails, so a review sees every failure at once.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     defaults:
       run:
         working-directory: apps/api
@@ -50,6 +60,7 @@ jobs:
       APP_ENV: test
       DATABASE_URL: postgresql://jack:jack@127.0.0.1:5432/jack
       REDIS_URL: redis://127.0.0.1:6379/0
+      PYTEST_SHARD: ${{ matrix.shard }}/2
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0 (no moving major tag)
@@ -57,32 +68,91 @@ jobs:
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
       - run: uv sync
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run mypy .
+      - if: matrix.shard == 1
+        run: uv run ruff check .
+      - if: matrix.shard == 1
+        run: uv run ruff format --check .
+      - if: matrix.shard == 1
+        run: uv run mypy .
       # The demo video's scripts (docs/demo-video.md) run in this environment and follow the
       # same rules; tests/test_demo_seed.py runs the seed itself.
       - name: Demo scripts (lint, format, types)
+        if: matrix.shard == 1
         run: |
           uv run ruff check ../../scripts/demo
           uv run ruff format --check ../../scripts/demo
           uv run mypy ../../scripts/demo
       - name: Migrations upgrade, downgrade, upgrade
+        if: matrix.shard == 1
         run: uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
       # The media copy tests run ffmpeg and ffprobe (#173); in CI they fail without them.
+      # Their .deb files are cached per runner image (#626): with the cache, nothing comes from
+      # the apt mirror, which has timed out on both shards (#364, #613). A new runner image
+      # misses the cache once and fetches as below; a cached install that fails also falls
+      # back to the fetch.
+      # The runner image names the cache: without its name and version there is no cache (a
+      # shared key could hold packages fetched for another image), and the fetch below runs.
+      - name: ffmpeg cache key
+        id: ffmpeg-key
+        run: |
+          if [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ]; then
+            echo "key=ffmpeg-debs-$ImageOS-$ImageVersion-v1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ImageOS or ImageVersion is not set: ffmpeg comes from the apt mirror, uncached (#626)."
+          fi
+      - name: Restore the ffmpeg packages
+        id: ffmpeg-cache
+        if: steps.ffmpeg-key.outputs.key != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
+      - name: Install ffmpeg from the cache
+        id: ffmpeg-cached
+        if: steps.ffmpeg-cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -o pipefail  # a tool that does not run fails the step, piped or not
+          sudo DEBIAN_FRONTEND=noninteractive dpkg -i ~/ffmpeg-debs/*.deb
+          dpkg-query -W ffmpeg
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
       # When the runner's Ubuntu mirror stops resolving, apt crawls for up to an hour (#364).
       # Each attempt's downloads get a time limit; a failed attempt is retried and reuses the
-      # .deb files it already downloaded.
+      # .deb files it already downloaded. A successful fetch keeps its .deb files for the cache.
       - name: Install ffmpeg
+        id: ffmpeg-fetch
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' || steps.ffmpeg-cached.outcome == 'failure'
         timeout-minutes: 10
         env:
           ATTEMPTS: "3"
           ATTEMPT_TIMEOUT: 150s # update + download of one attempt; healthy runs take 10-180 s
+          CACHED_INSTALL: ${{ steps.ffmpeg-cached.outcome }}
         run: |
+          if [ "$CACHED_INSTALL" = "failure" ]; then
+            echo "::warning::The cached ffmpeg packages did not install; fetching them from the apt mirror (#626)."
+          fi
           fetch_packages() {
             sudo DEBIAN_FRONTEND=noninteractive timeout --kill-after=10s "$ATTEMPT_TIMEOUT" bash -c '
               apt-get -q -o Acquire::Retries=3 update &&
               apt-get -q -y -o Acquire::Retries=3 --no-install-recommends --download-only install ffmpeg'
+          }
+          # Every .deb apt fetched goes to the cache, or none: a half copy is never saved.
+          keep_for_cache() {
+            local debs=(/var/cache/apt/archives/*.deb)
+            if [ ! -e "${debs[0]}" ]; then
+              echo "::notice::apt fetched no ffmpeg package (the image had them all): nothing to cache."
+              return 0
+            fi
+            mkdir -p ~/ffmpeg-debs
+            if cp "${debs[@]}" ~/ffmpeg-debs/ &&
+              [ "$(find ~/ffmpeg-debs -maxdepth 1 -name '*.deb' | wc -l)" -eq "${#debs[@]}" ]; then
+              echo "cache=yes" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::The fetched ffmpeg packages could not all be copied: not cached (#626)."
+              rm -rf ~/ffmpeg-debs
+            fi
           }
           # Installs only what fetch_packages downloaded: no network, so no time limit.
           install_from_cache() {
@@ -93,6 +163,7 @@ jobs:
             { fetch_packages && install_from_cache; } || rc=$?
             if [ "$rc" -eq 0 ]; then
               dpkg-query -W ffmpeg
+              keep_for_cache
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then
@@ -103,7 +174,17 @@ jobs:
           done
           echo "::error::Install ffmpeg failed $ATTEMPTS times (last exit $rc): the runner's apt mirror is unreachable or too slow. Re-run the job (#364)."
           exit 1
-      - run: uv run pytest
+      # Saved as soon as the fetch worked, whatever the tests do next; the shard that saves second
+      # only warns that the key is taken.
+      - name: Save the ffmpeg packages
+        if: steps.ffmpeg-key.outputs.key != '' && steps.ffmpeg-fetch.outputs.cache == 'yes'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
+      - name: Tests (half ${{ matrix.shard }} of 2)
+        run: uv run pytest
 
   js:
     runs-on: ubuntu-latest

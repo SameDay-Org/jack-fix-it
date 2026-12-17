@@ -44,7 +44,7 @@ jest.mock("@/api", () => jest.requireActual("./helpers").apiMock());
 jest.mock("expo-router", () => jest.requireActual("./helpers").routerMock);
 // Root manual mock (apps/mobile/__mocks__): named here so the test and the screen share one instance.
 jest.mock("expo-haptics");
-jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
   () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
@@ -723,6 +723,19 @@ describe("cancelling the job (#69)", () => {
       pathname: "/jobs/[id]/cancel",
       params: { id: JOB_ID },
     });
+  });
+
+  it("draws Cancel job as Message's twin: one kit button, size and label style", async () => {
+    await open(onTheWay());
+    const message = screen.getByTestId("chat-entry");
+    const cancel = screen.getByTestId("pro-job-cancel");
+    // The same classes give the same height, width (both stretch: no self-start) and text size.
+    expect(cancel.props.className).toBe(message.props.className);
+    expect(cancel.props.className).toContain("min-h-12");
+    expect(cancel.props.className).not.toContain("self-start");
+    expect(within(cancel).getByText("Cancel job").props.className).toBe(
+      within(message).getByText(/^Message /).props.className,
+    );
   });
 
   it.each([

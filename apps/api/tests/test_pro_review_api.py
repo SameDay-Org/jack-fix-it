@@ -940,6 +940,33 @@ async def test_an_approval_is_refused_with_what_is_missing(
     assert await audit_rows(db_session) == []
 
 
+@pytest.mark.parametrize("status", [ProDocumentStatus.PENDING, ProDocumentStatus.REJECTED])
+async def test_an_optional_background_check_never_blocks_an_approval(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    status: ProDocumentStatus,
+) -> None:
+    """Optional (Cesar, 2026-12-14): staff read it in the detail, and a background check still
+    pending or rejected keeps nothing from an approval that has the ID and insurance."""
+    pro, _, _ = await ready_pro(db_session)
+    check = await add_document(db_session, pro, ProDocumentType.BACKGROUND_CHECK, status)
+
+    detail = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.agent.headers)
+    response = await db_client.post(decision_url(pro), json=APPROVE, headers=world.admin.headers)
+
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert (str(check.id), "background_check") in {
+        (d["id"], d["doc_type"]) for d in body["documents"]
+    }
+    assert body["required_types"] == ["id", "insurance"]
+    assert body["missing_types"] == []
+    assert body["approval_blockers"] == []
+    assert response.status_code == 200, response.text
+    assert (await profile_of(db_session, pro)).verification_status is ProVerificationStatus.APPROVED
+
+
 async def test_an_expired_document_does_not_block_while_another_approved_one_is_valid(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:

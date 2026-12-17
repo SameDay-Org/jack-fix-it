@@ -6,7 +6,15 @@ export type ProDocument = MyDocuments["documents"][number];
 export type DocumentType = ProDocument["doc_type"];
 
 /** Every type the API knows, in the order the screen lists the ones that are not required. */
-export const DOCUMENT_TYPES: readonly DocumentType[] = ["id", "license", "insurance"];
+export const DOCUMENT_TYPES: readonly DocumentType[] = [
+  "id",
+  "license",
+  "insurance",
+  "background_check",
+];
+
+/** Listed even when the API does not require it and none was sent: an optional background check. */
+const ALWAYS_LISTED: readonly DocumentType[] = ["background_check"];
 
 export const isDocumentType = (value: unknown): value is DocumentType =>
   DOCUMENT_TYPES.some((type) => type === value);
@@ -19,6 +27,8 @@ export type DocumentRow = {
   state: DocumentState;
   /** The latest document of the type; none while it is missing. */
   document: ProDocument | undefined;
+  /** The API requires it (`required_types`); any other type the screen offers is optional. */
+  required: boolean;
 };
 
 /** One type's row: its latest document decides the state (a superseded one counts as none). */
@@ -28,18 +38,20 @@ export function documentRow(data: MyDocuments, type: DocumentType): DocumentRow 
   );
   const state: DocumentState =
     document === undefined || document.status === "superseded" ? "missing" : document.status;
-  return { type, state, document };
+  return { type, state, document, required: data.required_types.includes(type) };
 }
 
 /**
- * The rows of the list: the required types in the API's order, then any other type the pro has
- * a document of (a license sent before its category was dropped).
+ * The rows of the list: the required types in the API's order, then the optional ones: a
+ * background check always, and any other type the pro has a document of (a license sent before
+ * its category was dropped).
  */
 export function documentRows(data: MyDocuments): DocumentRow[] {
   const others = DOCUMENT_TYPES.filter(
     (type) =>
       !data.required_types.includes(type) &&
-      data.documents.some((document) => document.doc_type === type),
+      (ALWAYS_LISTED.includes(type) ||
+        data.documents.some((document) => document.doc_type === type)),
   );
   return [...data.required_types, ...others].map((type) => documentRow(data, type));
 }
@@ -60,8 +72,9 @@ export function withSubmitted(data: MyDocuments, document: ProDocument): MyDocum
   };
 }
 
-/** An ID has no expiry to give; a license and an insurance policy may. */
-export const takesExpiry = (type: DocumentType): boolean => type !== "id";
+/** A license and an insurance policy may have an expiry to give; an ID and a background check have none. */
+export const takesExpiry = (type: DocumentType): boolean =>
+  type === "license" || type === "insurance";
 
 const DATE_DIGITS = 8;
 

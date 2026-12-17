@@ -47,7 +47,12 @@ const FILE_LINK =
 type CatalogCategory = components["schemas"]["CategoryOut"];
 
 const TERM = "text-gray-500";
-const FACTS = "grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm";
+/**
+ * A card's label and value pairs. The label column fits its text up to 40% of the card, then
+ * wraps (#593): an `auto` column let a long intake question take the whole row at 390 px, which
+ * squeezed its answer to one letter per line and scrolled the page sideways.
+ */
+const FACTS = "grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm";
 
 /**
  * The active categories with their intake questions; none when the API cannot say. They name
@@ -139,6 +144,9 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
   }
 
   const links = contactLinks(card.customer);
+  // A deleted customer's email comes as null (#594), so the card says so and offers no link.
+  // Typed as nullable here so the page handles it whatever the generated type says.
+  const email: string | null = card.customer.email;
   // A deleted account (#97) has no name any more: the API flags it and the card says so.
   const name = card.customer_deleted
     ? t("admin.deletedUser")
@@ -275,7 +283,7 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
             {card.customer.phone ?? t("admin.requests.customer.noPhone")}
           </dd>
           <dt className={TERM}>{t("admin.requests.customer.email")}</dt>
-          <dd className="break-all">{card.customer.email}</dd>
+          <dd className="break-all">{email ?? t("admin.requests.customer.noEmail")}</dd>
           <dt className={TERM}>{t("admin.requests.customer.language")}</dt>
           <dd>{card.customer.language.toUpperCase()}</dd>
           <dt className={TERM}>{t("admin.requests.customer.address")}</dt>

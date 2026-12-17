@@ -1,6 +1,6 @@
 """The sweep of safe copies left pending (#473): the net under the copy tasks of request media
-(#173), job photos (#298) and dispute photos (#75), which share one copier
-(app.modules.requests.media_copies).
+(#173), job photos (#298), dispute photos (#75) and profile photos (#655), which share one
+copier (app.modules.requests.media_copies).
 
 A row stays pending when an outage of the storage, or of ffmpeg, outlasted its copy's tries
 (media_sanitize_postponed), or when its copy was never queued (Redis down at the commit). Every
@@ -8,9 +8,9 @@ MEDIA_SANITIZE_RESWEEP_MINUTES this cron reads, per kind, the oldest rows still 
 MEDIA_SANITIZE_RESWEEP_AFTER_MINUTES after they were attached and queues their copy again,
 through each module's own task:
 
-- request media by its request (the task copies every pending row of the request), job and
-  dispute photos one photo at a time, under a job id per row, so a repeated sweep's task dedupes
-  against its own (#491 round 1);
+- request media by its request (the task copies every pending row of the request); job,
+  dispute and profile photos one photo at a time, under a job id per row, so a repeated
+  sweep's task dedupes against its own (#491 round 1);
 - a row another run holds now (its claim in app.modules.media.copy_store) is left to it;
 - fair progress (#491 rounds 1 to 3): it reads up to SCAN_FACTOR times
   MEDIA_SANITIZE_RESWEEP_BATCH_SIZE of the oldest rows per kind, skips the units (a request, a
@@ -46,6 +46,11 @@ from app.modules.disputes.photos import stale_pending_photos as stale_dispute_ph
 from app.modules.jobs.photos import JobPhotoRows, enqueue_photo_sanitize
 from app.modules.jobs.photos import stale_pending_photos as stale_job_photos
 from app.modules.media.copy_store import MediaCopyStore, RedisMediaCopyStore, row_key
+from app.modules.profile_photos.service import (
+    ProfilePhotoRows,
+    enqueue_profile_photo_sanitize,
+    stale_pending_profile_photos,
+)
 from app.modules.requests.media_copies import (
     REQUEST_MEDIA_ROWS,
     MediaCopyConfig,
@@ -113,6 +118,7 @@ class _Kind:
 _REQUESTS: Final = _Kind("requests", REQUEST_MEDIA_ROWS.parent_field, per_row=False)
 _JOBS: Final = _Kind("jobs", JobPhotoRows.parent_field, per_row=True)
 _DISPUTES: Final = _Kind("disputes", DisputePhotoRows.parent_field, per_row=True)
+_PROFILE_PHOTOS: Final = _Kind("profile_photos", ProfilePhotoRows.parent_field, per_row=True)
 
 
 def store_of(ctx: dict[str, Any], settings: Settings) -> MediaCopyStore:
@@ -136,7 +142,7 @@ async def requeue_stale_media_copies(
     limit = settings.media_sanitize_resweep_batch_size
     timeout = settings.job_enqueue_timeout_seconds
     keep = int(history_keep(settings).total_seconds())
-    counts = {"requests": 0, "jobs": 0, "disputes": 0, "failed": 0}
+    counts = {"requests": 0, "jobs": 0, "disputes": 0, "profile_photos": 0, "failed": 0}
     try:
         async with sessions() as session:
             scan = limit * SCAN_FACTOR
@@ -144,6 +150,7 @@ async def requeue_stale_media_copies(
                 _REQUESTS: await stale_pending_request_media(session, now - window, scan),
                 _JOBS: await stale_job_photos(session, now - window, scan),
                 _DISPUTES: await stale_dispute_photos(session, now - window, scan),
+                _PROFILE_PHOTOS: await stale_pending_profile_photos(session, now - window, scan),
             }
         store = store_of(ctx, settings)
         chosen = {
@@ -173,7 +180,9 @@ def _enqueue(queue: JobQueue, kind: _Kind, unit: _Unit, timeout: float) -> Await
         return enqueue_sanitize(queue, unit.parent_id, timeout)
     if kind is _JOBS:
         return enqueue_photo_sanitize(queue, unit.parent_id, unit.row_ids, timeout)
-    return enqueue_dispute_photo_sanitize(queue, unit.parent_id, unit.row_ids, timeout)
+    if kind is _DISPUTES:
+        return enqueue_dispute_photo_sanitize(queue, unit.parent_id, unit.row_ids, timeout)
+    return enqueue_profile_photo_sanitize(queue, unit.parent_id, unit.row_ids, timeout)
 
 
 async def _choose(

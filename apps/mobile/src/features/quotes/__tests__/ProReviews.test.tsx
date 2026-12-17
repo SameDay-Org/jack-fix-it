@@ -150,10 +150,14 @@ describe("ProReviews", () => {
   });
 
   it("a pro the API no longer shows (404) leaves no section", async () => {
-    answers.set(undefined, new ApiError(404, "not_found"));
+    // The first page is held until the loading state was read: a 404 answered at once can land
+    // inside render, and the placeholder is gone before the test looks (CI, 2026-12-02).
+    const pending = deferred<PublicReviewPage>();
+    answers.set(undefined, pending.promise);
     await renderReviews();
     // The section is there while the first page loads, then goes once the API said 404.
     expect(screen.getByTestId("pro-profile-reviews-loading")).toBeTruthy();
+    await act(async () => pending.reject(new ApiError(404, "not_found")));
     await waitFor(() => expect(screen.queryByTestId("pro-profile-reviews")).toBeNull());
     expect(calls()).toHaveLength(1);
   });

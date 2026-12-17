@@ -37,6 +37,9 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
     "redispatch_max_age_days": None,
     "redispatch_batch_size": None,
     "redispatch_retry_minutes": None,
+    "profile_photo_copy_minutes": 60,
+    "profile_photo_copy_batch_size": None,
+    "profile_photo_copy_timeout_seconds": None,
 }
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
@@ -181,6 +184,9 @@ class Settings(BaseSettings):
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
     sentry_dsn: str | None = None
     health_check_timeout_seconds: float = Field(default=2.0, gt=0)
+    # Largest request body in bytes (#523), refused with 413 before it is read. The Stripe
+    # webhooks read up to stripe_webhook_max_body_bytes instead.
+    http_max_body_bytes: int = Field(default=262_144, gt=0)
     # Required in staging and production; without it, auth endpoints answer a generic 500.
     jwt_secret: SecretStr | None = None
     access_token_ttl_seconds: int = Field(default=900, gt=0)
@@ -223,20 +229,36 @@ class Settings(BaseSettings):
     # The worker's own transfers (#173): seconds to connect, and to wait for each read.
     s3_connect_timeout_seconds: float = Field(default=10.0, gt=0)
     s3_read_timeout_seconds: float = Field(default=60.0, gt=0)
+    # The API's own calls (#529: the pending uploads' listing, inside a request): short, with
+    # few attempts, so a stalled storage answers 503 fast and frees its thread. And the most
+    # one listing may take in all, whatever its pages.
+    s3_request_connect_timeout_seconds: float = Field(default=2.0, gt=0)
+    s3_request_read_timeout_seconds: float = Field(default=5.0, gt=0)
+    s3_request_max_attempts: int = Field(default=2, ge=1)
+    upload_pending_list_timeout_seconds: float = Field(default=10.0, gt=0)
     upload_url_ttl_seconds: int = Field(default=300, gt=0)
+    # How long after its URL ends an issued upload still counts against the pending uploads'
+    # ceiling (#529; the Foreman 2026-11-24, the Vault's N1): storage checks a URL when the
+    # upload starts, so one begun in time can still be landing. The longest the app waits for
+    # one PUT: 120 s plus the file at 128 KiB/s (apps/mobile/src/api/config.ts), about 920 s
+    # for a 100 MiB video.
+    upload_grant_grace_seconds: int = Field(default=1_200, ge=0)
     download_url_ttl_seconds: int = Field(default=300, gt=0)
     upload_max_image_bytes: int = Field(default=10 * MIB, gt=0)
     upload_max_video_bytes: int = Field(default=100 * MIB, gt=0)
     upload_max_document_bytes: int = Field(default=15 * MIB, gt=0)
-    # Upload URLs one user may get per window (#529): each lets them store up to the
-    # purpose's largest size.
+    # Upload URLs one user may get per window (#529; Cesar 2026-11-23: 30 an hour): each lets
+    # them store up to the purpose's largest size. And the most bytes of one user's uploads that
+    # nothing holds yet (stored and not attached, or issued and not landed): past it, 413.
     upload_url_limit: int = Field(default=30, gt=0)
-    upload_url_window_seconds: int = Field(default=600, gt=0)
+    upload_url_window_seconds: int = Field(default=3_600, gt=0)
+    upload_pending_max_bytes: int = Field(default=200 * MIB, gt=0)
     # The worker's sweep of uploads no row references (#191): what it does (dry_run only counts
     # and logs; delete removes them), the age an upload must reach before it may count as
     # orphaned, how often it runs (a cron, in minutes of the hour), and the longest one run may
-    # take (ARQ stops it there; the next run starts over).
-    orphan_upload_mode: OrphanUploadMode = "dry_run"
+    # take (ARQ stops it there; the next run starts over). Delete by default (#529; Cesar
+    # 2026-11-23): an upload nothing holds after 24 hours goes.
+    orphan_upload_mode: OrphanUploadMode = "delete"
     orphan_upload_min_age_hours: int = Field(default=24, ge=1)
     orphan_upload_sweep_minutes: int = Field(default=60, ge=1, le=60)
     orphan_upload_sweep_timeout_seconds: int = Field(default=1_800, gt=0)
@@ -276,7 +298,7 @@ class Settings(BaseSettings):
     # Email through Resend (D4.3, #27). Required in staging and production; without them, the
     # reset code is never sent (logged as an error).
     resend_api_key: SecretStr | None = None
-    # The sender, e.g. "Jack Fix It <no-reply@...>" on a domain verified in Resend.
+    # The sender, e.g. "John Got It <no-reply@johngotit.com>" on a domain verified in Resend.
     email_from: str | None = None
     resend_timeout_seconds: float = Field(default=5.0, gt=0)
     # Password reset by emailed code (#27): how long a code lives, how many tries it allows,
@@ -343,6 +365,15 @@ class Settings(BaseSettings):
     media_sanitize_resweep_after_minutes: int = Field(default=60, gt=0)
     media_sanitize_resweep_batch_size: int = Field(default=100, gt=0)
     media_sanitize_resweep_timeout_seconds: int = Field(default=120, gt=0)
+    # Profile photos' safe copies (#655): the other party of a job is shown a profile photo only
+    # as its safe copy. Every PROFILE_PHOTO_COPY_MINUTES (a cron, minutes of the hour) the
+    # worker adds the copy of up to PROFILE_PHOTO_COPY_BATCH_SIZE photos that have none (the
+    # backfill of existing photos, then each new one) and queues it, then deletes up to as many
+    # copies of photos no longer shown, in at most PROFILE_PHOTO_COPY_TIMEOUT_SECONDS. An
+    # invalid value is the default (_FALLBACK_INT_SETTINGS).
+    profile_photo_copy_minutes: int = Field(default=5, ge=1, le=60)
+    profile_photo_copy_batch_size: int = Field(default=100, gt=0)
+    profile_photo_copy_timeout_seconds: int = Field(default=240, gt=0)
     # Characters of a request's description shown in a pro's opportunities list (#49).
     opportunity_excerpt_chars: int = Field(default=160, gt=0)
     # Pro profile (D6.1, #36): the most categories and service areas one pro may list.
@@ -572,7 +603,8 @@ class Settings(BaseSettings):
     # The oldest job_photo upload a job accepts, by the time its key was issued (#298). At most
     # half of ORPHAN_UPLOAD_MIN_AGE_HOURS (checked below; the api and the worker must share both
     # values): the sweep only deletes older uploads, so a key attach accepted was referenced
-    # long before the sweep can pick it (orphans.py).
+    # long before the sweep can pick it (orphans.py). A new request's media follow the same
+    # rule (#529; the Foreman 2026-11-24, the Vault's N2), as dispute photos do.
     job_photo_attach_max_age_minutes: int = Field(default=720, gt=0)
     # Job confirmation (#66, #67; Cesar 2026-10-29, epic #272): once the pro marks the job done,
     # the customer has this many hours to confirm it (or report a problem); a job still completed
@@ -635,6 +667,29 @@ class Settings(BaseSettings):
     route_refresh_distance_m: float = Field(default=100.0, ge=0)
     route_max_points: int = Field(default=500, ge=2)
     route_max_steps: int = Field(default=30, gt=0)
+    # The live job view (#596): an ETA from a pro's position older than this is not shown.
+    live_position_max_age_seconds: int = Field(default=120, gt=0)
+    # The live updates (#596 PR 2b): an ETA change in whole minutes goes out at most this often
+    # (a stage change at once); what was last sent is kept this long per job.
+    live_update_interval_seconds: int = Field(default=60, gt=0)
+    live_update_state_ttl_seconds: int = Field(default=86_400, gt=0)
+    # How long one run of the live updates' cron may take (it runs every minute).
+    live_update_sweep_timeout_seconds: int = Field(default=50, gt=0)
+    # Near the customer (#597, Cesar 2026-12-06): while the road left is at most this many
+    # metres, each position the pro sends may bring an update, at most one per job every
+    # LIVE_UPDATE_NEAR_INTERVAL_SECONDS, moved or not.
+    live_update_near_meters: int = Field(default=2000, gt=0)
+    live_update_near_interval_seconds: int = Field(default=15, gt=0)
+    # APNs for the Live Activities (#597), on the worker: the key's id, the team's id, the
+    # production build's bundle id (the other builds add their suffix,
+    # integrations/live_updates.py) and the .p8 key's contents. Until all four are set no
+    # Live Activity update is sent (logged). True sends to APNs's sandbox: only for builds
+    # signed for development (installed from Xcode).
+    apns_key_id: str | None = None
+    apns_team_id: str | None = None
+    apns_bundle_id: str | None = None
+    apns_private_key: SecretStr | None = None
+    apns_use_sandbox: bool = False
     # Geocode on save (#384): true gives a request's address its point once, when the request
     # is made, with Mapbox's PERMANENT geocoding (the only kind that may be stored), so its
     # route asks for no geocoding. Mapbox bills that kind apart and refuses it to an account
@@ -732,6 +787,9 @@ class Settings(BaseSettings):
     # Onboarding links one pro may ask for per window.
     payouts_onboarding_link_limit: int = Field(default=10, gt=0)
     payouts_onboarding_link_window_seconds: int = Field(default=600, gt=0)
+    # Status reads one pro may make per window (#524): each one is a Stripe read.
+    payouts_status_limit: int = Field(default=30, gt=0)
+    payouts_status_window_seconds: int = Field(default=600, gt=0)
 
     @field_validator("database_url")
     @classmethod
@@ -826,6 +884,10 @@ class Settings(BaseSettings):
         "public_api_url",
         "location_redis_url",
         "mapbox_access_token",
+        "apns_key_id",
+        "apns_team_id",
+        "apns_bundle_id",
+        "apns_private_key",
         mode="before",
     )
     @classmethod
@@ -922,6 +984,20 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _pending_uploads_hold_the_largest_one(self) -> Self:
+        # A ceiling under one upload's own maximum would refuse that upload every time (#529).
+        largest = max(
+            self.upload_max_image_bytes,
+            self.upload_max_video_bytes,
+            self.upload_max_document_bytes,
+        )
+        if self.upload_pending_max_bytes < largest:
+            raise ValueError(
+                "UPLOAD_PENDING_MAX_BYTES must be at least the largest UPLOAD_MAX_*_BYTES"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _job_photo_attach_window_before_sweep(self) -> Self:
         # Disjoint windows (#298): an upload old enough to be swept is far too old to attach.
         if 2 * self.job_photo_attach_max_age_minutes > 60 * self.orphan_upload_min_age_hours:
@@ -984,6 +1060,12 @@ class Settings(BaseSettings):
     def _list_default_within_max(self) -> Self:
         if self.request_list_default_limit > self.request_list_max_limit:
             raise ValueError("REQUEST_LIST_DEFAULT_LIMIT must not exceed REQUEST_LIST_MAX_LIMIT")
+        return self
+
+    @model_validator(mode="after")
+    def _body_cap_holds_the_intake(self) -> Self:
+        if self.http_max_body_bytes < self.request_intake_max_bytes:
+            raise ValueError("HTTP_MAX_BODY_BYTES must be at least REQUEST_INTAKE_MAX_BYTES")
         return self
 
     @model_validator(mode="after")
