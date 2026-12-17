@@ -25,6 +25,7 @@ Same Day Auto Group LLC, doing business as John Got It, operates the Platform. Q
 - **Customers:** service requests, the intake answers, the service address and any saved addresses, photos you upload to a request or a job, dispute reports, chat messages, reviews, and your payment method details as held by our payment provider.
 - **Pros:** your business or sole-proprietor details, the categories you offer, your service areas, your profile and photos, your license and insurance information where a category requires it, your identity and bank details for payouts (collected and held by Stripe), your quotes, your availability, and your documents for verification.
 - **Support:** messages and attachments you send to us, and any information needed to answer them.
+- **Support form:** if you write to us through the support form on our website without an account, we collect your name, your e-mail address, and your message. We use them only to answer you, and only our support team sees them. We keep them until you ask us to delete them, or for as long as the law requires. To ask, write to support@johngotit.com.
 
 **2.2 Information we create or receive from your use of the Platform.**
 
