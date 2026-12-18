@@ -76,6 +76,8 @@ describe("the interest form (#409)", () => {
     expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
       false,
     );
+    // The server's "not ready" line is gone once the script runs (#750).
+    expect(container.textContent).not.toContain(TEXT.notReady);
   });
 
   it("asks for its token when the visitor reaches the email, once", async () => {

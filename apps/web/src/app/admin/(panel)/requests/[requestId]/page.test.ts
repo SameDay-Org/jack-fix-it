@@ -141,7 +141,11 @@ describe("request card page", () => {
     expect(page).not.toContain("sig=probe");
     expect(page).not.toContain("storage.test.invalid");
     expect(buttons(page)).toEqual(["Take this request"]);
-    expect(page).not.toContain('disabled=""');
+    // Nothing outside the action bar is disabled; in it, only the Mark contacted press waits for
+    // the script in the server's HTML (#750).
+    const bar = page.match(/<div role="group" aria-label="[^"]*"[\s\S]*?<\/div>/)?.[0] ?? "";
+    expect(page.replace(bar, "")).not.toContain('disabled=""');
+    expect(bar.match(/disabled=""/g)).toHaveLength(1);
     expect(page).not.toContain(ACCESS_TOKEN);
   });
 

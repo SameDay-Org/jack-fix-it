@@ -301,6 +301,198 @@ describe("chatQueryOptions", () => {
   });
 });
 
+describe("chatQueryOptions polling with after (#73)", () => {
+  type Receipts = NonNullable<ChatPage["receipts"]>;
+  const afterPage = (
+    items: ChatMessage[],
+    newest: string,
+    { more = false, unread = 0, receipts = [] as Receipts } = {},
+  ): ChatPage => ({
+    items,
+    next_cursor: null,
+    unread_count: unread,
+    newest_cursor: newest,
+    more_after: more,
+    receipts,
+  });
+  /** The `after` each messages call asked from (undefined: the newest page). */
+  const asked = () =>
+    get.mock.calls.map(([, options]) => (options as { query?: { after?: string } }).query?.after);
+  const polled = (thread: Thread) => seeded(thread);
+  const fetchAgain = (client: QueryClient) =>
+    client.fetchQuery({ ...chatQueryOptions(client, JOB, 1), staleTime: 0 });
+  const HELD: Thread = {
+    messages: [m(4), m(3)],
+    olderCursor: "cursor-3",
+    unreadCount: 1,
+    newestCursor: "at-4",
+  };
+
+  it("keeps the newest page's position, then asks only what came after it, pinned", async () => {
+    const client = newQueryClient();
+    get.mockResolvedValueOnce({ ...page([m(7), m(6)], "cursor-6", 2), newest_cursor: "at-7" });
+    await client.fetchQuery(chatQueryOptions(client, JOB, 1));
+
+    get.mockResolvedValueOnce(afterPage([m(9), m(8)], "at-9", { unread: 3 }));
+    const thread = await fetchAgain(client);
+
+    expect(get).toHaveBeenLastCalledWith(MESSAGES_PATH, {
+      auth: true,
+      generation: 1,
+      params: { job_id: JOB },
+      query: { after: "at-7" },
+      signal: expect.any(AbortSignal),
+    });
+    expect(ids(thread)).toEqual([m(9), m(8), m(7), m(6)].map((item) => item.id));
+    expect(thread).toMatchObject({ olderCursor: "cursor-6", newestCursor: "at-9", unreadCount: 3 });
+  });
+
+  it("asks again at once while more is waiting, each time from the page's position", async () => {
+    const client = polled(HELD);
+    get
+      .mockResolvedValueOnce(afterPage([m(6), m(5)], "at-6", { more: true }))
+      .mockResolvedValueOnce(afterPage([m(8), m(7)], "at-8", { more: true }))
+      .mockResolvedValueOnce(afterPage([m(9)], "at-9", { unread: 5 }));
+
+    const thread = await fetchAgain(client);
+
+    expect(asked()).toEqual(["at-4", "at-6", "at-8"]);
+    expect(ids(thread)).toEqual([9, 8, 7, 6, 5, 4, 3].map((n) => m(n).id));
+    expect(thread).toMatchObject({ olderCursor: "cursor-3", newestCursor: "at-9", unreadCount: 5 });
+  });
+
+  it("with nothing new, moves the ticks of my held messages and takes the unread count", async () => {
+    const client = polled(HELD);
+    get.mockResolvedValueOnce(
+      afterPage([], "at-4", { receipts: [{ id: m(4).id, receipt: "delivered" }] }),
+    );
+
+    const thread = await fetchAgain(client);
+
+    expect(thread).toEqual({
+      ...HELD,
+      messages: [{ ...m(4), receipt: "delivered" }, m(3)],
+      unreadCount: 0,
+    });
+  });
+
+  it("a page that says more but gives the same position asks no more; the next poll goes on", async () => {
+    const client = polled(HELD);
+    get.mockResolvedValueOnce(afterPage([], "at-4", { more: true }));
+
+    await fetchAgain(client);
+
+    expect(asked()).toEqual(["at-4"]);
+  });
+
+  it("falls back to the newest page when the API refuses the position (422)", async () => {
+    const client = polled(HELD);
+    get
+      .mockRejectedValueOnce(new ApiError(422, "validation_error"))
+      .mockResolvedValueOnce({ ...page([m(9), m(8)], "cursor-8", 2), newest_cursor: "at-9" });
+
+    const thread = await fetchAgain(client);
+
+    expect(asked()).toEqual(["at-4", undefined]);
+    // The newest page does not reach what was held: the thread starts over from it.
+    expect(thread).toEqual({
+      messages: [m(9), m(8)],
+      olderCursor: "cursor-8",
+      unreadCount: 2,
+      newestCursor: "at-9",
+    });
+  });
+
+  it.each([
+    ["no network", new NetworkError(false)],
+    ["a 500", new ApiError(500, "internal_error")],
+    ["a 404", new ApiError(404, "not_found")],
+  ])("%s on a poll rejects and leaves the thread as held, with no fallback", async (_, error) => {
+    const client = polled(HELD);
+    get.mockRejectedValueOnce(error);
+
+    await expect(fetchAgain(client)).rejects.toBe(error);
+
+    expect(asked()).toEqual(["at-4"]);
+    expect(client.getQueryData(chatQueryKey(JOB, 1))).toEqual(HELD);
+  });
+
+  it("an empty chat has no position yet: the next poll asks the newest page again", async () => {
+    const client = newQueryClient();
+    get.mockResolvedValueOnce({ ...page([], null, 0), newest_cursor: null });
+    await client.fetchQuery(chatQueryOptions(client, JOB, 1));
+
+    get.mockResolvedValueOnce({ ...page([m(1)], null, 1), newest_cursor: "at-1" });
+    const thread = await fetchAgain(client);
+
+    expect(asked()).toEqual([undefined, undefined]);
+    expect(thread).toMatchObject({ messages: [m(1)], newestCursor: "at-1" });
+  });
+
+  it("an older page loaded while the poll is answering stays in the thread", async () => {
+    const client = polled(HELD);
+    const answer = deferred<ChatPage>();
+    get.mockReturnValueOnce(answer.promise);
+    const polling = fetchAgain(client);
+    await waitFor(() => expect(asked()).toEqual(["at-4"]));
+
+    client.setQueryData<Thread>(chatQueryKey(JOB, 1), (thread) =>
+      thread
+        ? { ...thread, messages: [...thread.messages, m(2)], olderCursor: "cursor-2" }
+        : thread,
+    );
+    answer.resolve(afterPage([m(5)], "at-5"));
+    const thread = await polling;
+
+    expect(ids(thread)).toEqual([5, 4, 3, 2].map((n) => m(n).id));
+    expect(thread).toMatchObject({ olderCursor: "cursor-2", newestCursor: "at-5" });
+  });
+
+  /** A real older load (`useOlderMessages`) while the poll's newest answer is on its way. */
+  async function loadOlderMeanwhile(client: QueryClient) {
+    const { result } = await renderHook(() => useOlderMessages(JOB, 1), {
+      wrapper: wrapper(client),
+    });
+    await act(() => result.current.load());
+    expect(ids(client.getQueryData(chatQueryKey(JOB, 1)))).toEqual(
+      [4, 3, 2, 1].map((n) => m(n).id),
+    );
+  }
+
+  it("with no position, an older page that lands before the newest answer stays", async () => {
+    const client = seeded({ messages: [m(4), m(3)], olderCursor: "cursor-3", unreadCount: 0 });
+    const newest = deferred<ChatPage>();
+    get.mockReturnValueOnce(newest.promise).mockResolvedValueOnce(page([m(2), m(1)], "cursor-1"));
+    const polling = fetchAgain(client);
+    await waitFor(() => expect(asked()).toEqual([undefined]));
+
+    await loadOlderMeanwhile(client);
+    newest.resolve({ ...page([m(5), m(4)], "cursor-4", 1), newest_cursor: "at-5" });
+    const thread = await polling;
+
+    expect(ids(thread)).toEqual([5, 4, 3, 2, 1].map((n) => m(n).id));
+    expect(thread).toMatchObject({ olderCursor: "cursor-1", newestCursor: "at-5", unreadCount: 1 });
+  });
+
+  it("on the 422 fallback, an older page that lands before the newest answer stays", async () => {
+    const client = polled(HELD);
+    const newest = deferred<ChatPage>();
+    get
+      .mockRejectedValueOnce(new ApiError(422, "validation_error"))
+      .mockReturnValueOnce(newest.promise)
+      .mockResolvedValueOnce(page([m(2), m(1)], "cursor-1"));
+    const polling = fetchAgain(client);
+    await waitFor(() => expect(asked()).toEqual(["at-4", undefined]));
+
+    await loadOlderMeanwhile(client);
+    newest.resolve({ ...page([m(5), m(4)], "cursor-4", 1), newest_cursor: "at-5" });
+    const thread = await polling;
+
+    expect(ids(thread)).toEqual([5, 4, 3, 2, 1].map((n) => m(n).id));
+    expect(thread).toMatchObject({ olderCursor: "cursor-1", newestCursor: "at-5", unreadCount: 1 });
+  });
+});
+
 describe("useChat", () => {
   const renderChat = (client: QueryClient, options?: { enabled?: boolean }) =>
     renderHook(() => useChat(JOB, options), { wrapper: wrapper(client) });

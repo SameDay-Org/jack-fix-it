@@ -115,25 +115,25 @@ Também não mostrar como funcional algo que não funciona (ex.: voz) e não usa
 
 ## 8. Stack
 
-| Camada               | Escolha                                                                                                |
-| -------------------- | ------------------------------------------------------------------------------------------------------ |
-| App mobile           | React Native com Expo, Expo Router, TypeScript                                                         |
-| UI do app            | NativeWind (Tailwind) + componentes próprios + Reanimated                                              |
-| Dados no app         | TanStack Query + Zustand                                                                               |
-| Backend              | Python, FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic v2                                            |
-| Banco                | PostgreSQL 16 (PostGIS opcional)                                                                       |
-| Fila e agendamento   | Redis + ARQ (webhooks, notificações, auto-confirmação, expirações); Redis também faz o pub/sub do chat |
-| Pagamentos           | Stripe Connect (Express) + Payment Sheet                                                               |
-| Arquivos             | Cloudflare R2 ou Railway Buckets (ambos S3), sempre por URL pré-assinada                               |
-| Autenticação         | JWT próprio (access + refresh com rotação), senha com Argon2, OTP por SMS com Twilio Verify            |
-| Notificações         | Expo Push, Resend (e-mail), Twilio (SMS)                                                               |
-| Endereços            | Google Places Autocomplete + Geocoding                                                                 |
-| Admin/BDC + landing  | Next.js + shadcn/ui + TanStack Table (SSR na landing)                                                  |
-| Admin interno rápido | SQLAdmin no FastAPI (aprovação de profissionais desde o Dia 7)                                         |
-| Idiomas              | i18next (app e web)                                                                                    |
-| Observabilidade      | Sentry, UptimeRobot, logs em JSON                                                                      |
-| Analytics            | PostHog                                                                                                |
-| CI/CD                | GitHub Actions; staging na `develop`, produção na `main`                                               |
+| Camada               | Escolha                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| App mobile           | React Native com Expo, Expo Router, TypeScript                                              |
+| UI do app            | NativeWind (Tailwind) + componentes próprios + Reanimated                                   |
+| Dados no app         | TanStack Query + Zustand                                                                    |
+| Backend              | Python, FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic v2                                 |
+| Banco                | PostgreSQL 16 (PostGIS opcional)                                                            |
+| Fila e agendamento   | Redis + ARQ (webhooks, notificações, auto-confirmação, expirações)                          |
+| Pagamentos           | Stripe Connect (Express) + Payment Sheet                                                    |
+| Arquivos             | Cloudflare R2 ou Railway Buckets (ambos S3), sempre por URL pré-assinada                    |
+| Autenticação         | JWT próprio (access + refresh com rotação), senha com Argon2, OTP por SMS com Twilio Verify |
+| Notificações         | Expo Push, Resend (e-mail), Twilio (SMS)                                                    |
+| Endereços            | Google Places Autocomplete + Geocoding                                                      |
+| Admin/BDC + landing  | Next.js + shadcn/ui + TanStack Table (SSR na landing)                                       |
+| Admin interno rápido | SQLAdmin no FastAPI (aprovação de profissionais desde o Dia 7)                              |
+| Idiomas              | i18next (app e web)                                                                         |
+| Observabilidade      | Sentry, UptimeRobot, logs em JSON                                                           |
+| Analytics            | PostHog                                                                                     |
+| CI/CD                | GitHub Actions; staging na `develop`, produção na `main`                                    |
 
 **Estrutura do monorepo:**
 
@@ -187,6 +187,7 @@ O detalhe completo está no plano. Tabelas principais:
   - History do profissional: recibos com o detalhamento das taxas.
   - Account inclui Settings: idioma (EN/ES até a #7 decidir o português), notificações, formas de pagamento e, para o profissional, contas bancárias (pelo link do Stripe Express).
 - Documentos do profissional: ID e seguro são obrigatórios, e a licença quando a categoria exige. A certidão de antecedentes criminais é opcional: o profissional pode enviá-la, a equipe a revisa como qualquer documento, ela não tem data de validade no app e a falta dela nunca impede a aprovação (decided 2026-12-14 by Cesar; substitui a decisão do mesmo dia que trocava o seguro pela certidão).
+- Chat ao vivo por polling curto com cursor `after`, e push como reserva quando o destinatário não está com o chat aberto; sem WebSocket nem Redis pub/sub no MVP (decided 2026-11-23 by Cesar, #73).
 
 **Pendentes:**
 

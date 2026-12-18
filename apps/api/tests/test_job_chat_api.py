@@ -48,6 +48,8 @@ CLOSED = (JobStatus.CONFIRMED, JobStatus.PAID_OUT, JobStatus.REFUNDED, JobStatus
 MESSAGE_KEYS = {"id", "sender", "body", "redacted", "created_at", "receipt", "sender_photo_url"}
 # The POST answer adds the sender's warning (#72).
 SENT_KEYS = MESSAGE_KEYS | {"warning"}
+# The poll's fields (#73) are on every page.
+PAGE_KEYS = {"items", "next_cursor", "unread_count", "newest_cursor", "more_after", "receipts"}
 T0 = datetime(2030, 1, 15, 15, 0, tzinfo=UTC)
 # Redaction samples (tests/test_redaction.py's kinds): what is typed, and what is stored.
 REDACTED = [
@@ -129,6 +131,10 @@ async def _call(
     headers = headers or {}
     if endpoint == "list":
         return await client.get(messages_path(job_id), headers=headers)
+    if endpoint == "list_after":
+        # The poll (#73) from a valid position: the message's id at T0.
+        after = _b64(f"{T0.isoformat()}|{message_id}")
+        return await client.get(messages_path(job_id), params={"after": after}, headers=headers)
     if endpoint == "send":
         return await client.post(messages_path(job_id), json={"body": "hi"}, headers=headers)
     if endpoint == "read":
@@ -453,7 +459,7 @@ async def test_list_is_newest_first_with_ties_and_a_cursor(
         )
         assert response.status_code == 200, response.text
         page = response.json()
-        assert set(page) == {"items", "next_cursor", "unread_count"}
+        assert set(page) == PAGE_KEYS
         assert len(page["items"]) <= 2
         seen += [item["id"] for item in page["items"]]
         pages += 1

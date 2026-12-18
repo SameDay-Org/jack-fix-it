@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
@@ -265,5 +266,25 @@ describe("the resolve control", () => {
     await click(button("Back"));
     expect(document.activeElement).toBe(button("Review the decision"));
     expect((field("Amount released to the pro") as HTMLInputElement).value).toBe("45");
+  });
+});
+
+describe("posting, never a GET (#750)", () => {
+  it("posts its form; its server HTML has no submit, so nothing goes before the script", async () => {
+    const html = renderToStaticMarkup(
+      createElement(ResolveControl, {
+        action,
+        code: CODE,
+        payoutCents: 10_000,
+        currency: "usd",
+        locale: "en",
+        text: TEXT,
+      }),
+    );
+    expect(html.match(/<form[^>]*>/g)).toEqual([expect.stringContaining('method="post"')]);
+    expect(html).not.toContain('type="submit"');
+
+    await mount();
+    expect(container.querySelector("form")?.getAttribute("method")).toBe("post");
   });
 });

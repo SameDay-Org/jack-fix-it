@@ -9,13 +9,19 @@ export type ChatMessage = ChatPage["items"][number];
 
 /**
  * One job's conversation as the screen holds it: every message seen so far, newest first and each
- * once; where the older ones continue (`olderCursor`, null once the first message is loaded); and
- * the caller's unread count from the newest answer.
+ * once; where the older ones continue (`olderCursor`, null once the first message is loaded); where
+ * the next poll asks from (`newestCursor`); and the caller's unread count from the newest answer.
  */
 export type Thread = {
   messages: ChatMessage[];
   olderCursor: string | null;
   unreadCount: number;
+  /**
+   * The position of the newest message a page has shown (`newest_cursor`): the next poll asks only
+   * for what came after it (#73). Absent while no page gave one (an empty chat): the poll then
+   * asks the newest page.
+   */
+  newestCursor?: string;
   /**
    * Messages of mine added from a send's answer that no page has shown yet: they never prove a
    * page reaches what is held (the held list may stop short of them).
@@ -50,6 +56,7 @@ export function mergeNewest(held: Thread | undefined, page: ChatPage): Thread {
     messages: union([], page.items),
     olderCursor: page.next_cursor,
     unreadCount: page.unread_count,
+    ...newestOf(page),
   };
   if (!held) return fresh;
   const local = new Set(held.local ?? []);
@@ -65,6 +72,36 @@ export function mergeNewest(held: Thread | undefined, page: ChatPage): Thread {
     // A page that holds the whole chat ends the older ones too.
     olderCursor: page.next_cursor === null ? null : held.olderCursor,
     unreadCount: page.unread_count,
+    ...newestOf(page),
+    ...(stillLocal.length > 0 ? { local: stillLocal } : {}),
+  };
+}
+
+/** Where a page says the next poll asks from; nothing when it gives no position. */
+const newestOf = (page: ChatPage): Pick<Thread, "newestCursor"> =>
+  page.newest_cursor ? { newestCursor: page.newest_cursor } : {};
+
+/**
+ * A poll's answer (`after` the thread's `newestCursor`) folded into what the screen holds. It holds
+ * only what came after the held position, so it always joins: its messages are added, the receipts
+ * it gives move the ticks of my messages already held, my sent messages it shows stop being local,
+ * the next poll asks from its `newest_cursor`, and the unread count is its own. Older messages and
+ * their cursor are untouched.
+ */
+export function mergeAfter(held: Thread, page: ChatPage): Thread {
+  const receipts = new Map((page.receipts ?? []).map(({ id, receipt }) => [id, receipt]));
+  const shown = new Set(page.items.map((message) => message.id));
+  const stillLocal = (held.local ?? []).filter((id) => !shown.has(id));
+  const newestCursor = page.newest_cursor || held.newestCursor;
+  return {
+    messages: union(held.messages, page.items).map((message) => {
+      const receipt = receipts.get(message.id);
+      // The API lists only the caller's own messages; nothing else ever takes a receipt.
+      return receipt === undefined || message.sender !== "me" ? message : { ...message, receipt };
+    }),
+    olderCursor: held.olderCursor,
+    unreadCount: page.unread_count,
+    ...(newestCursor ? { newestCursor } : {}),
     ...(stillLocal.length > 0 ? { local: stillLocal } : {}),
   };
 }
@@ -75,6 +112,8 @@ export function appendOlder(held: Thread, page: ChatPage): Thread {
     messages: union(held.messages, page.items),
     olderCursor: page.next_cursor,
     unreadCount: held.unreadCount,
+    // The next poll still asks from the newest position held: an older page never moves it.
+    ...(held.newestCursor ? { newestCursor: held.newestCursor } : {}),
     // My sent messages still unconfirmed by a newest page stay so (an older page never shows them).
     ...(held.local ? { local: held.local } : {}),
   };
