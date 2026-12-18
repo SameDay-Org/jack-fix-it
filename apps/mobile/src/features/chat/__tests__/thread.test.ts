@@ -6,6 +6,7 @@ import {
   RUN_GAP_MS,
   addSent,
   appendOlder,
+  mergeAfter,
   mergeNewest,
   receiptOf,
   textLength,
@@ -170,6 +171,135 @@ describe("mergeNewest", () => {
     expect(mergeNewest(held, page([msg("a", "2026-11-07T10:00:00Z")], "x", 0)).unreadCount).toBe(0);
     expect(mergeNewest(held, page([], null, 4)).unreadCount).toBe(4);
     expect(mergeNewest(held, page([msg("q", "2026-11-07T12:00:00Z")], "x", 6)).unreadCount).toBe(6);
+  });
+});
+
+describe("the next poll's position (newestCursor)", () => {
+  it("takes the newest page's position, whether it starts the thread or joins it", () => {
+    const first = mergeNewest(undefined, {
+      ...page([msg("b", "2026-11-07T10:01:00Z")], "c1"),
+      newest_cursor: "at-b",
+    });
+    expect(first.newestCursor).toBe("at-b");
+
+    const joined = mergeNewest(first, {
+      ...page([msg("c", "2026-11-07T10:02:00Z"), msg("b", "2026-11-07T10:01:00Z")], "c1"),
+      newest_cursor: "at-c",
+    });
+    expect(ids(joined.messages)).toStrictEqual(["c", "b"]);
+    expect(joined.newestCursor).toBe("at-c");
+  });
+
+  it("holds none from a page that gives none (an empty chat, or an API without the poll)", () => {
+    expect(mergeNewest(undefined, { ...page([]), newest_cursor: null })).not.toHaveProperty(
+      "newestCursor",
+    );
+    expect(mergeNewest(undefined, page([msg("a", "2026-11-07T10:00:00Z")]))).not.toHaveProperty(
+      "newestCursor",
+    );
+  });
+
+  it("an older page and a sent message keep it", () => {
+    const held: Thread = {
+      ...thread([msg("b", "2026-11-07T10:01:00Z")], "c1"),
+      newestCursor: "at-b",
+    };
+    expect(appendOlder(held, page([msg("a", "2026-11-07T10:00:00Z")])).newestCursor).toBe("at-b");
+    expect(addSent(held, msg("c", "2026-11-07T10:02:00Z", "me")).newestCursor).toBe("at-b");
+  });
+});
+
+describe("mergeAfter", () => {
+  const after = (
+    items: ChatMessage[],
+    newest: string | null,
+    unread = 0,
+    receipts: NonNullable<ChatPage["receipts"]> = [],
+  ): ChatPage => ({
+    items,
+    next_cursor: null,
+    unread_count: unread,
+    newest_cursor: newest,
+    more_after: false,
+    receipts,
+  });
+  const heldAt = (messages: ChatMessage[], extra: Partial<Thread> = {}): Thread => ({
+    ...thread(messages, "older-than-a", 4),
+    newestCursor: "at-b",
+    ...extra,
+  });
+  const A = msg("a", "2026-11-07T10:00:00Z", "me");
+  const B = msg("b", "2026-11-07T10:01:00Z", "pro");
+
+  it("adds what came after, newest first, and keeps the older messages' cursor", () => {
+    const result = mergeAfter(
+      heldAt([B, A]),
+      after([msg("d", "2026-11-07T10:03:00Z"), msg("c", "2026-11-07T10:02:00Z")], "at-d", 2),
+    );
+
+    expect(result).toStrictEqual({
+      messages: [msg("d", "2026-11-07T10:03:00Z"), msg("c", "2026-11-07T10:02:00Z"), B, A],
+      olderCursor: "older-than-a",
+      unreadCount: 2,
+      newestCursor: "at-d",
+    });
+  });
+
+  it("with nothing new keeps every message and takes the unread count", () => {
+    const result = mergeAfter(heldAt([B, A]), after([], "at-b", 0));
+
+    expect(result).toStrictEqual({ ...heldAt([B, A]), unreadCount: 0 });
+  });
+
+  it("moves the ticks of my held messages from its receipts, never the other side's", () => {
+    const result = mergeAfter(
+      heldAt([B, A]),
+      after([], "at-b", 0, [
+        { id: "a", receipt: "seen" },
+        { id: "b", receipt: "seen" },
+      ]),
+    );
+
+    expect(result.messages).toStrictEqual([B, { ...A, receipt: "seen" }]);
+  });
+
+  it("a receipt for a message it does not hold adds nothing", () => {
+    const result = mergeAfter(
+      heldAt([B, A]),
+      after([], "at-b", 0, [{ id: "z", receipt: "delivered" }]),
+    );
+
+    expect(result.messages).toStrictEqual([B, A]);
+  });
+
+  it("a receipt and a new copy of the same message agree: the receipt is the newest word", () => {
+    const result = mergeAfter(
+      heldAt([B, A]),
+      after([{ ...msg("c", "2026-11-07T10:02:00Z", "me"), receipt: "delivered" }], "at-c", 0, [
+        { id: "c", receipt: "seen" },
+      ]),
+    );
+
+    expect(result.messages[0]).toStrictEqual({
+      ...msg("c", "2026-11-07T10:02:00Z", "me"),
+      receipt: "seen",
+    });
+  });
+
+  it("my sent messages it shows stop being local; the others stay local", () => {
+    const C = msg("c", "2026-11-07T10:02:00Z", "me");
+    const D = msg("d", "2026-11-07T10:03:00Z", "me");
+    const result = mergeAfter(heldAt([D, C, B, A], { local: ["c", "d"] }), after([C], "at-c"));
+
+    expect(result.local).toStrictEqual(["d"]);
+    expect(ids(result.messages)).toStrictEqual(["d", "c", "b", "a"]);
+    expect(mergeAfter(heldAt([C, B, A], { local: ["c"] }), after([C], "at-c"))).not.toHaveProperty(
+      "local",
+    );
+  });
+
+  it("keeps the held position when the page gives none", () => {
+    expect(mergeAfter(heldAt([B, A]), after([], null)).newestCursor).toBe("at-b");
   });
 });
 
