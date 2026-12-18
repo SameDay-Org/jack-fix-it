@@ -3,7 +3,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import Select, Subquery, delete, exists, func, select, tuple_, update
+from sqlalchemy import Select, Subquery, delete, exists, func, or_, select, tuple_, update
 from sqlalchemy import Sequence as DbSequence
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -387,11 +387,18 @@ class ProProfileRepository:
         return list((await self._session.scalars(statement)).all())
 
     async def staff_page(
-        self, *, status: ProVerificationStatus, limit: int, before: Before | None
+        self,
+        *,
+        status: ProVerificationStatus,
+        limit: int,
+        before: Before | None,
+        left_out: Select[uuid.UUID] | None,
     ) -> list[ProProfile]:
         """The profiles in `status` for staff (#41), newest first by (created_at, id), after
-        the cursor."""
+        the cursor, leaving out the accounts among `left_out` (None: none, #607)."""
         statement = select(ProProfile).where(ProProfile.verification_status == status)
+        if left_out is not None:
+            statement = statement.where(ProProfile.user_id.not_in(left_out))
         if before is not None:
             statement = statement.where(
                 tuple_(ProProfile.created_at, ProProfile.id) < tuple_(*before)
@@ -399,10 +406,20 @@ class ProProfileRepository:
         statement = statement.order_by(ProProfile.created_at.desc(), ProProfile.id.desc())
         return list((await self._session.scalars(statement.limit(limit))).all())
 
-    async def count_by_status(self) -> dict[ProVerificationStatus, int]:
-        """How many profiles each verification status has; a status with none is left out."""
-        statement = select(ProProfile.verification_status, func.count()).group_by(
-            ProProfile.verification_status
+    async def count_by_status(
+        self, *, left_out: Select[uuid.UUID], left_out_of: ProVerificationStatus
+    ) -> dict[ProVerificationStatus, int]:
+        """How many profiles each verification status has, the accounts among `left_out` not
+        counted in `left_out_of` (#607); a status with none is left out."""
+        statement = (
+            select(ProProfile.verification_status, func.count())
+            .where(
+                or_(
+                    ProProfile.verification_status != left_out_of,
+                    ProProfile.user_id.not_in(left_out),
+                )
+            )
+            .group_by(ProProfile.verification_status)
         )
         return {status: count for status, count in (await self._session.execute(statement)).all()}
 
