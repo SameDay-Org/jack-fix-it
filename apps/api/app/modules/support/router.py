@@ -23,8 +23,10 @@ from app.modules.support.schemas import (
     SupportTicketStatusIn,
 )
 from app.modules.support.service import (
-    CONFIRMATION_WINDOW_SECONDS,
+    CONFIRMATION_DAY_SECONDS,
+    CONFIRMATION_HOUR_SECONDS,
     ConfirmationBudget,
+    ConfirmationCap,
     SupportConfig,
     SupportTicketService,
 )
@@ -137,8 +139,20 @@ def get_confirmation_budget(
 ) -> ConfirmationBudget:
     return ConfirmationBudget(
         limiter=limiter,
-        limit=settings.support_public_confirmation_hourly_cap,
-        window_seconds=CONFIRMATION_WINDOW_SECONDS,
+        caps=(
+            ConfirmationCap(
+                name="hour",
+                scope="support_public_confirmation",
+                limit=settings.support_public_confirmation_hourly_cap,
+                window_seconds=CONFIRMATION_HOUR_SECONDS,
+            ),
+            ConfirmationCap(
+                name="day",
+                scope="support_public_confirmation_day",
+                limit=settings.support_public_confirmation_daily_cap,
+                window_seconds=CONFIRMATION_DAY_SECONDS,
+            ),
+        ),
         timeout_seconds=settings.rate_limit_timeout_seconds,
     )
 
