@@ -37,6 +37,7 @@ jest.mock("@/api", () => ({
   ...jest.requireActual("../../../api/errors"),
   apiGet: jest.fn(),
   apiPost: jest.fn(),
+  sessionGeneration: () => 1,
 }));
 jest.mock("@/components/ui/focus", () => ({
   ...jest.requireActual("../../../components/ui/focus"),
@@ -403,7 +404,7 @@ describe("QuoteFormScreen: review and send", () => {
         duration_minutes: 75,
         proposed_start_at: new Date(PREFERRED_START).toISOString(),
       },
-      { auth: true, params: { dispatch_id: DISPATCH_ID } },
+      { auth: true, generation: 1, params: { dispatch_id: DISPATCH_ID } },
     );
     expect(jest.mocked(apiPost).mock.calls[0]?.[1]).not.toHaveProperty("approach");
 
