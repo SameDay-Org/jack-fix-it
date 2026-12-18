@@ -69,7 +69,8 @@ const digitsOf = (text: string): string => text.replace(/[^0-9]/g, "");
  * into an empty field): separators dropped, the calling code removed when the text carries it
  * (`+1 555…`, or more digits than a number has, starting with it), at most a full number's digits.
  * A key typed into the number already in the field goes through `editNationalDigits`, which never
- * reads a calling code into it.
+ * reads a calling code into it. A text that names another calling code never gets here: see
+ * `editNationalDigits`.
  */
 export function nationalDigits(text: string, countryCode: CallingCode): string {
   const longest = maxLength(countryCode);
@@ -96,6 +97,16 @@ function typedIntoNumber(previous: string, next: string): boolean {
 }
 
 /**
+ * Whether a text names a calling code other than `countryCode`: it starts with `+` and its digits
+ * do not begin with that code's, like `+55 47 91234-5678` while +1 is picked. Its digits are not a
+ * number with this calling code, so none of them is read as one (#705).
+ */
+function namesOtherCallingCode(text: string, countryCode: CallingCode): boolean {
+  const digits = digitsOf(text);
+  return text.trim().startsWith("+") && digits !== "" && !digits.startsWith(digitsOf(countryCode));
+}
+
+/**
  * The digits after an edit of the formatted field.
  * - A key typed into the number on screen adds national digits only: a calling code is never read
  *   out of them, and past a full number the key is dropped, so the number stays as it was (with
@@ -106,17 +117,20 @@ function typedIntoNumber(previous: string, next: string): boolean {
  *   that separator instead.
  * - Any other edit, an autofill or a paste included, is read by `nationalDigits`, which drops a
  *   calling code the text brings along.
+ * - A text that names another calling code (`+55 47 91234-5678` while +1 is picked) is refused:
+ *   null, and the field keeps the number it had.
  */
 export function editNationalDigits(
   previous: string,
   next: string,
   countryCode: CallingCode,
-): string {
+): string | null {
   const before = digitsOf(previous);
   if (typedIntoNumber(previous, next)) {
     const typed = digitsOf(next);
     return typed.length > maxLength(countryCode) ? before : typed;
   }
+  if (namesOtherCallingCode(next, countryCode)) return null;
   const after = nationalDigits(next, countryCode);
   const deletedSeparator = next.length === previous.length - 1 && after === before;
   if (!deletedSeparator) return after;

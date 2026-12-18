@@ -15,6 +15,10 @@ Staff reads of what only staff may see are audited too (#72: the originals of re
 messages): `record_read` writes the row of a read by an active agent or admin, and the caller
 commits it before answering, so nothing is shown unaudited.
 
+Staff management by an admin (#721: inviting a BDC agent, sending the invite again) goes through
+`record`, the admin checked again in the transaction; the agent's acceptance of the invite
+through `record_staff_action`, as the agent.
+
 Staff actions that are not about money and that the BDC takes too (#274: a support ticket's
 status; #41: the review of a pro's documents and profile) go through `record_staff_action`:
 the actor must be an active agent or admin as this transaction reads the account (a caller

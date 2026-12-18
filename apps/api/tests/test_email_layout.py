@@ -1,7 +1,7 @@
 """The branded email layout (#92 part 1, plan D18.4): every email the API sends (the password
-reset code, the receipts and the public support form's confirmation, #643) in one layout,
-English and Spanish by the user's locale, a plain text part, a footer from the settings,
-every dynamic value HTML-escaped, nothing fetched.
+reset code, the receipts, the public support form's confirmation, #643, and the staff invite,
+#721) in one layout, English and Spanish by the user's locale, a plain text part, a footer from
+the settings, every dynamic value HTML-escaped, nothing fetched, and no link but the invite's.
 
 Snapshots: tests/email_snapshots/. After a deliberate change to the layout or the copy, run
 `UPDATE_EMAIL_SNAPSHOTS=1 uv run pytest tests/test_email_layout.py` and review the diff.
@@ -20,6 +20,7 @@ from app.email_layout import (
     FOOTER,
     NO_IDENTITY,
     EmailContent,
+    Link,
     SenderIdentity,
     Strong,
     render_email,
@@ -33,6 +34,7 @@ from app.modules.receipts.email_copy import (
     payment_receipt_email,
     tip_receipt_email,
 )
+from app.modules.staff.email_copy import STAFF_INVITE, staff_invite_email
 from app.modules.support.email_copy import TICKET_RECEIVED_COPY, ticket_received_email
 from tests.test_receipt_emails import FORBIDDEN
 
@@ -45,6 +47,8 @@ FULL: Final = SenderIdentity(
     support_email="help@jackfixit.invalid",
     mailing_address="100 Main St, Orlando FL 32801",
 )
+# The staff invite's link: the panel's page with the one-time token in the fragment (#721).
+INVITE_URL: Final = "https://panel.example.com/admin/invite#token=" + "A" * 43
 # What an attacker could put in a name, a category, a city or a setting.
 INJECTION: Final = "<script>alert('x')</script><img src=\"https://evil.invalid/p.gif\">&amp;"
 
@@ -81,6 +85,7 @@ def every_email(locale: str, sender: SenderIdentity = FULL) -> dict[str, EmailCo
             receipt_facts(locale, sender, lines=((COPY[locale].tip, 1_500),), total_cents=1_500)
         ),
         "support_ticket_received": ticket_received_email(locale, sender=sender),
+        "staff_invite": staff_invite_email(locale, INVITE_URL, 259_200, sender=sender),
     }
 
 
@@ -253,9 +258,30 @@ def test_an_injection_in_a_name_or_an_address_stays_text() -> None:
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_the_invite_has_exactly_one_link_and_no_other_email_has_any(language: str) -> None:
+    emails = every_email(language)
+    invite = emails.pop("staff_invite")
+
+    assert invite.html.lower().count("<a ") == 1
+    assert invite.html.lower().count("href") == 1
+    assert invite.html.count(f'href="{html.escape(INVITE_URL)}"') == 1
+    assert invite.html.lower().count("https:") == 1
+    assert invite.text.count("https://") == 1
+    assert f"{STAFF_INVITE[language].link_text}: {INVITE_URL}\n" in invite.text
+    for name, email in emails.items():
+        assert "<a " not in email.html.lower(), name
+        assert "href" not in email.html.lower(), name
+        assert "http" not in email.text.lower(), name
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_nothing_is_fetched_tracked_or_linked(language: str) -> None:
     for name, email in every_email(language).items():
         lowered = email.html.lower()
+        if name == "staff_invite":
+            # The one deliberate link, to the panel's invite page, is checked on its own above.
+            anchor = lowered[lowered.index("<a ") : lowered.index("</a>") + 4]
+            lowered = lowered.replace(anchor, "")
         for fetch in (
             "<img",
             "src=",
@@ -285,12 +311,48 @@ def test_the_layout_and_reset_copy_promise_nothing_the_legal_rule_forbids(langua
     strings += [getattr(reset, field.name) for field in fields(reset)]
     received = TICKET_RECEIVED_COPY[language]
     strings += [getattr(received, field.name) for field in fields(received)]
+    invite = STAFF_INVITE[language]
+    strings += [getattr(invite, field.name) for field in fields(invite)]
     for email in every_email(language).values():
         strings += [email.subject, email.text]
 
     found = [(text, match) for text in strings for match in FORBIDDEN[language].findall(text)]
 
     assert found == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["javascript:alert(1)", "/relative", "mailto:a@example.com", "https://", "", "ftp://x.invalid"],
+)
+def test_a_link_must_be_an_absolute_http_url(url: str) -> None:
+    with pytest.raises(ValueError, match="absolute http"):
+        Link("Open", url)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_links_text_and_url_are_escaped(language: str) -> None:
+    url = f'https://panel.example.com/a?x="1"&y=<i>#token={sentinel(1)}'
+    email = render_email(
+        locale=language,
+        subject="Subject",
+        paragraphs=[((Link(sentinel(2), url),),)],
+        reason=None,
+        sender=FULL,
+    )
+
+    assert f'<a href="{html.escape(url)}">{html.escape(sentinel(2))}</a>' in email.html
+    assert "<i " not in email.html.lower()
+    assert f"{sentinel(2)}: {url}" in email.text
+
+
+def test_the_invite_says_how_long_the_link_lives_rounded_down() -> None:
+    assert "expires in 72 hours" in staff_invite_email("en", INVITE_URL, 259_200, sender=FULL).text
+    assert "expires in 1 hours" in staff_invite_email("en", INVITE_URL, 7_199, sender=FULL).text
+    assert "vence en 72 horas" in staff_invite_email("es", INVITE_URL, 259_200, sender=FULL).text
+    assert staff_invite_email("pt", INVITE_URL, 3_600, sender=FULL) == staff_invite_email(
+        "en", INVITE_URL, 3_600, sender=FULL
+    )
 
 
 def test_with_strong_marks_only_its_value() -> None:
@@ -315,6 +377,9 @@ def _snapshots() -> dict[str, str]:
         ).html
         found[f"support_ticket_received_{language}.html"] = ticket_received_email(
             language, sender=FULL
+        ).html
+        found[f"staff_invite_{language}.html"] = staff_invite_email(
+            language, INVITE_URL, 259_200, sender=FULL
         ).html
     return found
 

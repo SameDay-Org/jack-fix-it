@@ -158,6 +158,17 @@ def check_public_api_url(value: str) -> str:
     return value.rstrip("/")
 
 
+def check_panel_invite_url(value: str) -> str:
+    """An absolute http(s) URL with no query or fragment, without its trailing slash: the
+    panel's invite page, to which the emailed link adds `#token=...` (#721)."""
+    url = urlsplit(value)
+    if url.scheme not in ("http", "https") or not url.netloc or url.query or url.fragment:
+        raise ValueError(
+            "PANEL_INVITE_URL must be an absolute http(s) URL with no query or fragment"
+        )
+    return value.rstrip("/")
+
+
 # A legal document's version id (#97): letters, digits, ".", "-" and "_", up to 64 characters.
 TERMS_VERSION_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 # The legal documents in force (#97, #674): the ids of the versions the website publishes
@@ -587,6 +598,13 @@ class Settings(BaseSettings):
     pro_agreement_version: str | None = Field(
         default=PRO_AGREEMENT_VERSION_IN_FORCE, pattern=TERMS_VERSION_PATTERN
     )
+    # Staff invites (#721): the panel's invite page the emailed link opens, such as
+    # https://<web domain>/admin/invite (the link adds #token=...); unset, no invite can be made
+    # (503 invites_unavailable). https in staging and production. How long a link works, and the
+    # most invites made for one agent per 24 hours (the first counts).
+    panel_invite_url: str | None = None
+    staff_invite_ttl_seconds: int = Field(default=259_200, gt=0)
+    staff_invite_daily_limit: int = Field(default=5, gt=0)
     # An account deletion (#97) commits at once; the worker then detaches the saved cards in
     # Stripe and deletes the account's files from storage: a task queued after the commit, and
     # a sweep for whatever is left (Stripe or the storage unavailable, a task never queued). How
@@ -909,6 +927,7 @@ class Settings(BaseSettings):
         "apns_team_id",
         "apns_bundle_id",
         "apns_private_key",
+        "panel_invite_url",
         mode="before",
     )
     @classmethod
@@ -956,6 +975,21 @@ class Settings(BaseSettings):
     @classmethod
     def _check_public_api_url(cls, value: str | None) -> str | None:
         return None if value is None else check_public_api_url(value)
+
+    @field_validator("panel_invite_url")
+    @classmethod
+    def _check_panel_invite_url(cls, value: str | None) -> str | None:
+        return None if value is None else check_panel_invite_url(value)
+
+    @model_validator(mode="after")
+    def _panel_invite_url_is_https_when_deployed(self) -> Self:
+        if (
+            self.app_env in ("staging", "production")
+            and self.panel_invite_url is not None
+            and not self.panel_invite_url.startswith("https://")
+        ):
+            raise ValueError(f"PANEL_INVITE_URL must use https when APP_ENV is {self.app_env}")
+        return self
 
     @field_validator("payouts_onboarding_app_url")
     @classmethod

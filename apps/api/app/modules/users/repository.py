@@ -70,6 +70,16 @@ class UserRepository:
         statement = select(User.id, User.email, User.phone).where(User.id.in_(user_ids))
         return [(row[0], row[1], row[2]) for row in (await self._session.execute(statement)).all()]
 
+    async def staff_accounts(self, limit: int) -> list[User]:
+        """Every agent and admin account, any status, oldest first (#721)."""
+        statement = (
+            select(User)
+            .where(User.role.in_((UserRole.AGENT, UserRole.ADMIN)))
+            .order_by(User.created_at, User.id)
+            .limit(limit)
+        )
+        return list(await self._session.scalars(statement))
+
     async def active_staff(
         self,
     ) -> list[tuple[uuid.UUID, str | None, UserRole, str, str | None]]:
