@@ -565,3 +565,36 @@ def test_stripe_account_reconcile_settings() -> None:
             make_settings(stripe_account_reconcile_after_seconds=value)
     with pytest.raises(ValidationError):
         make_settings(stripe_account_list_max_pages=0)
+
+
+# Staff invites (#721)
+
+
+def test_the_invite_url_is_a_page_with_no_query_or_fragment() -> None:
+    assert make_settings().panel_invite_url is None
+    assert make_settings(panel_invite_url="").panel_invite_url is None
+    settings = make_settings(panel_invite_url="http://localhost:3000/admin/invite/")
+    assert settings.panel_invite_url == "http://localhost:3000/admin/invite"  # no slash
+    assert (settings.staff_invite_ttl_seconds, settings.staff_invite_daily_limit) == (259_200, 5)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://panel.example.com/admin/invite?x=1",
+        "https://panel.example.com/admin/invite#token=a",
+        "javascript:alert(1)",
+        "/admin/invite",
+        "https://",
+        "ftp://panel.example.com/admin/invite",
+    ],
+)
+def test_a_bad_invite_url_is_refused(url: str) -> None:
+    with pytest.raises(ValidationError, match="PANEL_INVITE_URL"):
+        make_settings(panel_invite_url=url)
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_the_invite_url_is_https_when_deployed(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="PANEL_INVITE_URL must use https"):
+        make_settings(app_env=app_env, panel_invite_url="http://panel.example.com/admin/invite")

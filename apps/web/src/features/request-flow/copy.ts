@@ -16,6 +16,7 @@ export function requestFlowText(t: TFunction): RequestFlowText {
     counter: t("request.counter", { length: "{{length}}", max: "{{max}}" }),
     check: t("request.check"),
     loading: t("request.loading"),
+    notReady: t("request.notReady"),
     loadFailed: {
       title: t("request.loadFailed.title"),
       body: t("request.loadFailed.body"),

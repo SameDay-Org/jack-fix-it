@@ -41,7 +41,7 @@ const EMPTY = { name: "", email: "", topic: "", message: "" };
  * what to do; the button sends once while it waits. Once sent, the form clears and one line
  * says so, taking the focus. The hidden field is a trap for scripts. Nothing typed is ever
  * shown back except in its own field. The form posts (never a GET, which would put what was
- * typed in the address), and only once its script runs; without the script it says so.
+ * typed in the address), and only once its script runs; until then a line says why.
  */
 export function SupportForm({ locale, text, send }: SupportFormProps) {
   const [values, setValues] = useState(EMPTY);
@@ -216,9 +216,9 @@ export function SupportForm({ locale, text, send }: SupportFormProps) {
         />
       </div>
 
-      <noscript>
-        <p className={FIELD_ERROR}>{text.noScript}</p>
-      </noscript>
+      {/* In the server's HTML, gone once the script runs: it says why Send waits, also when
+          scripting is off or the script never arrives (#750). */}
+      {running ? null : <p className="text-sm text-gray-500">{text.notReady}</p>}
       <button
         type="submit"
         disabled={!running}

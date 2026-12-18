@@ -48,7 +48,7 @@ function formText(t: TFunction): SupportFormText {
     message: t("support.form.message"),
     messageHint: t("support.form.messageHint", { max: MESSAGE_MAX_LENGTH }),
     submit: t("support.form.submit"),
-    noScript: t("support.form.noScript", { email: SUPPORT_EMAIL }),
+    notReady: t("support.form.notReady", { email: SUPPORT_EMAIL }),
     sending: t("support.form.sending"),
     sent: t("support.form.sent"),
     honeypot: t("support.form.honeypot"),

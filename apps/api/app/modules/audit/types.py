@@ -78,6 +78,11 @@ class AuditAction(StrEnum):
     # The account holder deleted their own account (#97): its role and what the deletion
     # changed, as counts.
     ACCOUNT_DELETE = "user.delete"
+    # Staff management (#721): an admin invited a BDC agent, or sent the invite again (the old
+    # link dies); the agent chose their password with the link.
+    STAFF_INVITE = "staff.invite"
+    STAFF_INVITE_RESEND = "staff.invite_resend"
+    STAFF_INVITE_ACCEPT = "staff.invite_accept"
 
 
 class AuditEntityType(StrEnum):
