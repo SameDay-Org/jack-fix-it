@@ -150,6 +150,34 @@ describe("phone number formatter: +55 (Brazil)", () => {
   });
 });
 
+describe("a paste or an autofill with a calling code (#705)", () => {
+  it("a pasted +1 number loses its +1 and keeps its ten digits", () => {
+    expect(editNationalDigits("", "+1 (415) 555-0123", "+1")).toBe("4155550123");
+    expect(editNationalDigits("(212) 555-0199", "+1 415 555 0123", "+1")).toBe("4155550123");
+  });
+
+  it("a pasted number with another calling code is refused, never read as a US number", () => {
+    // Read as digits it was (554) 791-2345: the 55 of Brazil's code became the area code.
+    expect(editNationalDigits("", "+55 47 91234-5678", "+1")).toBeNull();
+    expect(editNationalDigits("(415) 555-0123", "+5547912345678", "+1")).toBeNull();
+    expect(editNationalDigits("", "+44 20 7946 0958", "+1")).toBeNull();
+  });
+
+  it("plain digits are read as the national number, as before", () => {
+    expect(editNationalDigits("", "4155550123", "+1")).toBe("4155550123");
+    expect(editNationalDigits("", "(415) 555-0123", "+1")).toBe("4155550123");
+  });
+
+  it("+55 picked: its own code is dropped, another one is refused", () => {
+    expect(editNationalDigits("", "+55 47 91234-5678", "+55")).toBe("47912345678");
+    expect(editNationalDigits("", "+1 415 555 0123", "+55")).toBeNull();
+  });
+
+  it("a lone + names no code: nothing is refused", () => {
+    expect(editNationalDigits("", "+", "+1")).toBe("");
+  });
+});
+
 describe("calling codes", () => {
   it("are +1 and +55, nothing else", () => {
     expect(CALLING_CODES).toEqual(["+1", "+55"]);

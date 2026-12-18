@@ -34,8 +34,11 @@ export type SupportFormText = {
   message: string;
   messageHint: string;
   submit: string;
-  /** Shown only without the page's script: the form cannot send then. */
-  noScript: string;
+  /**
+   * Shown until the form's script runs: while it loads, and for good if scripting is off or the
+   * script never arrives (Send stays disabled then).
+   */
+  notReady: string;
   sending: string;
   sent: string;
   honeypot: string;

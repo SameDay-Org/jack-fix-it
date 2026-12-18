@@ -84,6 +84,8 @@ describe("the support form (#644)", () => {
   it("lets Send work once the form runs in the browser (Vault on #742)", () => {
     // The server's HTML has it disabled (support-page.test.ts): nothing goes before the script.
     expect(submitButton().disabled).toBe(false);
+    // The server's "not ready" line is gone once the script runs (#750).
+    expect(container.textContent).not.toContain(TEXT.notReady.split("{{")[0]);
   });
 
   it("names every field that is not right, focuses the first, and sends nothing", async () => {

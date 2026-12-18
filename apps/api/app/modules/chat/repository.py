@@ -3,10 +3,22 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import Uuid, and_, case, func, literal, or_, select, tuple_, update
+from sqlalchemy import (
+    ColumnElement,
+    Join,
+    Uuid,
+    and_,
+    case,
+    func,
+    literal,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, outerjoin
 
 from app.modules.chat.models import (
     ChatOffenderFlag,
@@ -20,6 +32,12 @@ from app.modules.chat.models import (
 @dataclass(frozen=True)
 class MessageRow:
     message: JobMessage
+    receipt: Receipt  # with the recipient: the participant who did not send it
+
+
+@dataclass(frozen=True)
+class ReceiptRow:
+    message_id: uuid.UUID
     receipt: Receipt  # with the recipient: the participant who did not send it
 
 
@@ -55,42 +73,60 @@ class ChatRepository:
         before: tuple[datetime, uuid.UUID] | None,
     ) -> list[MessageRow]:
         """The job's messages newest first (created_at, then id), after the cursor `before`,
-        each with its receipt: how far it got with its recipient, the one of the two `parties`
-        (customer, pro user) who did not send it. One query: a join on the recipient's read
-        marker row ((job_id, user_id) is unique) and on the message's delivery to them
-        ((message_id, user_id) is unique): at most one row each."""
-        customer_id, pro_user_id = parties
-        read = aliased(JobChatRead)
-        delivery = aliased(JobMessageDelivery)
-        recipient_id = case(
-            (JobMessage.sender_id == customer_id, literal(pro_user_id, Uuid)),
-            else_=literal(customer_id, Uuid),
-        )
+        each with its receipt (`_with_receipt`). One query."""
+        source, receipt = _with_receipt(parties)
         position = tuple_(JobMessage.created_at, JobMessage.id)
-        # Read first: reading implies delivered, with or without a delivery row. A missing
-        # marker row compares as NULL: the case moves on.
-        receipt = case(
-            (
-                tuple_(read.last_read_message_at, read.last_read_message_id) >= position,
-                literal(Receipt.SEEN.value),
-            ),
-            (delivery.id.is_not(None), literal(Receipt.DELIVERED.value)),
-            else_=literal(Receipt.SENT.value),
-        )
         statement = (
-            select(JobMessage, receipt)
-            .outerjoin(read, and_(read.job_id == JobMessage.job_id, read.user_id == recipient_id))
-            .outerjoin(
-                delivery,
-                and_(delivery.message_id == JobMessage.id, delivery.user_id == recipient_id),
-            )
-            .where(JobMessage.job_id == job_id)
+            select(JobMessage, receipt).select_from(source).where(JobMessage.job_id == job_id)
         )
         if before is not None:
             statement = statement.where(position < tuple_(*before))
         statement = statement.order_by(JobMessage.created_at.desc(), JobMessage.id.desc())
         result = await self._session.execute(statement.limit(limit))
         return [MessageRow(message, Receipt(value)) for message, value in result]
+
+    async def page_after(
+        self,
+        job_id: uuid.UUID,
+        parties: tuple[uuid.UUID, uuid.UUID],
+        limit: int,
+        after: tuple[datetime, uuid.UUID],
+    ) -> list[MessageRow]:
+        """The `limit` messages of the job that come right after the position `after`
+        (created_at, then id; strictly after), OLDEST first, each with its receipt
+        (`_with_receipt`). One query. A job's messages commit in that order (ChatService.send),
+        so nothing that commits later lands at or before a position a read returned."""
+        source, receipt = _with_receipt(parties)
+        position = tuple_(JobMessage.created_at, JobMessage.id)
+        statement = (
+            select(JobMessage, receipt)
+            .select_from(source)
+            .where(JobMessage.job_id == job_id, position > tuple_(*after))
+            .order_by(JobMessage.created_at, JobMessage.id)
+            .limit(limit)
+        )
+        result = await self._session.execute(statement)
+        return [MessageRow(message, Receipt(value)) for message, value in result]
+
+    async def own_receipts(
+        self,
+        job_id: uuid.UUID,
+        parties: tuple[uuid.UUID, uuid.UUID],
+        sender_id: uuid.UUID,
+        limit: int,
+    ) -> list[ReceiptRow]:
+        """The receipts of the `limit` newest messages `sender_id` sent in the job, newest first
+        (created_at, then id): ids and receipts only, never a body. One query."""
+        source, receipt = _with_receipt(parties)
+        statement = (
+            select(JobMessage.id, receipt)
+            .select_from(source)
+            .where(JobMessage.job_id == job_id, JobMessage.sender_id == sender_id)
+            .order_by(JobMessage.created_at.desc(), JobMessage.id.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(statement)
+        return [ReceiptRow(message_id, Receipt(value)) for message_id, value in result]
 
     async def get_in_job(self, job_id: uuid.UUID, message_id: uuid.UUID) -> JobMessage | None:
         """The message, only when it belongs to the job."""
@@ -256,3 +292,35 @@ class ChatRepository:
         )
         result = await self._session.execute(statement)
         return int(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
+
+
+def _with_receipt(parties: tuple[uuid.UUID, uuid.UUID]) -> tuple[Join, ColumnElement[str]]:
+    """job_messages joined to what a message's receipt reads, and that receipt: how far each
+    message got with its recipient, the one of the two `parties` (customer, pro user) who did
+    not send it. Outer joins on the recipient's read marker row ((job_id, user_id) is unique)
+    and on the message's delivery to them ((message_id, user_id) is unique): at most one row
+    each, so a statement over it keeps one row per message."""
+    customer_id, pro_user_id = parties
+    read = aliased(JobChatRead)
+    delivery = aliased(JobMessageDelivery)
+    recipient_id = case(
+        (JobMessage.sender_id == customer_id, literal(pro_user_id, Uuid)),
+        else_=literal(customer_id, Uuid),
+    )
+    position = tuple_(JobMessage.created_at, JobMessage.id)
+    # Read first: reading implies delivered, with or without a delivery row. A missing
+    # marker row compares as NULL: the case moves on.
+    receipt = case(
+        (
+            tuple_(read.last_read_message_at, read.last_read_message_id) >= position,
+            literal(Receipt.SEEN.value),
+        ),
+        (delivery.id.is_not(None), literal(Receipt.DELIVERED.value)),
+        else_=literal(Receipt.SENT.value),
+    )
+    source = outerjoin(
+        JobMessage, read, and_(read.job_id == JobMessage.job_id, read.user_id == recipient_id)
+    ).outerjoin(
+        delivery, and_(delivery.message_id == JobMessage.id, delivery.user_id == recipient_id)
+    )
+    return source, receipt

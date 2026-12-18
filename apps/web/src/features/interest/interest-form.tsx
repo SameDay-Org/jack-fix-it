@@ -97,7 +97,7 @@ export function InterestForm({ locale, text, privacyHref, getToken, join }: Inte
   const fieldError = error === "invalid_email";
   return (
     // It posts, never a GET (which would put the email in the address), and only once its script
-    // runs; without the script it says so (#744).
+    // runs; until then a line says why (#744, #750).
     <form
       method="post"
       noValidate
@@ -138,9 +138,9 @@ export function InterestForm({ locale, text, privacyHref, getToken, join }: Inte
           {text.submit}
         </button>
       </div>
-      <noscript>
-        <p className="text-sm font-semibold text-danger">{text.noScript}</p>
-      </noscript>
+      {/* In the server's HTML, gone once the script runs: it says why Send waits, also when
+          scripting is off or the script never arrives (#750). */}
+      {running ? null : <p className="text-sm text-gray-500">{text.notReady}</p>}
       {error ? (
         <p
           id="interest-error"

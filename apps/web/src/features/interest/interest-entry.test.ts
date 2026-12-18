@@ -65,11 +65,11 @@ describe("the showcase's interest form (#409)", () => {
 
       // A send before the script would otherwise put the email in the address.
       expect(form).toContain('method="post"');
-      // In the server's HTML Send is disabled, and without the script the form says why.
+      // In the server's HTML Send is disabled, and a line says why until the script runs: also
+      // when scripting is off or the script never arrives (#750), so no noscript is needed.
       expect(button).toMatch(/\sdisabled=""/);
-      expect(html).toMatch(
-        new RegExp(`<noscript><p[^>]*>${catalog.showcase.interest.noScript}</p></noscript>`),
-      );
+      expect(html).toMatch(new RegExp(`<p[^>]*>${catalog.showcase.interest.notReady}</p>`));
+      expect(html).not.toContain("<noscript");
     },
   );
 

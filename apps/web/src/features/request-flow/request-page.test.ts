@@ -97,7 +97,9 @@ describe("the request page (#86)", () => {
       expect(html.match(/<h1\b/g)).toHaveLength(1);
       expect(html).toContain(catalog.request.zip.title);
       expect(html).toMatch(/<input id="request-zip"[^>]*autoComplete="postal-code"/i);
-      expect(html).toContain(catalog.request.noscript);
+      // Until the script runs, a line says why Next waits (#750); no noscript is needed.
+      expect(html).toContain(catalog.request.notReady);
+      expect(html).not.toContain("<noscript");
       // It posts, never a GET, and Next waits for the script (#744).
       expect(html.match(/<form[^>]*>/g)).toEqual([expect.stringContaining('method="post"')]);
       expect(html).toMatch(/<button type="submit" disabled=""/);
