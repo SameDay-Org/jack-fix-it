@@ -447,6 +447,50 @@ describe("chatQueryOptions polling with after (#73)", () => {
     expect(ids(thread)).toEqual([5, 4, 3, 2].map((n) => m(n).id));
     expect(thread).toMatchObject({ olderCursor: "cursor-2", newestCursor: "at-5" });
   });
+
+  /** A real older load (`useOlderMessages`) while the poll's newest answer is on its way. */
+  async function loadOlderMeanwhile(client: QueryClient) {
+    const { result } = await renderHook(() => useOlderMessages(JOB, 1), {
+      wrapper: wrapper(client),
+    });
+    await act(() => result.current.load());
+    expect(ids(client.getQueryData(chatQueryKey(JOB, 1)))).toEqual(
+      [4, 3, 2, 1].map((n) => m(n).id),
+    );
+  }
+
+  it("with no position, an older page that lands before the newest answer stays", async () => {
+    const client = seeded({ messages: [m(4), m(3)], olderCursor: "cursor-3", unreadCount: 0 });
+    const newest = deferred<ChatPage>();
+    get.mockReturnValueOnce(newest.promise).mockResolvedValueOnce(page([m(2), m(1)], "cursor-1"));
+    const polling = fetchAgain(client);
+    await waitFor(() => expect(asked()).toEqual([undefined]));
+
+    await loadOlderMeanwhile(client);
+    newest.resolve({ ...page([m(5), m(4)], "cursor-4", 1), newest_cursor: "at-5" });
+    const thread = await polling;
+
+    expect(ids(thread)).toEqual([5, 4, 3, 2, 1].map((n) => m(n).id));
+    expect(thread).toMatchObject({ olderCursor: "cursor-1", newestCursor: "at-5", unreadCount: 1 });
+  });
+
+  it("on the 422 fallback, an older page that lands before the newest answer stays", async () => {
+    const client = polled(HELD);
+    const newest = deferred<ChatPage>();
+    get
+      .mockRejectedValueOnce(new ApiError(422, "validation_error"))
+      .mockReturnValueOnce(newest.promise)
+      .mockResolvedValueOnce(page([m(2), m(1)], "cursor-1"));
+    const polling = fetchAgain(client);
+    await waitFor(() => expect(asked()).toEqual(["at-4", undefined]));
+
+    await loadOlderMeanwhile(client);
+    newest.resolve({ ...page([m(5), m(4)], "cursor-4", 1), newest_cursor: "at-5" });
+    const thread = await polling;
+
+    expect(ids(thread)).toEqual([5, 4, 3, 2, 1].map((n) => m(n).id));
+    expect(thread).toMatchObject({ olderCursor: "cursor-1", newestCursor: "at-5", unreadCount: 1 });
+  });
 });
 
 describe("useChat", () => {

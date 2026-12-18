@@ -71,7 +71,12 @@ export const chatQueryOptions = (client: QueryClient, jobId: string, generation:
     queryFn: async ({ signal }): Promise<Thread> => {
       const pinned = { auth: true, signal, generation, params: { job_id: jobId } } as const;
       const now = () => held(client, jobId, generation);
-      const newest = async () => mergeNewest(now(), await apiGet(MESSAGES, pinned));
+      // The thread held is read only once the answer is here, in the same step as the fold: an
+      // older page loaded while the answer was on its way stays.
+      const newest = async () => {
+        const page = await apiGet(MESSAGES, pinned);
+        return mergeNewest(now(), page);
+      };
       const start = now();
       if (!start?.newestCursor) return newest();
       const pages: ChatPage[] = [];
