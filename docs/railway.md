@@ -463,13 +463,19 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 
 `CLIENT_IP_HEADER` must be `x-real-ip` on Railway. Railway's edge rebuilds `X-Forwarded-For`:
 the number and order of its entries are not stable, and its last entry is an edge hop, not the
-visitor. A staging check counted every spoofed `X-Forwarded-For` value as a new visitor, so the
-limits on the public forms did not hold (#644). The edge sets `X-Real-IP` to the visitor's address
-and overwrites any `X-Real-IP` or `X-Forwarded-For` a client sends. That is what Railway staff say
-on Railway's forum, not a versioned guarantee: after Railway changes its edge, check again on
-staging. From one machine, send the support form one time more than the api's
-`SUPPORT_PUBLIC_TICKET_LIMIT` (5 by default) within one UTC hour, each send with different spoofed
-`X-Real-IP` and `X-Forwarded-For` values: the last send must be refused.
+visitor. With `x-forwarded-for`, six support sends from one machine within one UTC hour, each with
+its own spoofed `X-Forwarded-For` and email, were all accepted: the limit did not hold per real
+address (#644). The edge sets `X-Real-IP` to the visitor's address and overwrites any `X-Real-IP`
+or `X-Forwarded-For` a client sends. That is what Railway staff say on Railway's forum
+([which header to rely on](https://station.railway.com/questions/which-header-should-i-rely-on-for-real-c-d78a6f96)),
+not a versioned guarantee: after Railway changes its edge, check again on staging. With N the
+api's `SUPPORT_PUBLIC_TICKET_LIMIT` (5 by default), send the support form N + 1 times from one
+machine within one UTC hour. Give every send its own spoofed `X-Real-IP` and `X-Forwarded-For`
+values AND a fresh email no other send uses (for example `delivered+1@resend.dev` up to
+`delivered+6@resend.dev` with the default limit): the api also limits each email, so a reused
+email gets the last send refused even when the address is wrong. The first N must be sent and the
+last refused (`rate_limited`). Then one send from another network, such as a phone on mobile data,
+must be sent: if it is refused, every visitor shares one address.
 
 The web server calls the API over the private network; browsers and the mobile app use the
 api's public domain. `SITE_URL` is read when the site is built: it gives the showcase page
