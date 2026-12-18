@@ -22,8 +22,11 @@ export type InterestText = {
   consent: string;
   privacy: string;
   submit: string;
-  /** Shown only without the page's script: the form cannot send then. */
-  noScript: string;
+  /**
+   * Shown until the form's script runs: while it loads, and for good if scripting is off or the
+   * script never arrives (Send stays disabled then).
+   */
+  notReady: string;
   sending: string;
   joined: string;
   honeypot: string;

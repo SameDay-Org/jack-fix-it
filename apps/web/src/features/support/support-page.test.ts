@@ -131,15 +131,26 @@ describe("the support page (#644)", () => {
       const html = await page(locale);
       const [form] = html.match(/<form[^>]*>/) ?? [];
       const [button] = html.match(/<button[^>]*type="submit"[^>]*>/) ?? [];
-      const noScript = COPY[locale].form.noScript.replace("{{email}}", "support@johngotit.com");
+      const notReady = COPY[locale].form.notReady.replace("{{email}}", "support@johngotit.com");
 
       // A send before the script would otherwise put what was typed in the address.
       expect(form).toContain('method="post"');
-      // In the server's HTML Send is disabled, and without the script the page says why.
+      // In the server's HTML Send is disabled, and a line says why until the script runs: also
+      // when scripting is off or the script never arrives (#750), so no noscript is needed.
       expect(button).toMatch(/\sdisabled=""/);
-      expect(html).toMatch(new RegExp(`<noscript><p[^>]*>${noScript}</p></noscript>`));
+      expect(html).toMatch(new RegExp(`<p[^>]*>${notReady}</p>`));
+      expect(html).not.toContain("<noscript");
     },
   );
+
+  it.each([
+    ["en", "We got your message. We will reply by email."],
+    ["es", "Recibimos tu mensaje. Te responderemos por correo."],
+  ] as const)("%s says it was sent without promising an email (#754)", (locale, sent) => {
+    // Past the confirmation caps, or when the email provider fails, no confirmation goes out.
+    expect(COPY[locale].form.sent).toBe(sent);
+    expect(sent).not.toMatch(/confirm|check your email|revisa tu correo/i);
+  });
 
   it.each(LOCALES)(
     "%s keeps the trap field out of sight, of the keyboard and of autofill (Vault on #709)",

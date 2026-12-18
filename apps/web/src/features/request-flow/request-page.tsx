@@ -70,9 +70,6 @@ export async function RequestPage({ locale, search }: { locale: Locale; search: 
           </h1>
           <p className="mt-3 text-lg text-gray-500">{t("request.intro")}</p>
           <div className="mt-8 rounded-xl bg-white p-5 shadow-lg shadow-navy-900/5 sm:p-8">
-            <noscript>
-              <p className="mb-6 font-semibold text-navy-900">{t("request.noscript")}</p>
-            </noscript>
             <RequestFlow
               locale={locale}
               text={requestFlowText(t)}

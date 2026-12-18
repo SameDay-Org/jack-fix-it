@@ -1,0 +1,31 @@
+from app.errors import AppError, BadRequestError, ConflictError
+
+
+class InvalidInviteError(BadRequestError):
+    """One body for every problem with an invite link: unknown, expired, already used, replaced
+    by a re-send, or the account is no longer an active agent. It never tells which."""
+
+    code = "invalid_invite"
+    message = "This invite link is invalid or has expired."
+
+
+class InvitesUnavailableError(AppError):
+    """PANEL_INVITE_URL is not set: no link can be made, so nothing is written."""
+
+    status_code = 503
+    code = "invites_unavailable"
+    message = "Invites are unavailable right now."
+
+
+class InviteNotPendingError(ConflictError):
+    """The agent's latest invite was accepted, or they have none (made by the CLI)."""
+
+    code = "invite_not_pending"
+    message = "This agent has no pending invite to send again."
+
+
+class AgentInactiveError(ConflictError):
+    """A re-send for an agent whose account is suspended."""
+
+    code = "agent_inactive"
+    message = "This agent's account is not active."

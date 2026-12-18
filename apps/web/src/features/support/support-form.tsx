@@ -1,16 +1,10 @@
 "use client";
 
-import {
-  type FormEvent,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  useTransition,
-} from "react";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 
 import { FOCUS_ON_LIGHT, PRIMARY_ACTION } from "@/features/site/ui";
 import type { Locale } from "@/i18n/config";
+import { useRunning } from "@/lib/public-form/running";
 
 import {
   checkFields,
@@ -41,27 +35,13 @@ type SupportFormProps = {
 
 const EMPTY = { name: "", email: "", topic: "", message: "" };
 
-const NO_SUBSCRIPTION = () => () => {};
-
-/**
- * False in the server's HTML, true once the form runs in the browser. Until then Send stays
- * disabled: the browser would post the bare form and the message would be lost (Vault on #742).
- */
-function useRunning(): boolean {
-  return useSyncExternalStore(
-    NO_SUBSCRIPTION,
-    () => true,
-    () => false,
-  );
-}
-
 /**
  * The support form (#644): name, email, topic and message, sent to the team. Fields that are
  * not right are named, and the first takes the focus; a refusal keeps what was typed and says
  * what to do; the button sends once while it waits. Once sent, the form clears and one line
  * says so, taking the focus. The hidden field is a trap for scripts. Nothing typed is ever
  * shown back except in its own field. The form posts (never a GET, which would put what was
- * typed in the address), and only once its script runs; without the script it says so.
+ * typed in the address), and only once its script runs; until then a line says why.
  */
 export function SupportForm({ locale, text, send }: SupportFormProps) {
   const [values, setValues] = useState(EMPTY);
@@ -236,9 +216,9 @@ export function SupportForm({ locale, text, send }: SupportFormProps) {
         />
       </div>
 
-      <noscript>
-        <p className={FIELD_ERROR}>{text.noScript}</p>
-      </noscript>
+      {/* In the server's HTML, gone once the script runs: it says why Send waits, also when
+          scripting is off or the script never arrives (#750). */}
+      {running ? null : <p className="text-sm text-gray-500">{text.notReady}</p>}
       <button
         type="submit"
         disabled={!running}

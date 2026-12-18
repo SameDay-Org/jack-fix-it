@@ -200,7 +200,9 @@ export function ResolveControl({
         : "";
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+    // It posts, never a GET (#750). No guard needed: its submit only exists in the confirm step,
+    // after the script runs.
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-4">
       {step === "edit" ? (
         <>
           <fieldset

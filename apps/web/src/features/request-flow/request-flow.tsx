@@ -657,9 +657,10 @@ function ZipStep({
             </p>
           ) : null}
         </div>
+        {running ? null : <p className={HINT}>{text.notReady}</p>}
         <Actions>
           {/* The first step is in the server's HTML: Send waits for the script, or the browser
-              would submit the bare form (#744; the page's noscript line says why). */}
+              would submit the bare form (#744; the line below says why, #750). */}
           <button
             type="submit"
             disabled={!running}
