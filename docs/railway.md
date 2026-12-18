@@ -461,13 +461,15 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `PLAY_STORE_URL`                | optional, https: the app's Google Play page, as `APP_STORE_URL`                                                                                                                                                                                                                                                     | no     | #86             |
 | `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
 
-`CLIENT_IP_HEADER` must be `x-real-ip` on Railway. Railway's edge rebuilds `X-Forwarded-For`:
-the number and order of its entries are not stable, and its last entry is an edge hop, not the
-visitor. With `x-forwarded-for`, six support sends from one machine within one UTC hour, each with
-its own spoofed `X-Forwarded-For` and email, were all accepted: the limit did not hold per real
-address (#644). The edge sets `X-Real-IP` to the visitor's address and overwrites any `X-Real-IP`
-or `X-Forwarded-For` a client sends. That is what Railway staff say on Railway's forum
-([which header to rely on](https://station.railway.com/questions/which-header-should-i-rely-on-for-real-c-d78a6f96)),
+`CLIENT_IP_HEADER` must be `x-real-ip` on Railway. Railway's edge replaces any `X-Forwarded-For`
+a client sends, but the number of its entries is not fixed, an entry after the first can come from
+Railway itself, and Railway does not document or guarantee that header. With `x-forwarded-for`
+(the web forwards its last value), six support sends from one machine within one UTC hour, each
+with its own spoofed `X-Forwarded-For` and email, were all accepted: the limit did not hold per
+real address (#644). On requests through the public domain, the edge sets `X-Real-IP` to the
+visitor's address and overwrites any copy a client sends (services on the private network can
+send any headers). That is what a Railway employee says on Railway's forum
+([X-Real-IP and X-Forwarded-For behind the edge](https://station.railway.com/questions/security-clarification-x-real-ip-and-x-115c7e09)),
 not a versioned guarantee: after Railway changes its edge, check again on staging. With N the
 api's `SUPPORT_PUBLIC_TICKET_LIMIT` (5 by default), send the support form N + 1 times from one
 machine within one UTC hour. Give every send its own spoofed `X-Real-IP` and `X-Forwarded-For`
