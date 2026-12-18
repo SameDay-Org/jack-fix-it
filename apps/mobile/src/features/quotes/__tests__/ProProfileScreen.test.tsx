@@ -270,7 +270,8 @@ describe("ProProfileScreen", () => {
     expect(screen.getByRole("header", { name: "Qué hace" })).toBeTruthy();
     expect(screen.getByRole("header", { name: "María P., verificado" })).toBeTruthy();
     expect(screen.getByText(/^Verificado por John Got It: nuestro equipo/)).toBeTruthy();
-    expect(screen.getByText(/^Aceptar por /)).toBeTruthy();
+    // The label wraps, so its price ("250 US$" in Spanish) is never cut (#577).
+    expect(screen.getByText(/^Aceptar por /).props.numberOfLines).toBeUndefined();
     expect(screen.getByText("Ver presupuestos")).toBeTruthy();
   });
 
@@ -292,7 +293,9 @@ describe("ProProfileScreen", () => {
     const accept = await screen.findByRole("button", {
       name: "Accept the quote from María P. for $250",
     });
-    expect(within(accept).getByText("Accept for $250")).toBeTruthy();
+    const label = within(accept).getByText("Accept for $250");
+    // At a large font size the label wraps instead of cutting the price (#577).
+    expect(label.props.numberOfLines).toBeUndefined();
 
     await fireEvent.press(accept);
     await fireEvent.press(accept);
