@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
@@ -10,6 +10,7 @@ import {
   LEGAL_LABEL_KEYS,
   legalKindsFor,
   termsFailure,
+  termsQueryKey,
   termsQueryOptions,
   useAcceptTerms,
 } from "@/features/legal";
@@ -38,7 +39,7 @@ export function TermsGate() {
   // Agents and admins accept nothing (the API lists nothing for them), so never reach this.
   const role: SignUpRole = user?.role === "pro" ? "pro" : "customer";
   const kinds = legalKindsFor(user?.role);
-  const terms = useQuery(termsQueryOptions(generation));
+  const queryClient = useQueryClient();
   const { mutate, reset, isIdle, isPending, isError, error } = useAcceptTerms();
   const [agreed, setAgreed] = useState(false);
   // Set at the Log out press. The sign-out first waits for this device's push token removal (up
@@ -49,6 +50,8 @@ export function TermsGate() {
   // never opens on the way out.
   const [leaving, setLeaving] = useState(false);
   const [exit] = useState(() => new AbortController());
+  // Leaving, the list is never asked again (the API client would refuse it too).
+  const terms = useQuery({ ...termsQueryOptions(generation), enabled: !leaving });
 
   const documents = terms.data?.documents;
   const nothingLeft = documents !== undefined && documentsLeft(documents, kinds).length === 0;
@@ -68,6 +71,8 @@ export function TermsGate() {
     if (exit.signal.aborted) return;
     setLeaving(true);
     exit.abort();
+    // A list on its way is dropped: nothing of a leaving session lands in the cache.
+    void queryClient.cancelQueries({ queryKey: termsQueryKey(generation) });
     void logout().catch(() => undefined);
   };
   const agree = () => {

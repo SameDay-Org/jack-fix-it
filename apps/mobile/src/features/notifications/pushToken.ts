@@ -167,7 +167,11 @@ async function remember(next: StoredPushToken): Promise<void> {
   known = next;
 }
 
-const pinnedTo = (startedIn: number) => ({ auth: true, generation: startedIn }) as const;
+// Set while the logout's removal runs (`removePushToken`). The operations here run one at a time,
+// so only that removal's calls carry it: the calls a leaving session still sends (#757).
+let cleaningUp = false;
+const pinnedTo = (startedIn: number) =>
+  ({ auth: true, generation: startedIn, signOutCleanup: cleaningUp }) as const;
 
 /**
  * Registers `token` for the session's account. Recorded first, on the device, as owed and
@@ -386,49 +390,59 @@ export function settleOwedPushToken(): Promise<boolean> {
 export function removePushToken(): Promise<void> {
   const startedIn = sessionGeneration();
   return serialized(async () => {
-    // Cut off (the logout's bound ran out while a registration held the queue): what the account
-    // may hold is marked owed already, for the next sign-in to settle.
-    if (!isCurrentGeneration(startedIn)) return;
-    const read = await lastSent().then(
-      (record) => ({ record, readable: true }),
-      (error: unknown) => {
-        reportFailure("Push token state read failed", error);
-        return { record: null, readable: false };
-      },
-    );
-    if (!read.readable) {
-      // The record is there, with whatever it marks, and cannot be read now. Nothing is written
-      // over it (that would drop the marks it holds), and nothing is sent that could put a token
-      // on this account under it: only a DELETE, of the token this process registered or of
-      // Expo's, which can take a token off this account and leave it on none. What the record
-      // marks stays for the next sign-in, which reads the device again.
-      const token = registered?.token ?? (await fetchDeviceToken().catch(() => null));
-      if (!token || !isCurrentGeneration(startedIn)) return;
-      await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn));
-      registered = null;
-      return;
+    cleaningUp = true;
+    try {
+      await removeFor(startedIn);
+    } finally {
+      cleaningUp = false;
     }
-    const last = read.record;
-    // Still owed by an earlier account (notifications off since, the move failed), or a PUT of it
-    // is unanswered and may have landed anywhere since: the DELETE only takes a token off its
-    // caller, so the token moves here first.
-    const platform = devicePlatform();
-    if (platform) await moveOwedToken(last, startedIn, platform);
-    // No token sent from this install yet (a logout right after the first start, notifications
-    // off): ask Expo for it. The fetch needs no permission; the logout's own bound limits the wait.
-    const token = last?.token ?? (await fetchDeviceToken().catch(() => null));
-    if (!token || !isCurrentGeneration(startedIn)) return;
-    // With no record on the device (nothing was ever sent from it) any account may hold the
-    // token: it moves here first, as an owed one does. Marked owed first either way, as before
-    // every PUT: when the mark cannot be written nothing is sent.
-    if (!last && platform) {
-      await put(token, platform, startedIn, false);
-    } else if (!last?.owed) {
-      await remember(recordOf(token, true, false, last?.retired));
-    }
-    await unregister(token, startedIn);
-    if (platform) await removeRetired(startedIn, platform, null);
   }).catch((error: unknown) => reportFailure("Push token removal failed", error));
+}
+
+/** The removal itself, for the session of `startedIn`. */
+async function removeFor(startedIn: number): Promise<void> {
+  // Cut off (the logout's bound ran out while a registration held the queue): what the account
+  // may hold is marked owed already, for the next sign-in to settle.
+  if (!isCurrentGeneration(startedIn)) return;
+  const read = await lastSent().then(
+    (record) => ({ record, readable: true }),
+    (error: unknown) => {
+      reportFailure("Push token state read failed", error);
+      return { record: null, readable: false };
+    },
+  );
+  if (!read.readable) {
+    // The record is there, with whatever it marks, and cannot be read now. Nothing is written
+    // over it (that would drop the marks it holds), and nothing is sent that could put a token
+    // on this account under it: only a DELETE, of the token this process registered or of
+    // Expo's, which can take a token off this account and leave it on none. What the record
+    // marks stays for the next sign-in, which reads the device again.
+    const token = registered?.token ?? (await fetchDeviceToken().catch(() => null));
+    if (!token || !isCurrentGeneration(startedIn)) return;
+    await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn));
+    registered = null;
+    return;
+  }
+  const last = read.record;
+  // Still owed by an earlier account (notifications off since, the move failed), or a PUT of it
+  // is unanswered and may have landed anywhere since: the DELETE only takes a token off its
+  // caller, so the token moves here first.
+  const platform = devicePlatform();
+  if (platform) await moveOwedToken(last, startedIn, platform);
+  // No token sent from this install yet (a logout right after the first start, notifications
+  // off): ask Expo for it. The fetch needs no permission; the logout's own bound limits the wait.
+  const token = last?.token ?? (await fetchDeviceToken().catch(() => null));
+  if (!token || !isCurrentGeneration(startedIn)) return;
+  // With no record on the device (nothing was ever sent from it) any account may hold the
+  // token: it moves here first, as an owed one does. Marked owed first either way, as before
+  // every PUT: when the mark cannot be written nothing is sent.
+  if (!last && platform) {
+    await put(token, platform, startedIn, false);
+  } else if (!last?.owed) {
+    await remember(recordOf(token, true, false, last?.retired));
+  }
+  await unregister(token, startedIn);
+  if (platform) await removeRetired(startedIn, platform, null);
 }
 
 // Armed once the signed-in app is up (`usePushRegistration`) and by every registration; stays

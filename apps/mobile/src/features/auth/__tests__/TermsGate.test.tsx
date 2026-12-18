@@ -1,13 +1,15 @@
 import "@/i18n";
 
 import type { ApiSchema } from "@jack/shared";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { createElement } from "react";
 import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { beforeSignOut, setSessionUser } from "@/api";
+import { beforeSignOut, sessionGeneration, setSessionUser } from "@/api";
+import { termsQueryKey } from "@/features/legal";
 
 import {
   authResponse,
@@ -78,6 +80,19 @@ const routes = {
   "(app)/(tabs)/index": () => <Text testID="app-home">Home</Text>,
   "(app)/jobs/[id]": JobStub,
 };
+
+/** The same routes, with a Query cache the test can read. */
+const routesWith = (client: QueryClient) => ({
+  ...routes,
+  _layout: () =>
+    createElement(
+      SafeAreaProvider,
+      { initialMetrics: METRICS },
+      createElement(QueryClientProvider, { client }, createElement(SessionGate)),
+    ),
+});
+const testClient = () =>
+  new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
 
 let fetchMock: FetchMock;
 
@@ -419,6 +434,70 @@ describe("the terms gate (#673)", () => {
       { refresh_token: "refresh-9" },
     ]);
     unregister();
+  });
+
+  it("a list on its way at the Log out press never lands in the cache (#757)", async () => {
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    try {
+      const list = heldAnswer({
+        terms_required: true,
+        documents: [doc("terms", false), doc("privacy", false)],
+      });
+      api([], { terms: () => list.promise });
+      const client = testClient();
+      signIn({}, "customer");
+      const generation = sessionGeneration();
+      await renderRouter(routesWith(client), { initialUrl: "/" });
+      expect(await screen.findByTestId("terms-gate-loading")).toBeTruthy();
+      await waitFor(() => expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1));
+
+      await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+      list.release();
+      await settle(list);
+
+      // Neither the list nor an error: the query is as it was before it was asked.
+      expect(client.getQueryState(termsQueryKey(generation))).toMatchObject({
+        status: "pending",
+        fetchStatus: "idle",
+        data: undefined,
+        error: null,
+      });
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+
+      await act(async () => removal.resolve());
+      expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("no list is asked while the sign-out waits, whatever asks to refetch (#757)", async () => {
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    try {
+      api([doc("terms", false), doc("privacy", false)]);
+      const client = testClient();
+      signIn({}, "customer");
+      await renderRouter(routesWith(client), { initialUrl: "/" });
+      await consent();
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+
+      await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+      await act(async () => {
+        await client.invalidateQueries();
+        await client.refetchQueries();
+      });
+
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+      expect(sessionStore.getState().status).toBe("signedIn"); // the sign-out still waits
+      await act(async () => removal.resolve());
+      expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+    } finally {
+      unregister();
+    }
   });
 
   it("logs out while the refresh is in flight; the late account is never stored", async () => {

@@ -122,6 +122,12 @@ const isSigningOut = (): boolean => signingOut === generation;
 let leavingIn: number | null = null;
 const isLeaving = (startedIn: number): boolean => leavingIn === startedIn;
 
+/**
+ * A logout was asked for the session of `generation` and has not ended it yet (#757): the API
+ * client sends nothing for it then, and takes no answer for it, but the logout's own cleanup.
+ */
+export const isLeavingGeneration = (generation: number): boolean => isLeaving(generation);
+
 /** Refuses auth work started while the current session is signing out. */
 function ensureNotSigningOut(): void {
   if (isSigningOut()) throw new SessionExpiredError("superseded");

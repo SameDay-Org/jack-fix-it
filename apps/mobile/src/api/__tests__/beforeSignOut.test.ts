@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 
-import { apiDelete } from "../client";
+import { apiDelete, apiGet } from "../client";
 import {
   attachQueryClient,
   beforeSignOut,
@@ -56,13 +56,24 @@ function register(run: () => Promise<void>, timeoutMs = TIMEOUT_MS): void {
   unregister.push(beforeSignOut(run, { timeoutMs }));
 }
 
-/** The device-removal call a feature makes at logout, pinned to the session it starts in. */
+/**
+ * The device-removal call a feature makes at logout, pinned to the session it starts in and
+ * marked as the logout's own cleanup (#757).
+ */
 const removeDevice = () =>
   apiDelete(
     "/v1/devices",
     { expo_push_token: TOKEN },
-    { auth: true, generation: sessionGeneration() },
+    { auth: true, generation: sessionGeneration(), signOutCleanup: true },
   ).then(() => undefined);
+
+/** Lets pending promise callbacks run until `done` holds (a few turns at most). */
+async function until(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 50 && !done(); turn++) await Promise.resolve();
+  expect(done()).toBe(true);
+}
+
+const SUPERSEDED = { name: "SessionExpiredError", reason: "superseded" };
 
 beforeEach(() => {
   fetchMock = installFetchMock();
@@ -223,6 +234,39 @@ describe("beforeSignOut", () => {
     setSessionUser({ ...user, first_name: "Fresh" });
 
     expect(sessionStore.getState().user?.first_name).toBe("Fresh");
+  });
+
+  it("while the tasks run, an ordinary call sends nothing; the logout's cleanup still goes out (#757)", async () => {
+    signIn();
+    const task = deferred<void>();
+    register(() => task.promise);
+    const leaving = logout();
+
+    await expect(apiGet("/v1/auth/me", { auth: true })).rejects.toMatchObject(SUPERSEDED);
+    await removeDevice();
+
+    expect(fetchMock.mock.calls.map(callPath)).toEqual(["/v1/devices"]);
+    expect(callHeader(fetchMock.mock.calls[0], "Authorization")).toBe("Bearer access-1");
+    task.resolve();
+    await leaving;
+    expect(sessionStore.getState().status).toBe("signedOut");
+  });
+
+  it("an answer that lands once a logout was asked is not taken (#757)", async () => {
+    signIn();
+    const task = deferred<void>();
+    register(() => task.promise);
+    const answer = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => answer.promise);
+    const reading = apiGet("/v1/auth/me", { auth: true });
+    await until(() => fetchMock.mock.calls.length === 1);
+
+    const leaving = logout();
+    answer.resolve(jsonResponse(200, user));
+
+    await expect(reading).rejects.toMatchObject(SUPERSEDED);
+    task.resolve();
+    await leaving;
   });
 
   it("an unregistered task is not run", async () => {

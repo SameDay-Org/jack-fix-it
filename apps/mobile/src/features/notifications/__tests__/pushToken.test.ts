@@ -258,7 +258,10 @@ describe("logout", () => {
     put.resolve(jsonResponse(204));
     await Promise.all([sync, done]);
 
-    expect(order).toEqual(["PUT sent", "PUT answered", "DELETE sent"]);
+    // The registration's answer lands after the Log out press, so it is not taken (#757): its PUT
+    // stays unanswered, and the removal moves the token here first, as for any unanswered PUT.
+    // Either way, no PUT lands after the DELETE.
+    expect(order).toEqual(["PUT sent", "PUT answered", "PUT sent", "PUT answered", "DELETE sent"]);
   });
 
   it("offline: the sign-out completes, and the next account's sign-in moves the token to it", async () => {
