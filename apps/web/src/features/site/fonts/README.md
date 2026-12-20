@@ -12,6 +12,7 @@
   dependency: the file is served from this site by `next/font/local`, so no visitor's browser
   calls a font service.
 
-The showcase pages (`src/app/(showcase)/`) are the only ones that use it. The brand's final
+The public pages (the landing and the showcase) and the staff panel's shell use it
+(`../font.ts`). The brand's final
 font is still open (#18, #30); Plus Jakarta Sans is one of the display candidates in
 `docs/design/README.md`.
