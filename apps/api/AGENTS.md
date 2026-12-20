@@ -357,11 +357,16 @@ them idempotent: they can run twice.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
-  unlike the auth limits, which fail open: each ticket costs a confirmation email on the account
-  the password reset codes share. `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP` (default 60) caps the
-  confirmations across all visitors per hour (`ConfirmationBudget`, taken after the ticket is
-  stored): past it the ticket stays, no email goes, and `support_confirmation_cap_reached` is
-  logged (ticket id only); a count that cannot be taken sends no email either.
+  unlike the callers of the unchanged `enforce_limit` (`app/rate_limit.py`, the auth limits
+  among them), which fail open: each ticket costs a confirmation email on the account
+  the password reset codes share. `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP` (default 10) and
+  `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default 30, #753) cap the confirmations across all
+  visitors per hour and per day (`ConfirmationBudget`, taken after the ticket is stored, the
+  hour first: one slot per cap per email, and the day is not counted once the hour refused):
+  past either the ticket stays, no email goes, and `support_confirmation_cap_reached` is logged
+  (ticket id and the window, `hour` or `day`); a count that cannot be taken sends no email
+  either. The defaults fit the free Resend plan (100 emails a day, shared with the password
+  reset codes); raise both with the plan.
 
 ## Stripe webhooks (#40, #280)
 

@@ -6,13 +6,30 @@ import { apiGet, apiPost, NetworkError, setSessionUser } from "@/api";
 import type { LegalKind } from "./documents";
 
 type TermsDocument = ApiSchema<"TermsDocumentOut">;
-type Pinned = { auth: true; generation: number };
+/** Pinned to a session, and cancelled by `signal` when the screen that asked is left. */
+type Pinned = { auth: true; generation: number; signal?: AbortSignal };
 
 /** A consent given on screen: the documents its line named, and the session it was given in. */
 export type Consent = { kinds: readonly LegalKind[]; generation: number };
 
-/** A consent given on a list already read: the documents in force, accepted or not. */
-export type Acceptance = Consent & { documents: readonly TermsDocument[] };
+/**
+ * A consent given on a list already read: the documents in force, accepted or not. `signal`
+ * stops it (the account logs out): the request in flight is cancelled (the server may still have
+ * recorded it), none after it is sent, and the account is not stored.
+ */
+export type Acceptance = Consent & { documents: readonly TermsDocument[]; signal?: AbortSignal };
+
+/** The acceptance was stopped by its `signal` before it finished. */
+export class AcceptanceStopped extends Error {
+  constructor() {
+    super("The acceptance was stopped");
+    this.name = "AcceptanceStopped";
+  }
+}
+
+const stopIfAborted = (signal: AbortSignal | undefined) => {
+  if (signal?.aborted) throw new AcceptanceStopped();
+};
 
 /** The documents in force for the signed-in account, as the session that asked sees them. */
 export const termsQueryKey = (generation: number) => ["me-terms", generation] as const;
@@ -31,6 +48,8 @@ export const documentsLeft = (documents: readonly TermsDocument[], kinds: readon
 /**
  * Accepts each document left, in the version the API reports (the app never picks one), then
  * stores the account as the server now has it, its `terms_required` included, and returns it.
+ * Once `options.signal` aborts, the request in flight is cancelled and, should its answer land
+ * anyway, it stops at the next step: nothing more is sent, nor stored.
  */
 async function acceptAndRefresh(
   documents: readonly TermsDocument[],
@@ -38,13 +57,16 @@ async function acceptAndRefresh(
   options: Pinned,
 ) {
   for (const document of documentsLeft(documents, kinds)) {
+    stopIfAborted(options.signal);
     await apiPost(
       "/v1/me/terms-acceptance",
       { kind: document.kind, version: document.version },
       options,
     );
   }
+  stopIfAborted(options.signal);
   const user = await apiGet("/v1/auth/me", options);
+  stopIfAborted(options.signal);
   setSessionUser(user);
   return user;
 }
@@ -77,10 +99,16 @@ export class TermsStillRequired extends Error {
 /**
  * Accepts what is left of `documents` (nothing left: only the refresh), pinned to the session it
  * was read in. Rejects with `TermsStillRequired` when the refreshed account still has a document
- * to accept, so the caller reads the list again rather than letting it through.
+ * to accept, so the caller reads the list again rather than letting it through, and with
+ * `AcceptanceStopped` once `signal` aborts.
  */
-export async function acceptTerms({ documents, kinds, generation }: Acceptance): Promise<void> {
-  const user = await acceptAndRefresh(documents, kinds, { auth: true, generation });
+export async function acceptTerms({
+  documents,
+  kinds,
+  generation,
+  signal,
+}: Acceptance): Promise<void> {
+  const user = await acceptAndRefresh(documents, kinds, { auth: true, generation, signal });
   if (user.terms_required) throw new TermsStillRequired();
 }
 

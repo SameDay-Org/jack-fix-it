@@ -67,6 +67,14 @@ class DocumentNotPendingError(ConflictError):
     message = "Only a pending document can be reviewed."
 
 
+class ProDeletedError(ConflictError):
+    """The pro deleted their account (#97): their profile is never decided again, whatever
+    its status (#607)."""
+
+    code = "pro_deleted"
+    message = "This pro deleted their account: there is nothing to review."
+
+
 class ProNotApprovableError(AppError):
     """The profile does not meet what an approval requires (#41). The message lists what is
     missing in fixed words (the blocker kinds and document types): nothing the pro wrote."""
