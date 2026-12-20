@@ -9,6 +9,7 @@ from typing import Any, Final
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import ValidationError
 from sqlalchemy import event, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
@@ -20,6 +21,7 @@ from app.modules.adminhome.repository import HomeRepository
 from app.modules.adminhome.router import get_home_clock
 from app.modules.adminhome.schemas import HomeCardKey
 from app.modules.adminhome.service import AdminHomeService, HomeConfig
+from app.modules.adminhome.targets import HomeTargets
 from app.modules.audit.models import AuditLog
 from app.modules.audit.types import AuditAction, AuditEntityType
 from app.modules.categories.models import Category
@@ -778,6 +780,38 @@ def test_the_targets_default_to_what_the_issue_sets() -> None:
         defaults["home_ticket_target_hours"],
         defaults["home_pro_pending_target_hours"],
     ) == (15, 24, 24, 48)
+
+
+@pytest.mark.parametrize(
+    ("name", "maximum", "unit_seconds", "card"),
+    [
+        ("home_queue_target_minutes", 43_200, 60, HomeCardKey.REQUESTS_WAITING),
+        ("home_dispute_target_hours", 720, 3_600, HomeCardKey.DISPUTES_OPEN),
+        ("home_ticket_target_hours", 720, 3_600, HomeCardKey.SUPPORT_OPEN),
+        ("home_pro_pending_target_hours", 720, 3_600, HomeCardKey.PROS_PENDING),
+    ],
+)
+def test_a_target_outside_one_unit_to_thirty_days_stops_the_api_from_starting(
+    name: str,
+    maximum: int,
+    unit_seconds: int,
+    card: HomeCardKey,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Without the maximum a value past what a time span holds (10**15 minutes) was accepted:
+    # the API started and every read of the home answered 500 (PR #790, Vault N2).
+    assert maximum * unit_seconds == 30 * 24 * 3_600
+    for refused in (0, maximum + 1, 10**15):
+        with pytest.raises(ValidationError):
+            make_settings(**{name: refused})
+        # From the environment, where the deployed API reads it when it starts.
+        monkeypatch.setenv(name.upper(), str(refused))
+        with pytest.raises(ValidationError):
+            make_settings()
+        monkeypatch.delenv(name.upper())
+    for accepted in (1, maximum):
+        targets = HomeTargets.from_settings(make_settings(**{name: accepted}))
+        assert targets.of(card) == timedelta(seconds=accepted * unit_seconds)
 
 
 async def test_home_cards_for_chooses_the_cards_that_are_read(

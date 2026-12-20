@@ -331,7 +331,8 @@ longer than its card's target: `HOME_QUEUE_TARGET_MINUTES` (a request nobody cla
 `15`), `HOME_DISPUTE_TARGET_HOURS` (an open dispute, `24`), `HOME_TICKET_TARGET_HOURS` (a support
 ticket not closed, `24`) and `HOME_PRO_PENDING_TARGET_HOURS` (a pro waiting for the team's
 decision, `48`). The page reads them from the answer (`target_seconds`), so a change needs only
-the api's restart.
+the api's restart. Each is a whole number from 1 to 30 days (`43200` minutes, `720` hours): with a
+value outside that the api does not start.
 
 **Confirmation emails of the public support form (#714, #753).** `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP`
 (default `10`) and `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default `30`) cap the confirmation emails

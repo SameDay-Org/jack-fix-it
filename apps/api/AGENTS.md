@@ -143,7 +143,7 @@ through that module's service, and a request stays within 12 statements (a test 
 them). A new card is a `Board` read in its module plus a source in `AdminHomeService`, never
 a join from `adminhome`. Rows carry safe facts (`label`), never a sentence, a contact or
 text someone typed; a source that fails answers `available: false` alone; the urgent
-targets are the `HOME_*` settings.
+targets are the `HOME_*` settings (1 to 30 days each: outside that the API does not start).
 
 ## Live support chat (#732)
 
