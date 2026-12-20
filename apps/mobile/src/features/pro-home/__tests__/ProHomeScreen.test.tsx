@@ -2,9 +2,10 @@ import "@/i18n";
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { router } from "expo-router";
-import { preventScreenCaptureAsync } from "expo-screen-capture";
+import { enableAppSwitcherProtectionAsync, preventScreenCaptureAsync } from "expo-screen-capture";
 import {
   AppState,
+  Platform,
   RefreshControl,
   type AppStateStatus,
   type RefreshControlProps,
@@ -396,9 +397,13 @@ describe("screen capture (#487)", () => {
   it("the pro's Home, earnings card and all, never blocks capture, focused or not", async () => {
     jest.mocked(apiGet).mockResolvedValue(page([]));
     jest.mocked(preventScreenCaptureAsync).mockClear();
+    jest.mocked(enableAppSwitcherProtectionAsync).mockClear();
     await renderWithQuery(<ProHomeScreen />);
     await act(async () => navigation.setFocused(false));
     await act(async () => navigation.setFocused(true));
     expect(preventScreenCaptureAsync).not.toHaveBeenCalled();
+    // Nor the iOS app switcher blur (the suite runs as iOS).
+    expect(Platform.OS).toBe("ios");
+    expect(enableAppSwitcherProtectionAsync).not.toHaveBeenCalled();
   });
 });
