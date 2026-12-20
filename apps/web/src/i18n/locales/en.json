@@ -680,7 +680,9 @@
           "unassigned": "Nobody"
         },
         "apply": "Apply",
-        "clear": "Clear"
+        "clear": "Clear",
+        "toggle": "Filters",
+        "applied": "Applied: {{count}}"
       },
       "columns": {
         "request": "Request",
@@ -730,6 +732,7 @@
       "noMore": "No more requests.",
       "more": "More requests",
       "first": "Back to the start",
+      "loading": "Loading the queue…",
       "loadError": "We couldn't load the queue. Try again in a moment.",
       "retry": "Try again"
     },
