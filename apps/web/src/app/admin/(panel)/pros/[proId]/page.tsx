@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { TFunction } from "i18next";
 
+import { PanelCrumb } from "@/components/panel/shell-slots";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
@@ -205,6 +206,13 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
         <>
           <Card className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
+              <PanelCrumb
+                label={
+                  pro.pro_deleted
+                    ? t("admin.deletedUser")
+                    : (pro.legal_name ?? pro.name ?? t("admin.pros.noName"))
+                }
+              />
               <h1
                 id={PRO_HEADING}
                 tabIndex={-1}

@@ -1,5 +1,8 @@
 import Link from "next/link";
 
+import { LiveRows } from "@/components/panel/live-rows";
+import { PageHeader } from "@/components/panel/page-header";
+import { PanelUpdated } from "@/components/panel/shell-slots";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription } from "@/components/ui/card";
@@ -87,10 +90,8 @@ export default async function QueuePage({
   return (
     <div className="flex max-w-6xl flex-col gap-6">
       <AutoRefresh everyMs={queueRefreshMs()} />
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-navy-900">{t("admin.queue.title")}</h1>
-        <p className="text-sm text-gray-500">{t("admin.queue.subtitle")}</p>
-      </div>
+      {page ? <PanelUpdated at={now.toISOString()} /> : null}
+      <PageHeader title={t("admin.queue.title")} description={t("admin.queue.subtitle")} />
       <nav aria-label={t("admin.queue.tabsLabel")} className="flex flex-wrap gap-2">
         {QUEUE_TABS.map((value) => {
           const count = bucketCount(summary, value);
@@ -250,7 +251,7 @@ export default async function QueuePage({
             <span>{t("admin.queue.columns.agent")}</span>
             <span>{t("admin.queue.columns.age")}</span>
           </div>
-          <ul className="flex flex-col gap-2">
+          <LiveRows className="flex flex-col gap-2">
             {page.items.map((item) => {
               const age = ageOf(item.created_at, now.getTime());
               return (
@@ -330,7 +331,7 @@ export default async function QueuePage({
                 </li>
               );
             })}
-          </ul>
+          </LiveRows>
           {cursor || page.next_cursor ? (
             <div className="flex flex-wrap gap-3 pt-2">
               {cursor ? (
