@@ -2392,13 +2392,13 @@ async def test_the_support_chat_erasure_keeps_a_message_the_account_sent_for_the
 ) -> None:
     # The team's messages stay, whoever's account sent them: the erasure goes by from_staff
     # too, not by the sender alone.
-    jobs = await build_world(db_session)
-    writer, agent_id = jobs.pro.id, jobs.agent.id
+    people = await build_world(db_session)
+    writer, agent_id = people.pro.id, people.agent.id
     mine = await add_support_chat(
         db_session, writer, agent_id, SupportChatStatus.OPEN, "My question"
     )
     theirs = await add_support_chat(
-        db_session, jobs.other_pro.id, agent_id, SupportChatStatus.OPEN, "Their question"
+        db_session, people.other_pro.id, agent_id, SupportChatStatus.OPEN, "Their question"
     )
     typed = await add_support_message(db_session, mine, writer, "As a pro")
     for_the_team = await add_support_message(

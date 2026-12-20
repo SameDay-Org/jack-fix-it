@@ -121,11 +121,11 @@ terminal states are `paid_out`, `refunded` and `cancelled`.
 
 The values stored in `support_chats.status` (live chat, #732). Decided 2026-12-17 by Cesar.
 
-| State       | Meaning                                                                    |
-| ----------- | -------------------------------------------------------------------------- |
-| `requested` | The pro asked, and nobody on the team has accepted yet. The pro waits.     |
-| `open`      | An agent accepted it with the first message. Both sides write.             |
-| `closed`    | The team closed it, or the pro's account was deleted. Read-only for good.  |
+| State       | Meaning                                                                   |
+| ----------- | ------------------------------------------------------------------------- |
+| `requested` | The pro asked, and nobody on the team has accepted yet. The pro waits.    |
+| `open`      | An agent accepted it with the first message. Both sides write.            |
+| `closed`    | The team closed it, or the pro's account was deleted. Read-only for good. |
 
 The labels the pro sees, `supportChat.status.requested` ("Waiting for the team"),
 `supportChat.status.open` ("Open") and `supportChat.status.closed` ("Closed"), enter the
