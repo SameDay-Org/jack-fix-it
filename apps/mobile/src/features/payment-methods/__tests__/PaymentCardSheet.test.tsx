@@ -47,6 +47,8 @@ jest.mock("expo-router", () => ({
   useLocalSearchParams: jest.fn(() => ({})),
   // The router is idle: a card opens on its first tap (a test that taps twice says otherwise).
   unstable_useIsNavigating: jest.fn(() => false),
+  // The screen's capture block (#487): run by hand where a test focuses the screen.
+  useFocusEffect: jest.fn(),
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(

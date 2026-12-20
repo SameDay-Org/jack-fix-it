@@ -2,6 +2,7 @@ import "@/i18n";
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { router } from "expo-router";
+import { preventScreenCaptureAsync } from "expo-screen-capture";
 import {
   AppState,
   RefreshControl,
@@ -388,5 +389,16 @@ describe("ProHomeScreen", () => {
     expect(toastStore.getState().current?.message).toBe(
       "Couldn't refresh. Check your connection and try again.",
     );
+  });
+});
+
+describe("screen capture (#487)", () => {
+  it("the pro's Home, earnings card and all, never blocks capture, focused or not", async () => {
+    jest.mocked(apiGet).mockResolvedValue(page([]));
+    jest.mocked(preventScreenCaptureAsync).mockClear();
+    await renderWithQuery(<ProHomeScreen />);
+    await act(async () => navigation.setFocused(false));
+    await act(async () => navigation.setFocused(true));
+    expect(preventScreenCaptureAsync).not.toHaveBeenCalled();
   });
 });
