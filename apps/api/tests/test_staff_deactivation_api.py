@@ -67,17 +67,13 @@ def sender(app: FastAPI) -> Iterator[FakeSender]:
 async def deactivate(
     client: httpx.AsyncClient, headers: dict[str, str], agent_id: object, **body: Any
 ) -> httpx.Response:
-    return await client.post(
-        f"{PATH}/{agent_id}/deactivate", headers=headers, **({"json": body} if body else {})
-    )
+    return await client.post(f"{PATH}/{agent_id}/deactivate", headers=headers, json=body or None)
 
 
 async def reactivate(
     client: httpx.AsyncClient, headers: dict[str, str], agent_id: object, **body: Any
 ) -> httpx.Response:
-    return await client.post(
-        f"{PATH}/{agent_id}/reactivate", headers=headers, **({"json": body} if body else {})
-    )
+    return await client.post(f"{PATH}/{agent_id}/reactivate", headers=headers, json=body or None)
 
 
 async def signed_in_agent(
