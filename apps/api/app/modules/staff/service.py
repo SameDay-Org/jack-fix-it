@@ -19,7 +19,10 @@
 
 Lock order, for every writer of an invite: the agent's users row first (get_for_update), then
 the agent's staff_invites rows. The accept finds the invite by digest without a lock, locks the
-user, then reads the invite again FOR UPDATE.
+user, then reads the invite again FOR UPDATE. A status change takes the users row FOR NO KEY
+UPDATE (get_for_status_change), then the agent's token families, then the invite rows: a token
+refresh in flight, which holds its family and then inserts a row that references the user, is
+not made to wait for the row, so the two cannot deadlock (PR #784).
 
 Logs carry ids and reasons only: never the email, the names, the token, the link or a password.
 """
@@ -318,8 +321,10 @@ class StaffInviteService:
         self, admin: UserAccount, agent_id: uuid.UUID, reason: str | None, *, deactivate: bool
     ) -> TeamMemberOut:
         await self._require_active_admin(admin)
-        # The users row first, then the invite rows.
-        credentials = await self._users.get_for_update(agent_id)
+        # The users row first, then the token families and the invite rows. FOR NO KEY UPDATE,
+        # not get_for_update: a token refresh in flight holds its family and inserts a row that
+        # references this one, and under FOR UPDATE the two deadlock (see get_for_status_change).
+        credentials = await self._users.get_for_status_change(agent_id)
         if credentials is None or credentials.account.role is not UserRole.AGENT:
             raise NotFoundError
         agent = credentials.account

@@ -277,8 +277,11 @@ them idempotent: they can run twice.
 - **Staff deactivation (#722).** `POST /v1/admin/agents/{id}/deactivate` and `/reactivate`
   (`AdminUser`, body optional: `{reason}` up to 500 characters, kept in `audit_log.reason`
   only): the target must be an agent (an admin, a customer or an unknown id is 404). One
-  transaction: the admin is checked active, the agent's users row is locked, then for a
-  deactivation the status goes active to suspended, every session is revoked
+  transaction: the admin is checked active, the agent's users row is locked FOR NO KEY UPDATE
+  (`UserService.get_for_status_change`, not `get_for_update`: a token refresh in flight holds
+  its family's lock and inserts a row that references the user, so under FOR UPDATE it
+  deadlocks with the revocation), then for a deactivation the status goes active to suspended,
+  every session is revoked
   (`revoke_all_sessions`: the access token fails at the next request, the refresh token at
   once, a login is 403 `account_suspended`) and the open invite is revoked (the link is a 400
   `invalid_invite`), audited `staff.deactivate`; already suspended is 409

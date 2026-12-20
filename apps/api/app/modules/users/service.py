@@ -241,6 +241,19 @@ class UserService:
             return None
         return UserCredentials(account=_to_account(user), password_hash=user.password_hash)
 
+    async def get_for_status_change(self, user_id: uuid.UUID) -> UserCredentials | None:
+        """The account and its password hash as last committed, its row locked FOR NO KEY
+        UPDATE until the transaction ends (a staff account's deactivation or reactivation,
+        #722): a second status change, a login, a password reset, an invite's re-send or accept
+        and the share-locked staff checks wait for it. The insert of a row that references the
+        user does not, unlike under get_for_update: a token refresh inserts its successor while
+        it holds its family's lock, which a deactivation takes after this row, so under FOR
+        UPDATE the two wait on each other and Postgres ends one of them (PR #784)."""
+        user = await self._users.get_by_id_for_update(user_id)
+        if user is None:
+            return None
+        return UserCredentials(account=_to_account(user), password_hash=user.password_hash)
+
     async def anonymise(self, user_id: uuid.UUID) -> None:
         """Anonymises the account in place (#97); the caller holds its row (get_for_update) and
         owns the commit. The row stays: jobs, payments, reviews and the audit log point at it.
@@ -400,8 +413,9 @@ class UserService:
         await self._users.update_password_hash(user_id, password_hash)
 
     async def set_status(self, user_id: uuid.UUID, status: UserStatus) -> None:
-        """Writes the status in the caller's transaction, which holds the row (get_for_update)
-        and commits (a staff account's deactivation or reactivation, #722)."""
+        """Writes the status in the caller's transaction, which holds the row
+        (get_for_status_change) and commits (a staff account's deactivation or reactivation,
+        #722)."""
         await self._users.set_status(user_id, status)
 
     async def stripe_customer_id(self, user_id: uuid.UUID) -> str | None:
