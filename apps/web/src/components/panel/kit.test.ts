@@ -3,6 +3,8 @@ import { createElement, type AnchorHTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { element } from "@/lib/test-helpers";
+
 vi.mock("next/link", () => ({
   default: (props: AnchorHTMLAttributes<HTMLAnchorElement>) => createElement("a", props),
 }));
@@ -231,16 +233,12 @@ describe("Skeleton", () => {
     expect(radii("h-9 w-20 rounded-pill")).toEqual(["rounded-pill"]);
     expect(radii("h-80 rounded-md")).toEqual(["rounded-md"]);
     expect(
-      classesOf(
-        html(createElement(SkeletonControl, { className: "h-9 rounded-pill", children: "Open" })),
-      ),
+      classesOf(html(element(SkeletonControl, { className: "h-9 rounded-pill" }, "Open"))),
     ).not.toContain("rounded-xs");
   });
 
   it("words hold their place: they are in it, unseen, under a bar", () => {
-    const markup = html(
-      createElement(SkeletonWords, { className: "text-sm font-bold", children: "Reason" }),
-    );
+    const markup = html(element(SkeletonWords, { className: "text-sm font-bold" }, "Reason"));
     // As wide as the words, never wider than its row, in the words' own type.
     expect(classesOf(markup)).toEqual(
       expect.arrayContaining(["block", "w-fit", "max-w-full", "text-sm", "font-bold"]),
@@ -255,7 +253,7 @@ describe("Skeleton", () => {
 
   it("a control holds its place: the whole box is the block, its label unseen in it", () => {
     const markup = html(
-      createElement(SkeletonControl, { className: "inline-flex h-9 px-4", children: "Due today" }),
+      element(SkeletonControl, { className: "inline-flex h-9 px-4" }, "Due today"),
     );
     expect(classesOf(markup)).toEqual(
       expect.arrayContaining(["bg-panel-skeleton", "w-fit", "max-w-full", "inline-flex", "h-9"]),
