@@ -6,7 +6,12 @@ import { createStore } from "zustand/vanilla";
 
 import { ApiError, LocalCleanupError, NetworkError, SessionExpiredError } from "./errors";
 import { sendRequest, type PostBody } from "./http";
-import { onboardingMarkerStorage, refreshTokenStorage, type TakenToken } from "./tokenStorage";
+import {
+  onboardingMarkerStorage,
+  refreshTokenStorage,
+  signOutIntentStorage,
+  type TakenToken,
+} from "./tokenStorage";
 
 export type SessionStatus = "restoring" | "signedOut" | "signedIn";
 export type SessionUser = ApiSchema<"UserOut">;
@@ -166,11 +171,13 @@ function beginSignOut(): number {
 /**
  * Takes the stored token off the device, queued ahead of any storage work started later, and
  * records a failed delete as `cleanupPending` while the sign-out of `startedIn` is current. The
- * onboarding marker goes with it: a later sign-in is never forced back into the flow.
+ * onboarding marker goes with it: a later sign-in is never forced back into the flow. So does a
+ * sign-out intent, once the token is gone: nothing is left for a start to finish (#768).
  */
 async function forgetStoredToken(startedIn: number): Promise<TakenToken> {
   const taken = await refreshTokenStorage.take();
   await onboardingMarkerStorage.clear();
+  if (taken.deleted) await signOutIntentStorage.clear();
   if (isCurrent(startedIn)) sessionStore.setState({ cleanupPending: !taken.deleted });
   return taken;
 }
@@ -182,27 +189,33 @@ function endSignOut(startedIn: number): void {
 
 /**
  * Stores the pair for the session of `startedIn`; resolves to false when that session is gone.
- * With `onboarding`, the account enters its sign-up flow in the same update that signs it in, so
- * no render sees it signed in and off the flow. Otherwise the marker follows the account: the one
- * being restored (or signing in again) keeps its own, and another account ends it.
+ * A `signIn` stores a new session (`refreshTokenStorage.write`). With `onboarding`, the account
+ * enters its sign-up flow in the same update that signs it in, so no render sees it signed in and
+ * off the flow. Otherwise the marker follows the account: the one being restored (or signing in
+ * again) keeps its own, and another account ends it.
  */
 async function applyAuth(
   auth: AuthResponse,
   startedIn: number,
-  onboarding = false,
+  { signIn = false, onboarding = false }: { signIn?: boolean; onboarding?: boolean } = {},
 ): Promise<boolean> {
-  const written = await refreshTokenStorage.write(auth.refresh_token, () => isCurrent(startedIn));
+  const written = await refreshTokenStorage.write(
+    auth.refresh_token,
+    () => isCurrent(startedIn),
+    signIn,
+  );
   if (!written || !isCurrent(startedIn)) return false;
   const previous = sessionStore.getState();
   if (previous.user && previous.user.id !== auth.user.id) forgetSessionData();
-  // A logout was asked for this session: its tokens are kept, its account stays as it was.
-  const account =
-    isLeaving(startedIn) && previous.user?.id === auth.user.id ? previous.user : auth.user;
+  // A logout was asked for this session: its tokens are kept, and the screen stays as it was:
+  // the same account, or no session at all while a start ends a logout it lost (#768).
+  const unchanged =
+    isLeaving(startedIn) && (previous.status !== "signedIn" || previous.user?.id === auth.user.id);
   const onboardingUserId =
     onboarding || previous.onboardingUserId === auth.user.id ? auth.user.id : null;
   sessionStore.setState({
-    status: "signedIn",
-    user: account,
+    status: unchanged ? previous.status : "signedIn",
+    user: unchanged ? previous.user : auth.user,
     accessToken: auth.access_token,
     accessTokenExpiresAt: Date.now() + auth.expires_in * MS_PER_SECOND,
     cleanupPending: false,
@@ -245,7 +258,7 @@ async function signIn<P extends SignInPath>(
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
-  if (!(await applyAuth(auth, nextGeneration(), onboarding))) {
+  if (!(await applyAuth(auth, nextGeneration(), { signIn: true, onboarding }))) {
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
@@ -337,11 +350,12 @@ function runBounded(task: SignOutTask): Promise<void> {
 }
 
 /**
- * The tasks of a logout, or null when there is nothing to wait for (no task, or no signed-in
- * session to run them with). A second logout while they run waits for the same ones.
+ * The tasks of a logout, or null when there is nothing to wait for (no task, or no session
+ * credentials to run them with). A second logout while they run waits for the same ones. A start
+ * ending a lost logout (#768) has the credentials and no signed-in screen.
  */
 function runSignOutTasks(): Promise<void> | null {
-  if (signOutTasks.size === 0 || sessionStore.getState().status !== "signedIn") return null;
+  if (signOutTasks.size === 0 || sessionStore.getState().accessToken === null) return null;
   if (tasksInFlight?.generation === generation) return tasksInFlight.promise;
   const promise = Promise.all([...signOutTasks].map(runBounded)).then(() => {
     if (tasksInFlight?.promise === promise) tasksInFlight = null;
@@ -363,6 +377,14 @@ function runSignOutTasks(): Promise<void> | null {
 export function logout(): Promise<void> {
   const startedIn = generation;
   leavingIn = startedIn;
+  // On the device first, queued ahead of the tasks' storage work (#768): if the app is killed
+  // before the session ends, the next start ends it (`finishLostLogout`).
+  void signOutIntentStorage.record();
+  return leave(startedIn);
+}
+
+/** The logout of the session of `startedIn`: the `beforeSignOut` tasks, then the sign-out. */
+function leave(startedIn: number): Promise<void> {
   const tasks = runSignOutTasks();
   if (!tasks) return endSession();
   // The session may have ended meanwhile (the server rejected a refresh) and another signed in:
@@ -418,8 +440,14 @@ function startRefresh(startedIn: number): RefreshInFlight {
 
 async function rotateRefreshToken(startedIn: number): Promise<string> {
   if (sessionStore.getState().cleanupPending) throw new SessionExpiredError();
-  const refreshToken = await refreshTokenStorage.read();
+  const [intent, refreshToken] = await Promise.all([
+    signOutIntentStorage.read(),
+    refreshTokenStorage.read(),
+  ]);
   if (!isCurrent(startedIn)) throw new SessionExpiredError("superseded");
+  // A logout of the stored session is still to finish (#768): only that logout refreshes it. A
+  // start that has not checked the intent yet, or a background one (a location fix), gets nothing.
+  if (intent === "pending" && !isLeaving(startedIn)) throw new SessionExpiredError("superseded");
   if (!refreshToken) {
     await signOutIfCurrent(startedIn);
     throw new SessionExpiredError();
@@ -467,15 +495,35 @@ async function retryCleanup(startedIn: number): Promise<void> {
     () => false,
   );
   await onboardingMarkerStorage.clear();
+  if (deleted) await signOutIntentStorage.clear();
   if (isCurrent(startedIn)) sessionStore.setState({ ...SIGNED_OUT, cleanupPending: !deleted });
+}
+
+/**
+ * Ends the session a logout was asked for when the app was killed before the logout ended it
+ * (#768), before anything is shown. Its credentials come back without publishing it (`leavingIn`:
+ * the status stays "restoring", so the gate keeps the launch frame), the logout's tasks run with
+ * them (the push token's removal), and the session ends as a logout ends it: token deleted,
+ * revoked with what is stored, intent cleared. Without credentials (offline, or the server ended
+ * the session) the tasks are skipped and the device still forgets the session, as a logout does.
+ */
+async function finishLostLogout(startedIn: number, stored: boolean): Promise<void> {
+  leavingIn = startedIn;
+  if (stored) await refreshSession().catch(() => undefined);
+  // The server rejected the session: that sign-out already took the token and the intent.
+  if (!isCurrent(startedIn)) return;
+  // A failed delete is already recorded (`cleanupPending`); the intent stays for the next start.
+  await leave(startedIn).catch(() => undefined);
 }
 
 /**
  * Rebuilds the session from the stored refresh token on app start. With no token the user is
  * signed out. When the server cannot be reached, the token stays on disk for the next attempt and
- * the app routes as signed out meanwhile. A pending cleanup is finished first, never signed in from.
- * During a sign-out there is nothing to restore: memory already says signed out and the stored
- * token is on its way out, so it is not read.
+ * the app routes as signed out meanwhile. A pending cleanup is finished first, never signed in from,
+ * and so is a logout the app was killed in the middle of (#768). An intent that cannot be read
+ * routes as signed out and deletes nothing: the next start reads it again. During a sign-out
+ * there is nothing to restore: memory already says signed out and the stored token is on its way
+ * out, so it is not read.
  */
 export async function restoreSession(): Promise<void> {
   if (isSigningOut()) return;
@@ -484,8 +532,19 @@ export async function restoreSession(): Promise<void> {
     await retryCleanup(startedIn);
     return;
   }
-  const refreshToken = await refreshTokenStorage.read().catch(() => null);
+  const [intent, refreshToken] = await Promise.all([
+    signOutIntentStorage.read(),
+    refreshTokenStorage.read().catch(() => null),
+  ]);
   if (!isCurrent(startedIn)) return;
+  if (intent === "pending") {
+    await finishLostLogout(startedIn, refreshToken !== null);
+    return;
+  }
+  if (intent === "unreadable") {
+    sessionStore.setState(SIGNED_OUT);
+    return;
+  }
   if (!refreshToken) {
     sessionStore.setState(SIGNED_OUT);
     return;
