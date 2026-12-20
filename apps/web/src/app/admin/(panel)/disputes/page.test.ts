@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import en from "@/i18n/locales/en.json";
+import es from "@/i18n/locales/es.json";
 import { FakeCookieJar, RedirectSignal, routeFetch } from "@/lib/test-helpers";
 
 const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
@@ -19,6 +21,7 @@ vi.mock("next/navigation", async () => {
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+import { classesAt, layout } from "../loading-test-helpers";
 import { decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
 import { hoursAgo, NOW, summary } from "./disputes-test-helpers";
 import DisputesLoading from "./loading";
@@ -261,15 +264,61 @@ describe("disputes page", () => {
 });
 
 describe("disputes loading state", () => {
-  it("shows the page's own heading and gray rows, hidden from a screen reader", async () => {
-    api(() => Response.json({ disputes: [] }));
-    const page = decoded(renderToStaticMarkup(await DisputesLoading()));
-    expect(page).toContain('aria-busy="true"');
-    // The same heading as the page, so it does not move when the list arrives.
-    expect(page).toMatch(/<h1[^>]*>Disputes<\/h1>/);
-    expect(page).toContain('<span role="status">Loading disputes…</span>');
-    expect(page.match(/<li aria-hidden="true" data-skeleton="row"/g)).toHaveLength(6);
-    // Only the sheen moves, and the panel's one Reduce Motion rule stops it (theme/panel.css).
-    expect(page).not.toMatch(/animate-(pulse|spin|bounce)/);
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "holds the page's frame in the page's words, and says so (%s)",
+    async (locale, text) => {
+      api(() => Response.json({ disputes: [] }), { locale });
+
+      const page = decoded(renderToStaticMarkup(await DisputesLoading()));
+
+      expect(page).toContain('aria-busy="true"');
+      // The same heading and sentence as the page, so they do not move when the list arrives.
+      expect(page).toMatch(new RegExp(`<h1[^>]*>${text.admin.disputes.title}</h1>`));
+      expect(page).toContain(`>${text.admin.disputes.subtitle}</p>`);
+      expect(page).toContain(`<p role="status" class="sr-only">${text.admin.disputes.loading}</p>`);
+      // Each filter's place holds its own words, unseen: it is as wide as the tab.
+      const filters = [
+        ...page.matchAll(/data-skeleton="control"[^>]*><span class="invisible">([^<]*)</g),
+      ];
+      const { open, resolved } = text.admin.disputes.filter;
+      expect(filters.map((match) => match[1])).toEqual([open, resolved]);
+      // The table's head holds the page's column names, unseen: it wraps where the page's will.
+      const columns = [...page.matchAll(/<th scope="col"[^>]*><span class="invisible">([^<]*)</g)];
+      expect(columns.map((match) => match[1])).toEqual(Object.values(text.admin.disputes.columns));
+      expect(page.match(/data-skeleton="table-row"/g)).toHaveLength(6);
+      expect(page.match(/data-skeleton="row"/g)).toHaveLength(6);
+      expect(page).not.toMatch(/<(a|button) /);
+      expect(listCalls()).toHaveLength(0);
+      // Only the sheen moves, and the panel's one Reduce Motion rule stops it (theme/panel.css).
+      expect(page).not.toMatch(/animate-(pulse|spin|bounce)/);
+    },
+  );
+
+  it("is laid out as the page is: one table from 1024 px, a card per dispute under it", async () => {
+    api(() => Response.json({ disputes: THREE }));
+    const loading = decoded(renderToStaticMarkup(await DisputesLoading()));
+    const page = await render();
+
+    expect(classesAt(loading, /^<div[^>]*>/)).toEqual(classesAt(page, /^<div[^>]*>/));
+    expect(classesAt(loading, /<div aria-hidden="true" data-part="control"[^>]*>/)).toEqual(
+      classesAt(page, /<nav[^>]*>/),
+    );
+    const table = layout(classesAt(page, /<div[^>]*>(?=<table)/));
+    expect(table).toEqual(expect.arrayContaining(["hidden", "lg:block"]));
+    expect(
+      layout(classesAt(loading, /<div aria-hidden="true" data-skeleton="table"[^>]*>/)),
+    ).toEqual(table);
+    expect(classesAt(loading, /<th scope="col"[^>]*>/)).toEqual(
+      classesAt(page, /<th scope="col"[^>]*>/),
+    );
+    const cards = classesAt(page, /<ul[^>]*lg:hidden[^>]*>/);
+    expect(cards).toContain("lg:hidden");
+    expect(classesAt(loading, /<ul[^>]*lg:hidden[^>]*>/)).toEqual(cards);
+    expect(layout(classesAt(loading, /<div data-skeleton="row"[^>]*>/))).toEqual(
+      layout(classesAt(page, /(?<=<ul[^>]*lg:hidden[^>]*><li>)<div[^>]*>/)),
+    );
   });
 });

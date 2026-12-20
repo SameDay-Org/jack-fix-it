@@ -22,8 +22,9 @@ import {
   todayIn,
   toRangeQuery,
 } from "./range";
-import { RangeControl, type RangeControlText } from "./range-control";
+import { RangeControl } from "./range-control";
 import { SeriesChart } from "./series-chart";
+import { controlText, formatDay } from "./text";
 
 type Loaded = { data: MetricsOut } | "invalid" | "rate_limited" | "error";
 
@@ -49,34 +50,6 @@ async function loadMetrics(
     if (failure instanceof ApiError && failure.status === 429) return "rate_limited";
     return "error";
   }
-}
-
-function controlText(t: TFunction, max: string): RangeControlText {
-  return {
-    label: t("admin.kpis.range.label"),
-    presets: {
-      7: t("admin.kpis.range.presets.7"),
-      30: t("admin.kpis.range.presets.30"),
-      90: t("admin.kpis.range.presets.90"),
-    },
-    custom: t("admin.kpis.range.custom"),
-    from: t("admin.kpis.range.from"),
-    to: t("admin.kpis.range.to"),
-    apply: t("admin.kpis.range.apply"),
-    updating: t("admin.kpis.range.updating"),
-    errors: {
-      missing: t("admin.kpis.range.errors.missing"),
-      order: t("admin.kpis.range.errors.order"),
-      length: t("admin.kpis.range.errors.length", { max }),
-    },
-  };
-}
-
-/** A calendar day as the reader writes it ("Nov 18, 2026"). */
-function formatDay(day: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(
-    new Date(`${day}T00:00:00Z`),
-  );
 }
 
 /**

@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import en from "@/i18n/locales/en.json";
+import es from "@/i18n/locales/es.json";
 import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
@@ -20,6 +22,7 @@ vi.mock("next/navigation", async () => {
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+import { classesAt, layout } from "../loading-test-helpers";
 import { AGENT_ID, NOW, REQUEST_ID } from "../queue/queue-test-helpers";
 import type { FollowupItem } from "../requests/ops";
 import { decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
@@ -217,13 +220,64 @@ describe("the follow-ups page", () => {
     await expect(render()).rejects.toBeInstanceOf(RedirectSignal);
     expect(listCalls()).toHaveLength(0);
   });
+});
 
-  it("has a loading frame", async () => {
-    api(() => Response.json({ items: [], next_cursor: null }));
-    const html = decoded(renderToStaticMarkup(await FollowupsLoading()));
-    expect(html).toContain('aria-busy="true"');
-    expect(html).toMatch(/<h1[^>]*>Follow-ups<\/h1>/);
-    expect(html).toContain('<span role="status">Loading follow-ups…</span>');
-    expect(html.match(/<li aria-hidden="true" data-skeleton="row"/g)).toHaveLength(5);
+describe("the follow-ups while they load", () => {
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "hold the page's frame in the page's words, and say so (%s)",
+    async (locale, text) => {
+      api(() => Response.json({ items: [], next_cursor: null }), "agent", locale);
+
+      const html = decoded(renderToStaticMarkup(await FollowupsLoading()));
+
+      expect(html).toContain('aria-busy="true"');
+      expect(html).toMatch(new RegExp(`<h1[^>]*>${text.admin.followups.title}</h1>`));
+      expect(html).toContain(`>${text.admin.followups.subtitle}</p>`);
+      expect(html).toContain(
+        `<p role="status" class="sr-only">${text.admin.followups.loading}</p>`,
+      );
+      // Each view's place holds its own words, unseen: as wide as the tab, wrapping as it will.
+      const views = [
+        ...html.matchAll(/data-skeleton="control"[^>]*><span class="invisible">([^<]*)</g),
+      ];
+      const { today, all } = text.admin.followups.views;
+      expect(views.map((match) => match[1])).toEqual([today, all]);
+      expect(html.match(/data-skeleton="row"/g)).toHaveLength(5);
+      expect(html).not.toMatch(/<(a|button|select|form) /);
+      expect(listCalls()).toHaveLength(0);
+    },
+  );
+
+  it("keep the room of an admin's choice of whose, and of nobody else's", async () => {
+    api(() => Response.json({ items: [], next_cursor: null }), "admin");
+    const admin = decoded(renderToStaticMarkup(await FollowupsLoading()));
+    api(() => Response.json({ items: [], next_cursor: null }), "agent");
+    const agent = decoded(renderToStaticMarkup(await FollowupsLoading()));
+
+    const whose = `<span class="invisible">${en.admin.followups.assignee.label}</span>`;
+    const show = `<span class="invisible">${en.admin.followups.assignee.show}</span>`;
+    expect(admin).toContain(whose);
+    expect(admin).toContain(show);
+    expect(agent).not.toContain(whose);
+    expect(agent).not.toContain(show);
+  });
+
+  it("are laid out as the page is, so nothing moves when the list arrives", async () => {
+    api(() => Response.json({ items: [item()], next_cursor: null }), "admin");
+    const loading = decoded(renderToStaticMarkup(await FollowupsLoading()));
+    const page = await render();
+
+    expect(classesAt(loading, /^<div[^>]*>/)).toEqual(classesAt(page, /^<div[^>]*>/));
+    // The views and the choice of whose: one row that wraps, as the page's.
+    expect(classesAt(loading, /<div aria-hidden="true" data-part="control"[^>]*>/)).toEqual(
+      classesAt(page, /<div[^>]*>(?=<nav)/),
+    );
+    // A row: stacked on a phone, the page's four columns from 1024 px.
+    const row = layout(classesAt(page, /<div[^>]*lg:grid-cols[^>]*>/));
+    expect(row).toContain("lg:grid-cols-[8rem_minmax(0,1fr)_14rem_auto]");
+    expect(layout(classesAt(loading, /<div data-skeleton="row"[^>]*>/))).toEqual(row);
   });
 });
