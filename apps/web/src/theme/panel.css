@@ -1,0 +1,141 @@
+/*
+ * The operations panel's roles, elevation and motion (docs/design/panel.md). Every color is a
+ * deck token of globals.css or a mix of two of them: the panel adds no hue of its own, and
+ * src/theme/panel.test.ts fails on a literal color, on a role the document does not list and on
+ * a pair below its contrast bar.
+ */
+@theme {
+  /* Light surfaces: the page, what sits on it, what is pressed into it. */
+  --color-panel-canvas: var(--color-gray-50);
+  --color-panel-raised: var(--color-white);
+  --color-panel-sunken: color-mix(in srgb, var(--color-navy-900) 4%, var(--color-white));
+  --color-panel-skeleton: color-mix(in srgb, var(--color-navy-900) 9%, var(--color-white));
+
+  /* Lines: a hairline between surfaces, and the edge of a control (3:1 on every surface). */
+  --color-panel-line: color-mix(in srgb, var(--color-navy-900) 12%, var(--color-white));
+  --color-panel-control: color-mix(in srgb, var(--color-navy-900) 52%, var(--color-white));
+
+  /* Text. */
+  --color-panel-ink: var(--color-navy-900);
+  --color-panel-muted: var(--color-gray-500);
+
+  /* The one accent: a fill, and its text-safe form on light surfaces. */
+  --color-panel-brand: var(--color-green-500);
+  --color-panel-brand-ink: var(--color-green-700);
+
+  /* States: the signal, and the tint behind a message in that state. */
+  --color-panel-success: var(--color-success);
+  --color-panel-success-soft: color-mix(in srgb, var(--color-green-500) 14%, var(--color-white));
+  --color-panel-warning: var(--color-warning);
+  --color-panel-warning-soft: color-mix(in srgb, var(--color-warning) 22%, var(--color-white));
+  --color-panel-danger: var(--color-danger);
+  --color-panel-danger-soft: color-mix(in srgb, var(--color-danger) 7%, var(--color-white));
+  --color-panel-info: var(--color-navy-700);
+  --color-panel-info-soft: color-mix(in srgb, var(--color-navy-700) 7%, var(--color-white));
+
+  /* The navigation: the panel's one dark surface. */
+  --color-panel-nav: var(--color-navy-900);
+  --color-panel-nav-raised: var(--color-navy-700);
+  --color-panel-nav-ink: var(--color-white);
+  --color-panel-nav-muted: color-mix(in srgb, var(--color-white) 72%, var(--color-navy-900));
+  --color-panel-nav-line: color-mix(in srgb, var(--color-white) 14%, var(--color-navy-900));
+
+  /* Keycaps, table cells and skeleton lines: the deck's smallest radius (12 px) is too round. */
+  --radius-xs: 6px;
+
+  /* Elevation 2, for what floats over the page (a menu, the drawer, a toast, a dialog). */
+  --shadow-panel-overlay:
+    0 12px 32px color-mix(in srgb, var(--color-navy-900) 16%, transparent),
+    0 2px 6px color-mix(in srgb, var(--color-navy-900) 8%, transparent);
+
+  /* Motion: one curve, short runs. Each run only has a start, so "no animation" is the end. */
+  --ease-panel: cubic-bezier(0.2, 0, 0, 1);
+  --animate-panel-enter: panel-enter 180ms var(--ease-panel);
+  --animate-panel-row: panel-row 1600ms var(--ease-panel);
+  --animate-panel-sheen: panel-sheen 1600ms ease-in-out infinite;
+  --animate-panel-progress: panel-progress 9s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
+  --animate-panel-ping: panel-ping 700ms var(--ease-panel);
+
+  @keyframes panel-enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+
+  /* A row that arrived after the page did: it fades in tinted, and the tint drains away. */
+  @keyframes panel-row {
+    0% {
+      opacity: 0;
+      background-color: var(--color-panel-success-soft);
+    }
+    12% {
+      opacity: 1;
+      background-color: var(--color-panel-success-soft);
+    }
+  }
+
+  /* `translate`, the property the block's resting offset sets (-100%): the two do not add up. */
+  @keyframes panel-sheen {
+    to {
+      translate: 100% 0;
+    }
+  }
+
+  /* The "updated" dot, each time the page's data is read again. */
+  @keyframes panel-ping {
+    from {
+      box-shadow: 0 0 0 0 var(--color-panel-success);
+    }
+    to {
+      box-shadow: 0 0 0 6px transparent;
+    }
+  }
+
+  /* The route bar creeps toward the end and never reaches it; arriving completes it. */
+  @keyframes panel-progress {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(0.86);
+    }
+  }
+}
+
+/*
+ * The shell's states, set on its frame (admin/(panel)/shell-frame.tsx). `rail`: the sidebar
+ * collapsed to its icons, on a screen wide enough to have a sidebar. `drawer`: the sidebar
+ * open over the page, on a narrower one. `chord`: `g` was pressed and a section's key is
+ * expected.
+ */
+@custom-variant rail {
+  @media (width >= 64rem) {
+    &:where([data-rail="on"] *) {
+      @slot;
+    }
+  }
+}
+@custom-variant drawer (&:where([data-drawer="open"] *));
+@custom-variant chord (&:where([data-chord="on"] *));
+
+/* The page under the open drawer does not scroll. */
+@media (width < 64rem) {
+  html:has([data-panel][data-drawer="open"]) {
+    overflow: hidden;
+  }
+}
+
+/*
+ * Reduce Motion: every change inside the panel is instant. One rule for the whole panel, so a
+ * component cannot forget it; nothing in the panel waits for an animation to end.
+ */
+@media (prefers-reduced-motion: reduce) {
+  [data-panel],
+  [data-panel] *,
+  [data-panel] *::before,
+  [data-panel] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
