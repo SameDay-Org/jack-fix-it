@@ -2177,7 +2177,8 @@ async def test_a_support_tickets_replay_key_and_fingerprint_go_with_its_text(
     )
 
 
-# The live support chat (#732): the rows stay, what the pro typed goes, an active chat closes.
+# The live support chat (#732): the rows stay, the text of the pro's chats goes (the team's side
+# too: the Vault's review of #774, B1), an active chat closes.
 
 
 async def add_support_chat(
@@ -2244,7 +2245,7 @@ async def written_since(session: AsyncSession, rows: list[SupportChatRow]) -> se
     return moved
 
 
-async def test_a_deleted_pros_support_chats_keep_their_rows_but_not_the_pros_text(
+async def test_a_deleted_pros_support_chats_keep_their_rows_but_not_their_text(
     world: World,
 ) -> None:
     needle, pro_id, agent_id = world.pro_sentinel, world.pro.id, world.agent_id
@@ -2265,7 +2266,9 @@ async def test_a_deleted_pros_support_chats_keep_their_rows_but_not_the_pros_tex
             session, other.id, agent_id, SupportChatStatus.OPEN, "Another pro's question"
         )
         answers = [
-            await add_support_message(session, chat, agent_id, "We are on it.", from_staff=True)
+            await add_support_message(
+                session, chat, agent_id, f"We are on it, {needle}.", from_staff=True
+            )
             for chat in (done, live)
         ]
         typed = [
@@ -2303,8 +2306,9 @@ async def test_a_deleted_pros_support_chats_keep_their_rows_but_not_the_pros_tex
         # Every chat, message and read marker is still there.
         after = await support_chat_rows(session, rows)
         written = await written_since(session, rows)
-    # What the pro typed is replaced: the subject of both chats, the body of both messages.
-    for message in typed:
+    # The text of the pro's chats is replaced: the subject of both, and the body of every
+    # message in them, what the team answered included (it repeats the pro's name).
+    for message in (*typed, *answers):
         assert after[message.id] == before[message.id] | {"body": ERASED_TEXT}
     # The chat the team had closed keeps when it closed and who closed it.
     assert after[done.id] == before[done.id] | {"subject": ERASED_TEXT}
@@ -2318,16 +2322,17 @@ async def test_a_deleted_pros_support_chats_keep_their_rows_but_not_the_pros_tex
         "closed_at": closed_at,
         "closed_by_id": None,
     }
-    # The team's messages, the read markers and another pro's chat are as they were.
-    for row in (*answers, *markers, *untouched):
+    # The read markers and another pro's chat, the team's message in it included, are as they
+    # were.
+    for row in (*markers, *untouched):
         assert after[row.id] == before[row.id], type(row)
-    assert written == {done.id, live.id, *(message.id for message in typed)}
+    assert written == {done.id, live.id, *(message.id for message in (*typed, *answers))}
     # The audit row counts them, and holds no text.
     [audited] = [
         after for _, action, _, _, after in world.audits if action is AuditAction.ACCOUNT_DELETE
     ]
     counts = ("support_chats", "support_chat_messages", "support_chats_closed")
-    assert [audited[name] for name in counts] == [2, 2, 1]
+    assert [audited[name] for name in counts] == [2, 4, 1]
     assert needle not in json.dumps(audited)
     assert ERASED_TEXT not in json.dumps(audited)
 
@@ -2352,6 +2357,10 @@ async def test_a_support_chat_written_after_the_deletion_is_erased_by_the_second
             session, pro_id, agent_id, SupportChatStatus.REQUESTED, f"Call {needle}"
         )
         late_message = await add_support_message(session, live, pro_id, f"I am {needle}")
+        # And an answer the agent's panel sent before it learned the chat was closed.
+        late_answer = await add_support_message(
+            session, live, agent_id, f"Hi {needle}", from_staff=True
+        )
         await session.commit()
         closed_by_the_deletion = await row_values(session, SupportChat, live.id)
         assert await sweep(session, needle) == {
@@ -2364,7 +2373,7 @@ async def test_a_support_chat_written_after_the_deletion_is_erased_by_the_second
         worker_ctx(world, settings, FakeStorage(), FakeStripePaymentMethods()), str(pro_id)
     )
 
-    rows: list[SupportChatRow] = [live, answer, late_chat, late_message]
+    rows: list[SupportChatRow] = [live, answer, late_chat, late_message, late_answer]
     async with world.sessions() as session:
         assert await sweep(session, needle) == set()
         erased = await support_chat_rows(session, rows)
@@ -2372,7 +2381,7 @@ async def test_a_support_chat_written_after_the_deletion_is_erased_by_the_second
         again = await erase_support_chats(session, pro_id)
         await session.commit()
         assert await support_chat_rows(session, rows) == erased
-    assert again == SupportChatErasure(chats=2, messages=1, closed=0)
+    assert again == SupportChatErasure(chats=2, messages=3, closed=0)
     late = erased[late_chat.id]
     assert (late["subject"], late["status"], late["closed_by_id"]) == (
         ERASED_TEXT,
@@ -2380,8 +2389,10 @@ async def test_a_support_chat_written_after_the_deletion_is_erased_by_the_second
         None,
     )
     assert late["closed_at"] is not None
-    assert erased[late_message.id]["body"] == ERASED_TEXT
-    assert erased[answer.id]["body"] == "How can we help?"
+    # Every message of the chat, the team's two included: the one the deletion erased and
+    # the one that landed after it.
+    for message in (answer, late_message, late_answer):
+        assert erased[message.id]["body"] == ERASED_TEXT
     # The chat the deletion closed keeps that time: the second pass closes only an active one.
     assert erased[live.id] == closed_by_the_deletion
     assert (await cleanup_row(world, pro_id)).erased_again_at is not None
@@ -2390,8 +2401,9 @@ async def test_a_support_chat_written_after_the_deletion_is_erased_by_the_second
 async def test_the_support_chat_erasure_keeps_a_message_the_account_sent_for_the_team(
     db_session: AsyncSession,
 ) -> None:
-    # The team's messages stay, whoever's account sent them: the erasure goes by from_staff
-    # too, not by the sender alone.
+    # A message the account sent for the team in ANOTHER pro's chat is that pro's conversation:
+    # it stays. In the account's own chats every message goes, whatever from_staff says (no
+    # constraint ties the flag to the sender), and so does what it sent as a pro elsewhere.
     people = await build_world(db_session)
     writer, agent_id = people.pro.id, people.agent.id
     mine = await add_support_chat(
@@ -2401,18 +2413,72 @@ async def test_the_support_chat_erasure_keeps_a_message_the_account_sent_for_the
         db_session, people.other_pro.id, agent_id, SupportChatStatus.OPEN, "Their question"
     )
     typed = await add_support_message(db_session, mine, writer, "As a pro")
+    misflagged = await add_support_message(
+        db_session, mine, writer, "As a pro, flagged as the team", from_staff=True
+    )
+    stray = await add_support_message(db_session, theirs, writer, "As a pro, elsewhere")
+    their_own = await add_support_message(db_session, theirs, people.other_pro.id, "Mine")
     for_the_team = await add_support_message(
         db_session, theirs, writer, "As the team", from_staff=True
     )
 
     erased = await erase_support_chats(db_session, writer)
 
-    assert erased == SupportChatErasure(chats=1, messages=1, closed=1)
-    assert (await row_values(db_session, SupportChatMessage, typed.id))["body"] == ERASED_TEXT
+    assert erased == SupportChatErasure(chats=1, messages=3, closed=1)
+    for message in (typed, misflagged, stray):
+        gone = await row_values(db_session, SupportChatMessage, message.id)
+        assert gone["body"] == ERASED_TEXT
     kept = await row_values(db_session, SupportChatMessage, for_the_team.id)
     assert kept["body"] == "As the team"
+    kept = await row_values(db_session, SupportChatMessage, their_own.id)
+    assert kept["body"] == "Mine"
     other = await row_values(db_session, SupportChat, theirs.id)
     assert (other["subject"], other["status"]) == ("Their question", SupportChatStatus.OPEN)
+
+
+async def test_what_the_team_wrote_to_a_deleted_pro_goes_with_the_account(
+    world: World, settings: Any
+) -> None:
+    """The Vault's sequence on #774 (B1): the pro gives a name and a phone, the agent repeats
+    both in the answer, the pro deletes the account. No text column of the database holds
+    either afterward, after the deletion or after the worker's second pass."""
+    name, phone = world.pro_sentinel, "305-555-0142"
+    pro_id, agent_id = world.pro.id, world.agent_id
+    async with world.sessions() as session:
+        chat = await add_support_chat(
+            session, pro_id, agent_id, SupportChatStatus.OPEN, "Where is my payout?"
+        )
+        messages = [
+            await add_support_message(session, chat, pro_id, f"I am {name}, call me at {phone}"),
+            await add_support_message(
+                session,
+                chat,
+                agent_id,
+                f"Hi {name}, we will call you at {phone} about your payout",
+                from_staff=True,
+            ),
+            # The pro's own message flagged as the team's (the review's N1): it goes too.
+            await add_support_message(
+                session, chat, pro_id, f"misflagged, I am {name}", from_staff=True
+            ),
+        ]
+        await session.commit()
+        assert await sweep(session, phone) == {("support_chat_messages", "body")}
+        assert ("support_chat_messages", "body") in await sweep(session, name)
+
+    response = await delete_account(world.client, world.pro)
+
+    assert response.status_code == 204, response.text
+    async with world.sessions() as session:
+        assert await sweep(session, name, phone) == set()
+        for message in messages:
+            erased = await row_values(session, SupportChatMessage, message.id)
+            assert erased["body"] == ERASED_TEXT
+    await clean_up_deleted_account(
+        worker_ctx(world, settings, FakeStorage(), FakeStripePaymentMethods()), str(pro_id)
+    )
+    async with world.sessions() as session:
+        assert await sweep(session, name, phone) == set()
 
 
 async def test_a_deleted_pros_legal_name_is_none(world: World) -> None:

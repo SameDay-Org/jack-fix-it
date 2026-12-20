@@ -161,8 +161,9 @@ section.
 - **PII.** A subject and a body are stored as typed and never redacted: only the pro and the
   team read them. They are never logged; logs and the audit log carry ids and counts.
 - **Account deletion** (`support_chat/erasure.py`, run by `accounts.eraser` for every role).
-  The rows stay. The subject of each of the pro's chats and the body of each message they sent
-  (`from_staff` false) become `ERASED_TEXT`; the team's messages stay as written. A chat still
+  The rows stay. The subject of each of the pro's chats and the body of every message in them,
+  the team's too, become `ERASED_TEXT` (privacy-v2 7.2: an answer repeats the pro's name or
+  phone), and so does anything the account sent as a pro elsewhere. A chat still
   `requested` or `open` is closed with `closed_by_id` NULL. It runs three statements in that
   order (subjects, bodies, the close): the first locks the pro's chats until the commit, so a
   send that holds a chat's lock is erased by the second, and one that waits finds the chat

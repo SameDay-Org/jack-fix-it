@@ -12,9 +12,9 @@ The rules these tables hold, for every piece that builds on them:
 - **Order.** The service takes a message's `created_at` from the database clock under the chat's
   row lock, so a chat's messages commit in (created_at, id) order. The `after` cursor and the
   read markers rely on it.
-- **Account deletion** (support_chat.erasure): the rows stay as staff's record. What the pro
-  typed goes: the subject of each of their chats and the body of each message they sent. The
-  team's messages stay as written, and a chat still active is closed with no closer.
+- **Account deletion** (support_chat.erasure): the rows stay as staff's record. The text of the
+  pro's chats goes: the subject of each and the body of every message in it, the team's too
+  (privacy-v2 7.2). A chat still active is closed with no closer.
 """
 
 import uuid
@@ -127,8 +127,9 @@ class SupportChatMessage(IdTimestampsMixin, Base):
     and only the account deletion rewrites a body (support_chat.erasure).
 
     `body` is the text as typed (trimmed), not redacted: staff-only, never logged.
-    `from_staff` is true for the team's messages, so the unread counts and the erasure tell
-    the two sides apart without a join.
+    `from_staff` is true for the team's messages, so the unread counts tell the two sides
+    apart without a join. Nothing ties it to `sender_id`: access and the erasure never rest
+    on it alone.
     `created_at` is taken by the service from the database clock under the chat's row lock, so
     a chat's messages commit in (created_at, id) order, which the `after` cursor relies on.
     """
