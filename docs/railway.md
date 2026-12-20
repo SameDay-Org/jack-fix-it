@@ -451,7 +451,7 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `INTEREST_FORM_MIN_SECONDS`     | optional: how old the form's token must be to send (unset: `3`)                                                                                                                                                                                                                                                     | no     | #409            |
 | `INTEREST_FORM_MAX_AGE_SECONDS` | optional: how old it may be at most (unset: `7200`)                                                                                                                                                                                                                                                                 | no     | #409            |
 | `WEB_SERVICE_KEY`               | required: the api's `WEB_SERVICE_KEY`, the same value; sent only from the web server to the api, by the interest form (required at build while it is on), by the request flow (required while it is on) and by the panel's sign-in, refresh and sign-out (unset: the api counts every panel visitor as one address) | yes    | #409, #86, #530 |
-| `CLIENT_IP_HEADER`              | the one edge header holding the visitor's address (its last value is forwarded; an `x-jfi-*` name is ignored); check it on staging with a spoofed `X-Forwarded-For` before a public form goes on (unset: no address is forwarded, and the panel's sign-ins share one limit)                                         | no     | #409, #530      |
+| `CLIENT_IP_HEADER`              | `x-real-ip` on Railway (see below): the one edge header holding the visitor's address (its last value is forwarded; an `x-jfi-*` name is ignored; unset: no address is forwarded, and the panel's sign-ins share one limit)                                                                                         | no     | #409, #530      |
 | `REQUEST_FLOW_ENABLED`          | `true` turns on the web request flow, `/request` and `/es/request` (unset: off, a 404, and its server actions do nothing)                                                                                                                                                                                           | no     | #86             |
 | `REQUEST_FORM_SECRET`           | required while the flow is on: random, at least 32 characters; signs the request form's token, never leaves the web server                                                                                                                                                                                          | yes    | #86             |
 | `REQUEST_FORM_MIN_SECONDS`      | optional: how old the request form's token must be to send (unset: `3`)                                                                                                                                                                                                                                             | no     | #86             |
@@ -460,6 +460,24 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `APP_STORE_URL`                 | optional, https: the app's App Store page for the request flow's "sent" screen; set it and `PLAY_STORE_URL` once the app is in the stores (unset: the screen links to `/app`)                                                                                                                                       | no     | #86             |
 | `PLAY_STORE_URL`                | optional, https: the app's Google Play page, as `APP_STORE_URL`                                                                                                                                                                                                                                                     | no     | #86             |
 | `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
+
+`CLIENT_IP_HEADER` must be `x-real-ip` on Railway. Railway's edge replaces any `X-Forwarded-For`
+a client sends, but the number of its entries is not fixed, an entry after the first can come from
+Railway itself, and Railway does not document or guarantee that header. With `x-forwarded-for`
+(the web forwards its last value), six support sends from one machine within one UTC hour, each
+with its own spoofed `X-Forwarded-For` and email, were all accepted: the limit did not hold per
+real address (#644). On requests through the public domain, the edge sets `X-Real-IP` to the
+visitor's address and overwrites any copy a client sends (services on the private network can
+send any headers). That is what a Railway employee says on Railway's forum
+([X-Real-IP and X-Forwarded-For behind the edge](https://station.railway.com/questions/security-clarification-x-real-ip-and-x-115c7e09)),
+not a versioned guarantee: after Railway changes its edge, check again on staging. With N the
+api's `SUPPORT_PUBLIC_TICKET_LIMIT` (5 by default), send the support form N + 1 times from one
+machine within one UTC hour. Give every send its own spoofed `X-Real-IP` and `X-Forwarded-For`
+values AND a fresh email no other send uses (for example `delivered+1@resend.dev` up to
+`delivered+6@resend.dev` with the default limit): the api also limits each email, so a reused
+email gets the last send refused even when the address is wrong. The first N must be sent and the
+last refused (`rate_limited`). Then one send from another network, such as a phone on mobile data,
+must be sent: if it is refused, every visitor shares one address.
 
 The web server calls the API over the private network; browsers and the mobile app use the
 api's public domain. `SITE_URL` is read when the site is built: it gives the showcase page
