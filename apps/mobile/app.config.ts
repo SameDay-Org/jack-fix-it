@@ -178,12 +178,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           package: androidPackage,
           ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
           // expo-sensors declares the step counter's permission; the ID card only reads the gyroscope.
-          // expo-screen-capture declares its screenshot listener's (media read, capture detection);
-          // the app only blocks capture on money screens (FLAG_SECURE, #487), which needs none.
+          // expo-screen-capture declares a media read for its screenshot listener on Android 13, which
+          // the app does not use: it only blocks capture on money screens (FLAG_SECURE, #487), so the
+          // listing carries no media permission. Its DETECT_SCREEN_CAPTURE (Android 14+, a normal
+          // install-time permission) stays: the module registers its capture callback on start, and
+          // without the permission the app fails to start.
           blockedPermissions: [
             "android.permission.ACTIVITY_RECOGNITION",
             "android.permission.READ_MEDIA_IMAGES",
-            "android.permission.DETECT_SCREEN_CAPTURE",
           ],
         },
         plugins: [
