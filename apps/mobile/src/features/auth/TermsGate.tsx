@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
@@ -10,6 +10,7 @@ import {
   LEGAL_LABEL_KEYS,
   legalKindsFor,
   termsFailure,
+  termsQueryKey,
   termsQueryOptions,
   useAcceptTerms,
 } from "@/features/legal";
@@ -38,9 +39,19 @@ export function TermsGate() {
   // Agents and admins accept nothing (the API lists nothing for them), so never reach this.
   const role: SignUpRole = user?.role === "pro" ? "pro" : "customer";
   const kinds = legalKindsFor(user?.role);
-  const terms = useQuery(termsQueryOptions(generation));
+  const queryClient = useQueryClient();
   const { mutate, reset, isIdle, isPending, isError, error } = useAcceptTerms();
   const [agreed, setAgreed] = useState(false);
+  // Set at the Log out press. The sign-out first waits for this device's push token removal (up
+  // to its timeout) with the session still current; from the press on, the gate stops: Agree is
+  // disabled, the acceptance in flight is cancelled and sends nothing after it (`exit`), and no
+  // account is read or stored. At the session level, `logout` publishes no account from the press
+  // on (a token refresh landing meanwhile included), so the layout keeps the gate and the app
+  // never opens on the way out.
+  const [leaving, setLeaving] = useState(false);
+  const [exit] = useState(() => new AbortController());
+  // Leaving, the list is never asked again (the API client would refuse it too).
+  const terms = useQuery({ ...termsQueryOptions(generation), enabled: !leaving });
 
   const documents = terms.data?.documents;
   const nothingLeft = documents !== undefined && documentsLeft(documents, kinds).length === 0;
@@ -49,35 +60,51 @@ export function TermsGate() {
   // and reads the list again first).
   const reading = terms.isFetching;
   useEffect(() => {
-    if (documents && nothingLeft && isIdle && !reading) mutate({ documents, kinds, generation });
-  }, [documents, generation, isIdle, kinds, mutate, nothingLeft, reading]);
+    if (documents && nothingLeft && isIdle && !reading && !leaving) {
+      mutate({ documents, kinds, generation, signal: exit.signal });
+    }
+  }, [documents, exit, generation, isIdle, kinds, leaving, mutate, nothingLeft, reading]);
 
-  // Memory and the cache clear at once, so welcome shows right away; a failed local delete is
-  // surfaced there through `cleanupPending`, not here.
-  const leave = () => void logout().catch(() => undefined);
+  // Welcome shows once the sign-out has cleared memory and the cache; Log out is busy until then.
+  // A failed local delete is surfaced there through `cleanupPending`, not here.
+  const leave = () => {
+    if (exit.signal.aborted) return;
+    setLeaving(true);
+    exit.abort();
+    // A list on its way is dropped: nothing of a leaving session lands in the cache.
+    void queryClient.cancelQueries({ queryKey: termsQueryKey(generation) });
+    void logout().catch(() => undefined);
+  };
   const agree = () => {
     if (!documents) return;
-    // Read the list again after a failure: a version may have changed (409 terms_not_current).
-    mutate({ documents, kinds, generation }, { onError: () => void terms.refetch() });
+    mutate(
+      { documents, kinds, generation, signal: exit.signal },
+      // Read the list again after a failure (a version may have changed: 409 terms_not_current),
+      // unless the account is leaving.
+      { onError: () => void (exit.signal.aborted ? undefined : terms.refetch()) },
+    );
   };
   const retry = () => {
     reset();
     void terms.refetch();
   };
 
-  // The way out in every state, an acceptance or a refresh in flight included: each call is pinned
-  // to this session's generation, so what answers after the sign-out is discarded by the API layer
-  // (`superseded`) before the next acceptance is sent or the account is stored.
+  // The way out in every state, an acceptance or a refresh in flight included: the press cancels
+  // that work and sends nothing after it (`leave`), and every call is pinned to this session's
+  // generation, so an answer that lands after the sign-out is discarded by the API layer.
   const logOut = (
     <Button
       label={t("termsGate.logOut")}
       variant="ghost"
+      loading={leaving}
       onPress={leave}
       testID="terms-gate-log-out"
     />
   );
 
-  if (terms.isError || (nothingLeft && isError)) {
+  // Leaving, a stopped acceptance is no failure to show.
+  const failed = isError && !leaving;
+  if (terms.isError || (nothingLeft && failed)) {
     const failure = termsFailure(terms.isError ? terms.error : error);
     return (
       <GateFrame
@@ -88,7 +115,8 @@ export function TermsGate() {
             <Button
               label={t("termsGate.retry")}
               size="lg"
-              loading={reading}
+              loading={reading && !leaving}
+              disabled={leaving}
               onPress={retry}
               testID="terms-gate-retry"
             />
@@ -106,7 +134,7 @@ export function TermsGate() {
       lead={t("termsGate.lead")}
       actions={
         <>
-          {ready && isError ? (
+          {ready && failed ? (
             <Text accessibilityLiveRegion="polite" className="text-callout text-danger">
               {t(`termsGate.notSaved.${termsFailure(error)}`)}
             </Text>
@@ -117,8 +145,8 @@ export function TermsGate() {
               size="lg"
               // Two lines rather than an ellipsis at the largest text sizes.
               wrap
-              disabled={!agreed}
-              loading={isPending}
+              disabled={!agreed || leaving}
+              loading={isPending && !leaving}
               onPress={agree}
               testID="terms-gate-agree"
             />
@@ -134,7 +162,7 @@ export function TermsGate() {
           role={role}
           checked={agreed}
           onChange={setAgreed}
-          disabled={isPending}
+          disabled={isPending || leaving}
           testID="terms-gate-consent"
         />
       ) : (
