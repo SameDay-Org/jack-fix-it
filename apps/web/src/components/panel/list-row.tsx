@@ -14,6 +14,9 @@ export const ROW_DENSITY: Record<Density, string> = {
 /**
  * One record in a list (`<ul>` or `<ol>`): a title, a muted line under it, and optional slots
  * before and after. With `href` the whole row opens the record, as one link named by the title.
+ * A name that does not fit is cut with an ellipsis, so every row keeps its height; with `wrap`
+ * it runs on to the next line instead, for a list whose rows may grow (a work queue, where
+ * nothing may be hidden).
  */
 export function ListRow({
   title,
@@ -22,6 +25,7 @@ export function ListRow({
   leading,
   trailing,
   density = "comfortable",
+  wrap = false,
   className,
 }: {
   title: ReactNode;
@@ -30,8 +34,10 @@ export function ListRow({
   leading?: ReactNode;
   trailing?: ReactNode;
   density?: Density;
+  wrap?: boolean;
   className?: string;
 }) {
+  const fit = wrap ? "break-words" : "truncate";
   return (
     <li
       data-density={density}
@@ -47,14 +53,14 @@ export function ListRow({
         {href ? (
           <Link
             href={href}
-            className="truncate text-sm font-semibold text-panel-ink outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-panel-brand-ink"
+            className={`${fit} text-sm font-semibold text-panel-ink outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-panel-brand-ink`}
           >
             {title}
           </Link>
         ) : (
-          <p className="truncate text-sm font-semibold text-panel-ink">{title}</p>
+          <p className={`${fit} text-sm font-semibold text-panel-ink`}>{title}</p>
         )}
-        {meta ? <p className="truncate text-xs text-panel-muted">{meta}</p> : null}
+        {meta ? <p className={`${fit} text-xs text-panel-muted`}>{meta}</p> : null}
       </div>
       {trailing ? <div className="shrink-0">{trailing}</div> : null}
     </li>
