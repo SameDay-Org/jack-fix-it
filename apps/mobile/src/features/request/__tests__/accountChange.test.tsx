@@ -27,6 +27,7 @@ import {
   jsonResponse,
   resetSecureStore,
   secureStoreMock,
+  tokenCalls,
   user,
 } from "../../../api/__tests__/helpers";
 import { sessionStore } from "../../../api/session";
@@ -248,7 +249,8 @@ describe("the request flow's media across an account change", () => {
     await act(async () => {
       signedIn = signInAs(ACCOUNT_B);
     });
-    await waitFor(() => expect(secureStoreMock.setItemAsync).toHaveBeenCalledTimes(2));
+    // A's token, then B's (held); the session's generation (#768) is the store's other write.
+    await waitFor(() => expect(tokenCalls(secureStoreMock.setItemAsync)).toHaveLength(2));
     expect(sessionStore.getState().user?.id).toBe(ACCOUNT_A.id);
 
     try {

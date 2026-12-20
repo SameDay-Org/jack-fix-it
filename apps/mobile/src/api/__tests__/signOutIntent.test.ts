@@ -44,7 +44,7 @@ jest.mock("expo-secure-store", () => jest.requireActual("./helpers").secureStore
 const REFRESH = "/v1/auth/refresh";
 const LOGOUT = "/v1/auth/logout";
 const DEVICES = "/v1/devices";
-const ME = "/v1/users/me";
+const ME = "/v1/auth/me";
 const SIGNED_OUT = {
   status: "signedOut",
   user: null,
