@@ -138,9 +138,9 @@ rules apply.
 ## Live support chat (#732)
 
 A pro talks live with the BDC from the app (`app/modules/support_chat`; a module of its own,
-not `support`, whose tickets are another aggregate). Today the module holds the tables and
-their part of the account deletion; the routes come with the next pieces, which extend this
-section.
+not `support`, whose tickets are another aggregate). Today the module holds the tables, their
+part of the account deletion and the pro's list and create (#733); the thread and the panel's
+routes come with the next pieces, which extend this section.
 
 - **Tables.** `support_chats` (one conversation, named by its `subject`),
   `support_chat_messages` (append-only; `from_staff` tells the team's messages from the pro's)
@@ -160,6 +160,23 @@ section.
   the read markers rely on it.
 - **PII.** A subject and a body are stored as typed and never redacted: only the pro and the
   team read them. They are never logged; logs and the audit log carry ids and counts.
+- **Whose chat.** `support_chats.pro_user_id` alone says whose a chat is: every statement of the
+  pro's routes names the caller there, and the team reaches a chat by role. A
+  `support_chat_reads` or `support_chat_messages` row never proves access (the tables accept
+  any user as a reader or a sender).
+- **The pro's routes (#733).** `GET /v1/support/chats` and `POST /v1/support/chats`, `ProUser`
+  only (customers, agents and admins get 403), `NoStoreRoute`. The list is the caller's chats,
+  newest first with a cursor, each with `unread_count` (the team's messages, `from_staff`, after
+  the caller's own marker) and the page with `unread_total` over all of their chats: two
+  statements whatever the number of chats. A create takes a `subject` (trimmed, 1 to 80
+  characters) and answers 409 `support_chat_active` while one is requested or open; it is
+  limited to `SUPPORT_CHAT_CREATE_LIMIT` per `SUPPORT_CHAT_CREATE_WINDOW_SECONDS` per pro, a
+  refused attempt included.
+- **A create and the account deletion.** The create reads the pro's account under a share lock
+  (`UserService.get_current_shared`) before the insert and refuses one no longer an active pro.
+  The deletion takes the same row first (FOR UPDATE), so a chat either commits before the
+  erasure runs, which erases and closes it, or is never written. Keep that order (the account,
+  then the chat) in every writer of a chat.
 - **Account deletion** (`support_chat/erasure.py`, run by `accounts.eraser` for every role).
   The rows stay. The subject of each of the pro's chats and the body of every message in them,
   the team's too, become `ERASED_TEXT` (privacy-v2 7.2: an answer repeats the pro's name or
