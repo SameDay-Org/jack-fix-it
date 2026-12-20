@@ -43,9 +43,11 @@ export function UserMenu({
   useEffect(() => {
     const close = (event: Event): void => {
       const menu = details.current;
-      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
-        menu.open = false;
-      }
+      if (!menu?.open || !(event.target instanceof Element) || menu.contains(event.target)) return;
+      // A dialog opened over the menu (the list of shortcuts, with `?`) takes the focus for
+      // itself. The menu stays open under it, so the focus has somewhere to come back to.
+      if (event.target.closest("dialog[open]")) return;
+      menu.open = false;
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("focusin", close);

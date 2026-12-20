@@ -65,6 +65,9 @@ export function Sidebar({ label, children }: { label: string; children: ReactNod
     // On the document, not on the drawer: a click on an empty part of the drawer leaves the
     // focus on the body, and Escape and Tab are still the drawer's.
     const onKeyDown = (event: KeyboardEvent): void => {
+      // A dialog opened over the drawer (the list of shortcuts) is the topmost: Escape and Tab
+      // are its own, and the drawer stays as it is under it.
+      if (document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") closeDrawer();
       else trapTab(panel, event);
     };
