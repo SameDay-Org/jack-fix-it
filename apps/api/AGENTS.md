@@ -287,7 +287,9 @@ them idempotent: they can run twice.
   `TeamMemberOut`. An invited agent who never accepted (`StaffInviteRepository.never_accepted`:
   has an invite row and none accepted) is not a team member yet: the password reset serves them
   as an unknown email (`forgot` sends nothing and stores no code; a code that exists is refused
-  at the reset), and `GET /v1/admin/staff` (the assignee pickers) leaves them out. A
+  at the reset), and `GET /v1/admin/staff` (the assignee pickers) leaves them out; the
+  follow-up's `assigned_to`, the one write that names another agent by id, is refused for them
+  too (409 `assignee_invite_not_accepted`, nothing written). A
   reactivated agent who never accepted gets a new link from the invite re-send, which accepts a
   revoked latest invite for that reason.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`

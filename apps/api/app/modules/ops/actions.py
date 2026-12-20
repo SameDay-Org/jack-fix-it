@@ -80,6 +80,7 @@ from app.modules.categories.service import CategoryService
 from app.modules.dispatch.service import ASSIGNABLE, AssignRefusal, DispatchService
 from app.modules.notifications.events import push_new_request
 from app.modules.ops.errors import (
+    AssigneeInviteNotAcceptedError,
     AssigneeNotStaffError,
     CategoryInactiveError,
     FollowupDueOutOfRangeError,
@@ -460,6 +461,9 @@ class OpsActions:
             if await self._audit.current_staff(assignee) is None:
                 await self._session.rollback()
                 raise AssigneeNotStaffError
+            if await self._invites.never_accepted([assignee]):
+                await self._session.rollback()
+                raise AssigneeInviteNotAcceptedError
         followup = await self._followups.add(
             RequestFollowup(
                 request_id=locked.id,

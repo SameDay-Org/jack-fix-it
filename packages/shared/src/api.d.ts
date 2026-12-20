@@ -14760,7 +14760,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description request_held: another agent holds the request (they, or an admin, act on it). */
+            /** @description assignee_invite_not_accepted: the assignee is an invited agent who has not accepted the invite yet; request_held: another agent holds the request. */
             409: {
                 headers: {
                     [name: string]: unknown;

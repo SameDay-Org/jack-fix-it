@@ -429,6 +429,10 @@ async def staff_assign_pro(
             "forbidden: only active agents and admins; only an admin gives a follow-up to "
             "someone else."
         ),
+        status.HTTP_409_CONFLICT: _error(
+            "assignee_invite_not_accepted: the assignee is an invited agent who has not "
+            "accepted the invite yet; request_held: another agent holds the request."
+        ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
             "followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS "
             "ahead; assignee_not_staff: the assignee is not an active agent or admin; "
