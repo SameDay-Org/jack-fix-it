@@ -374,6 +374,8 @@ describe("the request flow", () => {
     ]);
     expect(jest.mocked(apiPost).mock.calls[0]?.[2]).toStrictEqual({
       auth: true,
+      // Pinned to the session the tap was made in (#401).
+      generation: 1,
       idempotencyKey: expect.stringMatching(UUID_V4),
     });
 

@@ -13,6 +13,7 @@ import { detail, DISPATCH_ID, newQueryClient, page, summary } from "./helpers";
 jest.mock("@/api", () => ({
   ...jest.requireActual("../../../api/errors"),
   apiPost: jest.fn(),
+  sessionGeneration: () => 1,
 }));
 
 const BODY: QuoteCreate = {
