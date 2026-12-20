@@ -52,15 +52,19 @@ apply.
     document's tables together.
   - Pages are built from the kit in `src/components/panel/`: `PageHeader` (the page's one `h1`),
     `Stat`, `ListRow`, `EmptyState`, `Skeleton*`, `Toast` (`toast()` from `toast-store`), `Kbd`,
-    `Count`, `LiveRows`. Every `loading.tsx` is skeletons in the shape of its page, with one
-    `role="status"` line.
+    `Count`, `LiveRows`. Every `loading.tsx` is its page's own frame (the same column, the
+    page's heading, sentence and controls' room, rows in the page's shape at each width), with
+    one `sr-only` `role="status"` sentence; the page's test compares the two
+    (`loading-test-helpers.ts`).
   - Motion is CSS from `panel.css` (`animate-panel-*`), and one rule there turns all of it off
     under Reduce Motion: no `motion-safe:` variant and no per-component check.
   - The shell (`src/app/admin/(panel)/layout.tsx`) is a server component with small client
     parts. Its state is data attributes on the frame, read with the `rail:`, `drawer:` and
     `chord:` variants. A constant or a function exported from a `"use client"` file reaches a
     server component as a reference, not a value: shared constants live in plain files
-    (`rail.ts`, `nav.ts`, `section.ts`), and `layout.test.ts` checks the layout's imports.
+    (`rail.ts`, `keys.ts`, `nav.ts`, `section.ts`), and `layout.test.ts` checks the layout's
+    imports. A preference is a cookie the layout reads (`jfi_rail`, `jfi_keys`). Overlays
+    stack: one that closes on Escape or on a click outside stands down under a `dialog[open]`.
   - A record's page names itself in the top bar with `<PanelCrumb>`; a page that reads its data
     again by itself renders `<PanelUpdated>` (`src/components/panel/shell-slots.tsx`). A new
     section is one entry in `nav.ts` (its group, its `g` key), its icon in the layout and one
