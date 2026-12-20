@@ -29,6 +29,7 @@ import logging
 import math
 import secrets
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
@@ -132,6 +133,20 @@ def _member_out(
         created_at=account.created_at,
         invite=_invite_out(invite, now) if invite is not None else None,
     )
+
+
+class InviteAcceptanceService:
+    """What other modules may ask the staff module about an invited account (ADR 0003: through
+    the service, never the repository)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._invites = StaffInviteRepository(session)
+
+    async def never_accepted(self, user_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+        """The accounts among `user_ids` that were invited and never accepted an invite (#722):
+        their password is one nobody knows, so they are not a team member yet. An account with no
+        invite (made by the CLI) or with an accepted one is not among them."""
+        return await self._invites.never_accepted(user_ids)
 
 
 class StaffInviteService:

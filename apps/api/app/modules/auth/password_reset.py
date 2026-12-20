@@ -39,7 +39,7 @@ from app.modules.auth import security
 from app.modules.auth.email_copy import password_reset_code_email
 from app.modules.auth.errors import InvalidCodeError, PasswordTooShortError
 from app.modules.auth.repository import RefreshTokenRepository
-from app.modules.staff.repository import StaffInviteRepository
+from app.modules.staff.service import InviteAcceptanceService
 from app.modules.users.service import UserService
 from app.modules.users.types import UserStatus
 from app.rate_limit import IdentifierHasher, RateLimiter
@@ -165,7 +165,7 @@ class PasswordResetService:
         self._limiter = limiter
         self._users = users
         self._refresh_tokens = RefreshTokenRepository(session)
-        self._invites = StaffInviteRepository(session)
+        self._invites = InviteAcceptanceService(session)
         self._store = store
         self._sender = sender
         self._hasher = hasher

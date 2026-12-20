@@ -124,7 +124,7 @@ from app.modules.requests.errors import InvalidTransitionError
 from app.modules.requests.queue import LockedRequest, RequestQueueReader, RequestStatus
 from app.modules.requests.state_machine import RequestStateMachine, staff_moves
 from app.modules.reviews.service import ReviewConfig
-from app.modules.staff.repository import StaffInviteRepository
+from app.modules.staff.service import InviteAcceptanceService
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole
 from app.queue import JobQueue
@@ -246,7 +246,7 @@ class OpsActions:
         self._followups = FollowupRepository(session)
         self._categories = CategoryService(session)
         self._users = UserService(session)
-        self._invites = StaffInviteRepository(session)
+        self._invites = InviteAcceptanceService(session)
         self._audit = AuditService(session)
         self._records = OpsRecords(session)
         self._dispatch = DispatchService(session, config.review_publish_after)
