@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { PageHeader } from "@/components/panel/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
@@ -87,10 +88,7 @@ export default async function FollowupsPageView({
 
   return (
     <div className="flex max-w-6xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-navy-900">{t("admin.followups.title")}</h1>
-        <p className="text-sm text-gray-500">{t("admin.followups.subtitle")}</p>
-      </div>
+      <PageHeader title={t("admin.followups.title")} description={t("admin.followups.subtitle")} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label={t("admin.followups.views.label")} className="flex flex-wrap gap-2">
           {FOLLOWUP_VIEWS.map((due) => (

@@ -237,7 +237,8 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
 - **One curve** (`--ease-panel`), and 200 ms at most for whatever answers an action. Longer runs
   are ambient: the sheen, the new row's tint, the bar.
 - **Skeletons hold the layout.** A skeleton line is as tall as its text line, a skeleton row as
-  its row, so the content lands where its placeholder was (no layout shift).
+  its row, and a loading view is its page's own frame ([Skeleton](#skeleton)), so the content
+  lands where its placeholder was (no layout shift).
 - **Reduce Motion turns all of it off.** One rule in `theme/panel.css` removes every animation
   and transition inside the panel, so a component cannot forget it. Keyframes define only where
   a run starts, so without it an element is simply in its final state. `Count` asks
@@ -249,7 +250,7 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
 1024 px and up                                Below 1024 px
 
 ┌──────────┬──────────────────────────────┐   ┌──────────────────────────┐
-│ Jack Fix │ Queue › JF-000124    ● 2 min │   │ ☰  Queue › JF-0001…   AS │
+│ Jack Fix │ Queue › JF-000124  ● 2 min ⌨ │   │ ☰  Queue › JF-0001… ⌨ AS │
 │ It       ├──────────────────────────────┤   ├──────────────────────────┤
 │          │                              │   │                          │
 │ WORK     │  Page                        │   │  Page                    │
@@ -278,9 +279,15 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   not a zero. Follow-ups has one today; Home's slot fills when its count exists.
 - **Top bar** (56 px, stays at the top): the drawer's button below 1024 px, the breadcrumbs
   (the section, then the record when the page names one), the "updated" indicator when the page
-  says when it read its data, and the account menu (name, email, role, language, log out). The
-  bar has no title of its own: the last breadcrumb is the page's name in the bar, and the page's
+  says when it read its data, the keyboard button that opens the list of shortcuts, and the
+  account menu (name, email, role, language, the shortcuts' switch, log out). The bar has no
+  title of its own: the last breadcrumb is the page's name in the bar, and the page's
   `h1` is in `PageHeader`.
+- **Overlays stack.** The list of shortcuts is a modal dialog at the frame's top level, so it
+  can open over the drawer or over the account menu. Escape closes the one on top and nothing
+  else: what is under it stays open, and the focus goes back to what opened the one that
+  closed. An overlay that listens for Escape or for a click outside stands down while a dialog
+  is open over it (`dialog[open]`).
 - **Language** is the account's own (`PATCH /v1/auth/me`), so it follows the staff member to any
   browser.
 - **A page fills the bar's slots** by rendering `<PanelCrumb label={record.public_code} />` and
@@ -290,30 +297,40 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
 
 ### Keyboard
 
-| Keys               | Does                                |
-| ------------------ | ----------------------------------- |
-| `g` then `h`       | Home                                |
-| `g` then `q`       | Queue                               |
-| `g` then `f`       | Follow-ups                          |
-| `g` then `p`       | Pros                                |
-| `g` then `s`       | Support                             |
-| `g` then `d`       | Disputes                            |
-| `g` then `k`       | KPIs                                |
-| `?`                | The list of shortcuts               |
-| `Esc`              | Closes the drawer, a menu, the list |
-| `Tab`, first press | "Skip to content"                   |
+| Keys               | Does                  |
+| ------------------ | --------------------- |
+| `g` then `h`       | Home                  |
+| `g` then `q`       | Queue                 |
+| `g` then `f`       | Follow-ups            |
+| `g` then `p`       | Pros                  |
+| `g` then `s`       | Support               |
+| `g` then `d`       | Disputes              |
+| `g` then `k`       | KPIs                  |
+| `?`                | The list of shortcuts |
+| `Esc`              | Closes what is on top |
+| `Tab`, first press | "Skip to content"     |
 
-After `g` the sidebar shows each section's key for 1.5 s (on the rail, beside each icon). A shortcut never fires while typing
-(a field, a text area, a select, an editable region), with Ctrl, Alt or Cmd held, or on a key
-held down. Focus is always visible: a 2 px ring, `panel-brand-ink` on light surfaces and
-`panel-brand` on the sidebar.
+After `g` the sidebar shows each section's key for 1.5 s (on the rail, beside each icon). A
+shortcut never fires while typing (a field, a text area, a select, an editable region), with
+Ctrl, Alt or Cmd held, or on a key held down. Focus is always visible: a 2 px ring,
+`panel-brand-ink` on light surfaces and `panel-brand` on the sidebar.
+
+**The switch.** `g` and `?` are character keys, so they can be turned off (WCAG 2.1.4):
+"Keyboard shortcuts" is a switch (`ShortcutSwitch`) in the list itself and in the account menu.
+It is on at first. Off, no key does anything and none is taken from the page, from the very
+next key: a `g` already pressed is forgotten. The choice is kept in the `jfi_keys` cookie, as
+the rail's is, so the server draws the right state and it survives a reload. The switch says
+its state in words beside the track (On, Off), and the sentence under it is a `role="status"`,
+so a screen reader hears the change. The top bar's keyboard button (`HelpButton`) opens the
+list with the pointer or with Tab: it is the way to the list, and to the switch, when the
+shortcuts are off.
 
 ### Accessibility
 
 - Landmarks in reading order: the skip link, the sidebar with its `nav`, the top bar (`header`),
   `main`. The breadcrumbs are a second, named `nav`.
 - Loading: the page's frame is `aria-busy`, the skeletons are hidden from a screen reader, and
-  one `role="status"` line says what is loading.
+  one `role="status"` sentence, for a screen reader only (`sr-only`), says what is loading.
 - Toasts land in live regions that are always in the page: a success in `role="status"`, an
   error in `role="alert"`.
 - 48 px touch targets below 1024 px. Nothing depends on hover: the rail's tooltips repeat a name
@@ -375,25 +392,49 @@ everything else.
 
 Placeholders with the box of what they stand for: `SkeletonLine` (a line of text of a given
 size), `SkeletonStat`, `SkeletonRow` (a `ListRow` of the same density), `SkeletonTableRow` and
-`SkeletonCard`; `Skeleton` is a bare block. Every `loading.tsx` is built from them.
+`SkeletonCard`; `Skeleton` is a bare block. Two hold the place of words that are known before
+the data is, by having them in it, unseen: `SkeletonWords` (a label, a heading, a sentence: a
+bar as wide as the words, which wraps where they will, in either language) and
+`SkeletonControl` (a tab, a filter, a button: the whole box, as wide as its label makes it).
+Every `loading.tsx` is built from them.
+
+A loading view is its page's frame, at any width:
+
+- **The page's own column and order**: the same outer classes, the same gaps, every block the
+  page stacks above its data, including the ones only a phone or only an admin gets.
+- **The page's own words** where it has them before the data: its `h1` and its sentence in
+  `PageHeader`, its section headings, its tabs' and columns' names (unseen, in `SkeletonWords`
+  and `SkeletonControl`). The sentence that says "loading" takes no room: `sr-only`.
+- **A client control that takes room** (the KPIs' range) is the real one, `invisible` and
+  `inert`, under a gray card: the same box by construction.
+- **Rows in the shape of a row**: a table from 1024 px and cards under it when the page does
+  that, with the page's own grid. Only what the record itself says is a guess: how long a note
+  is, how many rows there are.
 
 ```tsx
 export default async function Loading() {
   return (
-    <div aria-busy="true" className="flex flex-col gap-6">
-      <PageHeader
-        title={t("admin.followups.title")}
-        description={<span role="status">{t("admin.followups.loading")}</span>}
-      />
-      <ul aria-hidden className="rounded-md border border-panel-line bg-panel-raised">
-        {Array.from({ length: 6 }, (_, index) => (
-          <SkeletonRow key={index} />
+    <div aria-busy="true" className="flex max-w-6xl flex-col gap-6">
+      <PageHeader title={t("admin.disputes.title")} description={t("admin.disputes.subtitle")} />
+      <p role="status" className="sr-only">
+        {t("admin.disputes.loading")}
+      </p>
+      <div aria-hidden className="flex flex-wrap gap-2">
+        {DISPUTE_FILTERS.map((value) => (
+          <SkeletonControl key={value} className={PILL}>
+            {t(`admin.disputes.filter.${value}`)}
+          </SkeletonControl>
         ))}
-      </ul>
+      </div>
+      {/* ...then the rows, in the page's own shape at each width */}
     </div>
   );
 }
 ```
+
+Each page's test compares its loading view's boxes with the page's (`loading-test-helpers.ts`),
+and the frame is measured in a browser against the loaded page at 390 and 1280 px, in both
+languages, before a loading view ships.
 
 ### Toast (client)
 
@@ -456,8 +497,5 @@ the page did, so they fade in; the rows themselves stay server components.
 - **Dark mode** is out of scope (as in the app, [README](README.md)). The roles are the place to
   add it: a second set of values for the same names, and no component changes.
 - **Home's badge** has a slot and no count; it fills with the live board (#778).
-- **A switch for the shortcuts.** `g` and `?` are character keys, and WCAG 2.1.4 asks for a way
-  to turn such shortcuts off or change them. They never fire while typing; the switch itself is
-  not built yet.
 - **Page contents** move to this language page by page (#780, #781, #782). Until a page has
   moved, its content keeps its earlier styles inside the new shell.

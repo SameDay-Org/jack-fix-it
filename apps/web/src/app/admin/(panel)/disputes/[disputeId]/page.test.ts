@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import en from "@/i18n/locales/en.json";
+import es from "@/i18n/locales/es.json";
 import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
@@ -20,6 +22,7 @@ vi.mock("next/navigation", async () => {
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+import { classesAt, layout } from "../../loading-test-helpers";
 import { decoded, me, requestsTo, signIn } from "../../support/support-test-helpers";
 import {
   CODE,
@@ -379,11 +382,60 @@ describe("dispute page", () => {
 });
 
 describe("dispute loading state", () => {
-  it("says it is loading, in gray blocks still under Reduce Motion", async () => {
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "holds the record's frame in the page's words, and says so (%s)",
+    async (locale, text) => {
+      api(() => Response.json(dispute()), { locale });
+
+      const page = decoded(renderToStaticMarkup(await DisputeLoading()));
+
+      expect(page).toContain('aria-busy="true"');
+      expect(page).toContain(
+        `<p role="status" class="sr-only">${text.admin.disputes.detail.loading}</p>`,
+      );
+      // The way back is the real link: it works while the record loads.
+      expect(page).toMatch(
+        new RegExp(`<a[^>]*href="/admin/disputes"[^>]*>.*?${text.admin.disputes.detail.back}</a>`),
+      );
+      // The summary's five facts and the two sides, under the page's own names (unseen).
+      const detail = text.admin.disputes.detail;
+      for (const name of [
+        detail.reason,
+        detail.opened,
+        detail.job,
+        detail.customer,
+        detail.pro,
+        detail.customerReport,
+        detail.proReply,
+      ]) {
+        expect(page).toContain(`<span class="invisible">${name}</span>`);
+      }
+      expect(page).not.toMatch(/ animate-pulse/);
+      expect(requestsTo(fetchMock.mock.calls, DETAIL)).toHaveLength(0);
+    },
+  );
+
+  it("is laid out as the page is, so the summary does not move when the record arrives", async () => {
     api(() => Response.json(dispute()));
-    const page = decoded(renderToStaticMarkup(await DisputeLoading()));
-    expect(page).toContain('aria-busy="true"');
-    expect(page).toMatch(/<p role="status"[^>]*>Loading the dispute…<\/p>/);
-    expect(page).not.toMatch(/ animate-pulse/);
+    const loading = decoded(renderToStaticMarkup(await DisputeLoading()));
+    const page = await render();
+
+    expect(classesAt(loading, /^<div[^>]*>/)).toEqual(classesAt(page, /^<div[^>]*>/));
+    expect(layout(classesAt(loading, /<a[^>]*href="\/admin\/disputes"[^>]*>/))).toEqual(
+      layout(classesAt(page, /<a[^>]*href="\/admin\/disputes"[^>]*>/)),
+    );
+    expect(layout(classesAt(loading, /<div[^>]*data-part="summary"[^>]*>/))).toEqual(
+      layout(classesAt(page, /<div[^>]*>(?=<div[^>]*><h1)/)),
+    );
+    // The facts: the page's own two columns.
+    expect(layout(classesAt(loading, /<div class="grid grid-cols-\[auto[^>]*>/))).toEqual(
+      layout(classesAt(page, /<dl[^>]*>/)),
+    );
+    expect(classesAt(loading, /<div class="grid gap-6[^>]*>/)).toEqual(
+      classesAt(page, /<div class="grid gap-6[^>]*>/),
+    );
   });
 });

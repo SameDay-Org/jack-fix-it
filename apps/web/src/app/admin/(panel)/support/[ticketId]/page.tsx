@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { PanelCrumb } from "@/components/panel/shell-slots";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
@@ -71,6 +72,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         <>
           <Card className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
+              <PanelCrumb label={t(`admin.support.topic.${ticket.topic}`)} />
               <h1 className="text-2xl font-bold">{t(`admin.support.topic.${ticket.topic}`)}</h1>
               <StatusBadge status={ticket.status}>
                 {t(`admin.support.status.${ticket.status}`)}

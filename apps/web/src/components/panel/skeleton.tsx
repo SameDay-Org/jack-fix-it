@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -7,19 +7,27 @@ import { ROW_DENSITY, type Density } from "./list-row";
 // A gray block with a sheen passing over it. Under Reduce Motion the sheen never starts (it
 // rests outside the block), so the block is simply still.
 const BLOCK =
-  "relative block overflow-hidden rounded-xs bg-panel-skeleton after:absolute after:inset-0 after:-translate-x-full after:animate-panel-sheen after:bg-linear-to-r after:from-transparent after:via-panel-raised/70 after:to-transparent";
+  "relative block overflow-hidden bg-panel-skeleton after:absolute after:inset-0 after:-translate-x-full after:animate-panel-sheen after:bg-linear-to-r after:from-transparent after:via-panel-raised/70 after:to-transparent";
 
 /** A line of text takes its line's full height, so the real text lands where the bar was. */
 const LINE = {
   xs: "my-[3px] h-2.5", // text-xs, 12/16
   sm: "my-1 h-3", // text-sm, 14/20
+  base: "my-1.5 h-3", // text-base, 16/24
+  lg: "my-1.5 h-4", // text-lg, 18/28
   xl: "my-1 h-5", // text-xl, 20/28
   "2xl": "my-1 h-6", // text-2xl, 24/32
+  "3xl": "my-1.5 h-6", // text-3xl, 30/36
 } as const;
 
-/** A placeholder block of any size (`className` gives it one). Hidden from screen readers. */
+/**
+ * A placeholder block of any size (`className` gives it one). Hidden from screen readers. Its
+ * corners are the smallest radius unless `className` names another: `cn` cannot drop ours for
+ * a radius of the site's own (`rounded-pill`), and the stylesheet would then keep ours.
+ */
 export function Skeleton({ className, ...props }: ComponentProps<"span">) {
-  return <span aria-hidden className={cn(BLOCK, className)} {...props} />;
+  const rounded = /(^|\s)rounded-/.test(className ?? "");
+  return <span aria-hidden className={cn(BLOCK, !rounded && "rounded-xs", className)} {...props} />;
 }
 
 /** One line of text of the given type size; `className` sets its width. */
@@ -31,6 +39,52 @@ export function SkeletonLine({
   className?: string;
 }) {
   return <Skeleton data-skeleton="line" className={cn(LINE[size], "w-full", className)} />;
+}
+
+/**
+ * The place of words the page will write, when the words are known before the data is: a
+ * heading, a label, a sentence. They are in it, unseen, so the place is as wide as they are
+ * and wraps where they will, in either language; a bar lies over them (one line of words
+ * gives the same bar as `SkeletonLine`). `className` gives the words their type (`text-sm`,
+ * `font-bold`), as on the page.
+ */
+export function SkeletonWords({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      aria-hidden
+      data-skeleton="words"
+      className={cn("relative block w-fit max-w-full", className)}
+    >
+      <span className="invisible">{children}</span>
+      <Skeleton className="absolute inset-x-0 inset-y-[0.3em]" />
+    </span>
+  );
+}
+
+/**
+ * The place of a control whose label is known before the data is: a tab, a filter, a button.
+ * The whole box is the placeholder, with the label unseen in it, so it is as wide as the real
+ * control and the row wraps as the real row will. `className` gives it the control's own box
+ * (`inline-flex h-9 items-center rounded-pill px-4 text-sm font-semibold`).
+ */
+export function SkeletonControl({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Skeleton data-skeleton="control" className={cn("w-fit max-w-full", className)}>
+      <span className="invisible">{children}</span>
+    </Skeleton>
+  );
 }
 
 /** The box of a `Stat`: its label, its value and, with `delta`, the change under it. */

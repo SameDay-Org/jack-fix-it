@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { PageHeader } from "@/components/panel/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
@@ -65,10 +66,7 @@ export default async function SupportPage({
 
   return (
     <div className="flex max-w-5xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-navy-900">{t("admin.support.title")}</h1>
-        <p className="text-sm text-gray-500">{t("admin.support.subtitle")}</p>
-      </div>
+      <PageHeader title={t("admin.support.title")} description={t("admin.support.subtitle")} />
       <nav aria-label={t("admin.support.filter.label")} className="flex flex-wrap gap-2">
         {TICKET_FILTERS.map((value) => (
           <Link

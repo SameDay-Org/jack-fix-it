@@ -548,6 +548,32 @@
       "admin": "Administrador"
     },
     "logout": "Cerrar sesión",
+    "shell": {
+      "skip": "Saltar al contenido",
+      "menu": { "open": "Abrir el menú", "close": "Cerrar el menú" },
+      "rail": { "collapse": "Contraer la barra lateral", "expand": "Expandir la barra lateral" },
+      "groups": { "work": "Trabajo", "people": "Personas", "insight": "Análisis" },
+      "breadcrumbs": "Estás aquí",
+      "updated": "Actualizado {{when}}",
+      "account": "Cuenta",
+      "languageError": "El idioma no cambió. Inténtalo de nuevo.",
+      "dismiss": "Descartar",
+      "shortcuts": {
+        "open": "Atajos de teclado",
+        "title": "Atajos de teclado",
+        "goTo": "Ir a {{section}}",
+        "help": "Mostrar esta lista",
+        "then": "luego",
+        "close": "Cerrar",
+        "switch": {
+          "label": "Atajos de teclado",
+          "on": "Activados",
+          "off": "Desactivados",
+          "onHint": "Activados: g y luego una letra abre una sección, ? abre la lista de atajos. Nunca mientras escribes.",
+          "offHint": "Desactivados: las teclas de letras no hacen nada en el panel."
+        }
+      }
+    },
     "home": {
       "welcome": "Te damos la bienvenida, {{name}}",
       "openQueue": "Abrir la cola de operaciones"

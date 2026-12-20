@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { PageHeader } from "@/components/panel/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
@@ -61,10 +62,7 @@ export default async function ProsPage({
 
   return (
     <div className="flex max-w-5xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-navy-900">{t("admin.pros.title")}</h1>
-        <p className="text-sm text-gray-500">{t("admin.pros.subtitle")}</p>
-      </div>
+      <PageHeader title={t("admin.pros.title")} description={t("admin.pros.subtitle")} />
       <nav aria-label={t("admin.pros.filter.label")} className="flex flex-wrap gap-2">
         {PRO_STATUSES.map((value) => (
           <Link
