@@ -21,17 +21,20 @@ export type SendCallbacks = {
 /** Sends the request; the callbacks say how it ended. A call while one is in flight is ignored. */
 export type SendRequest = (body: RequestCreate, callbacks: SendCallbacks) => Promise<void>;
 
-type Attempt = { body: RequestCreate; idempotencyKey: string };
+type Attempt = { body: RequestCreate; idempotencyKey: string; generation: number };
 
 /**
  * Every try carries the draft's Idempotency-Key (`sendKey.ts`): a retry of the same body answers
  * the request the first try made (200, handled like the 201) instead of creating a second one.
+ * Each try is pinned to the session the tap was made in (#401): one that only starts after a
+ * sign-out or another sign-in is refused before anything is sent, so one account's request and
+ * key never go out under the next account's token.
  */
 export function useSendRequest(): { send: SendRequest; sending: boolean } {
   const queryClient = useQueryClient();
   const mutation = useMutation({
-    mutationFn: ({ body, idempotencyKey }: Attempt) =>
-      apiPost("/v1/requests", body, { auth: true, idempotencyKey }),
+    mutationFn: ({ body, idempotencyKey, generation }: Attempt) =>
+      apiPost("/v1/requests", body, { auth: true, generation, idempotencyKey }),
   });
   const { mutateAsync } = mutation;
   const busy = useRef(false);
@@ -52,7 +55,7 @@ export function useSendRequest(): { send: SendRequest; sending: boolean } {
       }
       let created: CreatedRequest;
       try {
-        created = await mutateAsync({ body, idempotencyKey });
+        created = await mutateAsync({ body, idempotencyKey, generation: startedIn });
       } catch (error) {
         busy.current = false;
         // The server holds this key for another body: the next try (Try again) takes a new one.
