@@ -1,8 +1,10 @@
 // Manual Jest mock, applied to every suite (root __mocks__): each map component is a plain host
 // view that carries the props the app gave it (a test reads them from the host), with a testID
 // of `mapbox-<Component>` or `mapbox-<Component>-<id>`. The Camera's ref records `setCamera`, a
-// ShapeSource's ref records `setNativeProps` by source id. Declare `jest.mock("@rnmapbox/maps")`
-// in a test that reads these records, so the app and the test share one instance.
+// ShapeSource's ref records `setNativeProps` by source id, and the MapView's ref answers `getZoom`
+// with the zoom the camera was last asked for (the mock camera moves at once). Declare
+// `jest.mock("@rnmapbox/maps")` in a test that reads these records, so the app and the test share
+// one instance.
 import { useImperativeHandle, type ComponentType, type ReactNode, type Ref } from "react";
 import { View } from "react-native";
 
@@ -34,7 +36,6 @@ function component(name: string) {
   return MockMapboxComponent;
 }
 
-export const MapView = component("MapView");
 export const StyleImport = component("StyleImport");
 export const CameraGestureObserver = component("CameraGestureObserver");
 export const Images = component("Images");
@@ -43,6 +44,21 @@ export const LineLayer = component("LineLayer");
 export const SymbolLayer = component("SymbolLayer");
 export const ModelLayer = component("ModelLayer");
 export const Models = component("Models");
+
+/** The map's zoom: where the camera was last asked to be; none asked yet, no answer. */
+export const mockMap = {
+  getZoom: jest.fn(async () => {
+    const stop = mockCamera.setCamera.mock.calls.at(-1)?.[0] as { zoomLevel?: number } | undefined;
+    if (stop?.zoomLevel === undefined) throw new Error("no camera asked yet");
+    return stop.zoomLevel;
+  }),
+};
+
+const MapHost = component("MapView");
+export function MapView({ ref, ...props }: MockProps) {
+  useImperativeHandle(ref, () => ({ getZoom: mockMap.getZoom }), []);
+  return <MapHost {...props} />;
+}
 
 const CameraHost = component("Camera");
 export function Camera({ ref, ...props }: MockProps) {

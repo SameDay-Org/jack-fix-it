@@ -23,6 +23,7 @@ vi.mock("next/navigation", async () => {
 });
 
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
+import { classesAt, layout } from "../loading-test-helpers";
 import { emptyMetrics, metrics } from "./kpis-test-helpers";
 import KpisLoading from "./loading";
 import KpisPage from "./page";
@@ -275,17 +276,74 @@ describe("the KPI page", () => {
 
 describe("the KPI page while it loads", () => {
   it.each([
-    ["en", en.admin.kpis.loading],
-    ["es", es.admin.kpis.loading],
-  ])("shows its frame in gray blocks, and says so (%s)", async (locale, loading) => {
-    api(() => Response.json(metrics()), locale);
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "holds the page's frame in the page's words, and says so (%s)",
+    async (locale, text) => {
+      api(() => Response.json(metrics()), locale);
+
+      const html = decoded(renderToStaticMarkup(await KpisLoading()));
+
+      expect(html).toMatch(/^<div aria-busy="true"/);
+      // Said to a screen reader, with no line of its own on screen: the page has none there.
+      expect(html).toContain(`<p role="status" class="sr-only">${text.admin.kpis.loading}</p>`);
+      expect(html.match(/<h1/g)).toHaveLength(1);
+      expect(html).toMatch(new RegExp(`<h1[^>]*>${text.admin.kpis.title}</h1>`));
+      expect(html).toContain(`>${text.admin.kpis.subtitle}</p>`);
+      // The two sections, under the page's own headings, in the page's order.
+      const headings = [...html.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((match) => match[1]);
+      expect(headings).toEqual([text.admin.kpis.figures, text.admin.kpis.series.title]);
+      // A card for each figure, under its own title (unseen: it is as wide and wraps the same).
+      expect(html.match(/data-skeleton="stat"/g)).toHaveLength(10);
+      for (const card of Object.values(text.admin.kpis.cards)) {
+        expect(html).toContain(`<span class="invisible">${card.title}</span>`);
+        expect(html).toContain(`<span class="invisible">${card.description}</span>`);
+      }
+      expect(html.match(/data-skeleton="chart"/g)).toHaveLength(2);
+      expect(metricsRequests()).toEqual([]);
+    },
+  );
+
+  it("keeps the room of the range control, which nobody can reach yet", async () => {
+    api(() => Response.json(metrics()));
 
     const html = decoded(renderToStaticMarkup(await KpisLoading()));
 
-    expect(html).toMatch(/^<div aria-busy="true"/);
-    expect(html).toContain(`<p role="status" class="text-sm text-gray-500">${loading}</p>`);
-    expect(html.match(/<li /g)).toHaveLength(10);
-    expect(html).toContain("motion-safe:animate-pulse");
-    expect(metricsRequests()).toEqual([]);
+    const start = html.indexOf('<div aria-hidden="true" inert="" data-part="control"');
+    const end = html.indexOf('<p data-part="summary"');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    // The real control (its presets, its two dates, its button) is what holds the room, and it
+    // is nowhere else: nothing of it can be reached or read while the figures load.
+    const control = html.slice(start, end);
+    expect(control.match(/type="date"/g)).toHaveLength(2);
+    expect(control).toContain(en.admin.kpis.range.apply);
+    expect(html.slice(0, start) + html.slice(end)).not.toMatch(/<(input|button|form)/);
+    // The range's sentence, as long as the page will write it.
+    expect(html.slice(end)).toMatch(
+      /^<p data-part="summary" class="text-sm"><span[^>]*data-skeleton="words"/,
+    );
+  });
+
+  it("is laid out as the page is, so nothing moves when the figures arrive", async () => {
+    api(() => Response.json(metrics()));
+    const loading = decoded(renderToStaticMarkup(await KpisLoading()));
+    const page = await render();
+
+    expect(classesAt(loading, /^<div[^>]*>/)).toEqual(classesAt(page, /^<div[^>]*>/));
+    expect(classesAt(loading, /<ul[^>]*class="grid[^>]*>/)).toEqual(
+      classesAt(page, /<ul[^>]*class="grid[^>]*>/),
+    );
+    expect(layout(classesAt(loading, /<div data-skeleton="stat"[^>]*>/))).toEqual(
+      layout(classesAt(page, /<article[^>]*>/)),
+    );
+    // A chart's card: the page's box, and the room of the marked day's values on a phone.
+    expect(layout(classesAt(loading, /<div data-skeleton="chart"[^>]*>/))).toEqual(
+      layout(
+        classesAt(page, new RegExp(`<div[^>]*>(?=<h3[^>]*>${en.admin.kpis.series.activity}<)`)),
+      ),
+    );
+    expect(loading.match(/class="min-h-12 sm:min-h-6"/g)).toHaveLength(2);
   });
 });

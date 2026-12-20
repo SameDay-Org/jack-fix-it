@@ -135,6 +135,41 @@ rules apply.
   commit. A new writer of these rows keeps that order; `tests/test_dispatch_locks.py` runs
   the real photo write against both offers.
 
+## Live support chat (#732)
+
+A pro talks live with the BDC from the app (`app/modules/support_chat`; a module of its own,
+not `support`, whose tickets are another aggregate). Today the module holds the tables and
+their part of the account deletion; the routes come with the next pieces, which extend this
+section.
+
+- **Tables.** `support_chats` (one conversation, named by its `subject`),
+  `support_chat_messages` (append-only; `from_staff` tells the team's messages from the pro's)
+  and `support_chat_reads` (one read marker per user and chat, moved forward only). No foreign
+  key cascades. One is named by hand, `fk_support_chat_reads_last_read_message_id_messages`:
+  the convention's name is one character longer than Postgres keeps.
+- **Statuses.** `requested` (the pro waits; nobody writes), `open` (an agent accepted it with
+  the first message and is assigned) and `closed` (read-only for good). CHECKs tie the status
+  to `assigned_agent_id`, `accepted_at`, `last_message_at`, `closed_at` and `closed_by_id`, so
+  write a status and its columns in one UPDATE. The history stays forever: no purge.
+- **One active chat per pro.** The partial unique index `uq_support_chats_pro_user_id_active`
+  (`ACTIVE_CHAT_INDEX`, over `requested` and `open`) refuses a second one. A create catches the
+  violation by name (`app.db.violated_constraint`), so two creates racing give one chat.
+- **Order.** The service takes a message's `created_at` from the database clock under the
+  chat's row lock (`FOR UPDATE`) and writes `support_chats.last_message_at` in the same
+  transaction, so a chat's messages commit in `(created_at, id)` order. The `after` cursor and
+  the read markers rely on it.
+- **PII.** A subject and a body are stored as typed and never redacted: only the pro and the
+  team read them. They are never logged; logs and the audit log carry ids and counts.
+- **Account deletion** (`support_chat/erasure.py`, run by `accounts.eraser` for every role).
+  The rows stay. The subject of each of the pro's chats and the body of every message in them,
+  the team's too, become `ERASED_TEXT` (privacy-v2 7.2: an answer repeats the pro's name or
+  phone), and so does anything the account sent as a pro elsewhere. A chat still
+  `requested` or `open` is closed with `closed_by_id` NULL. It runs three statements in that
+  order (subjects, bodies, the close): the first locks the pro's chats until the commit, so a
+  send that holds a chat's lock is erased by the second, and one that waits finds the chat
+  closed. It is idempotent, and the worker's second pass erases a chat or a message that landed
+  after the commit.
+
 ## Live position (#350)
 
 The pro's position while on the way (`jobs/location.py`) lives in Redis only: the latest one per

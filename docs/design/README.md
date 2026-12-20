@@ -8,6 +8,8 @@
 - **The name stays Jack Fix It.** The deck says "Joe Fix It"; the name does not change.
 - **On iPhone the app uses real Liquid Glass** (iOS 26+), on the navigation and controls layer
   only: [ADR 0008](../adr/0008-mobile-visual-language.md).
+- **The staff panel has its own design language** on the same tokens, written for a tool that
+  is open all day: [panel.md](panel.md).
 - **Values are provisional** until #18 delivers the final design system. Tokens are implemented
   in #114 (mobile) and #110 (web).
 

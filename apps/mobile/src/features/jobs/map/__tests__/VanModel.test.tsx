@@ -4,7 +4,14 @@ import { act, render, screen } from "@testing-library/react-native";
 import { Image, Text } from "react-native";
 
 import type { JobRoute } from "../api";
-import { FOLLOW_ZOOM } from "../camera";
+import {
+  CAMERA_SETTLE_MS,
+  CAMERA_TRANSITION_MS,
+  CLOCK_SLACK_MS,
+  FAR_M,
+  FOLLOW_ZOOM,
+  OVERVIEW_HOLD_MS,
+} from "../camera";
 import { distanceM, type LngLat } from "../geo";
 import { LiveMap, type LiveMapProps } from "../LiveMap";
 import type { Fix } from "../motion";
@@ -85,11 +92,11 @@ const vanWrites = () =>
     .map(([, written]) => JSON.parse(String(written.shape)) as VanFeature);
 const lastVan = () => vanWrites().at(-1) as VanFeature;
 
-/** The map reports its camera, as it does on every change of it. */
-const cameraAt = async (zoom: number) => {
+/** The map reports its camera, as it does on every change of it, stamped when it was sent. */
+const cameraAt = async (zoom: number, sentAt = Date.now(), isUserInteraction = false) => {
   await act(async () => {
     screen.getByTestId("mapbox-CameraGestureObserver").props.onCameraChanged({
-      nativeEvent: { properties: { heading: 0, zoom, isUserInteraction: false } },
+      nativeEvent: { timestamp: sentAt, properties: { heading: 0, zoom, isUserInteraction } },
     });
   });
 };
@@ -312,6 +319,201 @@ describe("LiveMap's van", () => {
     await advance(FRAME_MS);
     expect(lastVan().properties.scale).toEqual(vanScale(14));
     expect(vanScale(14)).not.toEqual(vanScale(FOLLOW_ZOOM));
+  });
+
+  it("once a camera move is over, is sized for the zoom the map is at, its last report lost (#761)", async () => {
+    mapbox.mockCamera.setCamera.mockClear();
+    mapbox.mockMap.getZoom.mockClear();
+    const moveMs = CAMERA_TRANSITION_MS + CAMERA_SETTLE_MS;
+    const far = { ...route(), distance_m: FAR_M + 2000 };
+    await render(<LiveMap {...props({ route: far })} />);
+    await act(async () => screen.getByTestId("live-map-view").props.onDidFinishLoadingMap());
+    // The overview, further out than the follow camera: the map's report of it never came.
+    const overview = mapbox.mockCamera.setCamera.mock.calls.at(-1)?.[0] as { zoomLevel: number };
+    expect(overview.zoomLevel).toBeLessThan(FOLLOW_ZOOM - 1);
+    await advance(moveMs - FRAME_MS);
+    expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+    // Once the move is over the map is asked, and the van is no longer drawn too small.
+    await advance(FRAME_MS);
+    expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(1);
+    expect(lastVan().properties.scale).toEqual(vanScale(overview.zoomLevel));
+
+    // Close now, the first overview's hold over: the camera eases in to follow, and that report is
+    // lost too. The van is not left drawn for the overview, too large.
+    await advance(OVERVIEW_HOLD_MS);
+    await screen.rerender(<LiveMap {...props({ route: route() })} />);
+    expect(mapbox.mockCamera.setCamera.mock.calls.at(-1)?.[0]).toMatchObject({
+      zoomLevel: FOLLOW_ZOOM,
+    });
+    await advance(moveMs);
+    expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+
+    // A map nobody watches is not asked.
+    mapbox.mockMap.getZoom.mockClear();
+    await screen.rerender(<LiveMap {...props({ route: far, active: false })} />);
+    await advance(moveMs);
+    expect(mapbox.mockMap.getZoom).not.toHaveBeenCalled();
+  });
+
+  describe("after a camera move the app made (#761)", () => {
+    const moveMs = CAMERA_TRANSITION_MS + CAMERA_SETTLE_MS;
+    const far = () => ({ ...route(), distance_m: FAR_M + 2000 });
+    /** The map's answers, held until the test gives them. */
+    const answers: ((zoom: number) => void)[] = [];
+    const holdAnswer = () => new Promise<number>((resolve) => answers.push(resolve));
+    /** The first overview, placed, its hold over: the zoom it was placed at. */
+    const overviewPlaced = async () => {
+      await render(<LiveMap {...props({ route: far() })} />);
+      await act(async () => screen.getByTestId("live-map-view").props.onDidFinishLoadingMap());
+      const overview = mapbox.mockCamera.setCamera.mock.calls.at(-1)?.[0] as { zoomLevel: number };
+      expect(overview.zoomLevel).toBeLessThan(FOLLOW_ZOOM - 1);
+      await advance(Math.max(moveMs, OVERVIEW_HOLD_MS));
+      return overview.zoomLevel;
+    };
+    const close = () => screen.rerender(<LiveMap {...props({ route: route() })} />);
+
+    // The map's own answer: none held over from a test before.
+    const answer = mapbox.mockMap.getZoom.getMockImplementation();
+    beforeEach(() => {
+      answers.length = 0;
+      mapbox.mockCamera.setCamera.mockClear();
+      mapbox.mockMap.getZoom.mockReset().mockImplementation(answer);
+    });
+
+    it("drops the answer for a move since replaced, even one that comes after the newer answer", async () => {
+      mapbox.mockMap.getZoom.mockImplementationOnce(holdAnswer);
+      const overview = await overviewPlaced();
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(1);
+      // Close now: the camera eases in to follow, and the map answers for that move first.
+      await close();
+      await advance(moveMs);
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(2);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+      // The overview's answer comes last: the van is not drawn for a camera no longer there.
+      await act(async () => answers[0]?.(overview));
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+    });
+
+    it("drops the answer for a move since replaced before the next one was asked, or the map gone", async () => {
+      mapbox.mockMap.getZoom.mockImplementationOnce(holdAnswer).mockImplementationOnce(holdAnswer);
+      const overview = await overviewPlaced();
+      await close();
+      await act(async () => answers[0]?.(overview));
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+      // The follow camera's own answer still out when the map goes: it writes nothing, warns nothing.
+      await advance(moveMs);
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(2);
+      await screen.unmount();
+      const writes = mapbox.mockSourceProps.mock.calls.length;
+      const warned = jest.spyOn(console, "error").mockImplementation(() => undefined);
+      await act(async () => answers[1]?.(FOLLOW_ZOOM - 3));
+      expect(mapbox.mockSourceProps.mock.calls).toHaveLength(writes);
+      expect(warned).not.toHaveBeenCalled();
+    });
+
+    it("drops a report of the camera sent before the zoom the van is sized for", async () => {
+      const overview = await overviewPlaced();
+      expect(lastVan().properties.scale).toEqual(vanScale(overview));
+      await close();
+      await advance(moveMs);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+      // The overview's own report, sent once it was placed, arrives only now.
+      await cameraAt(overview, NOW + FRAME_MS);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+      // A report sent since is taken; one sent before that one, arriving after it, is not.
+      await cameraAt(FOLLOW_ZOOM - 1);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 1));
+      await cameraAt(FOLLOW_ZOOM - 2, Date.now() - 1);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 1));
+    });
+
+    it("drops an answer older than a report the map sent since, in the same move", async () => {
+      mapbox.mockMap.getZoom.mockImplementationOnce(holdAnswer);
+      const overview = await overviewPlaced();
+      // The read was asked once the overview's move was over; the map reports its camera after that.
+      await cameraAt(overview - 1);
+      expect(lastVan().properties.scale).toEqual(vanScale(overview - 1));
+      // The answer, older than that report, comes now: the van keeps the newer report's size.
+      await act(async () => answers[0]?.(overview));
+      expect(lastVan().properties.scale).toEqual(vanScale(overview - 1));
+      // The next move's read, asked after that report, is taken.
+      await screen.rerender(
+        <LiveMap {...props({ route: far(), fix: fix(at(0, 150), POLL_MS, 0) })} />,
+      );
+      const refit = mapbox.mockCamera.setCamera.mock.calls.at(-1)?.[0] as { zoomLevel: number };
+      await advance(moveMs);
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(2);
+      expect(lastVan().properties.scale).toEqual(vanScale(refit.zoomLevel));
+    });
+
+    it("drops a read still out when the user takes the camera: the gesture's zoom stays", async () => {
+      mapbox.mockMap.getZoom.mockImplementationOnce(holdAnswer);
+      const overview = await overviewPlaced();
+      await cameraAt(overview + 2, Date.now(), true);
+      expect(lastVan().properties.scale).toEqual(vanScale(overview + 2));
+      await act(async () => answers[0]?.(overview));
+      expect(lastVan().properties.scale).toEqual(vanScale(overview + 2));
+    });
+
+    it("drops a read still out when the map is put away", async () => {
+      mapbox.mockMap.getZoom.mockImplementationOnce(holdAnswer);
+      const overview = await overviewPlaced();
+      await screen.rerender(<LiveMap {...props({ route: far(), active: false })} />);
+      await act(async () => answers[0]?.(overview));
+      // Back on screen: the van is drawn for the zoom it had, not for the answer that came while away.
+      await screen.rerender(<LiveMap {...props({ route: far() })} />);
+      await advance(FRAME_MS);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+    });
+
+    it("keeps the van's size when a read fails, and does not ask again", async () => {
+      mapbox.mockMap.getZoom.mockRejectedValueOnce(new Error("map not ready"));
+      await overviewPlaced();
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+      await advance(30_000);
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(1);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+    });
+
+    it("takes the next zoom after the clock was set back, rather than keeping the van's size", async () => {
+      const overview = await overviewPlaced();
+      expect(lastVan().properties.scale).toEqual(vanScale(overview));
+      jest.setSystemTime(Date.now() - 60_000);
+      await cameraAt(overview - 1);
+      expect(lastVan().properties.scale).toEqual(vanScale(overview - 1));
+    });
+
+    it("keeps the order for a report stamped a fraction of a millisecond ahead, as iOS stamps", async () => {
+      await overviewPlaced();
+      await cameraAt(FOLLOW_ZOOM - 1, Date.now() + 0.6);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 1));
+      // Not a clock set back: a report sent before that one, arriving after it, is still dropped.
+      await cameraAt(FOLLOW_ZOOM - 3, Date.now() - 1);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 1));
+      // Only a stamp further ahead than CLOCK_SLACK_MS is taken as one.
+      jest.setSystemTime(Date.now() - CLOCK_SLACK_MS - 1);
+      await cameraAt(FOLLOW_ZOOM - 3);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 3));
+    });
+
+    it("asks nothing for a fix the app's camera made no move of its own for", async () => {
+      await render(<LiveMap {...props()} />);
+      await act(async () => screen.getByTestId("live-map-view").props.onDidFinishLoadingMap());
+      await advance(moveMs);
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(1);
+      // Following: each step keeps the follow camera's zoom.
+      await screen.rerender(<LiveMap {...props({ fix: fix(at(0, 200), POLL_MS, 0) })} />);
+      await advance(POLL_MS + moveMs);
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(1);
+      // The user takes the camera: the map reports a gesture as it goes.
+      await cameraAt(FOLLOW_ZOOM - 2, Date.now(), true);
+      const moves = mapbox.mockCamera.setCamera.mock.calls.length;
+      await advance(moveMs);
+      await screen.rerender(<LiveMap {...props({ fix: fix(at(0, 300), 3 * POLL_MS, 0) })} />);
+      await advance(POLL_MS + moveMs);
+      expect(mapbox.mockCamera.setCamera.mock.calls).toHaveLength(moves);
+      expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("turns the model with the pro's heading: its nose, glTF's +Z, points that way", async () => {

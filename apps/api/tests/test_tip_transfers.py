@@ -53,6 +53,7 @@ from app.modules.webhooks.events import AfterCommit, StripeEvent
 from app.modules.webhooks.handlers import handler_for
 from tests.conftest import make_settings
 from tests.job_world import JobWorld, build_world, job_row, make_job
+from tests.log_fields import logged_text
 from tests.test_payments_api import TIP_CHARGE, FakeStripePayments
 from tests.test_transfers import (
     ACCOUNT,
@@ -165,13 +166,39 @@ async def tip_row(session: AsyncSession, tip_id: uuid.UUID) -> Tip:
 
 
 def assert_no_leak(caplog: pytest.LogCaptureFixture) -> None:
-    rendered = caplog.text + "".join(str(r.__dict__) for r in caplog.records)
+    # The logged fields only: the raw line also holds the clock and the line number (#657).
+    rendered = logged_text(caplog.records)
     for leak in LEAKS:
         assert leak not in rendered, leak
 
 
 def messages(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [record.message for record in caplog.records]
+
+
+def test_the_leak_check_reads_fields_not_the_clock(caplog: pytest.LogCaptureFixture) -> None:
+    """#657: the tip amount in a timestamp or a line number is no leak; in a field it is."""
+    record = logging.LogRecord("app.tips", logging.INFO, __file__, 1250, "released", (), None)
+    record.created = 1_767_225_600.00125  # 2026-01-01T00:00:00.001250+00:00
+    record.msecs = 1.25
+    caplog.records.clear()
+    caplog.records.append(record)
+    assert str(TIP) in str(record.__dict__)  # the old check saw it
+    assert_no_leak(caplog)
+
+    caplog.records.clear()
+    caplog.records.append(
+        logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
+    )
+    caplog.records[0].amount_cents = TIP
+    with pytest.raises(AssertionError):
+        assert_no_leak(caplog)
+    caplog.records.clear()
+    caplog.records.append(
+        logging.LogRecord("app.tips", logging.INFO, __file__, 1, f"released {TIP}", (), None)
+    )
+    with pytest.raises(AssertionError):
+        assert_no_leak(caplog)
 
 
 # --- One transfer of the whole tip ----------------------------------------------------------

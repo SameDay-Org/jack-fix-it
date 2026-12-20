@@ -44,6 +44,31 @@ apply.
   the panel's `pros/[proId]/files/[fileId]` route: it reads the pro through the audited API
   detail and passes the file on, never cached, so the storage's signed address never reaches
   the browser (its history, the page's HTML) and never goes into a log or an error.
+- The panel's look is `docs/design/panel.md` (#779): read it before touching a panel page.
+  - Colors are roles, never a deck token or a literal: `bg-panel-raised`, `text-panel-muted`,
+    `border-panel-line` (`src/theme/panel.css`: aliases and mixes of the deck tokens, no new
+    hue). `src/theme/panel.test.ts` fails on a literal color, on a role or a contrast ratio the
+    document does not state, and on a pair under its bar; a new role goes into the CSS and the
+    document's tables together.
+  - Pages are built from the kit in `src/components/panel/`: `PageHeader` (the page's one `h1`),
+    `Stat`, `ListRow`, `EmptyState`, `Skeleton*`, `Toast` (`toast()` from `toast-store`), `Kbd`,
+    `Count`, `LiveRows`. Every `loading.tsx` is its page's own frame (the same column, the
+    page's heading, sentence and controls' room, rows in the page's shape at each width), with
+    one `sr-only` `role="status"` sentence; the page's test compares the two
+    (`loading-test-helpers.ts`).
+  - Motion is CSS from `panel.css` (`animate-panel-*`), and one rule there turns all of it off
+    under Reduce Motion: no `motion-safe:` variant and no per-component check.
+  - The shell (`src/app/admin/(panel)/layout.tsx`) is a server component with small client
+    parts. Its state is data attributes on the frame, read with the `rail:`, `drawer:` and
+    `chord:` variants. A constant or a function exported from a `"use client"` file reaches a
+    server component as a reference, not a value: shared constants live in plain files
+    (`rail.ts`, `keys.ts`, `nav.ts`, `section.ts`), and `layout.test.ts` checks the layout's
+    imports. A preference is a cookie the layout reads (`jfi_rail`, `jfi_keys`). Overlays
+    stack: one that closes on Escape or on a click outside stands down under a `dialog[open]`.
+  - A record's page names itself in the top bar with `<PanelCrumb>`; a page that reads its data
+    again by itself renders `<PanelUpdated>` (`src/components/panel/shell-slots.tsx`). A new
+    section is one entry in `nav.ts` (its group, its `g` key), its icon in the layout and one
+    `admin.nav.*` string.
 - UI kit: shadcn/ui components in `src/components/ui/`, written on the deck tokens (no extra
   color variables: `src/theme/tokens.test.ts` allows only the mobile tokens) with `cn()` from
   `src/lib/utils.ts`. Icons from `lucide-react`. TanStack Table comes with #81.
@@ -56,8 +81,9 @@ apply.
   Spanish, both static, plus the legal placeholders the footer links to (`/terms`, `/privacy`
   and their `/es` twins, `noindex` until the texts are approved). Its code is
   `src/features/showcase/`; the routes only pick the language.
-  - Its layout loads Plus Jakarta Sans from `src/features/showcase/fonts/` (`next/font/local`,
-    license beside the file). No other route uses that font.
+  - Its layout loads Plus Jakarta Sans (`siteFont` in `src/features/site/font.ts`:
+    `next/font/local`, license beside the file in `src/features/site/fonts/`), as do the landing
+    and the panel's shell.
   - App screens come from the typed manifest `src/features/showcase/media.ts`; the files are in
     `public/showcase/`. Only real captures of the app: no mockups, and an entry is a
     `placeholder` until its final footage replaces it (`media.test.ts` checks the files, their

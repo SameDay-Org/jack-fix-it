@@ -1,8 +1,9 @@
 import localFont from "next/font/local";
 
 // Plus Jakarta Sans, served from this site (license and source: ./fonts), for the public pages
-// (the landing and the showcase); the staff panel keeps the system font. Its space is narrow,
-// so the pages add a little room between words.
+// (the landing and the showcase) and the staff panel's shell (docs/design/panel.md), so the
+// two read as one product. Its space is narrow, so the public pages add a little room
+// between words.
 export const siteFont = localFont({
   src: "./fonts/plus-jakarta-sans-latin-wght-normal.woff2",
   weight: "200 800",
