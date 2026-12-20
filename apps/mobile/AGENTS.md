@@ -130,6 +130,19 @@ options={sheetOptions([0.5, 0.95])} />`, or `"fitToContents"`), rendering `Sheet
   yet) while the screen is focused. Card data, the client secret and the ephemeral key never
   reach our code's logs, state or screens. Jest uses the root mock
   `__mocks__/@stripe/stripe-react-native.ts`.
+  - **Known limitation, the sheet's language (#771).** Stripe's sheet, including its card errors,
+    speaks the phone's language, not the app's. stripe-react-native has no locale option for the
+    Payment Sheet (checked up to 0.88.0; Expo SDK 58 pins 0.81.0); only the messaging element takes
+    one. So with the app in Spanish on an English phone, the sheet is in English.
+  - On iOS the sheet follows the language iOS picks for the app: the iPhone's, or the app's own in
+    iOS Settings. Expo's Stripe page asks for `CFBundleAllowMixedLocalizations` and
+    `CFBundleLocalizations`. `app.config.ts` sets the first; Spanish is declared only by the
+    `es.lproj` that `locales` adds. Not yet seen on an iPhone.
+  - No workaround around the SDK. Passing `primaryButtonLabel` would make a half-translated sheet.
+    A native per-app language (Android 13+ / iOS) would change the whole app's native locale and
+    needs a new build: Cesar's call.
+  - Everything the app shows around the sheet speaks the app's language: Pay, the notices, Confirming
+    and Paid. `PaymentPanel.test.tsx` checks this.
 - Pro jobs (#63 part A): `src/features/pro-jobs`. "Your jobs" on the pro's home lists the active
   jobs soonest first (every page of `GET /v1/pros/me/jobs?active=true`); `/jobs/[id]` (the deep
   link of #65's pushes) is the job, one primary action per step (`jobStep`): On my way and Update

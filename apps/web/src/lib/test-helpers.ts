@@ -1,4 +1,12 @@
 /** Test doubles for next/headers cookies() and next/navigation redirect(). Tests only. */
+import {
+  createElement,
+  type Attributes,
+  type FunctionComponent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+
 import type { AuthResponse, User } from "./session";
 
 export type SetCall = { name: string; value: string; options: Record<string, unknown> };
@@ -93,4 +101,17 @@ export function routeFetch(
     if (!route) throw new Error(`unexpected fetch ${path}`);
     return route();
   };
+}
+
+/**
+ * `createElement` for a component whose `children` are required: TypeScript wants them among
+ * the props, the linter wants them as arguments (react/no-children-prop). Arguments it is.
+ */
+export function element<P extends { children: ReactNode }>(
+  type: FunctionComponent<P>,
+  props: Omit<P, "children"> & Attributes,
+  ...children: ReactNode[]
+): ReactElement {
+  // React adds the arguments to the props as `children`, which completes them.
+  return createElement(type as FunctionComponent<Omit<P, "children">>, props, ...children);
 }
