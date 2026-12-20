@@ -214,6 +214,8 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   const pose = useRef<VanPose | null>(null);
   // The camera's zoom as the map last reported it: the van's size on screen follows it.
   const zoom = useRef(FOLLOW_ZOOM);
+  // When that zoom was seen (ms since the epoch, as the map stamps its reports).
+  const zoomSeenAt = useRef(Number.NEGATIVE_INFINITY);
   // The camera's heading, from the map's own reports and what was last asked of it.
   const heading = useRef<number | null>(null);
   // The glide the van is on, the one the camera follows, and when the camera's next step is due:
@@ -376,7 +378,8 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
     });
   };
   // It keeps its size on screen as the camera zooms, for each step of zoom one could see.
-  const rescale = (at: number) => {
+  const rescale = (at: number, seenAt: number) => {
+    zoomSeenAt.current = Math.max(zoomSeenAt.current, seenAt);
     if (!(Math.abs(at - zoom.current) >= ZOOM_STEP)) return;
     zoom.current = at;
     redraw();
@@ -388,18 +391,29 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   // drops a report that comes within 10 ms of the one before, and on Android one came 20 s late.
   // The van then kept the size of the camera before (too small after the first overview, too
   // large after a refit zoomed in, #761). Once a move the app made is over (a change of mode, the
-  // overview fitted again to a new fix), the van is sized for the zoom the map is at.
-  const rezoom = useEffectEvent((at: number) => rescale(at));
+  // overview fitted again to a new fix), the van is sized for the zoom the map is at. An answer that
+  // comes once the next move started, or the map was put away, is dropped: only the read of the
+  // latest move sizes the van. The camera the user moves needs none: a gesture is reported as it
+  // goes, and the follow camera's steps keep its zoom.
+  const rezoom = useEffectEvent((at: number, seenAt: number) => rescale(at, seenAt));
+  const refitFor = mode === "overview" ? fix.at : null;
   useEffect(() => {
-    if (!loaded || !active) return;
+    if (!loaded || !active || mode === "free") return;
+    let latest = true;
     const timer = setTimeout(() => {
+      const seenAt = Date.now();
       map.current?.getZoom().then(
-        (at) => rezoom(at),
+        (at) => {
+          if (latest) rezoom(at, seenAt);
+        },
         () => undefined,
       );
     }, transitionMs + CAMERA_SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [active, loaded, mode, fix.at, transitionMs]);
+    return () => {
+      latest = false;
+      clearTimeout(timer);
+    };
+  }, [active, loaded, mode, refitFor, transitionMs]);
 
   // Unwatched in the middle of a glide, the frames stop cutting the line: React's own copy takes
   // it over from where the van stands, so a route that still lands is drawn from there.
@@ -445,7 +459,11 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
         <CameraGestureObserver
           onCameraChanged={({ nativeEvent }) => {
             heading.current = nativeEvent.properties.heading;
-            rescale(nativeEvent.properties.zoom);
+            // A report sent before the zoom the van is sized for was seen can still arrive after
+            // it, late: it would size the van for a camera since moved (#761).
+            if (nativeEvent.timestamp >= zoomSeenAt.current) {
+              rescale(nativeEvent.properties.zoom, nativeEvent.timestamp);
+            }
             if (nativeEvent.properties.isUserInteraction && !free) setFree(true);
           }}
         />
