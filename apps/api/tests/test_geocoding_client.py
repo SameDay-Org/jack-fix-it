@@ -19,8 +19,9 @@ from app.integrations.geocoding import (
     first_us_address,
     get_reverse_geocoder,
 )
-from app.observability import JsonFormatter, configure_logging
+from app.observability import configure_logging
 from tests.conftest import make_app, make_settings
+from tests.log_fields import logged_text
 
 # Fixture values only: no real key, no real place.
 KEY = "test-google-key-not-real"
@@ -207,7 +208,8 @@ async def test_google_client_failures_are_unavailable_without_url_or_key(
     # The exception, its cause and its context, as a traceback would print them.
     rendered = "".join(traceback.format_exception(info.value))
     assert "GeocodingUnavailableError" in rendered
-    output = "\n".join(JsonFormatter().format(record) for record in caplog.records)
+    # The logged fields, not the line: its timestamp holds "00001" now and then (#620).
+    output = logged_text(caplog.records)
     for secret in PII:
         assert secret not in rendered
         assert secret not in output

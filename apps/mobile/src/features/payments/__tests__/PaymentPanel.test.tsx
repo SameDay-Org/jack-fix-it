@@ -536,6 +536,64 @@ describe("paying an accepted quote", () => {
     expect(await screen.findByText("Estamos revisando tu pago")).toBeTruthy();
     expect(screen.getByText("Inténtalo de nuevo en unos minutos.")).toBeTruthy();
   });
+
+  it("around Stripe's sheet, speaks the app's language whatever the phone's (#771)", async () => {
+    // Stripe's sheet takes its language from the phone, never from the app: stripe-react-native has
+    // no locale for it. The app hands it only the brand, never a label of its own (a Spanish button
+    // on an English sheet would be half of each), and says everything around it in its own language.
+    fakeClock();
+    await act(() => i18n.changeLanguage("es"));
+    jest
+      .mocked(presentPaymentSheet)
+      .mockResolvedValueOnce({
+        error: { code: PaymentSheetError.Failed, message: "Your card has insufficient funds." },
+      })
+      .mockResolvedValueOnce({
+        error: { code: PaymentSheetError.Canceled, message: "The payment flow has been canceled" },
+      })
+      .mockResolvedValueOnce({});
+    await renderWithQuery(<App />);
+    const pay = () =>
+      screen.getByRole("button", {
+        name: /^Pagar 180,50\sUS\$ por el presupuesto de María P\.$/,
+      });
+    await waitFor(() => expect(pay()).toBeTruthy());
+    expect(within(pay()).getByText(/^Pagar 180,50\sUS\$$/)).toBeTruthy();
+
+    // A card Stripe could not take: the app's own notice, in Spanish, never Stripe's words.
+    await act(async () => fireEvent.press(pay()));
+    const failure = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
+    expect(within(failure).getByText("Tu pago no se completó")).toBeTruthy();
+    expect(
+      within(failure).getByText("Inténtalo de nuevo o usa otra tarjeta u otro método de pago."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/insufficient/i)).toBeNull();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
+      expect.stringMatching(/^Total 180,50\sUS\$\. Abriendo el pago\.$/),
+    );
+    const sheet = jest.mocked(initPaymentSheet).mock.calls[0][0];
+    expect(sheet.merchantDisplayName).toBe("John Got It");
+    expect(sheet).not.toHaveProperty("primaryButtonLabel");
+
+    // Closed with its X: back to Pay, in Spanish, with no notice.
+    await act(async () => fireEvent.press(pay()));
+    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pay().props.accessibilityState).toMatchObject({ busy: false }));
+    expect(screen.queryByTestId(`${payTestId(ACCEPTED)}-failure`)).toBeNull();
+
+    // Paid: confirming, then paid, in Spanish.
+    await act(async () => fireEvent.press(pay()));
+    const confirming = await screen.findByTestId(`${payTestId(ACCEPTED)}-confirming`);
+    expect(within(confirming).getByText("Confirmando tu pago…")).toBeTruthy();
+    expect(within(confirming).getByText("Suele tardar unos segundos.")).toBeTruthy();
+    api.job = () => Promise.resolve(JOB);
+    await act(async () => jest.advanceTimersByTime(2_000));
+    const paid = await screen.findByTestId(`${payTestId(ACCEPTED)}-paid`);
+    expect(within(paid).getByText("Pagado")).toBeTruthy();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
+      "Ya tienes tu reserva. Tu pago está confirmado.",
+    );
+  });
 });
 
 describe("the session pin", () => {
