@@ -393,18 +393,41 @@ async def test_a_whole_run_makes_the_scenes(seeded: Seeded) -> None:
         assert len(tickets["items"]) >= 3
 
         # The admin's follow-ups, on the request waiting on its customer: the overdue one first
-        # (set four hours ago, due two hours later), then the one due later today.
+        # (set four hours ago, due two hours later), then the one due later today. The page
+        # lists what is due by the end of the business day, so the second is there unless the
+        # run started in the day's last minute and it fell due tomorrow (#786): the
+        # expectation comes from the same clock, never from the hour the test happens to run.
+        end_of_day = await _scalar(
+            world,
+            "SELECT timezone(:zone, date_trunc('day', timezone(:zone, now())) + interval '1 day')",
+            zone=world.settings.business_time_zone,
+        )
+        later_due = await _scalar(
+            world,
+            "SELECT due_at FROM request_followups WHERE note = :note",
+            note=cast.FOLLOWUP_TODAY,
+        )
+        assert isinstance(end_of_day, datetime)
+        assert isinstance(later_due, datetime)
+        listed_later = later_due < end_of_day
         followups = await world.call(admin, "GET", "/v1/admin/followups", what="follow-ups")
-        overdue, later = followups["items"]
-        assert (overdue["note"], later["note"]) == (cast.FOLLOWUP_OVERDUE, cast.FOLLOWUP_TODAY)
-        assert overdue["request_id"] == later["request_id"]
-        assert overdue["assigned_to"]["id"] == later["assigned_to"]["id"] == str(admin.user_id)
+        assert [item["note"] for item in followups["items"]] == [
+            cast.FOLLOWUP_OVERDUE,
+            *([cast.FOLLOWUP_TODAY] if listed_later else []),
+        ]
+        overdue = followups["items"][0]
+        assert {item["request_id"] for item in followups["items"]} == {overdue["request_id"]}
+        assert {item["assigned_to"]["id"] for item in followups["items"]} == {str(admin.user_id)}
         now = datetime.now(UTC)
         assert datetime.fromisoformat(overdue["due_at"]) < now - timedelta(hours=1)
-        if await history.business_today(world) == today:  # not across the business midnight
-            assert datetime.fromisoformat(later["due_at"]) > now
-            badge = await world.call(admin, "GET", "/v1/admin/followups/summary", what="badge")
-            assert badge["due_today"] == 2
+        badge = await world.call(admin, "GET", "/v1/admin/followups/summary", what="badge")
+        assert badge["due_today"] == len(followups["items"])
+        # Due after it was made (not "after now": a run that ends past the due time is no flake).
+        assert await _scalar(
+            world,
+            "SELECT due_at > created_at FROM request_followups WHERE note = :note",
+            note=cast.FOLLOWUP_TODAY,
+        )
         waiting = await world.call(
             admin, "GET", f"/v1/admin/requests/{overdue['request_id']}", what="waiting request"
         )
