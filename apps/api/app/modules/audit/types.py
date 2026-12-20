@@ -112,6 +112,17 @@ class Operator:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class AuditMatch:
+    """Which rows a count takes (AuditService.count_since): those of `action`; with
+    `after_key`, only the ones whose audited `after` holds one of `after_values` under
+    it (a status the action led to)."""
+
+    action: AuditAction
+    after_key: str | None = None
+    after_values: tuple[str, ...] = ()
+
+
 class OperatorNotAdminError(Exception):
     """The operator is not (or no longer) an active admin account: nothing changes."""
 

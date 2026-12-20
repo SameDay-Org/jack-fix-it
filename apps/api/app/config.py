@@ -781,6 +781,13 @@ class Settings(BaseSettings):
     business_time_zone: str = Field(
         default="America/New_York", pattern=r"^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$"
     )
+    # The panel's home board (#777): how long an item may wait before its card marks it
+    # urgent: a request nobody claimed (minutes), an open dispute, a support ticket not
+    # closed and a pro waiting for the team's decision (hours). The response carries them.
+    home_queue_target_minutes: int = Field(default=15, gt=0)
+    home_dispute_target_hours: int = Field(default=24, gt=0)
+    home_ticket_target_hours: int = Field(default=24, gt=0)
+    home_pro_pending_target_hours: int = Field(default=48, gt=0)
     # A pro's earnings (#70): reads one pro may make per window.
     earnings_read_limit: int = Field(default=60, gt=0)
     earnings_read_window_seconds: int = Field(default=60, gt=0)

@@ -74,6 +74,10 @@ environment as **shared variables** referenced from both services, so the two ne
 | `PANEL_INVITE_URL`                 | the panel's invite page (https); unset: no invites, see below               | no              | #721       |
 | `STAFF_INVITE_TTL_SECONDS`         | optional; `259200` (72 hours) by default                                    | no              | #721       |
 | `STAFF_INVITE_DAILY_LIMIT`         | optional; `5` invites per agent per 24 hours by default                     | no              | #721       |
+| `HOME_QUEUE_TARGET_MINUTES`        | optional; `15` by default: see the panel's home board below                 | no              | #777       |
+| `HOME_DISPUTE_TARGET_HOURS`        | optional; `24` by default                                                   | no              | #777       |
+| `HOME_TICKET_TARGET_HOURS`         | optional; `24` by default                                                   | no              | #777       |
+| `HOME_PRO_PENDING_TARGET_HOURS`    | optional; `48` by default                                                   | no              | #777       |
 | `REFRESH_REUSE_GRACE_SECONDS`      | optional; `30` by default                                                   | no              | #152       |
 | `TWILIO_ACCOUNT_SID`               | required                                                                    | no              | D4.3 (#26) |
 | `TWILIO_AUTH_TOKEN`                | required                                                                    | yes             | D4.3 (#26) |
@@ -321,6 +325,13 @@ queued included. It cannot undo a call already sent; the points kept so far stay
 `PANEL_INVITE_URL` (#721) is the panel's `/admin/invite` page, e.g. `https://<web domain>/admin/invite`
 (no query or fragment): the invite email's link adds `#token=...`. Resend click tracking must stay off, or
 the token passes through Resend's redirect.
+
+**The panel's home board (#777).** `GET /v1/admin/home` marks a row urgent once it has waited
+longer than its card's target: `HOME_QUEUE_TARGET_MINUTES` (a request nobody claimed, default
+`15`), `HOME_DISPUTE_TARGET_HOURS` (an open dispute, `24`), `HOME_TICKET_TARGET_HOURS` (a support
+ticket not closed, `24`) and `HOME_PRO_PENDING_TARGET_HOURS` (a pro waiting for the team's
+decision, `48`). The page reads them from the answer (`target_seconds`), so a change needs only
+the api's restart.
 
 **Confirmation emails of the public support form (#714, #753).** `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP`
 (default `10`) and `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default `30`) cap the confirmation emails

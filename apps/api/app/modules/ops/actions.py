@@ -63,9 +63,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import TIMESTAMP, Date, cast, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board, local_midnight
 from app.config import Settings
 from app.errors import AppError, ForbiddenError
 from app.modules.audit.service import AuditService
@@ -98,6 +99,7 @@ from app.modules.ops.errors import (
     RequestWithoutAccountError,
 )
 from app.modules.ops.models import RequestFollowup, RequestNote
+from app.modules.ops.repository import DueFollowup as DueFollowup
 from app.modules.ops.repository import FollowupRepository, NoteRepository
 from app.modules.ops.schemas import (
     AssignOut,
@@ -122,6 +124,7 @@ from app.modules.ops.schemas import (
 from app.modules.pros.service import ProService
 from app.modules.requests.errors import InvalidTransitionError
 from app.modules.requests.queue import LockedRequest, RequestQueueReader, RequestStatus
+from app.modules.requests.service import CustomerRequestReader
 from app.modules.requests.state_machine import RequestStateMachine, staff_moves
 from app.modules.reviews.service import ReviewConfig
 from app.modules.users.service import UserService
@@ -223,6 +226,20 @@ class OpsRecords:
         followups = await self._followups.of_request(request_id, viewer)
         agents = await self.agents({row.assigned_to for row in followups})
         return [_followup_out(row, agents[row.assigned_to]) for row in followups]
+
+    async def due_board(
+        self, staff_id: uuid.UUID, *, time_zone: str, now: datetime, limit: int
+    ) -> Board[DueFollowup]:
+        """The staff member's own follow-ups not done that are due by the end of today in
+        `time_zone`, overdue ones included (what GET /v1/admin/followups/summary counts),
+        the most overdue first, for the panel's home board (#777). Its times are due
+        times. One statement."""
+        return await self._followups.due_board(
+            staff_id,
+            local_midnight(time_zone, now, days_ahead=1),
+            CustomerRequestReader.codes(),
+            limit,
+        )
 
     async def agents(self, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, QueueAgent]:
         names = await self._users.first_names(user_ids)
@@ -649,9 +666,7 @@ class OpsActions:
     async def _end_of_today(self) -> datetime:
         """The end of today in BUSINESS_TIME_ZONE, by Postgres's own time zones (local
         midnight after today: a daylight-saving day is 23 or 25 hours long)."""
-        zone = self._config.time_zone
-        today = cast(func.timezone(zone, self._clock()), Date)
-        end = func.timezone(zone, cast(today + 1, TIMESTAMP))
+        end = local_midnight(self._config.time_zone, self._clock(), days_ahead=1)
         value: datetime | None = await self._session.scalar(select(end))
         if value is None:  # pragma: no cover - Postgres answers or raises
             raise InvalidQueueQueryError

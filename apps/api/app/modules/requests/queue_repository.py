@@ -11,7 +11,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import (
     ColumnElement,
@@ -28,10 +28,17 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board, board_statement, read_board
 from app.modules.requests.models import RequestStatus, ServiceRequest
 
 _R = ServiceRequest
 _S = RequestStatus
+# What dispatch still has to take (the BDC classifies and sends them): a request with
+# no assigned agent in one of these, and not held, waits for someone to claim it.
+WAITING_STATUSES: Final = (_S.RECEIVED, _S.REVIEWING)
+# A request an agent holds is still open work for them in these: before a quote is
+# accepted (then the job has its own flow), and not expired or cancelled.
+CLAIMED_OPEN_STATUSES: Final = (_S.RECEIVED, _S.REVIEWING, _S.FINDING_PRO, _S.QUOTE_READY)
 # Where a page starts: strictly after this (created_at, id) in the page's direction.
 After = tuple[datetime, uuid.UUID]
 
@@ -158,6 +165,17 @@ def bucket_of(sources: QueueSources, rules: QueueRules) -> ColumnElement[str]:
     )
 
 
+@dataclass(frozen=True)
+class WaitingRequest:
+    """A request nobody holds yet, as the home board names it (#777): where and what,
+    nothing about its customer."""
+
+    id: uuid.UUID
+    created_at: datetime
+    category_id: uuid.UUID | None
+    zip_code: str
+
+
 class RequestQueueRepository:
     """Queries only. A request's status never changes here (RequestStateMachine)."""
 
@@ -232,6 +250,38 @@ class RequestQueueRepository:
             QueueBucket(value): count
             for value, count in (await self._session.execute(statement)).all()
         }
+
+    async def waiting_board(self, zips: Subquery, limit: int) -> Board[WaitingRequest]:
+        """The requests waiting for someone to claim them (#777): received or reviewing,
+        no assigned agent, and not held while the BDC waits for the customer
+        (info_requested_at); the one waiting longest first, with its ZIP (`zips`:
+        address_id, zip_code). One statement."""
+        statement = board_statement(
+            select(_R.id, _R.created_at, _R.category_id, zips.c.zip_code)
+            .join(zips, zips.c.address_id == _R.address_id)
+            .where(
+                _R.status.in_(WAITING_STATUSES),
+                _R.assigned_agent_id.is_(None),
+                _R.info_requested_at.is_(None),
+            ),
+            _R.id,
+            _R.created_at,
+            oldest_first=True,
+            limit=limit,
+        )
+        return await read_board(
+            self._session, statement, lambda row: WaitingRequest(row[0], row[1], row[2], row[3])
+        )
+
+    @staticmethod
+    def claimed_open_count(agent_id: uuid.UUID) -> Select[int]:
+        """How many requests `agent_id` holds that are still open (CLAIMED_OPEN_STATUSES),
+        as a statement for another module's query (#777)."""
+        return (
+            select(func.count())
+            .select_from(_R)
+            .where(_R.assigned_agent_id == agent_id, _R.status.in_(CLAIMED_OPEN_STATUSES))
+        )
 
     async def set_assigned_agent(self, request: ServiceRequest, agent_id: uuid.UUID | None) -> None:
         """Writes who holds the request (None: nobody) on the row the caller locked

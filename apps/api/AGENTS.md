@@ -135,6 +135,16 @@ rules apply.
   commit. A new writer of these rows keeps that order; `tests/test_dispatch_locks.py` runs
   the real photo write against both offers.
 
+## Home board (#777)
+
+`GET /v1/admin/home` (`app/modules/adminhome`, staff only, `NoStoreRoute`) is the panel's
+home: each card is one statement in the module that owns its table (`app/board.py`), read
+through that module's service, and a request stays within 12 statements (a test counts
+them). A new card is a `Board` read in its module plus a source in `AdminHomeService`, never
+a join from `adminhome`. Rows carry safe facts (`label`), never a sentence, a contact or
+text someone typed; a source that fails answers `available: false` alone; the urgent
+targets are the `HOME_*` settings.
+
 ## Live position (#350)
 
 The pro's position while on the way (`jobs/location.py`) lives in Redis only: the latest one per
