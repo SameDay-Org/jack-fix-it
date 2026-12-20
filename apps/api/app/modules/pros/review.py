@@ -15,6 +15,10 @@ reject the profile. Only an approved profile (with payouts enabled) receives req
   area: else a 422 that lists what is missing, in fixed words. A rejection needs a reason, kept
   on the profile for the pro to read; an approval clears it. A rejected pro can be approved
   later. The same decision with the same reason again changes and writes nothing.
+- A deleted pro (#97) keeps their profile and its status (pros/erasure.py), so the Pending list
+  and its count leave deleted accounts out: that tab is the work to do. Approved and Rejected
+  keep them as history. A decision on a deleted pro is a 409 `pro_deleted`, whatever the
+  status, a replay included (#607).
 - A reason (document or profile) reaches the service with its contact details already masked
   (schemas.ReviewReason, #406 Vault B1): only that text is stored, audited, answered and
   compared on a replay.
@@ -57,6 +61,7 @@ from app.modules.pros.documents import (
 from app.modules.pros.errors import (
     DocumentNotPendingError,
     InvalidProListError,
+    ProDeletedError,
     ProDocumentNotFoundError,
     ProNotApprovableError,
     ProNotFoundError,
@@ -90,7 +95,7 @@ from app.modules.pros.schemas import (
 from app.modules.service_areas.service import ServiceAreaService
 from app.modules.uploads.schemas import PhotoOut
 from app.modules.users.service import UserService
-from app.modules.users.types import UserAccount
+from app.modules.users.types import UserAccount, UserStatus
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +143,15 @@ class ProReviewService:
         number of queries, whatever the page holds."""
         before = _decode_cursor(cursor) if cursor else None
         size = min(limit or self._config.list_default_limit, self._config.list_max_limit)
-        rows = await self._profiles.staff_page(status=status, limit=size + 1, before=before)
+        # Deleted accounts leave the Pending queue only, inside the same statements (#607).
+        deleted = UserService.deleted_ids()
+        queue = ProVerificationStatus.PENDING
+        rows = await self._profiles.staff_page(
+            status=status,
+            limit=size + 1,
+            before=before,
+            left_out=deleted if status == queue else None,
+        )
         page, more = rows[:size], len(rows) > size
         pro_ids = [profile.id for profile in page]
         names = await self._users.public_names({profile.user_id for profile in page})
@@ -148,7 +161,7 @@ class ProReviewService:
         )
         areas = await self._profiles.service_area_counts(pro_ids)
         documents = await self._documents.summaries(pro_ids)
-        counts = await self._profiles.count_by_status()
+        counts = await self._profiles.count_by_status(left_out=deleted, left_out_of=queue)
         items = []
         for profile in page:
             own = set(category_ids.get(profile.id, ()))
@@ -261,10 +274,20 @@ class ProReviewService:
         self, staff: UserAccount, pro_id: uuid.UUID, data: ProReviewIn
     ) -> StaffProDecisionOut:
         """Approves or rejects the profile, audited, and commits. An approval is refused
-        (ProNotApprovableError) while something it requires is missing."""
+        (ProNotApprovableError) while something it requires is missing; any decision on a
+        deleted pro (ProDeletedError), a replay included."""
         profile = await self._profiles.get_by_id(pro_id, lock=True)
         if profile is None:
             raise ProNotFoundError
+        # A plain read, no lock: the erasure locks the account and then the profile, so it
+        # waits for this decision's profile lock and cannot deadlock with it (#607).
+        account = await self._users.get_by_id(profile.user_id)
+        if account is not None and account.status == UserStatus.DELETED:
+            logger.info(
+                "pro_decision_refused_deleted",
+                extra={"pro_id": str(pro_id), "staff_id": str(staff.id)},
+            )
+            raise ProDeletedError
         target = ProVerificationStatus(data.decision.value)
         previous = profile.verification_status
         if previous == target and profile.rejection_reason == data.reason:
