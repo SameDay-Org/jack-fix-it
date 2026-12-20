@@ -43,6 +43,7 @@ import {
   CAMERA_SETTLE_MS,
   CAMERA_STEP_MS,
   CAMERA_TRANSITION_MS,
+  CLOCK_SLACK_MS,
   FAR_M,
   FOLLOW_ZOOM,
   followPadding,
@@ -386,11 +387,13 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   };
   // Each zoom the map gives, a report or the answer to a read, sizes the van only if it was seen no
   // earlier than the zoom the van has: either kind can arrive late, after a newer one (#761). Nothing
-  // is seen later than now, so a zoom seen "later" means the clock was set back since: that order
-  // is lost, and the next zoom is taken rather than the van kept at its size until the clock
-  // catches up.
+  // is seen later than now (give or take CLOCK_SLACK_MS), so a zoom seen later still means the
+  // clock was set back since: that order is lost, and the next zoom is taken rather than the van
+  // kept at its size until the clock catches up.
   const observeZoom = (at: number, seenAt: number) => {
-    if (Date.now() < zoomSeenAt.current) zoomSeenAt.current = Number.NEGATIVE_INFINITY;
+    if (Date.now() + CLOCK_SLACK_MS < zoomSeenAt.current) {
+      zoomSeenAt.current = Number.NEGATIVE_INFINITY;
+    }
     if (!(seenAt >= zoomSeenAt.current)) return;
     zoomSeenAt.current = seenAt;
     rescale(at);

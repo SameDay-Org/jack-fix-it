@@ -7,6 +7,7 @@ import type { JobRoute } from "../api";
 import {
   CAMERA_SETTLE_MS,
   CAMERA_TRANSITION_MS,
+  CLOCK_SLACK_MS,
   FAR_M,
   FOLLOW_ZOOM,
   OVERVIEW_HOLD_MS,
@@ -480,6 +481,19 @@ describe("LiveMap's van", () => {
       jest.setSystemTime(Date.now() - 60_000);
       await cameraAt(overview - 1);
       expect(lastVan().properties.scale).toEqual(vanScale(overview - 1));
+    });
+
+    it("keeps the order for a report stamped a fraction of a millisecond ahead, as iOS stamps", async () => {
+      await overviewPlaced();
+      await cameraAt(FOLLOW_ZOOM - 1, Date.now() + 0.6);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 1));
+      // Not a clock set back: a report sent before that one, arriving after it, is still dropped.
+      await cameraAt(FOLLOW_ZOOM - 3, Date.now() - 1);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 1));
+      // Only a stamp further ahead than CLOCK_SLACK_MS is taken as one.
+      jest.setSystemTime(Date.now() - CLOCK_SLACK_MS - 1);
+      await cameraAt(FOLLOW_ZOOM - 3);
+      expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM - 3));
     });
 
     it("asks nothing for a fix the app's camera made no move of its own for", async () => {
