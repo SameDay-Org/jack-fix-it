@@ -1,15 +1,18 @@
 import "@/i18n";
 
 import type { ApiSchema } from "@jack/shared";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { createElement } from "react";
 import { Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { setSessionUser } from "@/api";
+import { beforeSignOut, sessionGeneration, setSessionUser } from "@/api";
+import { termsQueryKey } from "@/features/legal";
 
 import {
+  authResponse,
   callBody,
   callPath,
   callsTo,
@@ -18,6 +21,7 @@ import {
   installFetchMock,
   jsonResponse,
   resetSecureStore,
+  seedRefreshToken,
   user,
   type FetchMock,
 } from "../../../api/__tests__/helpers";
@@ -76,6 +80,19 @@ const routes = {
   "(app)/(tabs)/index": () => <Text testID="app-home">Home</Text>,
   "(app)/jobs/[id]": JobStub,
 };
+
+/** The same routes, with a Query cache the test can read. */
+const routesWith = (client: QueryClient) => ({
+  ...routes,
+  _layout: () =>
+    createElement(
+      SafeAreaProvider,
+      { initialMetrics: METRICS },
+      createElement(QueryClientProvider, { client }, createElement(SessionGate)),
+    ),
+});
+const testClient = () =>
+  new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
 
 let fetchMock: FetchMock;
 
@@ -321,6 +338,166 @@ describe("the terms gate (#673)", () => {
     expect(setSessionUser).not.toHaveBeenCalled();
     expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
     expect(screen.getByTestId("public-welcome")).toBeTruthy();
+  });
+
+  it("leaves at the Log out press: busy, Agree off, nothing sent or stored while the sign-out waits", async () => {
+    // The sign-out first waits for this device's push token removal, the session still current
+    // meanwhile (#752): here that removal is held until the end.
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    // The first acceptance is held; the fetch mock ignores the abort, so its answer still lands
+    // and only the gate's own stop keeps the next one from going out.
+    const held = heldAnswer(doc("terms", true));
+    let posts = 0;
+    api([doc("terms", false), doc("privacy", false), doc("pro_agreement", false)], {
+      acceptance: () => (++posts === 1 ? held.promise : jsonResponse(200, doc("privacy", true))),
+    });
+    const homeRendered = jest.fn();
+    function CountedHome() {
+      homeRendered();
+      return <Text testID="app-home">Home</Text>;
+    }
+    signIn();
+    await renderRouter({ ...routes, "(app)/(tabs)/index": CountedHome }, { initialUrl: "/" });
+    await fireEvent.press(await consent());
+    await fireEvent.press(agree());
+    await waitFor(() => expect(screen.getByTestId("terms-gate-agree")).toBeBusy());
+
+    await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+
+    expect(screen.getByTestId("terms-gate-log-out")).toBeBusy();
+    expect(agree()).toBeDisabled();
+    expect(sessionStore.getState().status).toBe("signedIn"); // the sign-out still waits
+    held.release();
+    await settle(held);
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
+    expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(0);
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(screen.queryByText("We couldn't save your agreement. Try again.")).toBeNull();
+    expect(screen.getByTestId("terms-gate-log-out")).toBeBusy();
+
+    await act(async () => removal.resolve());
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(1);
+    expect(homeRendered).not.toHaveBeenCalled();
+    unregister();
+  });
+
+  it("a token refresh that lands after the Log out press opens nothing: the account is not published", async () => {
+    // The access token expired while the gate was open: the acceptance waits for the shared
+    // refresh, which lands while the sign-out still waits for the push token removal, with the
+    // session current. It answers an account no longer required (#757 review).
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    const refreshed = heldAnswer({
+      ...authResponse(9),
+      user: { ...user, role: "customer", terms_required: false },
+    });
+    api([doc("terms", false), doc("privacy", false)]);
+    const standard = fetchMock.getMockImplementation();
+    if (!standard) throw new Error("api() routes every call");
+    fetchMock.mockImplementation((url, init) =>
+      new URL(url).pathname === "/v1/auth/refresh" ? refreshed.promise : standard(url, init),
+    );
+    const homeRendered = jest.fn();
+    function CountedHome() {
+      homeRendered();
+      return <Text testID="app-home">Home</Text>;
+    }
+    signIn({}, "customer");
+    seedRefreshToken("refresh-before");
+    await renderRouter({ ...routes, "(app)/(tabs)/index": CountedHome }, { initialUrl: "/" });
+    await fireEvent.press(await consent());
+    await act(async () => sessionStore.setState({ accessTokenExpiresAt: 0 }));
+    await fireEvent.press(agree());
+    await waitFor(() => expect(callsTo(fetchMock, "/v1/auth/refresh")).toHaveLength(1));
+
+    await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+    refreshed.release();
+    await settle(refreshed);
+
+    // The tokens are stored (the sign-out's own calls and its revoke use them); the account is not.
+    await waitFor(() => expect(sessionStore.getState().accessToken).toBe("access-9"));
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn" });
+    expect(sessionStore.getState().user?.terms_required).toBe(true);
+    expect(homeRendered).not.toHaveBeenCalled();
+    expect(callsTo(fetchMock, "/v1/me/terms-acceptance")).toHaveLength(0);
+    expect(callsTo(fetchMock, "/v1/auth/me")).toHaveLength(0);
+    expect(setSessionUser).not.toHaveBeenCalled();
+    expect(screen.getByTestId("terms-gate-log-out")).toBeBusy();
+
+    await act(async () => removal.resolve());
+    expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+    expect(homeRendered).not.toHaveBeenCalled();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(callsTo(fetchMock, "/v1/auth/logout").map(callBody)).toEqual([
+      { refresh_token: "refresh-9" },
+    ]);
+    unregister();
+  });
+
+  it("a list on its way at the Log out press never lands in the cache (#757)", async () => {
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    try {
+      const list = heldAnswer({
+        terms_required: true,
+        documents: [doc("terms", false), doc("privacy", false)],
+      });
+      api([], { terms: () => list.promise });
+      const client = testClient();
+      signIn({}, "customer");
+      const generation = sessionGeneration();
+      await renderRouter(routesWith(client), { initialUrl: "/" });
+      expect(await screen.findByTestId("terms-gate-loading")).toBeTruthy();
+      await waitFor(() => expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1));
+
+      await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+      list.release();
+      await settle(list);
+
+      // Neither the list nor an error: the query is as it was before it was asked.
+      expect(client.getQueryState(termsQueryKey(generation))).toMatchObject({
+        status: "pending",
+        fetchStatus: "idle",
+        data: undefined,
+        error: null,
+      });
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+
+      await act(async () => removal.resolve());
+      expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("no list is asked while the sign-out waits, whatever asks to refetch (#757)", async () => {
+    const removal = deferred<void>();
+    const unregister = beforeSignOut(() => removal.promise, { timeoutMs: 60_000 });
+    try {
+      api([doc("terms", false), doc("privacy", false)]);
+      const client = testClient();
+      signIn({}, "customer");
+      await renderRouter(routesWith(client), { initialUrl: "/" });
+      await consent();
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+
+      await fireEvent.press(screen.getByTestId("terms-gate-log-out"));
+      await act(async () => {
+        await client.invalidateQueries();
+        await client.refetchQueries();
+      });
+
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+      expect(sessionStore.getState().status).toBe("signedIn"); // the sign-out still waits
+      await act(async () => removal.resolve());
+      expect(await screen.findByTestId("public-welcome")).toBeTruthy();
+      expect(callsTo(fetchMock, "/v1/me/terms")).toHaveLength(1);
+    } finally {
+      unregister();
+    }
   });
 
   it("logs out while the refresh is in flight; the late account is never stored", async () => {
