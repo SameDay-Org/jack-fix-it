@@ -1,0 +1,501 @@
+# The operations panel's design language
+
+The panel under `/admin` is a tool. BDC agents keep it open all day and read the same screens
+hundreds of times, so it is judged on four things, in this order: **clarity** (what is this, what
+state is it in), **speed** (nothing waits, the keyboard reaches everything), **density** (more
+records on a screen, without crowding) and **calm** (nothing moves or shouts unless something
+changed). Decoration that carries no information loses to all four.
+
+It is the same brand as the app and the public site ([README](README.md),
+[ADR 0008](../adr/0008-mobile-visual-language.md)): the same tokens, the same typeface, navy and
+lime. The temperament differs. The site and the app are white bubbles, big radii and heavy
+headlines; the panel is flat surfaces with hairlines, small radii and 14 px text.
+
+This document is the reference for every panel page. The code is `apps/web/src/theme/panel.css`
+(roles, elevation, motion), `apps/web/src/components/panel/` (the kit) and
+`apps/web/src/app/admin/(panel)/` (the shell). `apps/web/src/theme/panel.test.ts` fails when the
+tables below and the CSS disagree, when a role is a literal color, and when a pair falls under
+its contrast bar.
+
+## Type
+
+One family, **Plus Jakarta Sans** (variable, 200 to 800, self-hosted: `features/site/font.ts`),
+the same as the public site. Its digits are proportional by default, so every figure that
+changes in place or lines up in a column is set in tabular numerals (`tabular-nums`).
+
+| Style         | Classes                                         | Size / line height | Weight |
+| ------------- | ----------------------------------------------- | ------------------ | ------ |
+| Figure        | `text-2xl font-bold tabular-nums`               | 24 / 32            | 700    |
+| Page title    | `text-xl font-bold tracking-tight`              | 20 / 28            | 700    |
+| Section title | `text-base font-semibold`                       | 16 / 24            | 600    |
+| Body          | `text-sm`                                       | 14 / 20            | 400    |
+| Body, strong  | `text-sm font-semibold`                         | 14 / 20            | 600    |
+| Caption       | `text-xs`                                       | 12 / 16            | 400    |
+| Label         | `text-xs font-semibold tracking-wide uppercase` | 12 / 16            | 600    |
+
+- One `h1` per page, in `PageHeader`. A title is a name, not a sentence.
+- Running text has two weights, 400 and 600. 700 is for titles and figures; 800 is the wordmark.
+- Nothing is smaller than 12 px. No italics. Sentence case everywhere; only Label is uppercase.
+- Text is set left. In a table, numbers are set right and tabular; text is never centered.
+- A paragraph is at most `max-w-prose` wide. A name that does not fit is cut with an ellipsis on
+  one line (`truncate`) where rows must keep their height, and wraps (`break-words`) elsewhere.
+
+## Spacing
+
+A 4 px grid, and in practice six steps of it:
+
+| Step | Tailwind | Use                                                           |
+| ---- | -------- | ------------------------------------------------------------- |
+| 4    | `1`      | Between a title and the line under it                         |
+| 8    | `2`      | Between an icon and its label, between chips, between buttons |
+| 12   | `3`      | Between the parts of a row                                    |
+| 16   | `4`      | A row's and a small card's padding; the page gutter on phone  |
+| 24   | `6`      | A card's padding; between the sections of a page              |
+| 32   | `8`      | The page gutter from 768 px                                   |
+
+Inside a component the steps are 4, 8 and 12; between components, 16 and 24. The only values off
+the grid are the skeleton lines' (10 px tall with 3 px above and below), which exist to occupy
+exactly a 16 px line of text.
+
+## Color
+
+The panel adds no hue. Every role is a deck token (`apps/mobile/src/theme/tokens.json`, mirrored
+in `globals.css`) or a mix of two of them, declared in `theme/panel.css` and used as
+`bg-panel-raised`, `text-panel-muted`, `border-panel-line`. Panel code uses roles only, never a
+token (`text-gray-500`) and never a literal.
+
+### Roles
+
+| Role                 | Hex       | Made from                  | Use                                                                          |
+| -------------------- | --------- | -------------------------- | ---------------------------------------------------------------------------- |
+| `panel-canvas`       | `#F7FBFC` | `gray-50`                  | The page behind everything                                                   |
+| `panel-raised`       | `#FFFFFF` | `white`                    | What sits on the page: cards, the top bar, menus                             |
+| `panel-sunken`       | `#F5F6F7` | 4% `navy-900` in `white`   | Pressed in: a hovered row, a table's header, a segmented control's track     |
+| `panel-skeleton`     | `#E8EAEC` | 9% `navy-900` in `white`   | Placeholder blocks while a page loads                                        |
+| `panel-line`         | `#E1E3E6` | 12% `navy-900` in `white`  | Hairline between surfaces (decoration: no contrast bar)                      |
+| `panel-control`      | `#7B8692` | 52% `navy-900` in `white`  | The edge of a control: a field, a keycap                                     |
+| `panel-ink`          | `#01172E` | `navy-900`                 | Text                                                                         |
+| `panel-muted`        | `#484F57` | `gray-500`                 | Supporting text, labels, resting icons                                       |
+| `panel-brand`        | `#5EB72B` | `green-500`                | The accent, as a fill: primary button, the open section's tab, the route bar |
+| `panel-brand-ink`    | `#308127` | `green-700`                | The accent as text on light surfaces: links, focus rings                     |
+| `panel-success`      | `#409C2C` | `success`                  | Success icon or dot                                                          |
+| `panel-success-soft` | `#E8F5E1` | 14% `green-500` in `white` | Tint behind a success message, and a new row                                 |
+| `panel-warning`      | `#EAA745` | `warning`                  | Attention fill, with ink on it: a due count                                  |
+| `panel-warning-soft` | `#FAECD6` | 22% `warning` in `white`   | Tint behind a warning message                                                |
+| `panel-danger`       | `#DF1C2C` | `danger`                   | Error text and icon, destructive actions                                     |
+| `panel-danger-soft`  | `#FDEFF0` | 7% `danger` in `white`     | Tint behind an error message                                                 |
+| `panel-info`         | `#0B2D49` | `navy-700`                 | Neutral information: text or icon                                            |
+| `panel-info-soft`    | `#EEF0F2` | 7% `navy-700` in `white`   | Tint behind a neutral notice                                                 |
+| `panel-nav`          | `#01172E` | `navy-900`                 | The sidebar                                                                  |
+| `panel-nav-raised`   | `#0B2D49` | `navy-700`                 | The open or hovered section in the sidebar                                   |
+| `panel-nav-ink`      | `#FFFFFF` | `white`                    | Text on the sidebar                                                          |
+| `panel-nav-muted`    | `#B8BEC4` | 72% `white` in `navy-900`  | Resting sections and group labels on the sidebar                             |
+| `panel-nav-line`     | `#25374B` | 14% `white` in `navy-900`  | Hairline on the sidebar                                                      |
+
+### How the roles are used
+
+- **One accent.** Lime (`panel-brand`) is the only accent on a screen, and it marks one kind of
+  thing: where you are and the main action. On a light surface it is a fill with ink on it; as
+  text it is `panel-brand-ink`.
+- **States are not accents.** Green, amber and red appear only where a record is in that state.
+  A screen with nothing wrong on it shows none of them.
+- **Color is never the only signal.** A state has an icon or a word next to its color: the open
+  section has a tab, a raised row and a heavier weight; a change has an arrow; an error has an
+  icon and a sentence.
+- **On a tint, the text is ink.** `brand-ink` and `danger` pass as text on the page and on a card
+  only. On their own tints they fall under 4.5:1, so the text is `panel-ink` and the icon
+  carries the state.
+- **Amber is a fill.** It fails as text and as an icon on every light surface. It is a pill with
+  ink on it, or a dot on the navy sidebar.
+- **Hairlines are decoration.** `panel-line` and `panel-skeleton` are close to their surface on
+  purpose (about 1.2:1 to 1.3:1); nothing depends on seeing them. The edge of a control is
+  `panel-control`, which clears 3:1 on every light surface.
+
+### Measured contrast
+
+WCAG 2.1 ratios, computed from the roles above: 4.5:1 for text (AA), 3:1 for what must be seen
+to use the interface (an icon that carries a state, a control's edge, a focus ring).
+
+| Foreground        | Background           | Ratio   | Bar          | Use                                               |
+| ----------------- | -------------------- | ------- | ------------ | ------------------------------------------------- |
+| `panel-ink`       | `panel-canvas`       | 17.33:1 | 4.5:1 (text) | Body text on the page                             |
+| `panel-ink`       | `panel-raised`       | 18.05:1 | 4.5:1 (text) | Body text on a card                               |
+| `panel-ink`       | `panel-sunken`       | 16.68:1 | 4.5:1 (text) | Text on a hovered row                             |
+| `panel-muted`     | `panel-canvas`       | 7.96:1  | 4.5:1 (text) | Supporting text on the page                       |
+| `panel-muted`     | `panel-raised`       | 8.30:1  | 4.5:1 (text) | Supporting text on a card                         |
+| `panel-muted`     | `panel-sunken`       | 7.67:1  | 4.5:1 (text) | Table headers                                     |
+| `panel-brand-ink` | `panel-raised`       | 4.89:1  | 4.5:1 (text) | Links and positive figures on a card              |
+| `panel-brand-ink` | `panel-canvas`       | 4.69:1  | 4.5:1 (text) | Links on the page                                 |
+| `panel-brand-ink` | `panel-sunken`       | 4.52:1  | 4.5:1 (text) | A link in a hovered row                           |
+| `panel-danger`    | `panel-raised`       | 4.84:1  | 4.5:1 (text) | Error text on a card                              |
+| `panel-danger`    | `panel-canvas`       | 4.64:1  | 4.5:1 (text) | Error text on the page                            |
+| `panel-ink`       | `panel-brand`        | 7.12:1  | 4.5:1 (text) | Primary button label                              |
+| `panel-ink`       | `panel-warning`      | 8.69:1  | 4.5:1 (text) | The figure on a due badge                         |
+| `panel-ink`       | `panel-success-soft` | 15.97:1 | 4.5:1 (text) | Text on a success tint                            |
+| `panel-ink`       | `panel-warning-soft` | 15.50:1 | 4.5:1 (text) | Text on a warning tint                            |
+| `panel-ink`       | `panel-danger-soft`  | 16.14:1 | 4.5:1 (text) | Text on an error tint                             |
+| `panel-info`      | `panel-info-soft`    | 12.37:1 | 4.5:1 (text) | Text on a notice tint                             |
+| `panel-nav-ink`   | `panel-nav`          | 18.05:1 | 4.5:1 (text) | The open section, the wordmark                    |
+| `panel-nav-ink`   | `panel-nav-raised`   | 14.13:1 | 4.5:1 (text) | The open section's name on its row                |
+| `panel-nav-muted` | `panel-nav`          | 9.63:1  | 4.5:1 (text) | Resting sections, group labels                    |
+| `panel-nav-muted` | `panel-nav-raised`   | 7.54:1  | 4.5:1 (text) | A hovered section                                 |
+| `panel-brand`     | `panel-nav`          | 7.12:1  | 4.5:1 (text) | The wordmark's lime words                         |
+| `panel-control`   | `panel-raised`       | 3.71:1  | 3:1 (UI)     | A field's edge on a card                          |
+| `panel-control`   | `panel-canvas`       | 3.56:1  | 3:1 (UI)     | A field's edge on the page                        |
+| `panel-control`   | `panel-sunken`       | 3.42:1  | 3:1 (UI)     | A keycap's edge on a hovered row                  |
+| `panel-success`   | `panel-raised`       | 3.49:1  | 3:1 (UI)     | Success icon, the updated dot                     |
+| `panel-success`   | `panel-canvas`       | 3.35:1  | 3:1 (UI)     | Success icon on the page                          |
+| `panel-success`   | `panel-success-soft` | 3.09:1  | 3:1 (UI)     | Success icon on its tint                          |
+| `panel-danger`    | `panel-danger-soft`  | 4.33:1  | 3:1 (UI)     | Error icon on its tint                            |
+| `panel-brand`     | `panel-nav-raised`   | 5.58:1  | 3:1 (UI)     | The open section's tab, focus ring on the sidebar |
+| `panel-warning`   | `panel-nav`          | 8.69:1  | 3:1 (UI)     | A due badge on the sidebar                        |
+| `panel-warning`   | `panel-nav-raised`   | 6.81:1  | 3:1 (UI)     | A due badge on the open section                   |
+| `panel-brand-ink` | `panel-sunken`       | 4.52:1  | 3:1 (UI)     | Focus ring on a hovered row                       |
+
+### Pairs we do not use
+
+Each of these falls under its bar, and each is a rule.
+
+| Foreground        | Background           | Ratio  | Under        | Rule                                                                     |
+| ----------------- | -------------------- | ------ | ------------ | ------------------------------------------------------------------------ |
+| `panel-brand`     | `panel-raised`       | 2.53:1 | 4.5:1 (text) | Lime is never text or an icon on a light surface: a fill, or decoration  |
+| `panel-warning`   | `panel-raised`       | 2.08:1 | 3:1 (UI)     | Amber is never text or an icon on a light surface: a fill with ink on it |
+| `panel-brand-ink` | `panel-success-soft` | 4.33:1 | 4.5:1 (text) | Text on a tint is ink; the icon carries the state                        |
+| `panel-danger`    | `panel-danger-soft`  | 4.33:1 | 4.5:1 (text) | Text on a tint is ink; the icon carries the state                        |
+| `panel-danger`    | `panel-sunken`       | 4.47:1 | 4.5:1 (text) | Error text sits on a card or the page, not on a hovered row              |
+| `panel-nav-ink`   | `panel-brand`        | 2.53:1 | 4.5:1 (text) | No white text on lime: ink on lime                                       |
+
+## Elevation
+
+Two levels, and a border comes before a shadow.
+
+| Level       | Looks like                                | Used for                                                        |
+| ----------- | ----------------------------------------- | --------------------------------------------------------------- |
+| 0, the page | `panel-canvas`                            | The page                                                        |
+| 1, raised   | `panel-raised` with a `panel-line` border | Cards, rows, the top bar. No shadow.                            |
+| 2, overlay  | Level 1 plus `shadow-panel-overlay`       | What floats over the page: a menu, a toast, a dialog, a tooltip |
+
+There is no third level and no shadow of another size. What blocks the page (the drawer, a
+dialog) also puts a scrim under itself: `panel-ink` at 50%. The sidebar is not an elevation; it
+is the one dark surface, beside the page.
+
+## Radius
+
+| Token  | Size | Used for                                                      |
+| ------ | ---- | ------------------------------------------------------------- |
+| `xs`   | 6    | Keycaps, tooltips, skeleton lines                             |
+| `sm`   | 12   | Controls: a navigation item, a field, a button inside a menu  |
+| `md`   | 16   | Containers: a card, a menu, a dialog, a toast, an empty state |
+| `pill` | full | Badges, chips, avatars, a segmented control                   |
+
+`lg` (24) and `xl` (32) are the bubbles of the site and the app; the panel does not use them. A
+shape inside a container never has a larger radius than the container. `xs` exists only in the
+panel: the deck's smallest radius is too round for a 20 px keycap.
+
+## Iconography
+
+- **One set, one stroke:** `lucide-react`, at its 2 px stroke. Never a filled or two-tone
+  variant, never an emoji, never an image used as an icon.
+- **Two sizes:** 20 px (`size-5`) in the navigation and in a button that is only an icon; 16 px
+  (`size-4`) on a line of text.
+- **An icon takes the color of its text** (`currentColor`), except where it carries a state.
+- **No tile behind an icon.** The one circle in the panel is the account's initials.
+- An icon beside its label is `aria-hidden`. A button that is only an icon has an `aria-label`
+  and a 48 px box on a phone (40 px from 1024 px).
+
+## Density
+
+| Density       | Row height                | Table cell (vertical) | Use                                              |
+| ------------- | ------------------------- | --------------------- | ------------------------------------------------ |
+| `comfortable` | 64 px at least            | 14 px                 | Records read one at a time: a queue, a list      |
+| `compact`     | 48 px, 40 px from 1024 px | 8 px                  | Reference data scanned by column: a table, a log |
+
+`comfortable` is the default. A row holds a title and one muted line under it, never three
+lines; what does not fit belongs to the record's own page. Whatever is touched is 48 px tall
+below 1024 px, where the pointer may be a finger.
+
+## Motion
+
+Motion says that something changed: the page, a row, a figure. Nothing moves to decorate.
+
+| What               | Run                                                                    | It says                      |
+| ------------------ | ---------------------------------------------------------------------- | ---------------------------- |
+| Route progress bar | Appears after 120 ms, creeps to 86% in 9 s, completes and fades in 300 | The next page is on its way  |
+| Page enter         | 180 ms, fade and a 4 px rise                                           | This is a new page           |
+| Skeleton sheen     | 1.6 s loop                                                             | This is loading, not empty   |
+| New row            | 1.6 s: fades in on `success-soft`, the tint drains                     | This row was not here before |
+| Count              | 320 ms, from the old figure to the new                                 | This figure changed          |
+| "Updated" dot      | 700 ms ring                                                            | The data was just read again |
+| Drawer, rail       | 200 ms                                                                 | Where the sidebar went       |
+| Menu, toast        | 180 ms, as the page enter                                              | This just appeared           |
+
+- **Nothing waits for an animation.** A click during a run works; the bar never holds a page
+  back; a page that arrives within 120 ms shows no bar at all.
+- **CSS only.** Runs are keyframes and transitions in `theme/panel.css`. The count is the one
+  exception: a `requestAnimationFrame` loop that writes a text node.
+- **Transform and opacity.** A run never changes layout, so nothing reflows around it.
+- **One curve** (`--ease-panel`), and 200 ms at most for whatever answers an action. Longer runs
+  are ambient: the sheen, the new row's tint, the bar.
+- **Skeletons hold the layout.** A skeleton line is as tall as its text line, a skeleton row as
+  its row, and a loading view is its page's own frame ([Skeleton](#skeleton)), so the content
+  lands where its placeholder was (no layout shift).
+- **Reduce Motion turns all of it off.** One rule in `theme/panel.css` removes every animation
+  and transition inside the panel, so a component cannot forget it. Keyframes define only where
+  a run starts, so without it an element is simply in its final state. `Count` asks
+  `matchMedia` and writes the new figure at once.
+
+## The shell
+
+```
+1024 px and up                                Below 1024 px
+
+┌──────────┬──────────────────────────────┐   ┌──────────────────────────┐
+│ Jack Fix │ Queue › JF-000124  ● 2 min ⌨ │   │ ☰  Queue › JF-0001… ⌨ AS │
+│ It       ├──────────────────────────────┤   ├──────────────────────────┤
+│          │                              │   │                          │
+│ WORK     │  Page                        │   │  Page                    │
+│ ▌Queue   │                              │   │                          │
+│  Home    │                              │   │                          │
+│ PEOPLE   │                              │   │                          │
+│  Pros    │                              │   └──────────────────────────┘
+│ INSIGHT  │                              │   The sidebar is a drawer over
+│  KPIs    │                              │   the page, opened by ☰.
+└──────────┴──────────────────────────────┘
+ 240 px, or a 64 px rail of icons
+```
+
+- **Sidebar** (navy, the panel's one dark surface). From 1024 px it is 240 px wide, or a 64 px
+  rail of icons with the section's name as a tooltip; the choice is kept in the `jfi_rail`
+  cookie, read on the server so the page never draws at the wrong width. Below 1024 px it is a
+  288 px drawer over a scrim: a modal dialog that keeps the focus inside it, closes on Escape,
+  on the scrim and on choosing a section, and gives the focus back to the button that opened it.
+- **Navigation** in three groups by what the section is for. **Work:** Home, Queue, Follow-ups.
+  **People:** Pros, Support, Disputes. **Insight:** KPIs. A record belongs to its section: a
+  request's card marks Queue.
+- **The open section** has a lime tab on its edge, a raised row and white semibold text, and
+  `aria-current="page"`.
+- **Badges** are live counts: an amber pill with the figure in ink, read to a screen reader as a
+  sentence ("3 due today"); a dot on the rail. A badge with nothing to count renders nothing,
+  not a zero. Follow-ups has one today; Home's slot fills when its count exists.
+- **Top bar** (56 px, stays at the top): the drawer's button below 1024 px, the breadcrumbs
+  (the section, then the record when the page names one), the "updated" indicator when the page
+  says when it read its data, the keyboard button that opens the list of shortcuts, and the
+  account menu (name, email, role, language, the shortcuts' switch, log out). The bar has no
+  title of its own: the last breadcrumb is the page's name in the bar, and the page's
+  `h1` is in `PageHeader`.
+- **Overlays stack.** The list of shortcuts is a modal dialog at the frame's top level, so it
+  can open over the drawer or over the account menu. Escape closes the one on top and nothing
+  else: what is under it stays open, and the focus goes back to what opened the one that
+  closed. An overlay that listens for Escape or for a click outside stands down while a dialog
+  is open over it (`dialog[open]`).
+- **Language** is the account's own (`PATCH /v1/auth/me`), so it follows the staff member to any
+  browser.
+- **A page fills the bar's slots** by rendering `<PanelCrumb label={record.public_code} />` and
+  `<PanelUpdated at={now.toISOString()} />` from `components/panel/shell-slots`. `PanelUpdated`
+  is rendered only for a reading that succeeded. "2 minutes ago" is counted on the reader's own
+  clock from when the reading arrived, so a clock that is off does not age it.
+
+### Keyboard
+
+| Keys               | Does                  |
+| ------------------ | --------------------- |
+| `g` then `h`       | Home                  |
+| `g` then `q`       | Queue                 |
+| `g` then `f`       | Follow-ups            |
+| `g` then `p`       | Pros                  |
+| `g` then `s`       | Support               |
+| `g` then `d`       | Disputes              |
+| `g` then `k`       | KPIs                  |
+| `?`                | The list of shortcuts |
+| `Esc`              | Closes what is on top |
+| `Tab`, first press | "Skip to content"     |
+
+After `g` the sidebar shows each section's key for 1.5 s (on the rail, beside each icon). A
+shortcut never fires while typing (a field, a text area, a select, an editable region), with
+Ctrl, Alt or Cmd held, or on a key held down. Focus is always visible: a 2 px ring,
+`panel-brand-ink` on light surfaces and `panel-brand` on the sidebar.
+
+**The switch.** `g` and `?` are character keys, so they can be turned off (WCAG 2.1.4):
+"Keyboard shortcuts" is a switch (`ShortcutSwitch`) in the list itself and in the account menu.
+It is on at first. Off, no key does anything and none is taken from the page, from the very
+next key: a `g` already pressed is forgotten. The choice is kept in the `jfi_keys` cookie, as
+the rail's is, so the server draws the right state and it survives a reload. The switch says
+its state in words beside the track (On, Off), and the sentence under it is a `role="status"`,
+so a screen reader hears the change. The top bar's keyboard button (`HelpButton`) opens the
+list with the pointer or with Tab: it is the way to the list, and to the switch, when the
+shortcuts are off.
+
+### Accessibility
+
+- Landmarks in reading order: the skip link, the sidebar with its `nav`, the top bar (`header`),
+  `main`. The breadcrumbs are a second, named `nav`.
+- Loading: the page's frame is `aria-busy`, the skeletons are hidden from a screen reader, and
+  one `role="status"` sentence, for a screen reader only (`sr-only`), says what is loading.
+- Toasts land in live regions that are always in the page: a success in `role="status"`, an
+  error in `role="alert"`.
+- 48 px touch targets below 1024 px. Nothing depends on hover: the rail's tooltips repeat a name
+  the link already has.
+
+## The kit
+
+`apps/web/src/components/panel/`. Server components unless marked; none takes a color.
+
+### PageHeader
+
+The top of a page: its `h1`, a sentence, and the page's actions.
+
+```tsx
+<PageHeader
+  title={t("admin.followups.title")}
+  description={t("admin.followups.subtitle")}
+  actions={filters} // the page's own controls, if it has any
+/>
+```
+
+### Stat
+
+One figure with its name. A whole number runs to its new value; any other number, and a
+formatted value (money, a duration), is shown as given. `delta` is the change, worded by the caller; `tone` says how to read it and
+picks its icon (`neutral`, `positive`, `negative`, `warning`).
+
+```tsx
+<Stat label={metric.title} value={metric.count} locale={locale} />
+<Stat label={metric.title} value="82%" locale={locale} delta={metric.change} tone="positive" />
+```
+
+### ListRow
+
+One record in a `<ul>` or `<ol>`: a title, a muted line, and slots before and after. With `href`
+the whole row is one link, named by the title. `density` is `comfortable` or `compact`.
+
+```tsx
+<ul className="rounded-md border border-panel-line bg-panel-raised">
+  <ListRow
+    href={`/admin/pros/${pro.id}`}
+    title={pro.name}
+    meta={pro.trade}
+    trailing={<Badge>{status}</Badge>}
+  />
+</ul>
+```
+
+### EmptyState
+
+A list with nothing in it: what is missing, one sentence, at most one action. Set left, like
+everything else.
+
+```tsx
+<EmptyState title={t("admin.followups.empty.today")} />
+```
+
+### Skeleton
+
+Placeholders with the box of what they stand for: `SkeletonLine` (a line of text of a given
+size), `SkeletonStat`, `SkeletonRow` (a `ListRow` of the same density), `SkeletonTableRow` and
+`SkeletonCard`; `Skeleton` is a bare block. Two hold the place of words that are known before
+the data is, by having them in it, unseen: `SkeletonWords` (a label, a heading, a sentence: a
+bar as wide as the words, which wraps where they will, in either language) and
+`SkeletonControl` (a tab, a filter, a button: the whole box, as wide as its label makes it).
+Every `loading.tsx` is built from them.
+
+A loading view is its page's frame, at any width:
+
+- **The page's own column and order**: the same outer classes, the same gaps, every block the
+  page stacks above its data, including the ones only a phone or only an admin gets.
+- **The page's own words** where it has them before the data: its `h1` and its sentence in
+  `PageHeader`, its section headings, its tabs' and columns' names (unseen, in `SkeletonWords`
+  and `SkeletonControl`). The sentence that says "loading" takes no room: `sr-only`.
+- **A client control that takes room** (the KPIs' range) is the real one, `invisible` and
+  `inert`, under a gray card: the same box by construction.
+- **Rows in the shape of a row**: a table from 1024 px and cards under it when the page does
+  that, with the page's own grid. Only what the record itself says is a guess: how long a note
+  is, how many rows there are.
+
+```tsx
+export default async function Loading() {
+  return (
+    <div aria-busy="true" className="flex max-w-6xl flex-col gap-6">
+      <PageHeader title={t("admin.disputes.title")} description={t("admin.disputes.subtitle")} />
+      <p role="status" className="sr-only">
+        {t("admin.disputes.loading")}
+      </p>
+      <div aria-hidden className="flex flex-wrap gap-2">
+        {DISPUTE_FILTERS.map((value) => (
+          <SkeletonControl key={value} className={PILL}>
+            {t(`admin.disputes.filter.${value}`)}
+          </SkeletonControl>
+        ))}
+      </div>
+      {/* ...then the rows, in the page's own shape at each width */}
+    </div>
+  );
+}
+```
+
+Each page's test compares its loading view's boxes with the page's (`loading-test-helpers.ts`),
+and the frame is measured in a browser against the loaded page at 390 and 1280 px, in both
+languages, before a loading view ships.
+
+### Toast (client)
+
+A short message about what just happened. The shell renders `<Toaster />` once; anything in the
+browser calls `toast`. A success leaves after 5 s; an error stays until dismissed.
+
+```tsx
+import { toast } from "@/components/panel/toast-store";
+
+// `text` holds the page's words, passed down from its server component.
+toast("success", text.saved);
+toast("error", text.failed);
+```
+
+### Kbd
+
+A key as a keycap, for a shortcut hint; `tone="nav"` on the sidebar.
+
+```tsx
+<Kbd>g</Kbd> {t("admin.shell.shortcuts.then")} <Kbd>q</Kbd>
+```
+
+### Count (client) and LiveRows (client)
+
+`Count` is a whole number that runs to its new value, in tabular numerals (a number with
+decimals changes at once); `Stat` and the badges use it. `LiveRows` is a list element (`ul`, `ol` or `tbody`) that marks the rows which arrive after
+the page did, so they fade in; the rows themselves stay server components.
+
+```tsx
+<Count value={due} locale={locale} />
+
+<LiveRows className="flex flex-col gap-2">
+  {requests.map((request) => (
+    <RequestRow key={request.id} request={request} />
+  ))}
+</LiveRows>
+```
+
+## What we do not do
+
+- No gradient on a card, a button or a background. (The one gradient in the panel is the
+  skeleton's sheen, and it says "loading".)
+- No emoji as an icon.
+- No icon in a colored circle or tile on every card.
+- No more than one accent color on a screen. States are not accents: they appear with the state.
+- No centered text in a table, and no centered empty states.
+- No decoration that carries no information: no illustration, no divider that divides nothing,
+  no shadow to make a card "pop".
+- No lime or amber text on a light surface, and no white text on lime.
+- No colored text on a colored tint: on a tint the text is ink.
+- No third elevation, and no shadow on what does not float.
+- No animation longer than 200 ms in answer to an action, and none that must end before the next
+  click works.
+- No spinner where the layout is known: a skeleton with the layout's shape.
+- No zero in a badge, and no "0 results" where an empty state belongs.
+- No color named in a component: a role, or it does not ship.
+
+## Not yet
+
+- **Dark mode** is out of scope (as in the app, [README](README.md)). The roles are the place to
+  add it: a second set of values for the same names, and no component changes.
+- **Home's badge** has a slot and no count; it fills with the live board (#778).
+- **Page contents** move to this language page by page (#780, #781, #782). Until a page has
+  moved, its content keeps its earlier styles inside the new shell.

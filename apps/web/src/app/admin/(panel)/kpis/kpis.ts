@@ -13,17 +13,21 @@ type RatingMetric = components["schemas"]["RatingMetric"];
 /** A figure as a card shows it: its value and the lines under it, or no value at all. */
 export type Figure = { value: string; details: string[] } | null;
 
-export type CardKey =
-  | "firstResponse"
-  | "contactRate"
-  | "leadToJob"
-  | "completionRate"
-  | "customerRating"
-  | "proRating"
-  | "disputeRate"
-  | "repeatRate"
-  | "gmv"
-  | "revenue";
+/** The ten cards, in the plan's order (`metricCards`); the loading view draws one for each. */
+export const CARD_KEYS = [
+  "firstResponse",
+  "contactRate",
+  "leadToJob",
+  "completionRate",
+  "customerRating",
+  "proRating",
+  "disputeRate",
+  "repeatRate",
+  "gmv",
+  "revenue",
+] as const;
+
+export type CardKey = (typeof CARD_KEYS)[number];
 
 export type MetricCard = {
   key: CardKey;

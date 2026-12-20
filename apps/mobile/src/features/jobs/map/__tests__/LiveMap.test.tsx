@@ -104,7 +104,7 @@ const loadMap = async () => {
 const gesture = async (heading: number, isUserInteraction: boolean) => {
   await act(async () => {
     screen.getByTestId("mapbox-CameraGestureObserver").props.onCameraChanged({
-      nativeEvent: { properties: { heading, isUserInteraction } },
+      nativeEvent: { timestamp: Date.now(), properties: { heading, isUserInteraction } },
     });
   });
 };

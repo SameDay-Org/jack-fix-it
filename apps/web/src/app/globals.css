@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../theme/panel.css";
 
 /*
  * Brand tokens: the deck palette (ADR 0008, docs/design/README.md). PROVISIONAL until the

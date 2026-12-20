@@ -24,6 +24,7 @@ from app.modules.profile_photos.erasure import erase_profile_photo_copies
 from app.modules.pros.erasure import ProErasure
 from app.modules.requests.erasure import HeldRequest, RequestErasure
 from app.modules.support.erasure import erase_messages
+from app.modules.support_chat.erasure import erase_support_chats
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole
 from app.modules.waitlist.erasure import forget_entries
@@ -98,6 +99,11 @@ class AccountEraser:
         )
         counts["launch_interest"] = await forget_interest(self._session, account.email)
         counts["support_messages"] = await erase_messages(self._session, account.id)
+        # The live support chat (#732), for every role: only a pro has chats (zero otherwise).
+        support_chats = await erase_support_chats(self._session, account.id)
+        counts["support_chats"] = support_chats.chats
+        counts["support_chat_messages"] = support_chats.messages
+        counts["support_chats_closed"] = support_chats.closed
         counts["chat_originals"] = await forget_originals(self._session, account.id)
         erased.has_stripe_customer = await self._users.stripe_customer_id(account.id) is not None
         await revoke_all_sessions(self._session, account.id)
