@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { AccessibilityInfo } from "react-native";
 
-import { apiPost, ApiError, SessionExpiredError } from "@/api";
+import { apiPost, ApiError, SessionExpiredError, sessionGeneration } from "@/api";
 import { showToast } from "@/components/ui";
 import { invalidateMyRequests } from "@/features/history/useMyRequests";
 
@@ -51,7 +51,8 @@ const withAccepted = (
  * swiped away before the answer: screen readers hear an accept, a toast says a quote can no
  * longer be accepted, and a failure the closed sheet cannot show becomes a toast too. `onDone` (closing the sheet, showing a failure in it) runs only while the
  * caller is still mounted, and a second call while one is in flight is ignored, however fast the
- * taps.
+ * taps. The POST is pinned to the session the tap was made in (#401): one that only starts after a
+ * sign-out or another sign-in is refused before anything is sent (`signedOut`).
  */
 export function useAcceptQuote(requestId: string) {
   const { t } = useTranslation();
@@ -67,9 +68,10 @@ export function useAcceptQuote(requestId: string) {
   }, []);
 
   const mutation = useMutation({
-    mutationFn: (quoteId: string) =>
+    mutationFn: ({ quoteId, generation }: { quoteId: string; generation: number }) =>
       apiPost("/v1/requests/{request_id}/quotes/{quote_id}/accept", undefined, {
         auth: true,
+        generation,
         params: { request_id: requestId, quote_id: quoteId },
       }),
     onSuccess: (accepted) => {
@@ -99,13 +101,16 @@ export function useAcceptQuote(requestId: string) {
     (quoteId: string, onDone: (outcome: AcceptOutcome) => void) => {
       if (inFlight.current) return;
       inFlight.current = true;
-      mutate(quoteId, {
-        onSuccess: () => onDone("accepted"),
-        onError: (error) => onDone(outcomeOf(error)),
-        onSettled: () => {
-          inFlight.current = false;
+      mutate(
+        { quoteId, generation: sessionGeneration() },
+        {
+          onSuccess: () => onDone("accepted"),
+          onError: (error) => onDone(outcomeOf(error)),
+          onSettled: () => {
+            inFlight.current = false;
+          },
         },
-      });
+      );
     },
     [mutate],
   );
