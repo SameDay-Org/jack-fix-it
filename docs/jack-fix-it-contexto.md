@@ -153,7 +153,7 @@ Também não mostrar como funcional algo que não funciona (ex.: voz) e não usa
 
 O detalhe completo está no plano. Tabelas principais:
 
-`users`, `pro_profiles`, `pro_documents`, `categories` (com `intake_questions` em JSON), `pro_categories`, `service_areas`, `pro_service_areas`, `addresses`, `service_requests` (também é o item da fila do BDC), `request_media` (foto e vídeo), `request_dispatches`, `quotes`, `jobs` (com valores congelados: `customer_price_cents`, `pro_payout_cents`, `platform_fee_cents`, `tax_cents`), `appointments`, `job_adjustments`, `job_events`, `job_photos`, `payments`, `transfers`, `refunds`, `disputes`, `messages`, `internal_notes`, `reviews`, `devices`, `webhook_events`, `audit_log`, `settings`.
+`users`, `pro_profiles`, `pro_documents`, `categories` (com `intake_questions` em JSON), `pro_categories`, `service_areas`, `pro_service_areas`, `addresses`, `service_requests` (também é o item da fila do BDC), `request_media` (foto e vídeo), `request_dispatches`, `quotes`, `jobs` (com valores congelados: `customer_price_cents`, `pro_payout_cents`, `platform_fee_cents`, `tax_cents`), `appointments`, `job_adjustments`, `job_events`, `job_photos`, `payments`, `transfers`, `refunds`, `disputes`, `messages`, `internal_notes`, `reviews`, `devices`, `webhook_events`, `audit_log`, `settings`, `support_chats`, `support_chat_messages`, `support_chat_reads`.
 
 **Eventos de analytics:** `request_started`, `request_submitted`, `photo_uploaded`, `category_selected`, `quote_viewed`, `quote_accepted`, `appointment_scheduled`, `payment_started`, `payment_completed`, `job_completed`, `review_submitted`.
 
@@ -188,6 +188,7 @@ O detalhe completo está no plano. Tabelas principais:
   - Account inclui Settings: idioma (EN/ES até a #7 decidir o português), notificações, formas de pagamento e, para o profissional, contas bancárias (pelo link do Stripe Express).
 - Documentos do profissional: ID e seguro são obrigatórios, e a licença quando a categoria exige. A certidão de antecedentes criminais é opcional: o profissional pode enviá-la, a equipe a revisa como qualquer documento, ela não tem data de validade no app e a falta dela nunca impede a aprovação (decided 2026-12-14 by Cesar; substitui a decisão do mesmo dia que trocava o seguro pela certidão).
 - Chat ao vivo por polling curto com cursor `after`, e push como reserva quando o destinatário não está com o chat aberto; sem WebSocket nem Redis pub/sub no MVP (decided 2026-11-23 by Cesar, #73).
+- Chat ao vivo de suporte entre o profissional e o BDC: o profissional abre uma conversa só com um assunto (até 80 caracteres), uma ativa por vez; ela espera um agente aceitar com a primeira mensagem, fica atribuída a ele e termina só quando o BDC a fecha; o histórico fica para sempre. O admin lê todas as conversas e só ele reatribui (decided 2026-12-17 by Cesar, #732).
 
 **Pendentes:**
 
