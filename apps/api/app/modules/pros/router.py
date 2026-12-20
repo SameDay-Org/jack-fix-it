@@ -207,8 +207,9 @@ async def staff_list_pros(
 ) -> StaffProPage:
     """The pros in one verification status (pending when left out), newest profile first, for
     the BDC and admins: first name and last initial, categories, how many ZIPs they serve and
-    their documents by status, plus how many pros each status has. Never an email, a phone, a
-    last name or an address."""
+    their documents by status, plus how many pros each status has. Pending, the work to do,
+    leaves out pros who deleted their account, in its items and its count; approved and
+    rejected keep them (`pro_deleted`). Never an email, a phone, a last name or an address."""
     return await reviews.staff_list(status=status_filter, limit=limit, cursor=cursor)
 
 
@@ -267,6 +268,10 @@ async def staff_review_document(
     responses={
         **_STAFF_ACCESS,
         status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
+        status.HTTP_409_CONFLICT: _error(
+            "pro_deleted: the pro deleted their account; their profile is never decided "
+            "again, whatever its status, the same decision again included."
+        ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
             "pro_not_approvable: an approval while a required document type has no approved, "
             "non-expired document, or the pro has no category or no service area; the message "
