@@ -11,9 +11,10 @@ import {
   type ReactNode,
 } from "react";
 
+import { KEYS_COOKIE, KEYS_OFF } from "./keys";
 import { RAIL_COOKIE, RAIL_ON } from "./rail";
 
-const RAIL_MAX_AGE = 60 * 60 * 24 * 365;
+const PREFERENCE_MAX_AGE = 60 * 60 * 24 * 365;
 /** From this width the sidebar is part of the page; under it, a drawer over the page. */
 export const SIDEBAR_QUERY = "(min-width: 64rem)";
 
@@ -25,6 +26,13 @@ type Shell = {
   closeDrawer: () => void;
   /** `g` was pressed: the sidebar shows each section's key. */
   setChord: (on: boolean) => void;
+  /** Whether the character-key shortcuts are on (the reader's own choice, kept in a cookie). */
+  keys: boolean;
+  setKeys: (on: boolean) => void;
+  /** The list of shortcuts, a dialog over everything else. */
+  help: boolean;
+  openHelp: () => void;
+  closeHelp: () => void;
 };
 
 const ShellContext = createContext<Shell | null>(null);
@@ -35,23 +43,26 @@ export function useShell(): Shell {
   return shell;
 }
 
-function rememberRail(on: boolean): void {
+/** A preference of this browser for the panel: no secret, read by the layout on the server. */
+function remember(cookie: string, value: string): void {
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${RAIL_COOKIE}=${on ? RAIL_ON : "0"}; Path=/admin; Max-Age=${RAIL_MAX_AGE}; SameSite=Lax${secure}`;
+  document.cookie = `${cookie}=${value}; Path=/admin; Max-Age=${PREFERENCE_MAX_AGE}; SameSite=Lax${secure}`;
 }
 
 /**
- * The panel's frame and its three states, as attributes the styles read (theme/panel.css):
- * the rail, the drawer and a pending shortcut. The drawer belongs to the page it was opened
- * on, so going anywhere closes it.
+ * The panel's frame and its states, as attributes the styles read (theme/panel.css): the rail,
+ * the drawer, a pending shortcut, and whether the shortcuts are on. The drawer belongs to the
+ * page it was opened on, so going anywhere closes it.
  */
 export function ShellFrame({
   initialRail,
+  initialKeys,
   lang,
   className,
   children,
 }: {
   initialRail: boolean;
+  initialKeys: boolean;
   lang: string;
   className: string;
   children: ReactNode;
@@ -60,11 +71,15 @@ export function ShellFrame({
   const [rail, setRail] = useState(initialRail);
   const [drawerOn, setDrawerOn] = useState<string | null>(null);
   const [chord, setChord] = useState(false);
+  const [keys, setKeys] = useState(initialKeys);
+  const [help, setHelp] = useState(false);
   const drawer = drawerOn === pathname;
   // The reader left the page the drawer was opened on: it is closed for good, not until they
   // come back to that page.
   if (drawerOn !== null && !drawer) setDrawerOn(null);
   const closeDrawer = useCallback(() => setDrawerOn(null), []);
+  const openHelp = useCallback(() => setHelp(true), []);
+  const closeHelp = useCallback(() => setHelp(false), []);
 
   // A window that grows into the sidebar's width has no drawer to keep open.
   useEffect(() => {
@@ -81,14 +96,22 @@ export function ShellFrame({
       rail,
       drawer,
       toggleRail: () => {
-        rememberRail(!rail);
+        remember(RAIL_COOKIE, rail ? "0" : RAIL_ON);
         setRail(!rail);
       },
       openDrawer: () => setDrawerOn(pathname),
       closeDrawer,
       setChord,
+      keys,
+      setKeys: (on: boolean) => {
+        remember(KEYS_COOKIE, on ? "1" : KEYS_OFF);
+        setKeys(on);
+      },
+      help,
+      openHelp,
+      closeHelp,
     }),
-    [rail, drawer, pathname, closeDrawer],
+    [rail, drawer, pathname, closeDrawer, keys, help, openHelp, closeHelp],
   );
 
   return (
@@ -98,6 +121,7 @@ export function ShellFrame({
         data-rail={rail ? "on" : "off"}
         data-drawer={drawer ? "open" : "closed"}
         data-chord={chord ? "on" : "off"}
+        data-keys={keys ? "on" : "off"}
         lang={lang}
         className={className}
       >

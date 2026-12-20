@@ -30,10 +30,11 @@ import { LastUpdated } from "./last-updated";
 import { NAV_GROUPS, type SectionId } from "./nav";
 import { NavBadge } from "./nav-badge";
 import { NavLink } from "./nav-link";
+import { KEYS_COOKIE, KEYS_OFF } from "./keys";
 import { NavProgress } from "./nav-progress";
 import { RAIL_COOKIE, RAIL_ON } from "./rail";
 import { ShellBody, ShellFrame } from "./shell-frame";
-import { Shortcuts } from "./shortcuts";
+import { HelpButton, Shortcuts, ShortcutSwitch } from "./shortcuts";
 import { DrawerButton, DrawerClose, RailToggle, Sidebar } from "./sidebar";
 import { LanguageSwitch, UserMenu } from "./user-menu";
 
@@ -69,7 +70,10 @@ export default async function PanelLayout({ children }: { children: ReactNode })
   const t = await getT(locale);
   const role = user.role === "admin" ? t("admin.roles.admin") : t("admin.roles.agent");
   const name = [user.first_name, user.last_name].filter(Boolean).join(" ").trim() || user.email;
-  const rail = (await cookies()).get(RAIL_COOKIE)?.value === RAIL_ON;
+  const jar = await cookies();
+  const rail = jar.get(RAIL_COOKIE)?.value === RAIL_ON;
+  // The single-key shortcuts are on unless the reader turned them off (WCAG 2.1.4).
+  const keys = jar.get(KEYS_COOKIE)?.value !== KEYS_OFF;
   const due = await dueToday();
   // A section's live count: the follow-ups due now. The home's comes with its own endpoint.
   const badges: Partial<Record<SectionId, ReactNode>> = {
@@ -85,10 +89,18 @@ export default async function PanelLayout({ children }: { children: ReactNode })
     ...section,
     label: t(`admin.nav.${section.id}`),
   }));
+  const keysSwitch = {
+    label: t("admin.shell.shortcuts.switch.label"),
+    on: t("admin.shell.shortcuts.switch.on"),
+    off: t("admin.shell.shortcuts.switch.off"),
+    onHint: t("admin.shell.shortcuts.switch.onHint"),
+    offHint: t("admin.shell.shortcuts.switch.offHint"),
+  };
 
   return (
     <ShellFrame
       initialRail={rail}
+      initialKeys={keys}
       lang={locale}
       className={`${siteFont.className} min-h-dvh bg-panel-canvas text-panel-ink lg:flex`}
     >
@@ -143,23 +155,6 @@ export default async function PanelLayout({ children }: { children: ReactNode })
             </div>
           ))}
         </nav>
-        {/* Not hidden as a whole: the list it opens (a dialog) lives in it, at any width. */}
-        <div className="border-panel-nav-line px-3 lg:border-t lg:py-2">
-          <Shortcuts
-            routes={sections.map(({ key, href, label }) => ({
-              key,
-              href,
-              label: t("admin.shell.shortcuts.goTo", { section: label }),
-            }))}
-            text={{
-              title: t("admin.shell.shortcuts.title"),
-              open: t("admin.shell.shortcuts.open"),
-              close: t("admin.shell.shortcuts.close"),
-              help: t("admin.shell.shortcuts.help"),
-              then: t("admin.shell.shortcuts.then"),
-            }}
-          />
-        </div>
       </Sidebar>
       <ShellBody className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b border-panel-line bg-panel-raised px-4 md:px-8">
@@ -174,6 +169,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
             }))}
           />
           <LastUpdated locale={locale} text={t("admin.shell.updated", { when: "{when}" })} />
+          <HelpButton label={t("admin.shell.shortcuts.open")} />
           <UserMenu label={t("admin.shell.account")} name={name}>
             <div className="flex flex-col gap-1 px-4 py-3">
               <p className="text-sm font-semibold break-words">{name}</p>
@@ -192,6 +188,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
                 error={t("admin.shell.languageError")}
               />
             </div>
+            <ShortcutSwitch text={keysSwitch} className="border-t border-panel-line px-4 py-2" />
             <form action={logout} className="border-t border-panel-line p-2">
               <button
                 type="submit"
@@ -212,6 +209,21 @@ export default async function PanelLayout({ children }: { children: ReactNode })
           <ErrorCopyProvider copy={panelErrorCopy(t)}>{children}</ErrorCopyProvider>
         </main>
       </ShellBody>
+      {/* Beside the sidebar and the page, in neither: the list opens over both. */}
+      <Shortcuts
+        routes={sections.map(({ key, href, label }) => ({
+          key,
+          href,
+          label: t("admin.shell.shortcuts.goTo", { section: label }),
+        }))}
+        text={{
+          title: t("admin.shell.shortcuts.title"),
+          close: t("admin.shell.shortcuts.close"),
+          help: t("admin.shell.shortcuts.help"),
+          then: t("admin.shell.shortcuts.then"),
+          toggle: keysSwitch,
+        }}
+      />
       <Toaster dismissLabel={t("admin.shell.dismiss")} />
     </ShellFrame>
   );

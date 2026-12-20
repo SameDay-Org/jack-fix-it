@@ -559,12 +559,19 @@
       "languageError": "El idioma no cambió. Inténtalo de nuevo.",
       "dismiss": "Descartar",
       "shortcuts": {
-        "open": "Atajos",
+        "open": "Atajos de teclado",
         "title": "Atajos de teclado",
         "goTo": "Ir a {{section}}",
         "help": "Mostrar esta lista",
         "then": "luego",
-        "close": "Cerrar"
+        "close": "Cerrar",
+        "switch": {
+          "label": "Atajos de teclado",
+          "on": "Activados",
+          "off": "Desactivados",
+          "onHint": "Activados: g y luego una letra abre una sección, ? abre la lista de atajos. Nunca mientras escribes.",
+          "offHint": "Desactivados: las teclas de letras no hacen nada en el panel."
+        }
       }
     },
     "home": {

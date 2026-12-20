@@ -15,13 +15,16 @@ vi.mock("next/navigation", () => ({
 
 import { element } from "@/lib/test-helpers";
 
+import { KEYS_COOKIE } from "./keys";
 import { progressPhase, PROGRESS_DELAY_MS } from "./nav-progress";
 import { ShellFrame } from "./shell-frame";
 import {
   CHORD_MS,
+  HelpButton,
   isTyping,
   shortcutFor,
   Shortcuts,
+  ShortcutSwitch,
   type ShortcutRoute,
   type ShortcutsText,
 } from "./shortcuts";
@@ -37,10 +40,16 @@ const ROUTES: ShortcutRoute[] = [
 ];
 const TEXT: ShortcutsText = {
   title: "Keyboard shortcuts",
-  open: "Shortcuts",
   close: "Close",
   help: "Show this list",
   then: "then",
+  toggle: {
+    label: "Keyboard shortcuts",
+    on: "On",
+    off: "Off",
+    onHint: "On: g then a letter opens a section.",
+    offHint: "Off: letter keys do nothing in the panel.",
+  },
 };
 
 type Press = Partial<Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "repeat">>;
@@ -105,19 +114,34 @@ describe("Shortcuts", () => {
   const showModal = vi.fn(function (this: HTMLDialogElement) {
     this.setAttribute("open", "");
   });
+  // As a browser does: closing tells whoever listens.
   const close = vi.fn(function (this: HTMLDialogElement) {
     this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
   });
 
-  const frame = (routes = ROUTES, shortcuts = true) =>
+  /** The shell as the layout builds it: the top bar's button, the menu's switch, the list. */
+  const frame = (routes = ROUTES, shortcuts = true, initialKeys = true) =>
     element(
       ShellFrame,
-      { initialRail: false, lang: "en", className: "frame" },
+      { initialRail: false, initialKeys, lang: "en", className: "frame" },
+      createElement(HelpButton, { key: "h", label: "Keyboard shortcuts" }),
+      createElement(
+        "div",
+        { key: "m", className: "menu" },
+        createElement(ShortcutSwitch, { text: TEXT.toggle }),
+      ),
       shortcuts ? createElement(Shortcuts, { key: "s", routes, text: TEXT }) : null,
       createElement("textarea", { key: "t", "aria-label": "Note" }),
       createElement("input", { key: "i", "aria-label": "Request code" }),
+      createElement("select", { key: "c", "aria-label": "Category" }),
+      createElement("div", { key: "e", contentEditable: true, "aria-label": "Reply" }),
     );
   const chord = () => container.querySelector<HTMLElement>("[data-panel]")?.dataset.chord;
+  const list = () => container.querySelector<HTMLDialogElement>("dialog");
+  const menuSwitch = () => container.querySelector<HTMLButtonElement>(".menu [role=switch]");
+  const listSwitch = () => list()?.querySelector<HTMLButtonElement>("[role=switch]") ?? null;
+  const helpButton = () => container.querySelector<HTMLButtonElement>("[data-help-open]");
   async function press(value: string, target: Element = document.body): Promise<KeyboardEvent> {
     const event = new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true });
     await act(async () => {
@@ -260,8 +284,8 @@ describe("Shortcuts", () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
-  it("lists every section's chord and its own key, and has a named button to open it", async () => {
-    const dialog = container.querySelector("dialog");
+  it("lists every section's chord and its own key", () => {
+    const dialog = list();
     expect(dialog?.getAttribute("aria-labelledby")).toBe("panel-shortcuts-title");
     expect(dialog?.querySelector("#panel-shortcuts-title")?.textContent).toBe("Keyboard shortcuts");
     const rows = [...(dialog?.querySelectorAll("dl > div") ?? [])].map((row) => row.textContent);
@@ -269,15 +293,136 @@ describe("Shortcuts", () => {
       ...ROUTES.map((route) => `${route.label}gthen${route.key}`),
       "Show this list?",
     ]);
+  });
 
-    const button = [...container.querySelectorAll("button")].find((candidate) =>
-      candidate.textContent?.includes("Shortcuts"),
-    );
-    await act(async () => button?.click());
+  it("opens from the top bar's button, which is named, and closes from its own", async () => {
+    expect(helpButton()?.getAttribute("aria-label")).toBe("Keyboard shortcuts");
+    expect(helpButton()?.getAttribute("aria-haspopup")).toBe("dialog");
+    await act(async () => helpButton()?.click());
     expect(showModal).toHaveBeenCalledOnce();
+    expect(list()?.open).toBe(true);
     await act(async () =>
-      dialog?.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click(),
+      list()?.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click(),
     );
     expect(close).toHaveBeenCalledOnce();
+    expect(list()?.open).toBe(false);
+  });
+
+  // Escape closes a modal dialog in the browser, with no word to React but the close event.
+  it("opens again after the browser closed it by itself", async () => {
+    await act(async () => helpButton()?.click());
+    await act(async () => list()?.close());
+    expect(list()?.open).toBe(false);
+    await act(async () => helpButton()?.click());
+    expect(showModal).toHaveBeenCalledTimes(2);
+    expect(list()?.open).toBe(true);
+  });
+
+  describe("the switch (WCAG 2.1.4: character-key shortcuts can be turned off)", () => {
+    it("is a switch that is on at first, with its state in words and what it means", () => {
+      for (const control of [menuSwitch(), listSwitch()]) {
+        expect(control?.getAttribute("aria-checked")).toBe("true");
+        expect(control?.textContent).toBe("Keyboard shortcutsOn");
+        const hint = document.getElementById(control?.getAttribute("aria-describedby") ?? "");
+        expect(hint?.getAttribute("role")).toBe("status");
+        expect(hint?.textContent).toBe("On: g then a letter opens a section.");
+      }
+    });
+
+    it("off: no chord fires, the list does not open, and no key is kept from the page", async () => {
+      await act(async () => menuSwitch()?.click());
+      expect(container.querySelector<HTMLElement>("[data-panel]")?.dataset.keys).toBe("off");
+
+      const leader = await press("g");
+      expect(chord()).toBe("off");
+      const section = await press("p");
+      expect(router.push).not.toHaveBeenCalled();
+      const help = await press("?");
+      expect(showModal).not.toHaveBeenCalled();
+      expect(list()?.open).toBe(false);
+      for (const event of [leader, section, help]) expect(event.defaultPrevented).toBe(false);
+      await act(async () => vi.advanceTimersByTime(PROGRESS_DELAY_MS));
+      expect(progressPhase()).toBe("idle");
+    });
+
+    it("off counts from the very next key: a chord already begun goes nowhere", async () => {
+      await press("g");
+      expect(chord()).toBe("on");
+      await act(async () => menuSwitch()?.click());
+      expect(chord()).toBe("off");
+      const section = await press("p");
+      expect(router.push).not.toHaveBeenCalled();
+      expect(section.defaultPrevented).toBe(false);
+    });
+
+    it("says its new state: on both switches, in words, and in the sentence a screen reader hears", async () => {
+      await act(async () => menuSwitch()?.click());
+      for (const control of [menuSwitch(), listSwitch()]) {
+        expect(control?.getAttribute("aria-checked")).toBe("false");
+        expect(control?.textContent).toBe("Keyboard shortcutsOff");
+        const hint = document.getElementById(control?.getAttribute("aria-describedby") ?? "");
+        expect(hint?.textContent).toBe("Off: letter keys do nothing in the panel.");
+      }
+      // The list stays readable (what the switch would bring back), marked as off.
+      expect(list()?.querySelector("dl")?.getAttribute("data-keys")).toBe("off");
+    });
+
+    it("on again from the list, which the top bar's button still opens, and the next key works", async () => {
+      await act(async () => menuSwitch()?.click());
+      await act(async () => helpButton()?.click());
+      expect(list()?.open).toBe(true);
+      await act(async () => listSwitch()?.click());
+      expect(menuSwitch()?.getAttribute("aria-checked")).toBe("true");
+      await act(async () =>
+        list()?.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click(),
+      );
+
+      await press("g");
+      expect(chord()).toBe("on");
+      await press("p");
+      expect(router.push).toHaveBeenCalledExactlyOnceWith("/admin/pros");
+    });
+
+    it("keeps the choice in a cookie of the panel, for a year", async () => {
+      const written: string[] = [];
+      vi.spyOn(document, "cookie", "set").mockImplementation((value) => void written.push(value));
+      await act(async () => menuSwitch()?.click());
+      await act(async () => menuSwitch()?.click());
+      expect(written).toEqual([
+        `${KEYS_COOKIE}=0; Path=/admin; Max-Age=31536000; SameSite=Lax`,
+        `${KEYS_COOKIE}=1; Path=/admin; Max-Age=31536000; SameSite=Lax`,
+      ]);
+    });
+
+    // After a reload the layout reads the cookie and draws the frame with it (layout.test.ts).
+    it("starts off when the server says the reader turned it off, and no key does anything", async () => {
+      await act(async () => root.render(null));
+      await act(async () => root.render(frame(ROUTES, true, false)));
+      expect(menuSwitch()?.getAttribute("aria-checked")).toBe("false");
+      await press("g");
+      expect(chord()).toBe("off");
+      await press("k");
+      await press("?");
+      expect(router.push).not.toHaveBeenCalled();
+      expect(showModal).not.toHaveBeenCalled();
+    });
+
+    it.each(["textarea", "input", "select", "[contenteditable]"])(
+      "on: still never fires while typing in a %s",
+      async (field) => {
+        const target = container.querySelector(field);
+        expect(target).not.toBeNull();
+        // jsdom does not compute isContentEditable from the attribute.
+        if (field === "[contenteditable]") {
+          Object.defineProperty(target, "isContentEditable", { value: true });
+        }
+        const first = await press("g", target ?? undefined);
+        const second = await press("p", target ?? undefined);
+        const help = await press("?", target ?? undefined);
+        expect(router.push).not.toHaveBeenCalled();
+        expect(showModal).not.toHaveBeenCalled();
+        for (const event of [first, second, help]) expect(event.defaultPrevented).toBe(false);
+      },
+    );
   });
 });

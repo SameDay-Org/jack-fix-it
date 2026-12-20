@@ -559,12 +559,19 @@
       "languageError": "The language did not change. Try again.",
       "dismiss": "Dismiss",
       "shortcuts": {
-        "open": "Shortcuts",
+        "open": "Keyboard shortcuts",
         "title": "Keyboard shortcuts",
         "goTo": "Go to {{section}}",
         "help": "Show this list",
         "then": "then",
-        "close": "Close"
+        "close": "Close",
+        "switch": {
+          "label": "Keyboard shortcuts",
+          "on": "On",
+          "off": "Off",
+          "onHint": "On: g then a letter opens a section, ? opens the list of shortcuts. Never while you type.",
+          "offHint": "Off: letter keys do nothing in the panel."
+        }
       }
     },
     "home": {

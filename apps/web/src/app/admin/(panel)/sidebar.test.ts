@@ -42,7 +42,7 @@ let wide: { matches: boolean; listeners: Set<() => void> };
 function shell(initialRail = false) {
   return element(
     ShellFrame,
-    { initialRail, lang: "en", className: "frame" },
+    { initialRail, initialKeys: true, lang: "en", className: "frame" },
     element(
       Sidebar,
       { label: "Panel" },

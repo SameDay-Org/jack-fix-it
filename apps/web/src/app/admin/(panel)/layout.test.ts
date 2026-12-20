@@ -30,6 +30,7 @@ vi.mock("next/font/local", () => ({ default: () => ({ className: "site-font" }) 
 
 import PanelLayout from "./layout";
 import { NavBadge } from "./nav-badge";
+import { KEYS_COOKIE } from "./keys";
 import { RAIL_COOKIE } from "./rail";
 import { decoded, signIn } from "./support/support-test-helpers";
 
@@ -214,6 +215,71 @@ describe("the panel shell", () => {
     expect(await render()).toMatch(/^<div data-panel="true" data-rail="on" data-drawer="closed"/);
     cookies.values.set(RAIL_COOKIE, "0");
     expect(await render()).toMatch(/^<div data-panel="true" data-rail="off"/);
+  });
+
+  // WCAG 2.1.4: the single-key shortcuts can be turned off, and the choice survives a reload.
+  it("draws the shortcuts' switch as the staff member left it: on unless they turned it off", async () => {
+    const state = (html: string) => ({
+      frame: /^<div data-panel="true"[^>]* data-keys="(on|off)"/.exec(html)?.[1],
+      switches: [...html.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(
+        ([tag]) => /aria-checked="(true|false)"/.exec(tag)?.[1],
+      ),
+    });
+    expect(state(await render())).toEqual({ frame: "on", switches: ["true", "true"] });
+    cookies.values.set(KEYS_COOKIE, "0");
+    expect(state(await render())).toEqual({ frame: "off", switches: ["false", "false"] });
+    cookies.values.set(KEYS_COOKIE, "1");
+    expect(state(await render())).toEqual({ frame: "on", switches: ["true", "true"] });
+  });
+
+  it.each([
+    ["en", "Keyboard shortcuts", "On", "Off: letter keys do nothing in the panel."],
+    [
+      "es",
+      "Atajos de teclado",
+      "Activados",
+      "Desactivados: las teclas de letras no hacen nada en el panel.",
+    ],
+  ] as const)(
+    "has the switch in the account menu and in the list (%s)",
+    async (locale, name, on, offHint) => {
+      const html = await render({ locale });
+      const menu = /<details[^>]*>(.*?)<\/details>/.exec(html)?.[1] ?? "";
+      const list = /<dialog[^>]*>(.*?)<\/dialog>/.exec(html)?.[1] ?? "";
+      for (const part of [menu, list]) {
+        const control = /<button[^>]*role="switch"[^>]*>(.*?)<\/button>/.exec(part);
+        expect(control?.[0]).toMatch(/aria-checked="true"/);
+        // Its name, then its state in words (never by color alone).
+        expect(control?.[1].replace(/<[^>]+>/g, "")).toBe(`${name}${on}`);
+      }
+      cookies.values.set(KEYS_COOKIE, "0");
+      const off = await render({ locale });
+      expect(
+        off.match(new RegExp(`<p id="[^"]+" role="status"[^>]*>${offHint}</p>`, "g")),
+      ).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    ["en", "Keyboard shortcuts"],
+    ["es", "Atajos de teclado"],
+  ] as const)("has a visible, named way to the list in the top bar (%s)", async (locale, name) => {
+    const html = await render({ locale });
+    const bar = /<header[^>]*>(.*?)<\/header>/.exec(html)?.[1] ?? "";
+    expect(bar).toMatch(
+      new RegExp(
+        `<button type="button" data-help-open="true" aria-haspopup="dialog" aria-label="${name}"`,
+      ),
+    );
+  });
+
+  // In the sidebar the list was hidden with the closed drawer; in the page it would be out of
+  // reach (inert) while the drawer is open. It opens over both.
+  it("keeps the list of shortcuts outside the sidebar and outside the page", async () => {
+    const html = await render();
+    expect(/<aside[^>]*>(.*?)<\/aside>/.exec(html)?.[1]).not.toContain("<dialog");
+    expect(/<main[^>]*>(.*?)<\/main>/.exec(html)?.[1]).not.toContain("<dialog");
+    expect(html.indexOf("<dialog")).toBeGreaterThan(html.indexOf("</main>"));
   });
 
   it.each([
