@@ -762,6 +762,12 @@ class Settings(BaseSettings):
     # stored and no confirmation is sent. Raise both when the plan is upgraded.
     support_public_confirmation_hourly_cap: int = Field(default=10, gt=0)
     support_public_confirmation_daily_cap: int = Field(default=30, gt=0)
+    # Staff replies to a ticket by email (#775): the support mailbox a person's answer reaches
+    # (the email's Reply-To), the most replies one ticket takes, and the most one staff member
+    # sends per rolling day. Each reply is a real email on the free Resend plan's account.
+    support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
+    support_reply_max_per_ticket: int = Field(default=20, gt=0)
+    support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)

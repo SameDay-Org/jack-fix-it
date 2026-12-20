@@ -24,11 +24,20 @@ class EmailUnavailableError(Exception):
 
 class EmailSender(Protocol):
     async def send(
-        self, to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None
+        self,
+        to: str,
+        subject: str,
+        text: str,
+        html: str,
+        *,
+        idempotency_key: str | None = None,
+        reply_to: str | None = None,
     ) -> None:
         """Sends one message. Raises EmailUnavailableError when it was not accepted. With
         `idempotency_key`, the provider sends a message under that key once, however many times
-        it is asked (a retry after a lost answer, #62)."""
+        it is asked (a retry after a lost answer, #62). With `reply_to`, the recipient's answer
+        goes to that address instead of the sender's (#775): an address the server chose, never
+        one a user typed."""
         ...
 
 
@@ -57,9 +66,18 @@ class ResendEmailSender:
         )
 
     async def send(
-        self, to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None
+        self,
+        to: str,
+        subject: str,
+        text: str,
+        html: str,
+        *,
+        idempotency_key: str | None = None,
+        reply_to: str | None = None,
     ) -> None:
         payload = {"from": self._sender, "to": [to], "subject": subject, "text": text, "html": html}
+        if reply_to is not None:
+            payload["reply_to"] = reply_to
         # Resend keeps a key for 24 hours and answers a repeat without sending again.
         headers = (
             self._headers

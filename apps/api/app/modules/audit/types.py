@@ -28,6 +28,10 @@ class AuditAction(StrEnum):
     JOB_CHAT_ORIGINALS_READ = "job.read_chat_originals"
     # A staff member moved a support ticket to another status (#274).
     SUPPORT_TICKET_SET_STATUS = "support_ticket.set_status"
+    # A staff member answered a support ticket by email, and retried a reply that was not
+    # delivered (#775). Neither row carries the text.
+    SUPPORT_TICKET_REPLY = "support_ticket.reply"
+    SUPPORT_TICKET_REPLY_RESEND = "support_ticket.reply_resend"
     # A staff read of a pro for review: the detail shows the legal name and hands out the
     # URLs of the verification documents (#41).
     PRO_REVIEW_READ = "pro_profile.read_for_review"

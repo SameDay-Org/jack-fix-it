@@ -42,3 +42,50 @@ class IdempotencyKeyReusedError(ConflictError):
 
     code = "idempotency_key_reused"
     message = "This Idempotency-Key was already used with a different ticket."
+
+
+class NoRecipientError(ConflictError):
+    """A reply to a ticket whose writer deleted their account (#97): no address is left, so
+    nothing is stored or sent (#775)."""
+
+    code = "no_recipient"
+    message = "The writer of this ticket has no email address left to answer."
+
+
+class ReplyNotFoundError(NotFoundError):
+    """No reply with this id on this ticket (#775)."""
+
+    code = "reply_not_found"
+    message = "Reply not found."
+
+
+class ReplyAlreadySentError(ConflictError):
+    """Only a reply whose email was not delivered is sent again (#775)."""
+
+    code = "reply_already_sent"
+    message = "This reply was already delivered."
+
+
+class ReplyIdempotencyKeyReusedError(ConflictError):
+    """The staff member's Idempotency-Key already wrote a reply from another text or on another
+    ticket (#775). Keys are per staff member."""
+
+    code = "idempotency_key_reused"
+    message = "This Idempotency-Key was already used with a different reply."
+
+
+class TicketReplyLimitError(AppError):
+    """A ticket takes at most SUPPORT_REPLY_MAX_PER_TICKET replies (#775)."""
+
+    status_code = 429
+    code = "ticket_reply_limit"
+    message = "This ticket has reached its limit of replies."
+
+
+class StaffReplyLimitError(AppError):
+    """A staff member sends at most SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF replies per rolling
+    day (#775): every reply is a real email on a shared account."""
+
+    status_code = 429
+    code = "staff_reply_limit"
+    message = "You have reached today's limit of replies."

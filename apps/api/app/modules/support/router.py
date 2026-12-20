@@ -13,11 +13,14 @@ from app.integrations.email import EmailSender, get_email_sender
 from app.modules.auth.permissions import AppUser, PanelUser
 from app.modules.support.errors import SupportUnavailableError
 from app.modules.support.models import MESSAGE_MAX_LENGTH, TicketStatus
+from app.modules.support.replies import ReplyConfig, SupportReplyService
 from app.modules.support.schemas import (
     MySupportTicketPage,
     PublicSupportTicketIn,
     StaffSupportTicketOut,
     StaffSupportTicketPage,
+    SupportReplyIn,
+    SupportReplySentOut,
     SupportTicketCreatedOut,
     SupportTicketIn,
     SupportTicketStatusIn,
@@ -60,7 +63,15 @@ def get_support_ticket_service(
     return SupportTicketService(session, SupportConfig.from_settings(settings))
 
 
+def get_support_reply_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> SupportReplyService:
+    return SupportReplyService(session, ReplyConfig.from_settings(settings))
+
+
 Tickets = Annotated[SupportTicketService, Depends(get_support_ticket_service)]
+Replies = Annotated[SupportReplyService, Depends(get_support_reply_service)]
 Limit = Annotated[int | None, Query(gt=0, description="Page size; capped.")]
 Cursor = Annotated[str | None, Query(max_length=200)]
 _IDEMPOTENCY_KEY = TypeAdapter(uuid.UUID)
@@ -347,3 +358,98 @@ async def staff_set_ticket_status(
     change is recorded in the audit log with the staff member who made it; the same status
     again changes nothing."""
     return await tickets.set_status(user, ticket_id, data.status)
+
+
+_REPLY_ERRORS: dict[int | str, dict[str, Any]] = {
+    **_STAFF_ACCESS,
+    status.HTTP_404_NOT_FOUND: _TICKET_NOT_FOUND,
+    status.HTTP_409_CONFLICT: _error(
+        "no_recipient: the writer deleted their account, there is no address to answer; "
+        "idempotency_key_reused: the Idempotency-Key already wrote a reply from another text "
+        "or on another ticket."
+    ),
+    status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+        "validation_error: a body empty, blank or longer than "
+        f"{MESSAGE_MAX_LENGTH} characters, another field, an Idempotency-Key or a ticket_id "
+        "that is not a UUID."
+    ),
+    status.HTTP_429_TOO_MANY_REQUESTS: _error(
+        "ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff "
+        "member sent their most replies today."
+    ),
+}
+ReplyIdempotencyKey = Annotated[
+    uuid.UUID | None,
+    Header(
+        alias="Idempotency-Key",
+        description=(
+            "A UUID the panel makes once per reply and sends again with every retry of it. A "
+            "retry answers 200 with the reply the first call wrote and sends no second email; "
+            "the same key with another text or ticket answers 409 idempotency_key_reused."
+        ),
+    ),
+]
+
+
+@staff_router.post(
+    "/{ticket_id}/replies",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SupportReplySentOut,
+    summary="Reply to a support ticket by email (staff)",
+    responses={
+        status.HTTP_200_OK: {
+            "model": SupportReplySentOut,
+            "description": (
+                "A retry: this Idempotency-Key already wrote this reply. It is returned as it "
+                "is now; nothing is stored or sent."
+            ),
+        },
+        **_REPLY_ERRORS,
+    },
+)
+async def staff_reply_to_ticket(
+    ticket_id: uuid.UUID,
+    data: SupportReplyIn,
+    user: PanelUser,
+    replies: Replies,
+    email: Annotated[EmailSender, Depends(get_email_sender)],
+    response: Response,
+    idempotency_key: ReplyIdempotencyKey = None,
+) -> SupportReplySentOut:
+    """Stores the reply and sends it by email to the person who wrote the ticket: a visitor's
+    address, or an app user's account email, from the support sender with Reply-To the support
+    mailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.
+    If the email provider fails the reply is still stored: 201 with `email_status` failed, and
+    POST .../resend tries again. Each reply is recorded in the audit log, without its text."""
+    replied = await replies.reply(user, ticket_id, data, idempotency_key, email)
+    if not replied.created:
+        response.status_code = status.HTTP_200_OK
+    return replied.reply
+
+
+@staff_router.post(
+    "/{ticket_id}/replies/{reply_id}/resend",
+    response_model=SupportReplySentOut,
+    summary="Send a reply whose email was not delivered again (staff)",
+    responses={
+        **_REPLY_ERRORS,
+        status.HTTP_404_NOT_FOUND: _error(
+            "ticket_not_found or reply_not_found: no such reply on this ticket."
+        ),
+        status.HTTP_409_CONFLICT: _error(
+            "reply_already_sent: the reply was delivered already; no_recipient: the writer "
+            "deleted their account."
+        ),
+    },
+)
+async def staff_resend_reply(
+    ticket_id: uuid.UUID,
+    reply_id: uuid.UUID,
+    user: PanelUser,
+    replies: Replies,
+    email: Annotated[EmailSender, Depends(get_email_sender)],
+) -> SupportReplySentOut:
+    """Tries the email of a `failed` reply once per call and flips it to `sent` when the
+    provider accepts it. A try that fails answers the reply as it is, still `failed`. Recorded
+    in the audit log."""
+    return await replies.resend(user, ticket_id, reply_id, email)

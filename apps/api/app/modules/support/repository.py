@@ -3,10 +3,15 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import Select, Subquery, func, select, tuple_, update
+from sqlalchemy import Select, Subquery, delete, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.support.models import SupportTicket, TicketStatus
+from app.modules.support.models import (
+    ReplyEmailStatus,
+    SupportTicket,
+    SupportTicketReply,
+    TicketStatus,
+)
 
 # Where a page starts: strictly before this (created_at, id).
 Before = tuple[datetime, uuid.UUID]
@@ -146,3 +151,120 @@ class SupportTicketRepository:
             )
         statement = statement.order_by(SupportTicket.created_at.desc(), SupportTicket.id.desc())
         return list((await self._session.scalars(statement.limit(limit))).all())
+
+
+class SupportReplyRepository:
+    """Queries only: support_ticket_replies (#775)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, reply: SupportTicketReply) -> SupportTicketReply:
+        """Inserts the reply and reads back what Postgres set (id, timestamps)."""
+        self._session.add(reply)
+        await self._session.flush()
+        await self._session.refresh(reply)
+        return reply
+
+    async def get(self, reply_id: uuid.UUID) -> SupportTicketReply | None:
+        """The reply as last committed or flushed (read again, never from the identity map)."""
+        statement = (
+            select(SupportTicketReply)
+            .where(SupportTicketReply.id == reply_id)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def by_idempotency_key(
+        self, staff_id: uuid.UUID, key: uuid.UUID
+    ) -> SupportTicketReply | None:
+        """The staff member's reply made with `key`. populate_existing: read again after a
+        racing send committed it."""
+        statement = (
+            select(SupportTicketReply)
+            .where(
+                SupportTicketReply.staff_user_id == staff_id,
+                SupportTicketReply.idempotency_key == key,
+            )
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def get_for_update(self, reply_id: uuid.UUID) -> SupportTicketReply | None:
+        """The reply as last committed, its row locked until the caller's transaction ends:
+        two staff sending one reply again run one after the other."""
+        statement = (
+            select(SupportTicketReply)
+            .where(SupportTicketReply.id == reply_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def count_for_ticket(self, ticket_id: uuid.UUID) -> int:
+        statement = select(func.count()).where(SupportTicketReply.ticket_id == ticket_id)
+        return int(await self._session.scalar(statement) or 0)
+
+    async def count_by_staff_since(self, staff_id: uuid.UUID, window: timedelta) -> int:
+        """The staff member's replies within the last `window`, by the database's clock."""
+        statement = select(func.count()).where(
+            SupportTicketReply.staff_user_id == staff_id,
+            SupportTicketReply.created_at > func.now() - window,
+        )
+        return int(await self._session.scalar(statement) or 0)
+
+    async def counts_for_tickets(self, ticket_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Each ticket's reply count, in one statement; a ticket with none is not in it."""
+        if not ticket_ids:
+            return {}
+        statement = (
+            select(SupportTicketReply.ticket_id, func.count())
+            .where(SupportTicketReply.ticket_id.in_(ticket_ids))
+            .group_by(SupportTicketReply.ticket_id)
+        )
+        return {row[0]: int(row[1]) for row in await self._session.execute(statement)}
+
+    async def newest_for_ticket(self, ticket_id: uuid.UUID, limit: int) -> list[SupportTicketReply]:
+        """The ticket's latest `limit` replies, oldest first."""
+        statement = (
+            select(SupportTicketReply)
+            .where(SupportTicketReply.ticket_id == ticket_id)
+            .order_by(SupportTicketReply.created_at.desc(), SupportTicketReply.id.desc())
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return list(reversed((await self._session.scalars(statement)).all()))
+
+    async def mark_sent(self, reply_id: uuid.UUID) -> None:
+        """failed -> sent, once the provider accepted the message."""
+        await self._session.execute(
+            update(SupportTicketReply)
+            .where(
+                SupportTicketReply.id == reply_id,
+                SupportTicketReply.email_status == ReplyEmailStatus.FAILED,
+            )
+            .values(email_status=ReplyEmailStatus.SENT)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def next_attempt(self, reply_id: uuid.UUID) -> int:
+        """Counts one more try of sending the reply and returns its number: it keys that try
+        to the provider. The caller holds the row's lock."""
+        statement = (
+            update(SupportTicketReply)
+            .where(SupportTicketReply.id == reply_id)
+            .values(send_attempts=SupportTicketReply.send_attempts + 1)
+            .returning(SupportTicketReply.send_attempts)
+            .execution_options(synchronize_session=False)
+        )
+        return int((await self._session.execute(statement)).scalar_one())
+
+    async def delete_of_writer(self, user_id: uuid.UUID) -> int:
+        """Deletes the replies on every ticket of the user (account deletion, #97); how many."""
+        tickets = select(SupportTicket.id).where(SupportTicket.user_id == user_id)
+        result = await self._session.execute(
+            delete(SupportTicketReply)
+            .where(SupportTicketReply.ticket_id.in_(tickets))
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of a write

@@ -95,7 +95,14 @@ class FakeSender:
     keys: list[str | None] = field(default_factory=list)
 
     async def send(
-        self, to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None
+        self,
+        to: str,
+        subject: str,
+        text: str,
+        html: str,
+        *,
+        idempotency_key: str | None = None,
+        reply_to: str | None = None,
     ) -> None:
         if self.on_send:
             self.on_send()

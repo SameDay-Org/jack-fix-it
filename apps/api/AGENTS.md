@@ -402,6 +402,21 @@ them idempotent: they can run twice.
   (ticket id and the window, `hour` or `day`); a count that cannot be taken sends no email
   either. The defaults fit the free Resend plan (100 emails a day, shared with the password
   reset codes); raise both with the plan.
+- **Staff replies to a ticket (#775, `support/replies.py`).** `POST /v1/admin/support/tickets/{id}/replies`
+  (`PanelUser`, `{body}` 1 to 2000 characters, plain text) stores the reply and emails it to the
+  ticket's writer (a visitor's `contact_email`, an app user's account email; a deleted account is
+  409 `no_recipient`). The reply, the ticket's move from open to in_progress (a closed ticket stays
+  closed) and the audit rows are **committed before** the email goes; the reply is stored
+  `failed` and flipped to `sent` once Resend accepted it, so a provider failure loses nothing
+  (201 with `email_status: failed`, then `POST .../replies/{id}/resend`; a sent one is 409).
+  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
+  subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
+  app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
+  `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`.
+  An `Idempotency-Key` (per staff member) makes a retry answer the first reply (200) and send
+  nothing. The body and the address are never logged or audited. Account deletion deletes the
+  replies on the user's tickets (`support.erasure`); no foreign key cascades.
 
 ## Stripe webhooks (#40, #280)
 
