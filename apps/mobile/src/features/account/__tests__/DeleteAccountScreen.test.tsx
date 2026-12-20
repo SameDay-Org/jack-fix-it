@@ -305,7 +305,8 @@ async function deleteWithSession(
       .apiDelete(
         "/v1/devices",
         { expo_push_token: "ExponentPushToken[device]" },
-        { auth: true, generation: seen.before },
+        // Marked as the logout's own cleanup, as the real removal's calls are (#757).
+        { auth: true, generation: seen.before, signOutCleanup: true },
       )
       .catch((error: unknown) => error);
     seen.after = sessionGeneration();

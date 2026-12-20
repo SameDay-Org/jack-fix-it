@@ -323,7 +323,7 @@ describe("QuoteCompareScreen", () => {
     expect(apiPost).toHaveBeenCalledWith(
       "/v1/requests/{request_id}/quotes/{quote_id}/accept",
       undefined,
-      { auth: true, params: { request_id: REQUEST_ID, quote_id: WITHHELD.id } },
+      { auth: true, generation: 1, params: { request_id: REQUEST_ID, quote_id: WITHHELD.id } },
     );
     await waitFor(() =>
       expect(screen.getByTestId("accept-quote-confirm").props.accessibilityState).toMatchObject({
