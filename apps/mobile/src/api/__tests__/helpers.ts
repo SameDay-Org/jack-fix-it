@@ -56,6 +56,23 @@ export function seedOnboardingMarker(userId: string): void {
 export const storedOnboardingMarker = (): string | null =>
   stored.get(ONBOARDING_MARKER_KEY) ?? null;
 
+/** The stored session's generation and a logout's intent naming one (#768), under their keys. */
+export const SESSION_GENERATION_KEY = "jackfixit.session.generation";
+export const SIGN_OUT_INTENT_KEY = "jackfixit.session.signOutIntent";
+
+/**
+ * Leaves on the device what a logout the app was killed in leaves: the stored session's
+ * `generation` and an intent naming `intent` (the same one, unless the test wants a stale intent).
+ */
+export function seedSignOutIntent(generation: string, intent: string = generation): void {
+  stored.set(SESSION_GENERATION_KEY, generation);
+  stored.set(SIGN_OUT_INTENT_KEY, intent);
+}
+
+export const storedSignOutIntent = (): string | null => stored.get(SIGN_OUT_INTENT_KEY) ?? null;
+export const storedSessionGeneration = (): string | null =>
+  stored.get(SESSION_GENERATION_KEY) ?? null;
+
 /** The calls of a store method that targeted the refresh token's key. */
 export const tokenCalls = (method: jest.Mock): unknown[][] =>
   method.mock.calls.filter(([key]: unknown[]) => key === REFRESH_TOKEN_KEY);

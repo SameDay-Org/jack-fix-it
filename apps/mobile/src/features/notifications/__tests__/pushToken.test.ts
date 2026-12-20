@@ -7,8 +7,10 @@ import {
   login,
   logout,
   refreshSession,
+  restoreSession,
   sessionStore,
 } from "../../../api/session";
+import { signOutIntentStorage } from "../../../api/tokenStorage";
 import {
   authResponse,
   callBody,
@@ -443,6 +445,43 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
       expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true });
     },
   );
+
+  it("A logs out and the app is killed during the removal: the next start takes the token off A and ends the session, never shown (#768)", async () => {
+    const server = deviceServer();
+    await signInAs(userA);
+    await syncPushToken();
+    expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-1");
+    // The press records the intent first (`logout`); the process dies before anything else lands.
+    await signOutIntentStorage.record();
+    restart();
+    sessionStore.setState({
+      status: "restoring",
+      user: null,
+      accessToken: null,
+      accessTokenExpiresAt: null,
+      cleanupPending: false,
+      restoreFailure: null,
+      onboardingUserId: null,
+    });
+    routes["/v1/auth/refresh"] = async () => jsonResponse(200, { ...authResponse(7), user: userA });
+    const statuses: string[] = [];
+    const stop = sessionStore.subscribe((state) => statuses.push(state.status));
+
+    armPushTokenRemoval(); // as the root layout does, before the restore
+    try {
+      await restoreSession();
+    } finally {
+      stop();
+    }
+
+    expect(server.holders.size).toBe(0);
+    expect(deviceCalls().at(-1)).toMatchObject({ method: "DELETE", auth: "Bearer access-7" });
+    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: false });
+    const revokes = fetchMock.mock.calls.filter((call) => callPath(call) === "/v1/auth/logout");
+    expect(revokes.map(callBody)).toEqual([{ refresh_token: "refresh-7" }]);
+    expect(statuses).not.toContain("signedIn");
+    expect(sessionStore.getState().status).toBe("signedOut");
+  });
 
   /** A registers the token, then the server refuses A's refresh token: no removal runs. */
   async function expiredSessionOfA(server: ReturnType<typeof deviceServer>) {

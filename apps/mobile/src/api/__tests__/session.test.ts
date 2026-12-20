@@ -23,6 +23,7 @@ import {
   secureStoreMock,
   seedRefreshToken,
   storedRefreshToken,
+  tokenCalls,
   user,
   watchConsole,
   type FetchMock,
@@ -79,7 +80,8 @@ describe("session", () => {
     await act();
 
     expect(storedRefreshToken()).toBe("refresh-1");
-    expect(secureStoreMock.setItemAsync).toHaveBeenCalledTimes(1);
+    // One token write; the session's generation (#768) is the store's other write.
+    expect(tokenCalls(secureStoreMock.setItemAsync)).toHaveLength(1);
     expect(secureStoreMock.setItemAsync).toHaveBeenCalledWith(expect.any(String), "refresh-1", {
       keychainAccessible: "afterFirstUnlockThisDeviceOnly",
     });
