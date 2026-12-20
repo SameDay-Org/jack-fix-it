@@ -58,7 +58,12 @@ export type SetupIntentOut = ApiSchema<"SetupIntentOut">;
 export type SetupResult = Exclude<SheetResult, { kind: "paid" }> | { kind: "saved" };
 
 type SheetOptions = { merchantName: string; stillWanted: () => boolean; signal?: AbortSignal };
-/** What every sheet of the app is opened with, whatever it is for. */
+/**
+ * What every sheet of the app is opened with, whatever it is for. No `primaryButtonLabel`: Stripe's
+ * sheet speaks the phone's language, not the app's (#771: stripe-react-native has no locale for it,
+ * up to 0.88.0), so a label of ours in the app's language would leave the sheet half in each. The
+ * app says everything around the sheet in its own language.
+ */
 type SharedParams = Pick<SetupParams, "merchantDisplayName" | "returnURL" | "appearance">;
 
 /**
