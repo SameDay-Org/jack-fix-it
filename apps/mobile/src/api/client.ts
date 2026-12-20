@@ -23,7 +23,13 @@ import {
   type DeleteResponse,
   type QueryParams,
 } from "./http";
-import { getAccessToken, isCurrentGeneration, refreshSession, sessionGeneration } from "./session";
+import {
+  getAccessToken,
+  isCurrentGeneration,
+  isLeavingGeneration,
+  refreshSession,
+  sessionGeneration,
+} from "./session";
 
 export type RequestOptions = {
   /** Attach the session's bearer token; on `401 invalid_token`, refresh and retry once. */
@@ -38,6 +44,12 @@ export type RequestOptions = {
    * next session's token. Without it the call belongs to the generation current when it starts.
    */
   generation?: number;
+  /**
+   * The call is a logout's own cleanup (a task registered with `beforeSignOut`, such as taking
+   * this device's push token off the account): the one kind of authenticated call a leaving
+   * session still sends (#757). Every other one is refused once a logout was asked.
+   */
+  signOutCleanup?: boolean;
 };
 
 /** A POST's options: a create that takes one may carry an Idempotency-Key. */
@@ -163,11 +175,24 @@ function ensureCurrent(startedIn: number): void {
   if (!isCurrentGeneration(startedIn)) throw new SessionExpiredError("superseded");
 }
 
+/**
+ * As `ensureCurrent`, and the session is not leaving (#757): from the Log out press until the
+ * sign-out ends it, an authenticated call sends nothing and takes no answer (it rejects as
+ * superseded, as after the sign-out), unless it is the logout's own cleanup.
+ */
+function ensureUsable(startedIn: number, options: RequestOptions): void {
+  ensureCurrent(startedIn);
+  if (!options.signOutCleanup && isLeavingGeneration(startedIn)) {
+    throw new SessionExpiredError("superseded");
+  }
+}
+
 // The whole authenticated operation belongs to the session generation it starts in. Whatever
 // comes back after a sign-out or a newer sign-in is discarded, even a 2xx, because the data was
 // the old session's; a 401 refreshes only while that generation is current, and the one retry
 // happens only if it still is once the refresh resolves. A caller that cancels while a shared
-// refresh runs sends nothing afterwards; the refresh still completes for the others.
+// refresh runs sends nothing afterwards; the refresh still completes for the others. Once a logout
+// is asked, the same holds for every call but the logout's own cleanup (`ensureUsable`).
 async function withSession<T>(
   options: RequestOptions,
   send: (accessToken?: string) => Promise<T>,
@@ -175,27 +200,28 @@ async function withSession<T>(
   if (options.generation !== undefined) ensureCurrent(options.generation);
   if (!options.auth) return send();
   const startedIn = options.generation ?? sessionGeneration();
+  ensureUsable(startedIn, options);
   const accessToken = await getAccessToken();
-  ensureCurrent(startedIn);
+  ensureUsable(startedIn, options);
   throwIfAborted(options.signal);
 
   let result: T;
   try {
     result = await send(accessToken);
   } catch (error) {
-    ensureCurrent(startedIn);
+    ensureUsable(startedIn, options);
     if (!isExpiredAccess(error)) throw error;
     const freshToken = await refreshSession();
-    ensureCurrent(startedIn);
+    ensureUsable(startedIn, options);
     throwIfAborted(options.signal);
     try {
       result = await send(freshToken);
     } catch (retryError) {
       // A failed retry is held to the same session as the first answer.
-      ensureCurrent(startedIn);
+      ensureUsable(startedIn, options);
       throw retryError;
     }
   }
-  ensureCurrent(startedIn);
+  ensureUsable(startedIn, options);
   return result;
 }
