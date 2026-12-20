@@ -4,7 +4,13 @@ import { act, render, screen } from "@testing-library/react-native";
 import { Image, Text } from "react-native";
 
 import type { JobRoute } from "../api";
-import { FOLLOW_ZOOM } from "../camera";
+import {
+  CAMERA_SETTLE_MS,
+  CAMERA_TRANSITION_MS,
+  FAR_M,
+  FOLLOW_ZOOM,
+  OVERVIEW_HOLD_MS,
+} from "../camera";
 import { distanceM, type LngLat } from "../geo";
 import { LiveMap, type LiveMapProps } from "../LiveMap";
 import type { Fix } from "../motion";
@@ -312,6 +318,40 @@ describe("LiveMap's van", () => {
     await advance(FRAME_MS);
     expect(lastVan().properties.scale).toEqual(vanScale(14));
     expect(vanScale(14)).not.toEqual(vanScale(FOLLOW_ZOOM));
+  });
+
+  it("once a camera move is over, is sized for the zoom the map is at, its last report lost (#761)", async () => {
+    mapbox.mockCamera.setCamera.mockClear();
+    mapbox.mockMap.getZoom.mockClear();
+    const moveMs = CAMERA_TRANSITION_MS + CAMERA_SETTLE_MS;
+    const far = { ...route(), distance_m: FAR_M + 2000 };
+    await render(<LiveMap {...props({ route: far })} />);
+    await act(async () => screen.getByTestId("live-map-view").props.onDidFinishLoadingMap());
+    // The overview, further out than the follow camera: the map's report of it never came.
+    const overview = mapbox.mockCamera.setCamera.mock.calls.at(-1)?.[0] as { zoomLevel: number };
+    expect(overview.zoomLevel).toBeLessThan(FOLLOW_ZOOM - 1);
+    await advance(moveMs - FRAME_MS);
+    expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+    // Once the move is over the map is asked, and the van is no longer drawn too small.
+    await advance(FRAME_MS);
+    expect(mapbox.mockMap.getZoom).toHaveBeenCalledTimes(1);
+    expect(lastVan().properties.scale).toEqual(vanScale(overview.zoomLevel));
+
+    // Close now, the first overview's hold over: the camera eases in to follow, and that report is
+    // lost too. The van is not left drawn for the overview, too large.
+    await advance(OVERVIEW_HOLD_MS);
+    await screen.rerender(<LiveMap {...props({ route: route() })} />);
+    expect(mapbox.mockCamera.setCamera.mock.calls.at(-1)?.[0]).toMatchObject({
+      zoomLevel: FOLLOW_ZOOM,
+    });
+    await advance(moveMs);
+    expect(lastVan().properties.scale).toEqual(vanScale(FOLLOW_ZOOM));
+
+    // A map nobody watches is not asked.
+    mapbox.mockMap.getZoom.mockClear();
+    await screen.rerender(<LiveMap {...props({ route: far, active: false })} />);
+    await advance(moveMs);
+    expect(mapbox.mockMap.getZoom).not.toHaveBeenCalled();
   });
 
   it("turns the model with the pro's heading: its nose, glTF's +Z, points that way", async () => {

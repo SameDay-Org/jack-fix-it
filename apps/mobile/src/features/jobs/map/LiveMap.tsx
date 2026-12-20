@@ -40,6 +40,7 @@ import { HOUSE_PATH } from "../JobMap";
 
 import type { JobRoute } from "./api";
 import {
+  CAMERA_SETTLE_MS,
   CAMERA_STEP_MS,
   CAMERA_TRANSITION_MS,
   FAR_M,
@@ -206,6 +207,7 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
   const { width } = useWindowDimensions();
+  const map = useRef<ComponentRef<typeof MapView>>(null);
   const camera = useRef<ComponentRef<typeof Camera>>(null);
   const van = useRef<ShapeSource>(null);
   const line = useRef<ShapeSource>(null);
@@ -382,6 +384,22 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   // It dims and lights up again with the age of its position.
   const restyle = useEffectEvent(redraw);
   useEffect(() => restyle(), [stale]);
+  // The map's report of where a camera move ended can come late or not at all: the map library
+  // drops a report that comes within 10 ms of the one before, and on Android one came 20 s late.
+  // The van then kept the size of the camera before (too small after the first overview, too
+  // large after a refit zoomed in, #761). Once a move the app made is over (a change of mode, the
+  // overview fitted again to a new fix), the van is sized for the zoom the map is at.
+  const rezoom = useEffectEvent((at: number) => rescale(at));
+  useEffect(() => {
+    if (!loaded || !active) return;
+    const timer = setTimeout(() => {
+      map.current?.getZoom().then(
+        (at) => rezoom(at),
+        () => undefined,
+      );
+    }, transitionMs + CAMERA_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [active, loaded, mode, fix.at, transitionMs]);
 
   // Unwatched in the middle of a glide, the frames stop cutting the line: React's own copy takes
   // it over from where the van stands, so a route that still lands is drawn from there.
@@ -400,6 +418,7 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   return (
     <View style={{ height }} testID="live-map">
       <MapView
+        ref={map}
         style={{ flex: 1 }}
         styleURL={STANDARD_STYLE_URL}
         accessible={false}

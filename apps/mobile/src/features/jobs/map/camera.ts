@@ -17,6 +17,8 @@ export const OVERVIEW_WINDOW_MS = 12_000;
 export const CAMERA_STEP_MS = 1000;
 /** A change of camera mode (to follow, to the overview) eases over this long. */
 export const CAMERA_TRANSITION_MS = 1200;
+/** A camera move the app made is taken as over this long after its own duration. */
+export const CAMERA_SETTLE_MS = 100;
 /** Under Reduce Motion no glide or camera move lasts longer than this. */
 export const REDUCED_MOTION_MS = 300;
 
