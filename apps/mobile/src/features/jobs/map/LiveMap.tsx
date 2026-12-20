@@ -214,7 +214,8 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   const pose = useRef<VanPose | null>(null);
   // The camera's zoom as the map last reported it: the van's size on screen follows it.
   const zoom = useRef(FOLLOW_ZOOM);
-  // When that zoom was seen (ms since the epoch, as the map stamps its reports).
+  // When that zoom was seen, in ms since the epoch: a report when the map sent it (its own stamp),
+  // a read when it was asked.
   const zoomSeenAt = useRef(Number.NEGATIVE_INFINITY);
   // The camera's heading, from the map's own reports and what was last asked of it.
   const heading = useRef<number | null>(null);
@@ -378,11 +379,21 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
     });
   };
   // It keeps its size on screen as the camera zooms, for each step of zoom one could see.
-  const rescale = (at: number, seenAt: number) => {
-    zoomSeenAt.current = Math.max(zoomSeenAt.current, seenAt);
+  const rescale = (at: number) => {
     if (!(Math.abs(at - zoom.current) >= ZOOM_STEP)) return;
     zoom.current = at;
     redraw();
+  };
+  // Each zoom the map gives, a report or the answer to a read, sizes the van only if it was seen no
+  // earlier than the zoom the van has: either kind can arrive late, after a newer one (#761). Nothing
+  // is seen later than now, so a zoom seen "later" means the clock was set back since: that order
+  // is lost, and the next zoom is taken rather than the van kept at its size until the clock
+  // catches up.
+  const observeZoom = (at: number, seenAt: number) => {
+    if (Date.now() < zoomSeenAt.current) zoomSeenAt.current = Number.NEGATIVE_INFINITY;
+    if (!(seenAt >= zoomSeenAt.current)) return;
+    zoomSeenAt.current = seenAt;
+    rescale(at);
   };
   // It dims and lights up again with the age of its position.
   const restyle = useEffectEvent(redraw);
@@ -392,10 +403,11 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   // The van then kept the size of the camera before (too small after the first overview, too
   // large after a refit zoomed in, #761). Once a move the app made is over (a change of mode, the
   // overview fitted again to a new fix), the van is sized for the zoom the map is at. An answer that
-  // comes once the next move started, or the map was put away, is dropped: only the read of the
-  // latest move sizes the van. The camera the user moves needs none: a gesture is reported as it
-  // goes, and the follow camera's steps keep its zoom.
-  const rezoom = useEffectEvent((at: number, seenAt: number) => rescale(at, seenAt));
+  // comes once the next move started (the user's own included), or the map was put away, is
+  // dropped: only the read of the latest move may size the van, and then only as `observeZoom`
+  // allows. The camera the user moves needs no read: a gesture is reported as it goes, and the
+  // follow camera's steps keep its zoom.
+  const rezoom = useEffectEvent((at: number, seenAt: number) => observeZoom(at, seenAt));
   const refitFor = mode === "overview" ? fix.at : null;
   useEffect(() => {
     if (!loaded || !active || mode === "free") return;
@@ -459,11 +471,7 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
         <CameraGestureObserver
           onCameraChanged={({ nativeEvent }) => {
             heading.current = nativeEvent.properties.heading;
-            // A report sent before the zoom the van is sized for was seen can still arrive after
-            // it, late: it would size the van for a camera since moved (#761).
-            if (nativeEvent.timestamp >= zoomSeenAt.current) {
-              rescale(nativeEvent.properties.zoom, nativeEvent.timestamp);
-            }
+            observeZoom(nativeEvent.properties.zoom, nativeEvent.timestamp);
             if (nativeEvent.properties.isUserInteraction && !free) setFree(true);
           }}
         />
