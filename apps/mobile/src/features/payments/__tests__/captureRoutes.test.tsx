@@ -110,7 +110,7 @@ const routes = {
   "(app)/pro/payouts": () => <MoneyScreen name="payouts" />,
 };
 
-let os: ReturnType<typeof jest.replaceProperty>;
+let os: jest.ReplaceProperty<typeof Platform.OS>;
 beforeEach(() => {
   os = jest.replaceProperty(Platform, "OS", "ios");
   mockSession.state = SESSION_PRO;

@@ -89,7 +89,7 @@ describe("useCaptureProtection (#487)", () => {
 });
 
 describe("the iOS app switcher blur (#487)", () => {
-  let os: ReturnType<typeof jest.replaceProperty>;
+  let os: jest.ReplaceProperty<typeof Platform.OS>;
   beforeEach(() => {
     os = jest.replaceProperty(Platform, "OS", "ios");
   });
@@ -151,7 +151,7 @@ describe("the iOS app switcher blur (#487)", () => {
 
   it("the calls follow the focus changes without waiting for the native side", async () => {
     // Native calls that settle only when the test says so, in the reverse order.
-    const pending: Array<() => void> = [];
+    const pending: (() => void)[] = [];
     const later = () => new Promise<void>((resolve) => pending.push(resolve));
     enable.mockImplementation(later);
     disable.mockImplementation(later);
