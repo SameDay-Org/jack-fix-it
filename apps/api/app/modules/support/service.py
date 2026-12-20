@@ -114,36 +114,55 @@ class SupportConfig:
         )
 
 
-# The window of the public form's confirmation cap (SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP).
-CONFIRMATION_WINDOW_SECONDS: Final = 3_600
+# The windows of the public form's confirmation caps (SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP and
+# _DAILY_CAP).
+CONFIRMATION_HOUR_SECONDS: Final = 3_600
+CONFIRMATION_DAY_SECONDS: Final = 86_400
+
+
+@dataclass(frozen=True)
+class ConfirmationCap:
+    """One window of the confirmation budget: its name (logged), its counter's scope, its
+    length and how many emails it allows."""
+
+    name: str
+    scope: str
+    limit: int
+    window_seconds: int
 
 
 @dataclass(frozen=True)
 class ConfirmationBudget:
     """How many confirmation emails the public form may send per window across all visitors
-    (#714). One shared counter, taken after the ticket is stored: past the cap the ticket stays
-    and no email goes out."""
+    (#714, #753): one shared counter per window, taken after the ticket is stored. Past a cap
+    the ticket stays and no email goes out."""
 
     limiter: RateLimiter
-    limit: int
-    window_seconds: int
+    caps: tuple[ConfirmationCap, ...]
     timeout_seconds: float
 
-    async def take(self) -> bool:
-        """One slot for one email; False when the cap is reached or cannot be counted (fails
-        closed: no email is sent without a count)."""
-        try:
-            result = await hit_closed(
-                self.limiter,
-                "support_public_confirmation",
-                "all",
-                limit=self.limit,
-                window_seconds=self.window_seconds,
-                timeout_seconds=self.timeout_seconds,
-            )
-        except RateLimitUnavailableError:
-            return False
-        return result.allowed
+    async def take(self) -> str | None:
+        """One slot per cap for one email, the shortest window first. None when the email may
+        go; otherwise the name of the window that refused it, because its cap is reached or
+        cannot be counted (fails closed: no email is sent without a count).
+
+        A longer window is not counted once a shorter one refused, so the day's counter only
+        holds emails the hour let through."""
+        for cap in self.caps:
+            try:
+                result = await hit_closed(
+                    self.limiter,
+                    cap.scope,
+                    "all",
+                    limit=cap.limit,
+                    window_seconds=cap.window_seconds,
+                    timeout_seconds=self.timeout_seconds,
+                )
+            except RateLimitUnavailableError:
+                return cap.name
+            if not result.allowed:
+                return cap.name
+        return None
 
 
 @dataclass(frozen=True)
@@ -288,8 +307,12 @@ class SupportTicketService:
                 "topic": ticket.topic.value,
             },
         )
-        if not await budget.take():
-            logger.warning("support_confirmation_cap_reached", extra={"ticket_id": str(ticket.id)})
+        refused_by = await budget.take()
+        if refused_by is not None:
+            logger.warning(
+                "support_confirmation_cap_reached",
+                extra={"ticket_id": str(ticket.id), "window": refused_by},
+            )
             return _created_out(ticket)
         content = ticket_received_email(data.locale, sender=self._config.sender)
         try:
