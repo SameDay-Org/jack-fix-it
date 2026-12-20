@@ -22,6 +22,7 @@ from app.modules.audit.types import ActorNotStaffError
 from app.modules.categories.models import Category
 from app.modules.pros import documents as documents_module
 from app.modules.pros import review as review_module
+from app.modules.pros.erasure import ProErasure
 from app.modules.pros.models import (
     ProCategory,
     ProDocument,
@@ -33,6 +34,7 @@ from app.modules.pros.models import (
 )
 from app.modules.pros.service import ProService
 from app.modules.users.models import User
+from app.modules.users.service import UserService
 from app.modules.users.types import UserRole
 from app.observability import JsonFormatter
 from tests.audit_helpers import AuditRow, audit_rows
@@ -1132,6 +1134,8 @@ async def test_logs_carry_ids_only(
     )
     document = await add_document(db_session, pro, ProDocumentType.LICENSE)
     unready = await make_pro(db_session)
+    deleted = await make_pro(db_session, first_name=FIRST, last_name=LAST)
+    await delete_pro(db_session, deleted)
     staff = world.agent.headers
 
     with caplog.at_level(logging.DEBUG):
@@ -1140,8 +1144,14 @@ async def test_logs_carry_ids_only(
         await db_client.post(review_url(pro, document), json=REJECT, headers=staff)
         await db_client.post(decision_url(unready), json=APPROVE, headers=staff)
         await db_client.post(decision_url(pro), json=REJECT, headers=staff)
+        await db_client.post(decision_url(deleted), json=REJECT, headers=staff)
 
     events = {record.getMessage(): record.__dict__ for record in caplog.records}
+    refused = events["pro_decision_refused_deleted"]
+    assert (refused["pro_id"], refused["staff_id"]) == (
+        str(deleted.profile_id),
+        str(world.agent.id),
+    )
     assert events["pro_read_by_staff"]["documents"] == 3
     assert events["pro_document_reviewed"]["to_status"] == "rejected"
     assert events["pro_approval_refused"]["blockers"] == 4
@@ -1213,3 +1223,207 @@ async def test_a_kick_that_cannot_be_queued_does_not_fail_the_approval(
         str(pro.profile_id),
         "approved",
     )
+
+
+# --- A deleted pro (#607) ----------------------------------------------------------------------
+
+PRO_DELETED = {
+    "error": {
+        "code": "pro_deleted",
+        "message": "This pro deleted their account: there is nothing to review.",
+    }
+}
+
+
+async def delete_pro(session: AsyncSession, pro: Pro) -> None:
+    """The pro deletes their account (#97), as accounts.eraser does it for a pro: the pros part
+    of the erasure (documents, categories and areas go; the profile and its status stay), then
+    the account anonymised, status deleted."""
+    await ProErasure(session).erase(pro.id)
+    await UserService(session).anonymise(pro.id)
+
+
+async def decision_fields(session: AsyncSession, pro: Pro) -> tuple[object, ...]:
+    profile = await profile_of(session, pro)
+    return (
+        profile.verification_status,
+        profile.rejection_reason,
+        profile.reviewed_at,
+        profile.reviewed_by,
+    )
+
+
+async def test_the_pending_list_leaves_out_deleted_pros(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    oldest = await make_pro(db_session, age=timedelta(hours=3))
+    deleted = await make_pro(db_session, age=timedelta(hours=2))
+    newest = await make_pro(db_session, age=timedelta(hours=1))
+    await delete_pro(db_session, deleted)
+
+    default = await db_client.get(STAFF, headers=world.agent.headers)
+    pending = await db_client.get(STAFF, params={"status": "pending"}, headers=world.agent.headers)
+
+    assert ids(default) == ids(pending) == [str(newest.profile_id), str(oldest.profile_id)]
+    # Still pending in the database: the list leaves it out, nothing rewrote it.
+    assert (await profile_of(db_session, deleted)).verification_status == (
+        ProVerificationStatus.PENDING
+    )
+    assert default.json()["counts"] == {"pending": 2, "approved": 2, "rejected": 0}
+    assert default.json()["next_cursor"] is None
+
+
+async def test_deleted_pros_stay_in_the_approved_and_rejected_lists(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    approved = await make_pro(db_session, status=ProVerificationStatus.APPROVED)
+    rejected = await make_pro(db_session, status=ProVerificationStatus.REJECTED)
+    await delete_pro(db_session, approved)
+    await delete_pro(db_session, rejected)
+    staff = world.admin.headers
+
+    by_status = {
+        # A limit past the setting's page size (PAGE): every pro on one page.
+        status: (
+            await db_client.get(STAFF, params={"status": status, "limit": 10}, headers=staff)
+        ).json()
+        for status in ("approved", "rejected")
+    }
+
+    listed = {
+        status: {item["id"]: (item["pro_deleted"], item["name"]) for item in body["items"]}
+        for status, body in by_status.items()
+    }
+    assert listed["rejected"] == {str(rejected.profile_id): (True, None)}
+    assert listed["approved"][str(approved.profile_id)] == (True, None)
+    assert set(listed["approved"]) == {
+        str(approved.profile_id),
+        str(world.pro.profile_id),
+        str(world.other_pro.profile_id),
+    }
+    for body in by_status.values():
+        assert body["counts"] == {"pending": 0, "approved": 3, "rejected": 1}
+
+
+async def test_the_pending_pages_skip_deleted_pros(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    pros = [await make_pro(db_session, age=timedelta(minutes=n)) for n in range(5)]  # newest 1st
+    # One in the middle and the oldest: the last live pro's page must end the list.
+    for gone in (pros[1], pros[4]):
+        await delete_pro(db_session, gone)
+    staff = world.agent.headers
+
+    pages: list[list[str]] = []
+    cursors: list[str | None] = []
+    params: dict[str, str | int] = {"limit": 1}
+    for _ in range(5):
+        response = await db_client.get(STAFF, params=params, headers=staff)
+        pages.append(ids(response))
+        cursors.append(response.json()["next_cursor"])
+        if cursors[-1] is None:
+            break
+        params = {"limit": 1, "cursor": str(cursors[-1])}
+
+    assert pages == [[str(pros[n].profile_id)] for n in (0, 2, 3)]
+    assert cursors[-1] is None
+
+
+@pytest.mark.parametrize("body", [APPROVE, REJECT], ids=["approved", "rejected"])
+async def test_a_deleted_pro_cannot_be_approved_or_rejected(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    queue: RecordingQueue,
+    body: dict[str, str],
+) -> None:
+    pro, _, _ = await ready_pro(db_session, payouts_enabled=True)
+    await delete_pro(db_session, pro)
+    before = await decision_fields(db_session, pro)
+
+    response = await db_client.post(decision_url(pro), json=body, headers=world.agent.headers)
+
+    assert (response.status_code, response.json()) == (409, PRO_DELETED)
+    assert await decision_fields(db_session, pro) == before
+    assert await audit_rows(db_session) == []
+    assert queue.jobs == {}
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(ProVerificationStatus.APPROVED, APPROVE), (ProVerificationStatus.REJECTED, REJECT)],
+    ids=["approved", "rejected"],
+)
+async def test_a_decided_deleted_pro_refuses_even_a_replay(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    queue: RecordingQueue,
+    status: ProVerificationStatus,
+    body: dict[str, str],
+) -> None:
+    pro = await make_pro(db_session, status=status)
+    await db_session.execute(
+        update(ProProfile)
+        .where(ProProfile.id == pro.profile_id)
+        .values(
+            rejection_reason=body.get("reason"), reviewed_at=func.now(), reviewed_by=world.admin.id
+        )
+    )
+    await delete_pro(db_session, pro)
+    before = await decision_fields(db_session, pro)
+    other = {**REJECT} if status == ProVerificationStatus.APPROVED else {**APPROVE}
+
+    replay = await db_client.post(decision_url(pro), json=body, headers=world.agent.headers)
+    change = await db_client.post(decision_url(pro), json=other, headers=world.agent.headers)
+
+    assert (replay.status_code, replay.json()) == (409, PRO_DELETED)
+    assert (change.status_code, change.json()) == (409, PRO_DELETED)
+    assert await decision_fields(db_session, pro) == before
+    assert await audit_rows(db_session) == []
+    assert queue.jobs == {}
+
+
+async def test_a_deleted_pros_document_review_is_404(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    pro = await make_pro(db_session)
+    document = await add_document(db_session, pro, ProDocumentType.ID)
+    await delete_pro(db_session, pro)
+
+    for body in (APPROVE, REJECT):
+        response = await db_client.post(
+            review_url(pro, document), json=body, headers=world.agent.headers
+        )
+        assert (response.status_code, response.json()) == (404, DOCUMENT_NOT_FOUND)
+    assert await audit_rows(db_session) == []
+
+
+async def test_the_detail_of_a_deleted_pro_is_still_audited(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    pro = await make_pro(db_session, first_name=FIRST, last_name=LAST)
+    await add_document(db_session, pro, ProDocumentType.ID)
+    await delete_pro(db_session, pro)
+
+    response = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.admin.headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["pro_deleted"], body["legal_name"], body["verification_status"]) == (
+        True,
+        None,
+        "pending",
+    )
+    assert (body["documents"], body["history"]) == ([], [])
+    assert await audit_rows(db_session) == [
+        AuditRow(
+            actor_user_id=world.admin.id,
+            action="pro_profile.read_for_review",
+            entity_type="pro_profile",
+            entity_id=pro.profile_id,
+            before={},
+            after={"documents": 0, "document_ids": ""},
+            reason=None,
+        )
+    ]

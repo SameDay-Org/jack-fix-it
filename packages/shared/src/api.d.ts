@@ -496,8 +496,9 @@ export interface paths {
          * List pros by verification status (staff)
          * @description The pros in one verification status (pending when left out), newest profile first, for
          *     the BDC and admins: first name and last initial, categories, how many ZIPs they serve and
-         *     their documents by status, plus how many pros each status has. Never an email, a phone, a
-         *     last name or an address.
+         *     their documents by status, plus how many pros each status has. Pending, the work to do,
+         *     leaves out pros who deleted their account, in its items and its count; approved and
+         *     rejected keep them (`pro_deleted`). Never an email, a phone, a last name or an address.
          */
         get: operations["staff_list_pros_v1_admin_pros_get"];
         put?: never;
@@ -9933,6 +9934,15 @@ export interface operations {
             };
             /** @description pro_not_found: no pro profile with this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description pro_deleted: the pro deleted their account; their profile is never decided again, whatever its status, the same decision again included. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

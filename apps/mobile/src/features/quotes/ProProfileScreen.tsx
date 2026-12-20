@@ -113,6 +113,8 @@ export function ProProfileScreen() {
                 price: formatMoney(quote.amount_cents),
               })}
               size="lg"
+              // The price must never be cut: at a large font size the label takes a second line.
+              wrap
               onPress={() => push(acceptHref(requestId, quote.id))}
               testID="pro-profile-accept"
             />

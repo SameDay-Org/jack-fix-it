@@ -71,6 +71,7 @@ def settings() -> Settings:
 
 
 CAP: Final = 2
+DAY_CAP: Final = 3  # above CAP: the hour's cap is the one a test reaches, unless it says the day
 UNAVAILABLE: Final = {
     "error": {
         "code": "support_unavailable",
@@ -84,8 +85,37 @@ CAPPED: Final = make_settings(
     support_public_ticket_limit=LIMIT,
     support_public_ticket_window_seconds=WINDOW_SECONDS,
     support_public_confirmation_hourly_cap=CAP,
+    support_public_confirmation_daily_cap=DAY_CAP,
     rate_limit_timeout_seconds=0.2,
 )
+# The day's cap reached first: the hour's is far above it.
+DAY_CAPPED: Final = make_settings(
+    **TEST_WEB_SERVICE_SETTINGS,
+    support_public_ticket_limit=LIMIT,
+    support_public_ticket_window_seconds=WINDOW_SECONDS,
+    support_public_confirmation_hourly_cap=DAY_CAP + 10,
+    support_public_confirmation_daily_cap=DAY_CAP,
+    rate_limit_timeout_seconds=0.2,
+)
+
+
+class RecordingLimiter:
+    """A counting limiter that remembers every hit: (scope, window) in order."""
+
+    def __init__(self) -> None:
+        self.counts: dict[tuple[str, str], int] = {}
+        self.windows: list[tuple[str, int]] = []
+
+    def count(self, scope: str) -> int:
+        return len([w for w in self.windows if w[0] == scope])
+
+    async def hit(
+        self, scope: str, identifier: str, *, limit: int, window_seconds: int
+    ) -> RateLimitResult:
+        self.windows.append((scope, window_seconds))
+        seen = self.counts.get((scope, identifier), 0) + 1
+        self.counts[(scope, identifier)] = seen
+        return RateLimitResult(allowed=seen <= limit, retry_after_seconds=1)
 
 
 class BrokenLimiter:
@@ -417,6 +447,102 @@ async def test_past_the_hourly_cap_the_ticket_is_stored_and_no_confirmation_is_s
     assert {getattr(r, "ticket_id", None) for r in reached} == {
         response.json()["id"] for response in responses[CAP:]
     }
+    assert {getattr(r, "window", None) for r in reached} == {"hour"}
+
+
+@pytest.mark.parametrize("settings", [DAY_CAPPED])
+async def test_past_the_daily_cap_the_ticket_is_stored_and_no_confirmation_is_sent(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The day's cap is reached while the hour's is not (#753): the ticket stands, the visitor
+    gets the 201, no email goes, and the warning names the window and carries no address."""
+    caplog.set_level(logging.INFO)
+    emails = [f"d{n}.753@example.com" for n in range(DAY_CAP + 2)]
+
+    responses = [
+        await db_client.post(PATH, json=body(email=email), headers=visitor(f"203.0.113.{n}"))
+        for n, email in enumerate(emails, start=120)
+    ]
+
+    assert [r.status_code for r in responses] == [201] * (DAY_CAP + 2)
+    assert len(await tickets(db_session)) == DAY_CAP + 2
+    assert [sent.to for sent in sender.sent] == emails[:DAY_CAP]
+    reached = [r for r in caplog.records if r.message == "support_confirmation_cap_reached"]
+    assert [getattr(r, "window", None) for r in reached] == ["day"] * 2
+    assert {getattr(r, "ticket_id", None) for r in reached} == {
+        response.json()["id"] for response in responses[DAY_CAP:]
+    }
+    assert all(leak.lower() not in logged(caplog).lower() for leak in (*LEAKS, *emails))
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_the_day_counts_only_the_emails_the_hour_let_through(
+    app: FastAPI, db_client: httpx.AsyncClient, sender: FakeSender
+) -> None:
+    """Once the hour refuses, the day's counter is not touched: refused attempts must not use
+    up the day for the legitimate visitors of the next hour."""
+    limiter = RecordingLimiter()
+    app.dependency_overrides[get_rate_limiter] = lambda: limiter
+
+    for n in range(CAP + 3):
+        await db_client.post(
+            PATH, json=body(email=f"h{n}.753@example.com"), headers=visitor(f"203.0.114.{n}")
+        )
+
+    assert limiter.count("support_public_confirmation") == CAP + 3
+    assert limiter.count("support_public_confirmation_day") == CAP
+    assert len(sender.sent) == CAP
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_below_both_caps_one_slot_of_each_is_spent_per_confirmation(
+    app: FastAPI, db_client: httpx.AsyncClient, sender: FakeSender
+) -> None:
+    limiter = RecordingLimiter()
+    app.dependency_overrides[get_rate_limiter] = lambda: limiter
+
+    response = await db_client.post(PATH, json=body(), headers=visitor("203.0.113.41"))
+
+    assert response.status_code == 201
+    assert [sent.to for sent in sender.sent] == [EMAIL]
+    assert limiter.count("support_public_confirmation") == 1
+    assert limiter.count("support_public_confirmation_day") == 1
+    windows = {
+        scope: window
+        for scope, window in limiter.windows
+        if scope.startswith("support_public_confirmation")
+    }
+    assert windows == {
+        "support_public_confirmation": 3_600,
+        "support_public_confirmation_day": 86_400,
+    }
+
+
+@pytest.mark.parametrize("settings", [CAPPED])
+async def test_when_the_daily_cap_cannot_be_counted_no_email_goes(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Only the day's count breaks (the hour's and the visitor limits answer): fails closed for
+    the email, the ticket is stored."""
+    app.dependency_overrides[get_rate_limiter] = lambda: BrokenLimiter(
+        only="support_public_confirmation_day"
+    )
+    caplog.set_level(logging.INFO)
+
+    response = await db_client.post(PATH, json=body(), headers=visitor("203.0.113.61"))
+
+    assert response.status_code == 201
+    assert len(await tickets(db_session)) == 1
+    assert sender.sent == []
+    [reached] = [r for r in caplog.records if r.message == "support_confirmation_cap_reached"]
+    assert getattr(reached, "window", None) == "day"
 
 
 @pytest.mark.parametrize("settings", [CAPPED])
@@ -430,15 +556,21 @@ async def test_below_the_hourly_cap_every_confirmation_goes(
 
 
 @pytest.mark.parametrize("settings", [CAPPED])
-async def test_a_filled_honeypot_takes_no_slot_of_the_cap(
-    db_client: httpx.AsyncClient, sender: FakeSender
+async def test_a_filled_honeypot_takes_no_slot_of_either_cap(
+    app: FastAPI, db_client: httpx.AsyncClient, sender: FakeSender
 ) -> None:
+    default_limiter = app.dependency_overrides[get_rate_limiter]
+    limiter = RecordingLimiter()
+    app.dependency_overrides[get_rate_limiter] = lambda: limiter
     for n in range(CAP + 1):
         await db_client.post(
             PATH,
             json=body(website="https://spam.example", email=f"bot{n}@example.com"),
             headers=visitor(f"203.0.113.{n + 50}"),
         )
+    assert limiter.count("support_public_confirmation") == 0
+    assert limiter.count("support_public_confirmation_day") == 0
+    app.dependency_overrides[get_rate_limiter] = default_limiter
 
     response = await db_client.post(PATH, json=body(), headers=visitor("203.0.113.99"))
 
