@@ -283,9 +283,10 @@ describe("the KPI page while it loads", () => {
     const html = decoded(renderToStaticMarkup(await KpisLoading()));
 
     expect(html).toMatch(/^<div aria-busy="true"/);
-    expect(html).toContain(`<p role="status" class="text-sm text-gray-500">${loading}</p>`);
-    expect(html.match(/<li /g)).toHaveLength(10);
-    expect(html).toContain("motion-safe:animate-pulse");
+    expect(html).toContain(`<span role="status">${loading}</span>`);
+    expect(html.match(/<h1/g)).toHaveLength(1);
+    expect(html.match(/aria-hidden="true" data-skeleton="stat"/g)).toHaveLength(10);
+    expect(html.match(/aria-hidden="true" data-skeleton="card"/g)).toHaveLength(2);
     expect(metricsRequests()).toEqual([]);
   });
 });

@@ -7,118 +7,212 @@ import {
   ListTodo,
   LogOut,
   Scale,
+  type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { cookies } from "next/headers";
+import { Suspense, type ReactNode } from "react";
 
+import { Toaster } from "@/components/panel/toast";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { ErrorCopyProvider } from "@/features/site/error-copy";
 import { panelErrorCopy } from "@/features/site/error-copy-server";
+import { siteFont } from "@/features/site/font";
+import { Wordmark } from "@/features/site/wordmark";
+import { locales } from "@/i18n/config";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { apiGet } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 
 import { logout } from "../logout/actions";
-import { DISPUTES_PATH } from "./disputes/disputes";
-import { FOLLOWUPS_PATH } from "./followups/followups";
-import { KPIS_PATH } from "./kpis/range";
+import { Breadcrumbs } from "./breadcrumbs";
+import { LastUpdated } from "./last-updated";
+import { NAV_GROUPS, type SectionId } from "./nav";
+import { NavBadge } from "./nav-badge";
 import { NavLink } from "./nav-link";
-import { PROS_PATH } from "./pros/pros";
-import { QUEUE_PATH } from "./queue/queue";
-import { SUPPORT_PATH } from "./support/tickets";
+import { NavProgress } from "./nav-progress";
+import { RAIL_COOKIE, RAIL_ON } from "./rail";
+import { ShellBody, ShellFrame } from "./shell-frame";
+import { Shortcuts } from "./shortcuts";
+import { DrawerButton, DrawerClose, RailToggle, Sidebar } from "./sidebar";
+import { LanguageSwitch, UserMenu } from "./user-menu";
+
+const ICONS: Record<SectionId, LucideIcon> = {
+  home: House,
+  queue: ListTodo,
+  followups: CalendarClock,
+  pros: BadgeCheck,
+  support: LifeBuoy,
+  disputes: Scale,
+  kpis: ChartLine,
+};
 
 /** The reader's open follow-ups due by tonight, for the nav badge; none when the API cannot say. */
-async function dueToday(): Promise<number> {
+async function dueToday(): Promise<number | null> {
   try {
     return (await apiGet("/v1/admin/followups/summary", await staffAuth())).due_today;
   } catch {
-    return 0;
+    return null;
   }
 }
 
 /**
  * The panel shell: every page under it requires a staff session (requireStaff, checked against
- * the API on each request). The sidebar lists only pages that exist.
+ * the API on each request). A navy sidebar (a drawer on a small screen), a slim top bar, and
+ * the page. It is a server component; what needs the browser is in small client components
+ * (the frame's state, the sidebar's drawer, the shortcuts, the progress bar, the account menu).
+ * The design language is docs/design/panel.md.
  */
 export default async function PanelLayout({ children }: { children: ReactNode }) {
   const user = await requireStaff();
   const locale = toLocale(user.locale);
   const t = await getT(locale);
   const role = user.role === "admin" ? t("admin.roles.admin") : t("admin.roles.agent");
+  const name = [user.first_name, user.last_name].filter(Boolean).join(" ").trim() || user.email;
+  const rail = (await cookies()).get(RAIL_COOKIE)?.value === RAIL_ON;
   const due = await dueToday();
+  // A section's live count: the follow-ups due now. The home's comes with its own endpoint.
+  const badges: Partial<Record<SectionId, ReactNode>> = {
+    followups: (
+      <NavBadge
+        count={due}
+        label={t("admin.nav.followupsDue", { count: due ?? 0 })}
+        locale={locale}
+      />
+    ),
+  };
+  const sections = NAV_GROUPS.flatMap((group) => group.sections).map((section) => ({
+    ...section,
+    label: t(`admin.nav.${section.id}`),
+  }));
 
   return (
-    <div lang={locale} className="min-h-dvh bg-gray-50 md:flex">
-      <aside className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-navy-900 px-4 py-3 text-white md:min-h-dvh md:w-64 md:shrink-0 md:flex-col md:flex-nowrap md:items-stretch md:gap-8 md:px-5 md:py-8">
-        <p className="text-lg font-bold whitespace-nowrap md:whitespace-normal">
-          {t("brand.name")} <span className="text-green-500">{t("admin.title")}</span>
-        </p>
-        {/* Wraps on a phone: the links are wider than a 320 px screen in English and Spanish. */}
-        <nav
-          aria-label={t("admin.nav.label")}
-          className="flex flex-wrap gap-2 md:flex-col md:flex-nowrap"
-        >
-          <NavLink href="/admin" exact>
-            <House aria-hidden className="size-4" />
-            {t("admin.nav.home")}
-          </NavLink>
-          <NavLink href={QUEUE_PATH}>
-            <ListTodo aria-hidden className="size-4" />
-            {t("admin.nav.queue")}
-          </NavLink>
-          <NavLink href={FOLLOWUPS_PATH}>
-            <CalendarClock aria-hidden className="size-4" />
-            {t("admin.nav.followups")}
-            {due > 0 ? (
-              <>
-                <span
-                  aria-hidden
-                  data-due={due}
-                  className="ml-auto inline-flex min-w-6 items-center justify-center rounded-pill bg-warning px-2 text-xs font-bold text-navy-900"
-                >
-                  {due}
-                </span>
-                <span className="sr-only">{t("admin.nav.followupsDue", { count: due })}</span>
-              </>
-            ) : null}
-          </NavLink>
-          <NavLink href={PROS_PATH}>
-            <BadgeCheck aria-hidden className="size-4" />
-            {t("admin.nav.pros")}
-          </NavLink>
-          <NavLink href={SUPPORT_PATH}>
-            <LifeBuoy aria-hidden className="size-4" />
-            {t("admin.nav.support")}
-          </NavLink>
-          <NavLink href={DISPUTES_PATH}>
-            <Scale aria-hidden className="size-4" />
-            {t("admin.nav.disputes")}
-          </NavLink>
-          <NavLink href={KPIS_PATH}>
-            <ChartLine aria-hidden className="size-4" />
-            {t("admin.nav.kpis")}
-          </NavLink>
+    <ShellFrame
+      initialRail={rail}
+      lang={locale}
+      className={`${siteFont.className} min-h-dvh bg-panel-canvas text-panel-ink lg:flex`}
+    >
+      <a
+        href="#panel-main"
+        className="sr-only rounded-pill bg-panel-raised px-4 py-3 text-sm font-semibold text-panel-ink shadow-panel-overlay outline-none focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus-visible:ring-2 focus-visible:ring-panel-brand-ink"
+      >
+        {t("admin.shell.skip")}
+      </a>
+      <Suspense>
+        <NavProgress />
+      </Suspense>
+      <Sidebar label={t("admin.nav.label")}>
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-panel-nav-line pr-2 pl-6 rail:justify-center rail:px-0">
+          <p className="flex min-w-0 flex-col leading-tight rail:hidden">
+            <span className="truncate font-extrabold tracking-tight">
+              <Wordmark name={t("brand.name")} />
+            </span>
+            <span className="truncate text-xs text-panel-nav-muted">{t("admin.title")}</span>
+          </p>
+          <RailToggle
+            collapse={t("admin.shell.rail.collapse")}
+            expand={t("admin.shell.rail.expand")}
+          />
+          <DrawerClose label={t("admin.shell.menu.close")} />
+        </div>
+        <nav aria-label={t("admin.nav.label")} className="flex flex-1 flex-col gap-4 px-3 py-4">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.id} className="flex flex-col gap-1">
+              <p
+                id={`panel-nav-${group.id}`}
+                className="px-3 text-xs font-semibold tracking-wide text-panel-nav-muted uppercase rail:sr-only"
+              >
+                {t(`admin.shell.groups.${group.id}`)}
+              </p>
+              <ul aria-labelledby={`panel-nav-${group.id}`} className="flex flex-col gap-1">
+                {group.sections.map(({ id, key, ...place }) => {
+                  const Icon = ICONS[id];
+                  return (
+                    <li key={id}>
+                      <NavLink
+                        place={place}
+                        icon={<Icon aria-hidden className="size-5 shrink-0" />}
+                        label={t(`admin.nav.${id}`)}
+                        shortcut={key}
+                        badge={badges[id]}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
         </nav>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 shadow-[0_4px_16px_rgb(1_23_46/0.06)] md:px-8">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="truncate text-sm font-semibold">{user.email}</span>
-            <Badge>{role}</Badge>
-          </div>
-          <form action={logout}>
-            <Button type="submit" variant="secondary" size="sm">
-              <LogOut aria-hidden />
-              {t("admin.logout")}
-            </Button>
-          </form>
+        {/* Not hidden as a whole: the list it opens (a dialog) lives in it, at any width. */}
+        <div className="border-panel-nav-line px-3 lg:border-t lg:py-2">
+          <Shortcuts
+            routes={sections.map(({ key, href, label }) => ({
+              key,
+              href,
+              label: t("admin.shell.shortcuts.goTo", { section: label }),
+            }))}
+            text={{
+              title: t("admin.shell.shortcuts.title"),
+              open: t("admin.shell.shortcuts.open"),
+              close: t("admin.shell.shortcuts.close"),
+              help: t("admin.shell.shortcuts.help"),
+              then: t("admin.shell.shortcuts.then"),
+            }}
+          />
+        </div>
+      </Sidebar>
+      <ShellBody className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b border-panel-line bg-panel-raised px-4 md:px-8">
+          <DrawerButton label={t("admin.shell.menu.open")} />
+          <Breadcrumbs
+            label={t("admin.shell.breadcrumbs")}
+            sections={sections.map(({ href, exact, also, label }) => ({
+              href,
+              exact,
+              also,
+              label,
+            }))}
+          />
+          <LastUpdated locale={locale} text={t("admin.shell.updated", { when: "{when}" })} />
+          <UserMenu label={t("admin.shell.account")} name={name}>
+            <div className="flex flex-col gap-1 px-4 py-3">
+              <p className="text-sm font-semibold break-words">{name}</p>
+              {name === user.email ? null : (
+                <p className="text-xs break-all text-panel-muted">{user.email}</p>
+              )}
+              <Badge variant="muted" className="mt-1 self-start bg-panel-sunken">
+                {role}
+              </Badge>
+            </div>
+            <div className="border-t border-panel-line">
+              <LanguageSwitch
+                locale={locale}
+                label={t("site.language.label")}
+                languages={locales.map((value) => ({ value, name: t(`site.language.${value}`) }))}
+                error={t("admin.shell.languageError")}
+              />
+            </div>
+            <form action={logout} className="border-t border-panel-line p-2">
+              <button
+                type="submit"
+                className="flex h-12 w-full items-center gap-3 rounded-sm px-2 text-sm font-semibold text-panel-ink outline-none hover:bg-panel-sunken focus-visible:ring-2 focus-visible:ring-panel-brand-ink lg:h-10"
+              >
+                <LogOut aria-hidden className="size-4 shrink-0" />
+                {t("admin.logout")}
+              </button>
+            </form>
+          </UserMenu>
         </header>
-        <main className="flex-1 px-4 py-6 md:px-8 md:py-8">
+        <main
+          id="panel-main"
+          tabIndex={-1}
+          className="flex-1 px-4 py-6 outline-none md:px-8 md:py-8"
+        >
           {/* A page that fails keeps the frame and speaks the staff member's language (#462). */}
           <ErrorCopyProvider copy={panelErrorCopy(t)}>{children}</ErrorCopyProvider>
         </main>
-      </div>
-    </div>
+      </ShellBody>
+      <Toaster dismissLabel={t("admin.shell.dismiss")} />
+    </ShellFrame>
   );
 }

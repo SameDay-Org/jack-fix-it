@@ -261,12 +261,15 @@ describe("disputes page", () => {
 });
 
 describe("disputes loading state", () => {
-  it("shows the title and gray rows, still under Reduce Motion", async () => {
+  it("shows the page's own heading and gray rows, hidden from a screen reader", async () => {
     api(() => Response.json({ disputes: [] }));
     const page = decoded(renderToStaticMarkup(await DisputesLoading()));
     expect(page).toContain('aria-busy="true"');
-    expect(page).toMatch(/<p role="status"[^>]*>Loading disputes…<\/p>/);
-    expect(page.match(/motion-safe:animate-pulse/g)?.length).toBeGreaterThanOrEqual(6);
-    expect(page).not.toMatch(/ animate-pulse/);
+    // The same heading as the page, so it does not move when the list arrives.
+    expect(page).toMatch(/<h1[^>]*>Disputes<\/h1>/);
+    expect(page).toContain('<span role="status">Loading disputes…</span>');
+    expect(page.match(/<li aria-hidden="true" data-skeleton="row"/g)).toHaveLength(6);
+    // Only the sheen moves, and the panel's one Reduce Motion rule stops it (theme/panel.css).
+    expect(page).not.toMatch(/animate-(pulse|spin|bounce)/);
   });
 });

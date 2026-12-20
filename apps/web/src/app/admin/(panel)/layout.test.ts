@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FakeCookieJar, RedirectSignal, routeFetch } from "@/lib/test-helpers";
+import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar, path } = vi.hoisted(() => ({
   jar: { current: null as unknown },
@@ -19,18 +21,26 @@ vi.mock("next/navigation", async () => {
       throw new Signal(url);
     },
     usePathname: () => path.current,
+    useSearchParams: () => new URLSearchParams(),
+    useRouter: () => ({ push: () => {} }),
   };
 });
+// next/font runs in Next's compiler only: here a class name stands in for the site's font.
+vi.mock("next/font/local", () => ({ default: () => ({ className: "site-font" }) }));
 
-import { decoded, me, signIn } from "./support/support-test-helpers";
 import PanelLayout from "./layout";
+import { NavBadge } from "./nav-badge";
+import { RAIL_COOKIE } from "./rail";
+import { decoded, signIn } from "./support/support-test-helpers";
 
 const fetchMock = vi.fn<typeof fetch>();
+let cookies: FakeCookieJar;
 
 beforeEach(() => {
-  const cookies = new FakeCookieJar();
+  cookies = new FakeCookieJar();
   jar.current = cookies;
   signIn(cookies);
+  path.current = "/admin";
   vi.stubEnv("API_INTERNAL_URL", "http://api.test.invalid:8000");
   vi.stubEnv("API_TIMEOUT_MS", "1000");
   vi.stubGlobal("fetch", fetchMock);
@@ -42,14 +52,23 @@ afterEach(() => {
   fetchMock.mockReset();
 });
 
-async function render(
-  role: "agent" | "admin" | "customer",
-  locale: string,
-  dueToday?: number,
-): Promise<string> {
+type Shown = {
+  role?: "agent" | "admin" | "customer";
+  locale?: string;
+  dueToday?: number;
+  name?: [first: string, last: string];
+};
+
+async function render({
+  role = "agent",
+  locale = "en",
+  dueToday,
+  name,
+}: Shown = {}): Promise<string> {
+  const who = user(role, name ? { locale, first_name: name[0], last_name: name[1] } : { locale });
   fetchMock.mockImplementation(
     routeFetch({
-      "/v1/auth/me": () => me(role, locale),
+      "/v1/auth/me": () => Response.json(who),
       ...(dueToday === undefined
         ? {}
         : { "/v1/admin/followups/summary": () => Response.json({ due_today: dueToday }) }),
@@ -58,102 +77,269 @@ async function render(
   return decoded(renderToStaticMarkup(await PanelLayout({ children: "page" })));
 }
 
+const sidebar = (html: string): string => /<aside[^>]*>(.*?)<\/aside>/.exec(html)?.[1] ?? "";
+const links = (html: string): string[] =>
+  [...sidebar(html).matchAll(/<a [^>]*href="([^"]+)"/g)].map(([, href]) => href);
+const current = (html: string): string[] =>
+  [...sidebar(html).matchAll(/<a aria-current="page" [^>]*href="([^"]+)"/g)].map(
+    ([, href]) => href,
+  );
+/** A section's link in the sidebar, whole. */
+const link = (html: string, href: string): string =>
+  new RegExp(`<a [^>]*href="${href}"[^>]*>.*?</a>`).exec(sidebar(html))?.[0] ?? "";
+
 describe("the panel shell", () => {
-  it.each(["en", "es"])(
-    "lets the navigation wrap on a phone and keeps one column from md up (%s)",
-    async (locale) => {
-      path.current = "/admin/queue";
-      const html = await render("agent", locale);
+  it("lets no one without a staff session see it", async () => {
+    await expect(render({ role: "customer" })).rejects.toBeInstanceOf(RedirectSignal);
+  });
 
-      const nav = /<nav aria-label="([^"]+)" class="([^"]+)">(.*?)<\/nav>/.exec(html);
-      expect(nav).not.toBeNull();
-      const [, , classes, links] = nav ?? [];
-      // The links do not fit a 320 px screen on one line (Gatekeeper round 1 on #418).
-      expect(classes?.split(" ")).toEqual(
-        expect.arrayContaining(["flex", "flex-wrap", "md:flex-col", "md:flex-nowrap"]),
-      );
-      expect(links?.match(/<a /g)).toHaveLength(7);
-      expect(links).toMatch(/<a aria-current="page" [^>]*href="\/admin\/queue"/);
-    },
-  );
-
-  it("lets the Spanish navigation wrap on a phone and keeps one column from md up", async () => {
-    path.current = "/admin/pros";
-    const html = await render("agent", "es");
-
-    const nav = /<nav aria-label="([^"]+)" class="([^"]+)">(.*?)<\/nav>/.exec(html);
-    expect(nav).not.toBeNull();
-    const [, , classes, links] = nav ?? [];
-    // Three links in Spanish do not fit a 320 px screen on one line (Gatekeeper round 1 on #415).
-    expect(classes?.split(" ")).toEqual(
-      expect.arrayContaining(["flex", "flex-wrap", "md:flex-col", "md:flex-nowrap"]),
+  it("has the page's landmarks in reading order: skip link, navigation, banner, main", async () => {
+    const html = await render();
+    const order = ['href="#panel-main"', "<aside", "<nav aria-label=", "<header", "<main"].map(
+      (mark) => html.indexOf(mark),
     );
-    expect(links).toContain("Inicio");
-    expect(links).toContain("Soporte");
-    expect(links).toMatch(/<a aria-current="page" [^>]*href="\/admin\/pros"/);
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html.match(/<main /g)).toHaveLength(1);
+    expect(html.match(/<header /g)).toHaveLength(1);
+    expect(html).toMatch(/<main id="panel-main" tabindex="-1"[^>]*>page<\/main>/);
+    expect(html).toMatch(/<a href="#panel-main"[^>]*>Skip to content<\/a>/);
+    expect(html).toMatch(/<nav aria-label="Panel"/);
+    // The frame carries the language, the panel's motion scope and the site's font.
+    expect(html).toMatch(/^<div data-panel="true"[^>]* lang="en" class="site-font /);
   });
 
   it.each([
-    ["agent", "en", "Disputes"],
-    ["admin", "en", "Disputes"],
-    ["agent", "es", "Disputas"],
-    ["admin", "es", "Disputas"],
-  ] as const)(
-    "links the disputes for an %s (%s), marked when open",
-    async (role, locale, label) => {
-      path.current = "/admin/disputes/2a7d0c4e-1111-4222-8333-944455556666";
-      const html = await render(role, locale);
-      const links = /<nav [^>]*>(.*?)<\/nav>/.exec(html)?.[1] ?? "";
-      expect(links).toMatch(
-        new RegExp(`<a aria-current="page" [^>]*href="/admin/disputes"[^>]*>.*?${label}</a>`),
-      );
-    },
-  );
-
-  it.each([
-    ["agent", "en", "KPIs"],
-    ["admin", "en", "KPIs"],
-    ["agent", "es", "Indicadores"],
-  ] as const)("links the KPIs for an %s (%s), marked when open", async (role, locale, name) => {
-    path.current = "/admin/kpis";
-    const html = await render(role, locale);
-
-    const links = /<nav [^>]*>(.*?)<\/nav>/.exec(html)?.[1] ?? "";
-    expect(links).toMatch(
-      new RegExp(`<a aria-current="page" [^>]*href="/admin/kpis"[^>]*>.*?${name}</a>`),
-    );
-    expect(links.match(/aria-current="page"/g)).toHaveLength(1);
-  });
-
-  it.each([
-    ["agent", "en", "Follow-ups", 3, "3 due today"],
-    ["admin", "en", "Follow-ups", 1, "1 due today"],
-    ["agent", "es", "Seguimientos", 2, "2 para hoy"],
-  ] as const)(
-    "links the follow-ups for an %s (%s), with how many are due today",
-    async (role, locale, label, due, said) => {
-      path.current = "/admin/followups";
-      const html = await render(role, locale, due);
-      const links = /<nav [^>]*>(.*?)<\/nav>/.exec(html)?.[1] ?? "";
-      const link = /<a aria-current="page" [^>]*href="\/admin\/followups"[^>]*>(.*?)<\/a>/.exec(
-        links,
-      );
-      expect(link?.[1]).toContain(label);
-      expect(link?.[1]).toMatch(new RegExp(`aria-hidden="true" data-due="${due}"[^>]*>${due}<`));
-      expect(link?.[1]).toContain(`<span class="sr-only">${said}</span>`);
-    },
-  );
-
-  it("shows no badge when nothing is due, or when the API cannot say", async () => {
-    path.current = "/admin/queue";
-    for (const due of [0, undefined]) {
-      const html = await render("agent", "en", due);
-      expect(html).toContain('href="/admin/followups"');
-      expect(html).not.toContain("data-due=");
+    [
+      "en",
+      ["Work", "People", "Insight"],
+      ["Home", "Queue", "Follow-ups", "Pros", "Support", "Disputes", "KPIs"],
+    ],
+    [
+      "es",
+      ["Trabajo", "Personas", "Análisis"],
+      ["Inicio", "Cola", "Seguimientos", "Profesionales", "Soporte", "Disputas", "Indicadores"],
+    ],
+  ])("groups the sections by what they are for (%s)", async (locale, groups, sections) => {
+    const html = await render({ locale });
+    const nav = /<nav aria-label="[^"]+"[^>]*>(.*?)<\/nav>/.exec(html)?.[1] ?? "";
+    // Each group is a list named by its heading.
+    const lists = [
+      ...nav.matchAll(/<p id="(panel-nav-\w+)"[^>]*>([^<]+)<\/p><ul aria-labelledby="([^"]+)"/g),
+    ];
+    expect(lists.map(([, , heading]) => heading)).toEqual(groups);
+    expect(lists.every(([, id, , by]) => id === by)).toBe(true);
+    expect(
+      nav
+        .split("<ul ")
+        .slice(1)
+        .map((list) => list.match(/<a /g)?.length),
+    ).toEqual([3, 3, 1]);
+    expect(links(html)).toEqual([
+      "/admin",
+      "/admin/queue",
+      "/admin/followups",
+      "/admin/pros",
+      "/admin/support",
+      "/admin/disputes",
+      "/admin/kpis",
+    ]);
+    for (const [index, href] of links(html).entries()) {
+      expect(link(html, href)).toContain(`<span class="truncate">${sections[index]}</span>`);
     }
   });
 
-  it("lets no one without a staff session see the shell", async () => {
-    await expect(render("customer", "en")).rejects.toBeInstanceOf(RedirectSignal);
+  it.each([
+    ["/admin", "/admin"],
+    ["/admin/queue", "/admin/queue"],
+    ["/admin/requests/2a7d0c4e-1111-4222-8333-944455556666", "/admin/queue"],
+    ["/admin/followups", "/admin/followups"],
+    ["/admin/pros/2a7d0c4e-1111-4222-8333-944455556666", "/admin/pros"],
+    ["/admin/support/2a7d0c4e-1111-4222-8333-944455556666", "/admin/support"],
+    ["/admin/disputes/2a7d0c4e-1111-4222-8333-944455556666", "/admin/disputes"],
+    ["/admin/kpis", "/admin/kpis"],
+  ])("on %s marks %s as the open section, and no other", async (at, section) => {
+    path.current = at;
+    expect(current(await render())).toEqual([section]);
+  });
+
+  it("gives every section its shortcut key, hidden until g is pressed", async () => {
+    const html = await render();
+    const keycap = (href: string) =>
+      /<kbd class="([^"]*)" aria-hidden="true">(\w)<\/kbd>/.exec(link(html, href));
+    expect(links(html).map((href) => keycap(href)?.[2])).toEqual([
+      "h",
+      "q",
+      "f",
+      "p",
+      "s",
+      "d",
+      "k",
+    ]);
+    expect(keycap("/admin")?.[1].split(" ")).toEqual(
+      expect.arrayContaining(["hidden", "chord:inline-flex"]),
+    );
+  });
+
+  it.each([
+    ["agent", "en", 3, "3 due today"],
+    ["admin", "en", 1, "1 due today"],
+    ["agent", "es", 2, "2 para hoy"],
+  ] as const)(
+    "shows an %s (%s) how many follow-ups are due today, in figures and in words",
+    async (role, locale, due, said) => {
+      const followups = link(await render({ role, locale, dueToday: due }), "/admin/followups");
+      expect(followups).toMatch(
+        new RegExp(
+          `<span aria-hidden="true" data-count="${due}"[^>]*><span[^>]*>${due}</span></span>`,
+        ),
+      );
+      expect(followups).toContain(`<span class="sr-only">${said}</span>`);
+    },
+  );
+
+  it("shows no badge when nothing is due, when the API cannot say, or for a section without a count", async () => {
+    for (const due of [0, undefined]) {
+      const html = await render({ dueToday: due });
+      expect(links(html)).toContain("/admin/followups");
+      expect(html).not.toContain("data-count=");
+    }
+    // The home's count has no endpoint yet: its slot is simply empty.
+    expect(link(await render({ dueToday: 4 }), "/admin")).not.toContain("data-count=");
+  });
+
+  it("draws the sidebar as the staff member left it: full, or the icon rail", async () => {
+    expect(await render()).toMatch(/^<div data-panel="true" data-rail="off" data-drawer="closed"/);
+    cookies.values.set(RAIL_COOKIE, "1");
+    expect(await render()).toMatch(/^<div data-panel="true" data-rail="on" data-drawer="closed"/);
+    cookies.values.set(RAIL_COOKIE, "0");
+    expect(await render()).toMatch(/^<div data-panel="true" data-rail="off"/);
+  });
+
+  it.each([
+    ["agent", "en", "Agent", "Account"],
+    ["admin", "en", "Admin", "Account"],
+    ["agent", "es", "Agente", "Cuenta"],
+    ["admin", "es", "Administrador", "Cuenta"],
+  ] as const)("has the account menu of an %s (%s)", async (role, locale, said, account) => {
+    const html = await render({ role, locale, name: ["Avery", "Stone"] });
+    const menu = /<details[^>]*>(.*?)<\/details>/.exec(html)?.[1] ?? "";
+    expect(menu).toContain(`<summary aria-label="${account}: Avery Stone"`);
+    expect(menu).toMatch(
+      /<p class="[^"]*">Avery Stone<\/p><p class="[^"]*">staff\.probe@example\.com<\/p>/,
+    );
+    expect(menu).toMatch(new RegExp(`<span class="[^"]*">${said}</span>`));
+    // The language of the account is the pressed one; each is named in its own language.
+    const pressed = /<button[^>]*aria-pressed="true"[^>]*>([^<]+)<\/button>/.exec(menu)?.[1];
+    expect(pressed).toBe(locale === "es" ? "Español" : "English");
+    const other =
+      /<button type="submit" value="(en|es)" lang="\1" aria-pressed="false"[^>]* name="locale">/;
+    expect(other.exec(menu)?.[1]).toBe(locale === "es" ? "en" : "es");
+    expect(menu).toMatch(
+      /<button type="submit"[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>(Log out|Cerrar sesión)<\/button>/,
+    );
+  });
+
+  it("names an account without a name by its email, once", async () => {
+    const html = await render();
+    expect(html).toContain('<summary aria-label="Account: staff.probe@example.com"');
+    expect(html.match(/staff\.probe@example\.com/g)).toHaveLength(3); // the label, the bar, the menu
+  });
+
+  it("does not let an 80-character name widen the bar or the menu", async () => {
+    const long = "N".repeat(40);
+    const html = await render({ name: [long, long] });
+    expect(html).toMatch(
+      new RegExp(
+        `<span aria-hidden="true" class="[^"]*\\btruncate\\b[^"]*">${long} ${long}</span>`,
+      ),
+    );
+    expect(html).toMatch(new RegExp(`<p class="[^"]*\\bbreak-words\\b[^"]*">${long} ${long}</p>`));
+  });
+
+  it("names where the reader is in the top bar", async () => {
+    path.current = "/admin/pros";
+    const html = await render({ locale: "es" });
+    expect(html).toMatch(
+      /<nav aria-label="Estás aquí"[^>]*><ol[^>]*><li[^>]*><span aria-current="page"[^>]*>Profesionales<\/span>/,
+    );
+  });
+
+  it("has the toasts' live regions on every page", async () => {
+    const html = await render();
+    expect(html).toMatch(/<div role="alert"[^>]*><\/div><div role="status"[^>]*><\/div>/);
+  });
+});
+
+describe("NavBadge", () => {
+  it.each([null, undefined, 0, -1])("renders nothing for %s", (count) => {
+    expect(renderToStaticMarkup(createElement(NavBadge, { count, label: "x", locale: "en" }))).toBe(
+      "",
+    );
+  });
+
+  it("shows a count in figures for the eye and in words for a screen reader", () => {
+    const html = renderToStaticMarkup(
+      createElement(NavBadge, { count: 1250, label: "1250 due today", locale: "en" }),
+    );
+    expect(html).toMatch(
+      /^<span aria-hidden="true" data-count="1250"[^>]*><span[^>]*>1,250<\/span><\/span>/,
+    );
+    expect(html).toContain('<span class="sr-only">1250 due today</span>');
+    // Amber is a fill, with ink on it.
+    expect(html).toMatch(/class="[^"]*\bbg-panel-warning\b[^"]*\btext-panel-ink\b/);
+  });
+});
+
+/**
+ * A "use client" file's exports reach a server component as references: a component renders,
+ * a constant or a function silently does not (the rail cookie's name was once read as
+ * `undefined`). The layout runs on the server, so it takes only components from them.
+ */
+describe("the layout's imports", () => {
+  it("takes only components from client files", () => {
+    const here = new URL("./", import.meta.url);
+    const source = readFileSync(new URL("layout.tsx", here), "utf8");
+    const read = (file: URL): string | null => {
+      try {
+        return readFileSync(file, "utf8");
+      } catch {
+        return null;
+      }
+    };
+    const fromClient: string[] = [];
+    for (const [, names, from] of source.matchAll(/import \{([^}]+)\} from "(\.[^"]+)";/g)) {
+      const code = read(new URL(`${from}.tsx`, here)) ?? read(new URL(`${from}.ts`, here));
+      if (!code?.startsWith('"use client"')) continue;
+      fromClient.push(...names.split(",").map((name) => name.trim().replace(/^type /, "")));
+    }
+    expect(fromClient.length).toBeGreaterThan(8);
+    expect(fromClient.filter((name) => !/^[A-Z][a-z]/.test(name))).toEqual([]);
+  });
+});
+
+/** The shell paints with the panel's roles only (docs/design/panel.md), as the kit does. */
+describe("the shell's colors", () => {
+  it("are panel roles, never a deck token", () => {
+    const here = new URL("./", import.meta.url);
+    const files = [
+      "layout",
+      "shell-frame",
+      "sidebar",
+      "nav-link",
+      "nav-badge",
+      "nav-progress",
+      "shortcuts",
+      "breadcrumbs",
+      "last-updated",
+      "user-menu",
+      "template",
+    ];
+    const deck =
+      /\b(bg|text|border|ring|outline|from|via|to|fill|stroke|divide|decoration)-(navy|green|gray|white|black|danger|success|warning)\b/;
+    for (const file of files) {
+      const source = readFileSync(new URL(`${file}.tsx`, here), "utf8");
+      expect(deck.exec(source)?.[0], file).toBeUndefined();
+    }
   });
 });

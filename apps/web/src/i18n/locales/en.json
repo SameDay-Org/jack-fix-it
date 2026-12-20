@@ -548,6 +548,25 @@
       "admin": "Admin"
     },
     "logout": "Log out",
+    "shell": {
+      "skip": "Skip to content",
+      "menu": { "open": "Open the menu", "close": "Close the menu" },
+      "rail": { "collapse": "Collapse the sidebar", "expand": "Expand the sidebar" },
+      "groups": { "work": "Work", "people": "People", "insight": "Insight" },
+      "breadcrumbs": "You are here",
+      "updated": "Updated {{when}}",
+      "account": "Account",
+      "languageError": "The language did not change. Try again.",
+      "dismiss": "Dismiss",
+      "shortcuts": {
+        "open": "Shortcuts",
+        "title": "Keyboard shortcuts",
+        "goTo": "Go to {{section}}",
+        "help": "Show this list",
+        "then": "then",
+        "close": "Close"
+      }
+    },
     "home": {
       "welcome": "Welcome, {{name}}",
       "openQueue": "Open the operations queue"

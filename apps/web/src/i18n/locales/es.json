@@ -548,6 +548,25 @@
       "admin": "Administrador"
     },
     "logout": "Cerrar sesión",
+    "shell": {
+      "skip": "Saltar al contenido",
+      "menu": { "open": "Abrir el menú", "close": "Cerrar el menú" },
+      "rail": { "collapse": "Contraer la barra lateral", "expand": "Expandir la barra lateral" },
+      "groups": { "work": "Trabajo", "people": "Personas", "insight": "Análisis" },
+      "breadcrumbs": "Estás aquí",
+      "updated": "Actualizado {{when}}",
+      "account": "Cuenta",
+      "languageError": "El idioma no cambió. Inténtalo de nuevo.",
+      "dismiss": "Descartar",
+      "shortcuts": {
+        "open": "Atajos",
+        "title": "Atajos de teclado",
+        "goTo": "Ir a {{section}}",
+        "help": "Mostrar esta lista",
+        "then": "luego",
+        "close": "Cerrar"
+      }
+    },
     "home": {
       "welcome": "Te damos la bienvenida, {{name}}",
       "openQueue": "Abrir la cola de operaciones"

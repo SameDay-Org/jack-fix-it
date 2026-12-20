@@ -222,6 +222,8 @@ describe("the follow-ups page", () => {
     api(() => Response.json({ items: [], next_cursor: null }));
     const html = decoded(renderToStaticMarkup(await FollowupsLoading()));
     expect(html).toContain('aria-busy="true"');
-    expect(html).toMatch(/<p role="status"[^>]*>Loading follow-ups…<\/p>/);
+    expect(html).toMatch(/<h1[^>]*>Follow-ups<\/h1>/);
+    expect(html).toContain('<span role="status">Loading follow-ups…</span>');
+    expect(html.match(/<li aria-hidden="true" data-skeleton="row"/g)).toHaveLength(5);
   });
 });
