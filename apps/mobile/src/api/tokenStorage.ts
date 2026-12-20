@@ -52,9 +52,9 @@ export const refreshTokenStorage = {
   /**
    * Writes when `stillWanted()` holds as the write runs; resolves to whether it wrote. A
    * `newSession` (a sign-in, not a refresh) starts clean (#768): an earlier session's sign-out
-   * intent goes first and the session gets its own generation after its token, both best effort.
-   * Either failure leans to a sign-out, never to a restore: a leftover intent names another
-   * generation, and a token stored under the previous generation is ended by that one's intent.
+   * intent is deleted first, and when that fails nothing is written (it rejects), so a new token is
+   * never stored under a leftover intent. The session's generation follows its token, best effort:
+   * a token stored under the previous generation has no intent naming it.
    */
   write: (
     token: string,
@@ -63,7 +63,7 @@ export const refreshTokenStorage = {
   ): Promise<boolean> =>
     serialized(async () => {
       if (!stillWanted()) return false;
-      if (newSession) await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined);
+      if (newSession) await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY);
       await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
       if (newSession) {
         await SecureStore.setItemAsync(

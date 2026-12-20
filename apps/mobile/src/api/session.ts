@@ -258,7 +258,15 @@ async function signIn<P extends SignInPath>(
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
-  if (!(await applyAuth(auth, nextGeneration(), { signIn: true, onboarding }))) {
+  // A store that cannot take the new session (its write, or a leftover sign-out intent's delete,
+  // failed, #768) keeps none of it: the server session is revoked too.
+  const applied = await applyAuth(auth, nextGeneration(), { signIn: true, onboarding }).catch(
+    async (error: unknown) => {
+      await revokeRemote(auth.refresh_token);
+      throw error;
+    },
+  );
+  if (!applied) {
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
@@ -447,7 +455,8 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
   if (!isCurrent(startedIn)) throw new SessionExpiredError("superseded");
   // A logout of the stored session is still to finish (#768): only that logout refreshes it. A
   // start that has not checked the intent yet, or a background one (a location fix), gets nothing.
-  if (intent === "pending" && !isLeaving(startedIn)) throw new SessionExpiredError("superseded");
+  // An intent that cannot be read counts as one, as it does for the restore.
+  if (intent !== "none" && !isLeaving(startedIn)) throw new SessionExpiredError("superseded");
   if (!refreshToken) {
     await signOutIfCurrent(startedIn);
     throw new SessionExpiredError();

@@ -192,6 +192,25 @@ describe("a logout the app was killed in (#768)", () => {
     expect(storedSignOutIntent()).toBe("gen-1");
   });
 
+  it("a refresh with the intent unreadable is refused like a pending one", async () => {
+    seedRefreshToken("refresh-1");
+    seedSignOutIntent("gen-1");
+    serve();
+    const getItem = secureStoreMock.getItemAsync.getMockImplementation();
+    secureStoreMock.getItemAsync.mockImplementation(async (key: string) => {
+      if (key === SIGN_OUT_INTENT_KEY) throw new Error("keychain locked");
+      return (await getItem?.(key)) ?? null;
+    });
+    try {
+      await expect(apiGet(ME, { auth: true })).rejects.toMatchObject(SUPERSEDED);
+    } finally {
+      if (getItem) secureStoreMock.getItemAsync.mockImplementation(getItem);
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sessionStore.getState().status).toBe("restoring");
+  });
+
   it("an intent that cannot be read routes as signed out and deletes nothing", async () => {
     seedRefreshToken("refresh-1");
     seedSignOutIntent("gen-1");
@@ -251,8 +270,23 @@ describe("a sign-in after a lost logout (#768)", () => {
     expect(callsTo(fetchMock, LOGOUT)).toHaveLength(0);
   });
 
-  it("a stale intent for the earlier session (its delete failed) does not sign out the new login", async () => {
-    seedSignOutIntent("gen-old");
+  it("a stale intent for another account does not sign out a new login", async () => {
+    // B's session is stored under its own generation; the intent names an earlier session's.
+    seedRefreshToken("refresh-1");
+    seedSignOutIntent("gen-b", "gen-a");
+    serve();
+
+    await restoreSession();
+
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+    expect(paths()).toEqual([REFRESH]);
+    expect(storedSignOutIntent()).toBeNull(); // the stale one went at that start
+    expect(storedRefreshToken()).toBe("refresh-2");
+  });
+
+  it("a sign-in that cannot delete a leftover intent keeps nothing, and the logout still ends at the next start", async () => {
+    seedRefreshToken("refresh-1");
+    seedSignOutIntent("gen-1"); // an earlier start could not read it, so it is still pending
     serve();
     const deleteItem = secureStoreMock.deleteItemAsync.getMockImplementation();
     secureStoreMock.deleteItemAsync.mockImplementation(async (key: string) => {
@@ -260,20 +294,24 @@ describe("a sign-in after a lost logout (#768)", () => {
       await deleteItem?.(key);
     });
     try {
-      await login({ email: user.email, password: "correct horse battery" });
+      await expect(login({ email: user.email, password: "correct horse battery" })).rejects.toThrow(
+        "keychain busy",
+      );
     } finally {
       if (deleteItem) secureStoreMock.deleteItemAsync.mockImplementation(deleteItem);
     }
-    expect(storedSignOutIntent()).toBe("gen-old"); // still there
-    expect(storedSessionGeneration()).not.toBe("gen-old"); // the new login's own
+    // The new server session is revoked, and nothing of it is on the device or on screen.
+    expect(callBody(callsTo(fetchMock, LOGOUT)[0])).toEqual({ refresh_token: "refresh-5" });
+    expect(storedRefreshToken()).toBe("refresh-1");
+    expect(storedSignOutIntent()).toBe("gen-1");
+    expect(seen.map(({ status }) => status)).not.toContain("signedIn");
 
     newStart();
     await restoreSession();
 
-    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user });
-    expect(callsTo(fetchMock, LOGOUT)).toHaveLength(0);
-    expect(callsTo(fetchMock, DEVICES)).toHaveLength(0);
-    expect(storedSignOutIntent()).toBeNull(); // the stale one went at that start
-    expect(storedRefreshToken()).toBe("refresh-2");
+    expect(paths()).toEqual(["/v1/auth/login", LOGOUT, REFRESH, DEVICES, LOGOUT]);
+    expect(storedRefreshToken()).toBeNull();
+    expect(storedSignOutIntent()).toBeNull();
+    expect(sessionStore.getState()).toEqual(SIGNED_OUT);
   });
 });
