@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { PageHeader } from "@/components/panel/page-header";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
@@ -79,10 +80,7 @@ export default async function DisputesPage({
 
   return (
     <div className="flex max-w-6xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-navy-900">{t("admin.disputes.title")}</h1>
-        <p className="text-sm text-gray-500">{t("admin.disputes.subtitle")}</p>
-      </div>
+      <PageHeader title={t("admin.disputes.title")} description={t("admin.disputes.subtitle")} />
       <nav aria-label={t("admin.disputes.filter.label")} className="flex flex-wrap gap-2">
         {DISPUTE_FILTERS.map((value) => (
           <Link

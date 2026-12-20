@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, Mail, MessageSquare, Phone } from "lucide-reac
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { PanelCrumb } from "@/components/panel/shell-slots";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
@@ -196,6 +197,7 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
       <BackLink label={t("admin.requests.back")} />
       <Card className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
+          <PanelCrumb label={card.public_code} />
           <h1 className="text-2xl font-bold">{card.public_code}</h1>
           <span className="flex flex-wrap items-center gap-2">
             {card.urgency ? <Badge variant="warning">{t("admin.queue.urgent")}</Badge> : null}

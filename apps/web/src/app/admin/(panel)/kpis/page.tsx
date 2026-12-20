@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import Link from "next/link";
 
+import { PageHeader } from "@/components/panel/page-header";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
@@ -21,8 +22,9 @@ import {
   todayIn,
   toRangeQuery,
 } from "./range";
-import { RangeControl, type RangeControlText } from "./range-control";
+import { RangeControl } from "./range-control";
 import { SeriesChart } from "./series-chart";
+import { controlText, formatDay } from "./text";
 
 type Loaded = { data: MetricsOut } | "invalid" | "rate_limited" | "error";
 
@@ -50,34 +52,6 @@ async function loadMetrics(
   }
 }
 
-function controlText(t: TFunction, max: string): RangeControlText {
-  return {
-    label: t("admin.kpis.range.label"),
-    presets: {
-      7: t("admin.kpis.range.presets.7"),
-      30: t("admin.kpis.range.presets.30"),
-      90: t("admin.kpis.range.presets.90"),
-    },
-    custom: t("admin.kpis.range.custom"),
-    from: t("admin.kpis.range.from"),
-    to: t("admin.kpis.range.to"),
-    apply: t("admin.kpis.range.apply"),
-    updating: t("admin.kpis.range.updating"),
-    errors: {
-      missing: t("admin.kpis.range.errors.missing"),
-      order: t("admin.kpis.range.errors.order"),
-      length: t("admin.kpis.range.errors.length", { max }),
-    },
-  };
-}
-
-/** A calendar day as the reader writes it ("Nov 18, 2026"). */
-function formatDay(day: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(
-    new Date(`${day}T00:00:00Z`),
-  );
-}
-
 /**
  * The KPI dashboard (#84) for agents and admins: the plan's exit metrics over a range of whole
  * days in the business time zone, from `GET /v1/admin/metrics`, read on the server with the
@@ -102,10 +76,7 @@ export default async function KpisPage({
 
   return (
     <div className="flex max-w-5xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-navy-900">{t("admin.kpis.title")}</h1>
-        <p className="text-sm text-gray-500">{t("admin.kpis.subtitle")}</p>
-      </div>
+      <PageHeader title={t("admin.kpis.title")} description={t("admin.kpis.subtitle")} />
       <RangeControl
         preset={
           range.kind === "preset"

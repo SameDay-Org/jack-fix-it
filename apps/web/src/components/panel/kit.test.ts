@@ -3,6 +3,8 @@ import { createElement, type AnchorHTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { element } from "@/lib/test-helpers";
+
 vi.mock("next/link", () => ({
   default: (props: AnchorHTMLAttributes<HTMLAnchorElement>) => createElement("a", props),
 }));
@@ -14,10 +16,12 @@ import { PageHeader } from "./page-header";
 import {
   Skeleton,
   SkeletonCard,
+  SkeletonControl,
   SkeletonLine,
   SkeletonRow,
   SkeletonStat,
   SkeletonTableRow,
+  SkeletonWords,
 } from "./skeleton";
 import { Stat, type StatTone } from "./stat";
 
@@ -182,6 +186,8 @@ describe("Skeleton", () => {
     ["row", createElement(SkeletonRow)],
     ["table-row", createElement(SkeletonTableRow, { columns: 4 })],
     ["card", createElement(SkeletonCard)],
+    ["words", createElement(SkeletonWords, null, "Reason")],
+    ["control", createElement(SkeletonControl, null, "Open")],
   ])("the %s is hidden from a screen reader", (kind, element) => {
     const tag = /^<[a-z]+ [^>]*>/.exec(html(element))?.[0];
     expect(tag).toContain('aria-hidden="true"');
@@ -201,8 +207,11 @@ describe("Skeleton", () => {
   it.each([
     ["xs", 16],
     ["sm", 20],
+    ["base", 24],
+    ["lg", 28],
     ["xl", 28],
     ["2xl", 32],
+    ["3xl", 36],
   ] as const)("a %s line takes its text line's height (%d px)", (size, lineHeight) => {
     const classes = classesOf(html(createElement(SkeletonLine, { size })));
     const px = (prefix: string): number => {
@@ -211,6 +220,45 @@ describe("Skeleton", () => {
       return literal ? Number(literal[1]) : Number(value) * 4;
     };
     expect(px("h") + 2 * px("my")).toBe(lineHeight);
+  });
+
+  it("has one radius: its own, or the one it is given", () => {
+    const radii = (className?: string): string[] =>
+      classesOf(html(createElement(Skeleton, { className }))).filter((name) =>
+        name.startsWith("rounded-"),
+      );
+    expect(radii()).toEqual(["rounded-xs"]);
+    expect(radii("h-9 w-20")).toEqual(["rounded-xs"]);
+    // The site's pill is not a radius `cn` knows: with ours kept beside it, ours would win.
+    expect(radii("h-9 w-20 rounded-pill")).toEqual(["rounded-pill"]);
+    expect(radii("h-80 rounded-md")).toEqual(["rounded-md"]);
+    expect(
+      classesOf(html(element(SkeletonControl, { className: "h-9 rounded-pill" }, "Open"))),
+    ).not.toContain("rounded-xs");
+  });
+
+  it("words hold their place: they are in it, unseen, under a bar", () => {
+    const markup = html(element(SkeletonWords, { className: "text-sm font-bold" }, "Reason"));
+    // As wide as the words, never wider than its row, in the words' own type.
+    expect(classesOf(markup)).toEqual(
+      expect.arrayContaining(["block", "w-fit", "max-w-full", "text-sm", "font-bold"]),
+    );
+    expect(markup).toContain('<span class="invisible">Reason</span>');
+    // The words' box is not the gray block: the bar lies over them, a line's bar high.
+    expect(classesOf(markup)).not.toContain("bg-panel-skeleton");
+    const bar = /<span aria-hidden="true" class="([^"]*)"><\/span>/.exec(markup)?.[1].split(" ");
+    expect(bar).toEqual(expect.arrayContaining(["absolute", "bg-panel-skeleton"]));
+    expect(bar).not.toContain("relative");
+  });
+
+  it("a control holds its place: the whole box is the block, its label unseen in it", () => {
+    const markup = html(
+      element(SkeletonControl, { className: "inline-flex h-9 px-4" }, "Due today"),
+    );
+    expect(classesOf(markup)).toEqual(
+      expect.arrayContaining(["bg-panel-skeleton", "w-fit", "max-w-full", "inline-flex", "h-9"]),
+    );
+    expect(markup).toContain('<span class="invisible">Due today</span>');
   });
 
   it("the row has the list row's box at each density, so the list does not jump", () => {
