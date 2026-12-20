@@ -40,8 +40,10 @@ import { HOUSE_PATH } from "../JobMap";
 
 import type { JobRoute } from "./api";
 import {
+  CAMERA_SETTLE_MS,
   CAMERA_STEP_MS,
   CAMERA_TRANSITION_MS,
+  CLOCK_SLACK_MS,
   FAR_M,
   FOLLOW_ZOOM,
   followPadding,
@@ -206,12 +208,16 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
   const { width } = useWindowDimensions();
+  const map = useRef<ComponentRef<typeof MapView>>(null);
   const camera = useRef<ComponentRef<typeof Camera>>(null);
   const van = useRef<ShapeSource>(null);
   const line = useRef<ShapeSource>(null);
   const pose = useRef<VanPose | null>(null);
   // The camera's zoom as the map last reported it: the van's size on screen follows it.
   const zoom = useRef(FOLLOW_ZOOM);
+  // When that zoom was seen, in ms since the epoch: a report when the map sent it (its own stamp),
+  // a read when it was asked.
+  const zoomSeenAt = useRef(Number.NEGATIVE_INFINITY);
   // The camera's heading, from the map's own reports and what was last asked of it.
   const heading = useRef<number | null>(null);
   // The glide the van is on, the one the camera follows, and when the camera's next step is due:
@@ -379,9 +385,50 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
     zoom.current = at;
     redraw();
   };
+  // Each zoom the map gives, a report or the answer to a read, sizes the van only if it was seen no
+  // earlier than the zoom the van has: either kind can arrive late, after a newer one (#761). Nothing
+  // is seen later than now (give or take CLOCK_SLACK_MS), so a zoom seen later still means the
+  // clock was set back since: that order is lost, and the next zoom is taken rather than the van
+  // kept at its size until the clock catches up.
+  const observeZoom = (at: number, seenAt: number) => {
+    if (Date.now() + CLOCK_SLACK_MS < zoomSeenAt.current) {
+      zoomSeenAt.current = Number.NEGATIVE_INFINITY;
+    }
+    if (!(seenAt >= zoomSeenAt.current)) return;
+    zoomSeenAt.current = seenAt;
+    rescale(at);
+  };
   // It dims and lights up again with the age of its position.
   const restyle = useEffectEvent(redraw);
   useEffect(() => restyle(), [stale]);
+  // The map's report of where a camera move ended can come late or not at all: the map library
+  // drops a report that comes within 10 ms of the one before, and on Android one came 20 s late.
+  // The van then kept the size of the camera before (too small after the first overview, too
+  // large after a refit zoomed in, #761). Once a move the app made is over (a change of mode, the
+  // overview fitted again to a new fix), the van is sized for the zoom the map is at. An answer that
+  // comes once the next move started (the user's own included), or the map was put away, is
+  // dropped: only the read of the latest move may size the van, and then only as `observeZoom`
+  // allows. The camera the user moves needs no read: a gesture is reported as it goes, and the
+  // follow camera's steps keep its zoom.
+  const rezoom = useEffectEvent((at: number, seenAt: number) => observeZoom(at, seenAt));
+  const refitFor = mode === "overview" ? fix.at : null;
+  useEffect(() => {
+    if (!loaded || !active || mode === "free") return;
+    let latest = true;
+    const timer = setTimeout(() => {
+      const seenAt = Date.now();
+      map.current?.getZoom().then(
+        (at) => {
+          if (latest) rezoom(at, seenAt);
+        },
+        () => undefined,
+      );
+    }, transitionMs + CAMERA_SETTLE_MS);
+    return () => {
+      latest = false;
+      clearTimeout(timer);
+    };
+  }, [active, loaded, mode, refitFor, transitionMs]);
 
   // Unwatched in the middle of a glide, the frames stop cutting the line: React's own copy takes
   // it over from where the van stands, so a route that still lands is drawn from there.
@@ -400,6 +447,7 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
   return (
     <View style={{ height }} testID="live-map">
       <MapView
+        ref={map}
         style={{ flex: 1 }}
         styleURL={STANDARD_STYLE_URL}
         accessible={false}
@@ -426,7 +474,7 @@ export function LiveMap({ fix, stale, active, route, height, cards, onUnavailabl
         <CameraGestureObserver
           onCameraChanged={({ nativeEvent }) => {
             heading.current = nativeEvent.properties.heading;
-            rescale(nativeEvent.properties.zoom);
+            observeZoom(nativeEvent.properties.zoom, nativeEvent.timestamp);
             if (nativeEvent.properties.isUserInteraction && !free) setFree(true);
           }}
         />
