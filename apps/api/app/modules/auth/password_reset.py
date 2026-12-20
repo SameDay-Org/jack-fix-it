@@ -2,7 +2,9 @@
 
 - forgot: always 202. The account lookup, the code and the email happen after the response
   (send_code, a background task), so neither the answer nor its timing tells whether an
-  account exists. Only an active account gets a code.
+  account exists. Only an active account gets a code, and not an invited agent who never
+  accepted the invite (#722): their password is one nobody knows, and a reset would let them in
+  without the link; they are answered like an unknown email.
 - reset: the code, the email and the new password. Any problem with the code (none, expired,
   wrong, used, too many tries, unknown or suspended account) is the same 400 invalid_code. A
   success spends the code, stores the new password hash and revokes every session.
@@ -37,6 +39,7 @@ from app.modules.auth import security
 from app.modules.auth.email_copy import password_reset_code_email
 from app.modules.auth.errors import InvalidCodeError, PasswordTooShortError
 from app.modules.auth.repository import RefreshTokenRepository
+from app.modules.staff.repository import StaffInviteRepository
 from app.modules.users.service import UserService
 from app.modules.users.types import UserStatus
 from app.rate_limit import IdentifierHasher, RateLimiter
@@ -162,6 +165,7 @@ class PasswordResetService:
         self._limiter = limiter
         self._users = users
         self._refresh_tokens = RefreshTokenRepository(session)
+        self._invites = StaffInviteRepository(session)
         self._store = store
         self._sender = sender
         self._hasher = hasher
@@ -175,6 +179,9 @@ class PasswordResetService:
         if credentials is None or credentials.account.status is not UserStatus.ACTIVE:
             reason = "unknown_email" if credentials is None else "inactive"
             logger.info("password_reset_not_sent", extra={"reason": reason})
+            return
+        if await self._invites.never_accepted([credentials.account.id]):
+            logger.info("password_reset_not_sent", extra={"reason": "invite_not_accepted"})
             return
         user = credentials.account
         # Ends the read transaction, so no pooled connection waits on Redis or Resend.
@@ -229,6 +236,8 @@ class PasswordResetService:
         if credentials is None or credentials.account.status is not UserStatus.ACTIVE:
             raise InvalidCodeError
         user = credentials.account
+        if await self._invites.never_accepted([user.id]):
+            raise InvalidCodeError
         password_hash = await asyncio.to_thread(security.hash_password, new_password)
         await self._users.update_password_hash(user.id, password_hash)
         await self._refresh_tokens.revoke_all_for_user(user.id, datetime.now(UTC))

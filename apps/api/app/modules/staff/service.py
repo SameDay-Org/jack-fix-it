@@ -12,6 +12,11 @@
   At most STAFF_INVITE_DAILY_LIMIT invites per agent per 24 hours, counted in the database: the
   email account is shared with the password reset codes.
 
+- deactivate / reactivate (#722): one transaction each. A deactivation suspends the agent, ends
+  every session (the access tokens fail at the next request, the refresh tokens at once, the
+  login answers 403 account_suspended) and revokes the open invite, so the link dies. A
+  reactivation only makes the account active again: no session comes back. Both are audited.
+
 Lock order, for every writer of an invite: the agent's users row first (get_for_update), then
 the agent's staff_invites rows. The accept finds the invite by digest without a lock, locks the
 user, then reads the invite again FOR UPDATE.
@@ -48,6 +53,8 @@ from app.modules.auth.errors import PasswordTooShortError
 from app.modules.auth.service import revoke_all_sessions
 from app.modules.staff.email_copy import staff_invite_email
 from app.modules.staff.errors import (
+    AgentAlreadyActiveError,
+    AgentAlreadyInactiveError,
     AgentInactiveError,
     InvalidInviteError,
     InviteNotPendingError,
@@ -109,6 +116,21 @@ def _invite_out(invite: StaffInvite, now: datetime) -> InviteOut:
         sent_at=invite.created_at,
         expires_at=invite.expires_at,
         accepted_at=invite.accepted_at,
+    )
+
+
+def _member_out(
+    account: UserAccount, status: UserStatus, invite: StaffInvite | None, now: datetime
+) -> TeamMemberOut:
+    return TeamMemberOut(
+        id=account.id,
+        first_name=account.first_name,
+        last_name=account.last_name,
+        email=account.email,
+        role=UserRole.ADMIN if account.role is UserRole.ADMIN else UserRole.AGENT,
+        status=status,
+        created_at=account.created_at,
+        invite=_invite_out(invite, now) if invite is not None else None,
     )
 
 
@@ -184,10 +206,9 @@ class StaffInviteService:
             raise AgentInactiveError
         latest = await self._invites.latest_for_user_for_update(agent.id)
         now = datetime.now(UTC)
-        if latest is None or invite_state(latest, now) in (
-            InviteState.ACCEPTED,
-            InviteState.REVOKED,
-        ):
+        # A revoked latest invite is one a deactivation killed (a re-send makes the next one in
+        # the same transaction): the reactivated agent who never accepted needs a new link.
+        if latest is None or invite_state(latest, now) is InviteState.ACCEPTED:
             raise InviteNotPendingError
         await self._enforce_daily_limit(agent.id, now)
         await self._invites.revoke(latest.id, now)
@@ -250,6 +271,20 @@ class StaffInviteService:
             extra={"user_id": str(account.id), "invite_id": str(invite.id)},
         )
 
+    async def deactivate(
+        self, admin: UserAccount, agent_id: uuid.UUID, reason: str | None
+    ) -> TeamMemberOut:
+        """Suspends the agent, ends every session of theirs and kills their open invite link,
+        with one audit row, in one transaction."""
+        return await self._change_status(admin, agent_id, reason, deactivate=True)
+
+    async def reactivate(
+        self, admin: UserAccount, agent_id: uuid.UUID, reason: str | None
+    ) -> TeamMemberOut:
+        """Makes a suspended agent active again, with one audit row. No session comes back: the
+        agent signs in again, and one who never accepted an invite needs a new one."""
+        return await self._change_status(admin, agent_id, reason, deactivate=False)
+
     async def team(self) -> TeamListOut:
         """Every agent and admin, oldest first, each with their latest invite."""
         accounts = await self._users.staff_accounts()
@@ -257,21 +292,56 @@ class StaffInviteService:
         now = datetime.now(UTC)
         return TeamListOut(
             staff=[
-                TeamMemberOut(
-                    id=account.id,
-                    first_name=account.first_name,
-                    last_name=account.last_name,
-                    email=account.email,
-                    role=UserRole.ADMIN if account.role is UserRole.ADMIN else UserRole.AGENT,
-                    status=account.status,
-                    created_at=account.created_at,
-                    invite=_invite_out(latest[account.id], now) if account.id in latest else None,
-                )
+                _member_out(account, account.status, latest.get(account.id), now)
                 for account in accounts
             ]
         )
 
     # --- helpers ------------------------------------------------------------------------------
+
+    async def _change_status(
+        self, admin: UserAccount, agent_id: uuid.UUID, reason: str | None, *, deactivate: bool
+    ) -> TeamMemberOut:
+        await self._require_active_admin(admin)
+        # The users row first, then the invite rows.
+        credentials = await self._users.get_for_update(agent_id)
+        if credentials is None or credentials.account.role is not UserRole.AGENT:
+            raise NotFoundError
+        agent = credentials.account
+        before, after = (
+            (UserStatus.ACTIVE, UserStatus.SUSPENDED)
+            if deactivate
+            else (UserStatus.SUSPENDED, UserStatus.ACTIVE)
+        )
+        if agent.status is not before:
+            if agent.status not in (UserStatus.ACTIVE, UserStatus.SUSPENDED):
+                raise NotFoundError
+            raise AgentAlreadyInactiveError if deactivate else AgentAlreadyActiveError
+        now = datetime.now(UTC)
+        await self._users.set_status(agent.id, after)
+        audited: dict[str, str | None] = {"status": after.value}
+        if deactivate:
+            await revoke_all_sessions(self._session, agent.id)
+            revoked = await self._invites.revoke_open_for_user(agent.id, now)
+            audited["revoked_invite_id"] = None if revoked is None else str(revoked)
+        try:
+            await self._audit.record(
+                Operator(user_id=admin.id, reason=reason),
+                AuditAction.STAFF_DEACTIVATE if deactivate else AuditAction.STAFF_REACTIVATE,
+                AuditEntity(AuditEntityType.USER, agent.id),
+                {"status": before.value},
+                audited,
+            )
+        except OperatorNotAdminError:
+            raise ForbiddenError from None
+        latest = (await self._invites.latest_for_users([agent.id])).get(agent.id)
+        out = _member_out(agent, after, latest, now)
+        await self._session.commit()
+        logger.info(
+            "staff_deactivated" if deactivate else "staff_reactivated",
+            extra={"user_id": str(agent.id), "admin_id": str(admin.id)},
+        )
+        return out
 
     def _invite_url(self) -> str:
         if self._config.panel_invite_url is None:

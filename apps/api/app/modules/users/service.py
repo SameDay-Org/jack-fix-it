@@ -399,6 +399,11 @@ class UserService:
     async def update_password_hash(self, user_id: uuid.UUID, password_hash: str) -> None:
         await self._users.update_password_hash(user_id, password_hash)
 
+    async def set_status(self, user_id: uuid.UUID, status: UserStatus) -> None:
+        """Writes the status in the caller's transaction, which holds the row (get_for_update)
+        and commits (a staff account's deactivation or reactivation, #722)."""
+        await self._users.set_status(user_id, status)
+
     async def stripe_customer_id(self, user_id: uuid.UUID) -> str | None:
         """The user's Stripe Customer id (#58); None until a payment created one."""
         return await self._users.get_stripe_customer_id(user_id)

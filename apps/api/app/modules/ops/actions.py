@@ -124,6 +124,7 @@ from app.modules.requests.errors import InvalidTransitionError
 from app.modules.requests.queue import LockedRequest, RequestQueueReader, RequestStatus
 from app.modules.requests.state_machine import RequestStateMachine, staff_moves
 from app.modules.reviews.service import ReviewConfig
+from app.modules.staff.repository import StaffInviteRepository
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole
 from app.queue import JobQueue
@@ -245,6 +246,7 @@ class OpsActions:
         self._followups = FollowupRepository(session)
         self._categories = CategoryService(session)
         self._users = UserService(session)
+        self._invites = StaffInviteRepository(session)
         self._audit = AuditService(session)
         self._records = OpsRecords(session)
         self._dispatch = DispatchService(session, config.review_publish_after)
@@ -514,14 +516,18 @@ class OpsActions:
         return out
 
     async def staff_members(self, staff: UserAccount) -> StaffList:
-        """The active agents and admins, for the panel's assignee pickers. The caller must be
+        """The active agents and admins, for the panel's assignee pickers, without an invited
+        agent who never accepted the invite (#722: not a team member yet). The caller must be
         active staff now. Ends its transaction."""
         try:
             await self._active(staff)
+            members = await self._users.active_staff()
+            pending = await self._invites.never_accepted([member[0] for member in members])
             return StaffList(
                 staff=[
                     StaffMemberOut(id=user_id, first_name=first, role=role)
-                    for user_id, first, role in await self._users.active_staff()
+                    for user_id, first, role in members
+                    if user_id not in pending
                 ]
             )
         finally:

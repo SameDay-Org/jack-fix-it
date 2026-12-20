@@ -1,17 +1,19 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.config import PASSWORD_MAX_LENGTH
+from app.modules.addresses.schemas import NO_NUL
 from app.modules.auth.schemas import NormalizedEmail
 from app.modules.users.names import PersonName
 from app.modules.users.types import Locale, UserRole, UserStatus
 
 # secrets.token_urlsafe(32): 32 random bytes as unpadded base64url.
 INVITE_TOKEN_PATTERN: Final = r"^[A-Za-z0-9_-]{43}$"  # noqa: S105 - a pattern, not a secret
+REASON_MAX_LENGTH: Final = 500
 
 
 class InviteState(StrEnum):
@@ -86,4 +88,27 @@ class InviteAcceptIn(BaseModel):
             "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and "
             f"{PASSWORD_MAX_LENGTH} characters, as at registration."
         ),
+    )
+
+
+class AgentStatusChangeIn(BaseModel):
+    """The body of a deactivation or a reactivation (#722); the whole body is optional."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: (
+        Annotated[
+            str,
+            StringConstraints(
+                strip_whitespace=True,
+                min_length=1,
+                max_length=REASON_MAX_LENGTH,
+                pattern=NO_NUL,
+            ),
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description=f"Why, in the staff's own words, up to {REASON_MAX_LENGTH} characters: "
+        "kept in the audit log only, never shown to the agent.",
     )
