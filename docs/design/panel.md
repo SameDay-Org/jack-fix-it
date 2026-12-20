@@ -531,7 +531,8 @@ The queue is the pattern (`app/admin/(panel)/queue/`); the other lists follow it
   for the eye; under that each request is a card with the same facts, each with its name
   beside it. The names are in every row for a screen reader at any width.
 - **The whole row is the link** (`ListRow`), one Tab stop per record, and nothing else in the
-  row takes the focus.
+  row takes the focus. A row that takes the focus is scrolled clear of the bars that stay at
+  the top (a scroll margin on its link), so going up the list never lands under them.
 - **Long values wrap** (`wrap`): a name of 80 characters makes its row taller, never wider.
 - **Nothing to show** is an `EmptyState` with the action that helps (clear the filters, back
   to the start); **nothing read** is an `ErrorState` with a retry, and the tabs and the

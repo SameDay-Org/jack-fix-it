@@ -34,7 +34,11 @@ export const LIST =
   "lg:overflow-hidden lg:rounded-md lg:border lg:border-panel-line lg:bg-panel-raised";
 export const HEAD =
   "hidden items-center gap-4 border-b border-panel-line bg-panel-sunken px-4 py-2 text-xs font-semibold tracking-wide uppercase lg:flex";
-export const ROWS = "flex flex-col gap-2 lg:gap-0";
+/**
+ * A row's link that takes the focus is scrolled clear of the top bar and the filters' bar
+ * (56 px and up to 84 px): going up the list with Shift+Tab never lands under them.
+ */
+export const ROWS = "flex flex-col gap-2 lg:gap-0 [&_a]:scroll-mt-40";
 /** One request: a row of the table, or its card (`ListRow` gives the row; this, the card). */
 export const ROW =
   "max-lg:flex-col max-lg:items-stretch max-lg:gap-2 max-lg:rounded-md max-lg:border max-lg:bg-panel-raised max-lg:last:border-b lg:gap-4";
