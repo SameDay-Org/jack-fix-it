@@ -178,7 +178,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           package: androidPackage,
           ...(GOOGLE_SERVICES_JSON ? { googleServicesFile: GOOGLE_SERVICES_JSON } : {}),
           // expo-sensors declares the step counter's permission; the ID card only reads the gyroscope.
-          blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+          // expo-screen-capture declares its screenshot listener's (media read, capture detection);
+          // the app only blocks capture on money screens (FLAG_SECURE, #487), which needs none.
+          blockedPermissions: [
+            "android.permission.ACTIVITY_RECOGNITION",
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.DETECT_SCREEN_CAPTURE",
+          ],
         },
         plugins: [
           "expo-router",
