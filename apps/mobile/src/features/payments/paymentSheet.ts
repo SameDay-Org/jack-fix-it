@@ -20,6 +20,12 @@ import { STRIPE_RETURN_PATH } from "./stripeReturn";
 const MERCHANT_COUNTRY = "US";
 /** Live keys start with this; any other key is Stripe's test mode, and Google Pay's test wallet. */
 const LIVE_KEY_PREFIX = "pk_live_";
+/**
+ * A Stripe publishable key, live or test, as the API checks it too: the only kind of key the sheet
+ * opens with. Any other key never reaches Stripe's native code, whose own check differs by
+ * platform: Android rejects a secret key, iOS only asserts, which a release build skips.
+ */
+const PUBLISHABLE_KEY = /^pk_(?:live|test)_[A-Za-z0-9]+$/;
 
 /**
  * How the sheet ended: `paid` (Stripe confirmed the PaymentIntent); `canceled` (the customer
@@ -67,15 +73,17 @@ type SharedParams = Pick<SetupParams, "merchantDisplayName" | "returnURL" | "app
  * returned. `stillWanted` is asked after every step that waits: once it says no (the session ended,
  * the screen went away) nothing more is opened; `signal` ends the wait for the reset early.
  * Stripe's error text is never passed on, since it may describe the card: only the error's code
- * decides the result. The sheet starts only after the customer resets of earlier sessions succeeded
- * (`sheetCustomer`), and does not open when they could not (`unavailable`); when its own session
- * ends while Stripe is working, the reset is asked for again once Stripe is done.
+ * decides the result. A key that is not a publishable one opens nothing (`unavailable`). The sheet
+ * starts only after the customer resets of earlier sessions succeeded (`sheetCustomer`), and does
+ * not open when they could not (`unavailable`); when its own session ends while Stripe is working,
+ * the reset is asked for again once Stripe is done.
  */
 async function runSheet(
   publishableKey: string,
   params: (shared: SharedParams) => SetupParams,
   { merchantName, stillWanted, signal }: SheetOptions,
 ): Promise<SheetResult> {
+  if (!PUBLISHABLE_KEY.test(publishableKey)) return { kind: "failed", reason: "unavailable" };
   const session = await sheetCustomerReady(signal);
   if (session.kind === "unavailable") return { kind: "failed", reason: "unavailable" };
   if (session.kind === "ended") return { kind: "superseded" };
