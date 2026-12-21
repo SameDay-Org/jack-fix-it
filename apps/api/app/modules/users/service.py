@@ -223,6 +223,15 @@ class UserService:
         user = await self._users.get_by_id_for_share(user_id)
         return _to_account(user) if user else None
 
+    async def get_current_key_shared(self, user_id: uuid.UUID) -> UserAccount | None:
+        """The account as last committed, read now, its row locked FOR KEY SHARE until the
+        transaction ends: an account deletion (get_for_update) cannot start before the caller
+        commits, and one that started first is waited for and seen. Taken before any other
+        row the caller locks, it keeps the deletion's order (the user, then their rows), so
+        the two never deadlock. Nothing else waits for it."""
+        user = await self._users.get_by_id_for_key_share(user_id)
+        return _to_account(user) if user else None
+
     async def credentials(self, user_id: uuid.UUID) -> UserCredentials | None:
         """The account and its password hash, unlocked: an account deletion's password check
         (#97), made before it takes any lock."""

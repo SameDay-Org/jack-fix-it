@@ -1745,6 +1745,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/support/chats/{chat_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one of my conversations with the team (live chat)
+         * @description The conversation and its messages, newest first, each named `me` or `team`, with the
+         *     caller's unread count. Readable in every status: a requested conversation has no messages
+         *     yet. It never moves the read position (POST .../read does) and writes nothing.
+         *
+         *     The poll: pass the last page's `newest_cursor` as `after` to get only the messages stored
+         *     since, newest first; nothing new answers an empty `items`. A page holds at most `limit` of
+         *     them, the oldest: with `more_after` true, ask again at once with its `newest_cursor`.
+         *     `cursor` pages back (older messages) and `after` forward: both together are a 422.
+         */
+        get: operations["read_my_chat_v1_support_chats__chat_id__messages_get"];
+        put?: never;
+        /**
+         * Write in one of my conversations with the team (live chat)
+         * @description Stores the message, trimmed, while the conversation is open, and answers it as stored.
+         *     Only the team reads it.
+         */
+        post: operations["write_in_my_chat_v1_support_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support/chats/{chat_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark one of my conversations read up to a message (live chat)
+         * @description Moves the caller's read position to the message, only forward: an older one, or the
+         *     same again, changes nothing. Allowed in every status.
+         */
+        post: operations["mark_my_chat_read_v1_support_chats__chat_id__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/agents": {
         parameters: {
             query?: never;
@@ -8054,6 +8107,34 @@ export interface components {
              */
             subject: string;
         };
+        /** SupportChatMessageIn */
+        SupportChatMessageIn: {
+            /**
+             * Body
+             * @description The text, trimmed: 1 to 2000 characters. Read by the team only; stored as typed.
+             */
+            body: string;
+        };
+        /** SupportChatMessageOut */
+        SupportChatMessageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** @description me for the caller's own messages, team for the team's (whoever on the team wrote it). */
+            sender: components["schemas"]["SupportChatSender"];
+            /**
+             * Body
+             * @description The text as its writer typed it (trimmed).
+             */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /**
          * SupportChatOut
          * @description One of the caller's conversations with the team.
@@ -8115,11 +8196,63 @@ export interface components {
              */
             unread_total: number;
         };
+        /** SupportChatReadIn */
+        SupportChatReadIn: {
+            /**
+             * Up To
+             * Format: uuid
+             * @description The newest message of this conversation the caller has seen. The read position only moves forward: an older message changes nothing.
+             */
+            up_to: string;
+        };
+        /** SupportChatReadOut */
+        SupportChatReadOut: {
+            /**
+             * Unread Count
+             * @description The caller's unread count in this conversation once the position moved.
+             */
+            unread_count: number;
+        };
+        /**
+         * SupportChatSender
+         * @enum {string}
+         */
+        SupportChatSender: "me" | "team";
         /**
          * SupportChatStatus
          * @enum {string}
          */
         SupportChatStatus: "requested" | "open" | "closed";
+        /** SupportChatThread */
+        SupportChatThread: {
+            /** @description The conversation now: a requested one has no messages yet (the waiting screen), a closed one is read-only. */
+            chat: components["schemas"]["SupportChatOut"];
+            /**
+             * Items
+             * @description Newest first.
+             */
+            items: components["schemas"]["SupportChatMessageOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for older messages. Always null on an `after` page.
+             */
+            next_cursor: string | null;
+            /**
+             * Newest Cursor
+             * @description Pass as `after` on the next poll: the position of the newest message in `items`; on an `after` page with nothing new, the position it was given. Null on an older page (`cursor`) and on the first page of a conversation with no messages.
+             */
+            newest_cursor: string | null;
+            /**
+             * More After
+             * @description True when this `after` page left newer messages out (more than the page size arrived): ask again at once with `newest_cursor`. Always false on other pages.
+             */
+            more_after: boolean;
+            /**
+             * Unread Count
+             * @description The team's messages after the caller's read position in this conversation (all of it, not only this page).
+             */
+            unread_count: number;
+        };
         /** SupportReplyIn */
         SupportReplyIn: {
             /**
@@ -14112,6 +14245,213 @@ export interface operations {
                 headers: {
                     /** @description Seconds until the current limit window ends. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_my_chat_v1_support_chats__chat_id__messages_get: {
+        parameters: {
+            query?: {
+                /** @description Page size; capped. */
+                limit?: number | null;
+                cursor?: string | null;
+                after?: string | null;
+            };
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatThread"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only pros talk to the team here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation of the caller's with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a bad cursor, after or limit, or cursor and after together. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_in_my_chat_v1_support_chats__chat_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportChatMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatMessageOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only pros talk to the team here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation of the caller's with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description support_chat_not_accepted: the team has not accepted the conversation yet; support_chat_closed: the team closed it. Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a body empty, blank or longer than 2000 characters, or a field other than body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many messages in this conversation; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds until the current limit window ends. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    mark_my_chat_read_v1_support_chats__chat_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportChatReadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatReadOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only pros talk to the team here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation of the caller's with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_message: up_to is not a message of this conversation; validation_error: a bad body. */
+            422: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

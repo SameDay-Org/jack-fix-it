@@ -1,3 +1,4 @@
+import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, status
@@ -8,12 +9,22 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.middleware import NoStoreRoute
 from app.modules.auth.permissions import ProUser
-from app.modules.support_chat.models import SUBJECT_MAX_LENGTH
-from app.modules.support_chat.schemas import SupportChatIn, SupportChatOut, SupportChatPage
+from app.modules.support_chat.models import MESSAGE_MAX_LENGTH, SUBJECT_MAX_LENGTH
+from app.modules.support_chat.schemas import (
+    SupportChatIn,
+    SupportChatMessageIn,
+    SupportChatMessageOut,
+    SupportChatOut,
+    SupportChatPage,
+    SupportChatReadIn,
+    SupportChatReadOut,
+    SupportChatThread,
+)
 from app.modules.support_chat.service import SupportChatConfig, SupportChatService
 from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 
-# A pro's own conversations with the team (#733). No HTTP cache keeps a subject or a count.
+# A pro's own conversations with the team (#733, #734). No HTTP cache keeps a subject, a body
+# or a count.
 router = APIRouter(prefix="/support/chats", tags=["support"], route_class=NoStoreRoute)
 
 
@@ -53,9 +64,35 @@ async def limit_chat_creates(
     )
 
 
+async def limit_chat_messages(
+    chat_id: uuid.UUID,
+    user: ProUser,
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """SUPPORT_CHAT_MESSAGE_RATE_LIMIT messages per user per chat per
+    SUPPORT_CHAT_MESSAGE_RATE_WINDOW_SECONDS. It counts every attempt whose body was parsed, a
+    refused one too (a body's 422, a 404, a 409): the limit bounds the attempts, not the
+    messages. A body the JSON parser refuses (a 422 before the route runs) spends no slot, and
+    another role is refused before anything is counted."""
+    await enforce_limit(
+        limiter,
+        "support_chat_message",
+        f"{user.id}:{chat_id}",
+        limit=settings.support_chat_message_rate_limit,
+        window_seconds=settings.support_chat_message_rate_window_seconds,
+        timeout_seconds=settings.rate_limit_timeout_seconds,
+    )
+
+
 _ACCESS: dict[int | str, dict[str, Any]] = {
     status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
     status.HTTP_403_FORBIDDEN: _error("forbidden: only pros talk to the team here."),
+}
+# One chat: the same 404 for another pro's chat as for an unknown id.
+_ONE_CHAT: dict[int | str, dict[str, Any]] = {
+    **_ACCESS,
+    status.HTTP_404_NOT_FOUND: _error("not_found: no conversation of the caller's with this id."),
 }
 
 
@@ -109,3 +146,88 @@ async def start_chat(data: SupportChatIn, user: ProUser, chats: Chats) -> Suppor
     someone on the team accepts it, and writes only then. One conversation at a time: a new
     one can start once the team has closed the last."""
     return await chats.create(user, data)
+
+
+@router.get(
+    "/{chat_id}/messages",
+    response_model=SupportChatThread,
+    summary="Read one of my conversations with the team (live chat)",
+    responses={
+        **_ONE_CHAT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a bad cursor, after or limit, or cursor and after together."
+        ),
+    },
+)
+async def read_my_chat(
+    chat_id: uuid.UUID,
+    user: ProUser,
+    chats: Chats,
+    limit: Limit = None,
+    cursor: Cursor = None,
+    after: Cursor = None,
+) -> SupportChatThread:
+    """The conversation and its messages, newest first, each named `me` or `team`, with the
+    caller's unread count. Readable in every status: a requested conversation has no messages
+    yet. It never moves the read position (POST .../read does) and writes nothing.
+
+    The poll: pass the last page's `newest_cursor` as `after` to get only the messages stored
+    since, newest first; nothing new answers an empty `items`. A page holds at most `limit` of
+    them, the oldest: with `more_after` true, ask again at once with its `newest_cursor`.
+    `cursor` pages back (older messages) and `after` forward: both together are a 422."""
+    return await chats.thread(user, chat_id, limit=limit, cursor=cursor, after=after)
+
+
+@router.post(
+    "/{chat_id}/messages",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SupportChatMessageOut,
+    summary="Write in one of my conversations with the team (live chat)",
+    dependencies=[Depends(limit_chat_messages)],
+    responses={
+        **_ONE_CHAT,
+        status.HTTP_409_CONFLICT: _error(
+            "support_chat_not_accepted: the team has not accepted the conversation yet; "
+            "support_chat_closed: the team closed it. Nothing was written."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            f"validation_error: a body empty, blank or longer than {MESSAGE_MAX_LENGTH} "
+            "characters, or a field other than body."
+        ),
+        status.HTTP_429_TOO_MANY_REQUESTS: {
+            **_error("rate_limited: too many messages in this conversation; retry later."),
+            "headers": {
+                "Retry-After": {
+                    "description": "Seconds until the current limit window ends.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        },
+    },
+)
+async def write_in_my_chat(
+    chat_id: uuid.UUID, data: SupportChatMessageIn, user: ProUser, chats: Chats
+) -> SupportChatMessageOut:
+    """Stores the message, trimmed, while the conversation is open, and answers it as stored.
+    Only the team reads it."""
+    return await chats.send(user, chat_id, data)
+
+
+@router.post(
+    "/{chat_id}/read",
+    response_model=SupportChatReadOut,
+    summary="Mark one of my conversations read up to a message (live chat)",
+    responses={
+        **_ONE_CHAT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "invalid_message: up_to is not a message of this conversation; validation_error: "
+            "a bad body."
+        ),
+    },
+)
+async def mark_my_chat_read(
+    chat_id: uuid.UUID, data: SupportChatReadIn, user: ProUser, chats: Chats
+) -> SupportChatReadOut:
+    """Moves the caller's read position to the message, only forward: an older one, or the
+    same again, changes nothing. Allowed in every status."""
+    return SupportChatReadOut(unread_count=await chats.mark_read(user, chat_id, data.up_to))
