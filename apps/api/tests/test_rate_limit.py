@@ -420,6 +420,28 @@ async def test_ipv4_mapped_client_shares_the_ipv4_bucket(
         assert_rate_limited(await register(plain, email=email(99)))
 
 
+async def test_an_ipv6_client_is_limited_per_64_not_per_address(
+    app: FastAPI, db_client: httpx.AsyncClient, limiter: InMemoryRateLimiter
+) -> None:
+    """#817: a client holding a /64 changes address on every request and still meets the limit;
+    a client in another /64 is not counted with it."""
+
+    def client_from(host: str) -> httpx.AsyncClient:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False, client=(host, 1))
+        return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+
+    async with (
+        client_from("2001:db8:1:2::1") as first,
+        client_from("2001:db8:1:2:abcd:ef01:2345:6789") as same_64,
+        client_from("2001:db8:1:3::1") as other_64,
+    ):
+        for n in range(IP_LIMIT):
+            assert (await register(first, email=email(n))).status_code == 201
+
+        assert_rate_limited(await register(same_64, email=email(98)))
+        assert (await register(other_64, email=email(99))).status_code == 201
+
+
 async def test_email_is_hashed_in_key(
     app: FastAPI,
     db_client: httpx.AsyncClient,

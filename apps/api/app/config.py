@@ -74,16 +74,27 @@ def running_on_railway() -> bool:
 
 
 def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
-    """Whether FORWARDED_ALLOW_IPS trusts any address: `*`, or a network of prefix length 0."""
+    """Whether FORWARDED_ALLOW_IPS trusts every address of a family: `*`, a network of prefix
+    length 0, or networks that together cover one (0.0.0.0/1 with 128.0.0.0/1, ::/1 with 8000::/1,
+    #817): the networks of each family are collapsed first, so a union is a /0 as well. A list
+    that covers less than a whole family (a /1 alone, say) is the operator's to judge: the edge's
+    own range may well be public, so nothing here refuses a routable network."""
+    v4: list[ipaddress.IPv4Network] = []
+    v6: list[ipaddress.IPv6Network] = []
     for entry in (part.strip() for part in forwarded_allow_ips.split(",")):
         if entry == "*":
             return True
         try:
-            if ipaddress.ip_network(entry).prefixlen == 0:
-                return True
+            network = ipaddress.ip_network(entry)
         except ValueError:
             continue
-    return False
+        if isinstance(network, ipaddress.IPv4Network):
+            v4.append(network)
+        else:
+            v6.append(network)
+    return any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(v4)) or any(
+        network.prefixlen == 0 for network in ipaddress.collapse_addresses(v6)
+    )
 
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
