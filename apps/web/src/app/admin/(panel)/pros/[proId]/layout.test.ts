@@ -168,9 +168,9 @@ describe("the pro's page (#781)", () => {
     );
     expect(link).not.toContain("outline-none");
     // A current document's heading takes the focus after its review; an earlier one is text.
-    expect(classesAt(work, /<h3 id="document-[^"]+" tabindex="-1"[^>]*>/)).toContain(
-      "focus-visible:outline-2",
-    );
+    const heading = classesAt(work, /<h3 id="document-[^"]+" tabindex="-1"[^>]*>/);
+    expect(heading).toContain("focus-visible:outline-2");
+    expect(heading).not.toContain("outline-none");
     expect(work.match(/<h3 id="document-/g)).toHaveLength(1);
     expect(work).toMatch(/class="[^"]*\bbg-panel-warning\b[^"]*">Expired<\/span>/);
     expect(work).toMatch(/<h3 id="pro-history" class="[^"]*\buppercase\b/);
@@ -205,6 +205,21 @@ describe("the pro's page (#781)", () => {
       ),
     );
     expect(side).not.toContain("decision-title");
+
+    // Its last decision is still said, in the notice's panel.
+    api(() =>
+      Response.json(
+        pro({
+          pro_deleted: true,
+          reviewed_at: "2026-11-08T09:00:00Z",
+          rejection_reason: "Blurry.",
+        }),
+      ),
+    );
+    const deleted = await page();
+    const notice = deleted.slice(deleted.search(part("side")), deleted.indexOf('id="areas-title"'));
+    expect(words(notice)).toContain(`${en.admin.pros.detail.decided} `);
+    expect(words(notice)).toContain(`${en.admin.pros.detail.reason} Blurry.`);
   });
 
   it("shows the service areas as figures that wrap, and none in one sentence, with no box", async () => {
@@ -267,6 +282,12 @@ describe("the pro page's loading view (#781)", () => {
     }
     expect(html).not.toMatch(/<(button|input|select|textarea)\b/);
     expect(html).not.toMatch(/animate-(pulse|spin|bounce)/);
+    // The creation time takes two lines in a phone's two columns, as the page's does.
+    const created = new RegExp(
+      `<span class="invisible">${joined}</span>(?:(?!<dt).)*?<div class="flex flex-col items-start">(.*?)</div>`,
+    ).exec(html);
+    expect(created?.[1]?.match(/data-skeleton="line"/g)).toHaveLength(2);
+    expect(created?.[1]).toMatch(/<span[^>]*class="[^"]*\bsm:hidden\b[^"]*"[^>]*><\/span>$/);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes(PRO))).toBe(false);
   });
 
