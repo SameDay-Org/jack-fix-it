@@ -16,8 +16,8 @@ import {
   useState,
 } from "react";
 
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/input";
+import { Button } from "@/components/panel/button";
+import { Input, Label, Select, Textarea } from "@/components/panel/field";
 import { useRunning } from "@/lib/public-form/running";
 
 import { FOLLOWUP_NOTE_MAX_LENGTH, NOTE_MAX_LENGTH, type OpsError, type OpsState } from "../ops";
@@ -40,9 +40,6 @@ const Refusals = createContext<((error: OpsError) => void) | null>(null);
  * follow-ups; a follow-up done meanwhile loses its button). `null` clears it.
  */
 const DoneRefusals = createContext<((id: string, error: OpsError | null) => void) | null>(null);
-
-const FIELD =
-  "w-full rounded-md border border-gray-500/30 bg-white px-4 py-3 text-base text-navy-900 outline-none focus-visible:border-green-700 focus-visible:ring-2 focus-visible:ring-green-700/30";
 
 /**
  * One request per press. A request that never answered may have gone through: the card is read
@@ -90,11 +87,11 @@ export type OpsText = {
 function Outcome({ state, pending, text }: { state: OpsState; pending: boolean; text: OpsText }) {
   return (
     <>
-      <p role="status" className="text-sm text-gray-500 empty:hidden">
+      <p role="status" className="text-sm text-panel-muted empty:hidden">
         {pending ? text.saving : state.saved ? text.saved : ""}
       </p>
       {state.error ? (
-        <p role="alert" className="text-sm font-semibold text-danger">
+        <p role="alert" className="text-sm font-semibold text-panel-danger">
           {text.errors[state.error]}
         </p>
       ) : null}
@@ -107,7 +104,7 @@ function Submit({ pending, label }: { pending: boolean; label: string }) {
   return (
     <Button
       type="submit"
-      size="sm"
+      variant="primary"
       aria-disabled={pending ? true : undefined}
       className={pending ? "cursor-default opacity-60" : undefined}
     >
@@ -118,7 +115,7 @@ function Submit({ pending, label }: { pending: boolean; label: string }) {
 
 function Counter({ id, count, max }: { id: string; count: number; max: number }) {
   return (
-    <p id={id} className="text-xs text-gray-500 tabular-nums">
+    <p id={id} className="text-xs text-panel-muted tabular-nums">
       {count} / {max}
     </p>
   );
@@ -224,9 +221,9 @@ export function ActionBar({
   if (!allowed) {
     return (
       <div className="flex flex-col gap-2">
-        <p className="text-sm">{heldText}</p>
+        <p className="text-sm text-panel-ink">{heldText}</p>
         {notice ? (
-          <p role="alert" className="text-sm font-semibold text-danger">
+          <p role="alert" className="text-sm font-semibold text-panel-danger">
             {text.errors[notice]}
           </p>
         ) : null}
@@ -238,9 +235,9 @@ export function ActionBar({
     <Button
       ref={openers[panel]}
       type="button"
-      size="sm"
-      variant={open === panel ? "primary" : "secondary"}
       aria-expanded={open === panel}
+      // The open one reads as pressed in; the form's own button is the accent.
+      className={open === panel ? "border-panel-ink bg-panel-sunken" : undefined}
       aria-controls={`${id}-${panel}`}
       onClick={() => toggle(panel)}
     >
@@ -261,7 +258,7 @@ export function ActionBar({
           <div
             id={`${id}-${open}`}
             onKeyDown={onKeyDown}
-            className="flex flex-col gap-3 rounded-md bg-gray-50 p-4"
+            className="flex flex-col gap-3 border-t border-panel-line pt-4"
           >
             {open === "note" ? (
               <NoteForm action={addNote} text={text} onCancel={close} />
@@ -304,7 +301,7 @@ function Actions({
   return (
     <div className="flex flex-wrap gap-2">
       <Submit pending={pending} label={label} />
-      <Button type="button" size="sm" variant="secondary" onClick={onCancel}>
+      <Button type="button" onClick={onCancel}>
         {cancel}
       </Button>
     </div>
@@ -327,7 +324,7 @@ function NoteForm({
   return (
     <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-2">
       <Label htmlFor={`${id}-body`}>{text.note.label}</Label>
-      <textarea
+      <Textarea
         id={`${id}-body`}
         name="body"
         rows={4}
@@ -336,7 +333,6 @@ function NoteForm({
         value={body}
         onChange={(event) => setBody(event.target.value)}
         aria-describedby={`${id}-count`}
-        className={FIELD}
       />
       <Counter id={`${id}-count`} count={body.length} max={NOTE_MAX_LENGTH} />
       <Actions
@@ -368,19 +364,19 @@ function ClassifyForm({
   return (
     <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-2">
       <Label htmlFor={`${id}-category`}>{text.classify.label}</Label>
-      <select
+      <Select
         id={`${id}-category`}
         name="category_id"
         defaultValue={current ?? categories[0]?.id}
         autoFocus
-        className={`${FIELD} max-w-sm`}
+        className="max-w-sm"
       >
         {categories.map((category) => (
           <option key={category.id} value={category.id}>
             {category.name}
           </option>
         ))}
-      </select>
+      </Select>
       <Actions
         pending={pending}
         label={text.classify.submit}
@@ -412,11 +408,11 @@ function FollowupForm({
   const id = useId();
   return (
     <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-3">
-      <p className="text-sm text-gray-500">{text.followup.zone}</p>
+      <p className="text-sm text-panel-muted">{text.followup.zone}</p>
       <div className="flex flex-wrap gap-3">
         <div className="flex flex-col gap-1">
           <Label htmlFor={`${id}-day`}>{text.followup.day}</Label>
-          <input
+          <Input
             id={`${id}-day`}
             name="day"
             type="date"
@@ -424,34 +420,33 @@ function FollowupForm({
             max={days.max}
             required
             autoFocus
-            className={FIELD}
           />
         </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor={`${id}-time`}>{text.followup.time}</Label>
-          <input id={`${id}-time`} name="time" type="time" required className={FIELD} />
+          <Input id={`${id}-time`} name="time" type="time" required />
         </div>
       </div>
       {staff ? (
         <div className="flex flex-col gap-1">
           <Label htmlFor={`${id}-assignee`}>{text.followup.assignee}</Label>
-          <select
+          <Select
             id={`${id}-assignee`}
             name="assigned_to"
             defaultValue={selfId}
-            className={`${FIELD} max-w-sm`}
+            className="max-w-sm"
           >
             {staff.map((member) => (
               <option key={member.id} value={member.id}>
                 {member.id === selfId ? text.followup.me : (member.name ?? text.followup.noName)}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       ) : null}
       <div className="flex flex-col gap-1">
         <Label htmlFor={`${id}-note`}>{text.followup.note}</Label>
-        <textarea
+        <Textarea
           id={`${id}-note`}
           name="note"
           rows={2}
@@ -459,7 +454,6 @@ function FollowupForm({
           value={note}
           onChange={(event) => setNote(event.target.value)}
           aria-describedby={`${id}-count`}
-          className={FIELD}
         />
         <Counter id={`${id}-count`} count={note.length} max={FOLLOWUP_NOTE_MAX_LENGTH} />
       </div>
@@ -483,8 +477,6 @@ function ContactedButton({ action, text }: { action: PressAction; text: ActionBa
       {/* In the server's HTML: the press waits for the script (#750). */}
       <Button
         type="submit"
-        size="sm"
-        variant="secondary"
         disabled={!running}
         aria-disabled={pending ? true : undefined}
         className={pending ? "cursor-default opacity-60" : undefined}
@@ -516,7 +508,7 @@ export function KeptDoneRefusal({
   return (
     <DoneRefusals.Provider value={report}>
       {kept ? (
-        <p role="alert" className="text-sm font-semibold text-danger">
+        <p role="alert" className="text-sm font-semibold text-panel-danger">
           {text.errors[kept]}
         </p>
       ) : null}
@@ -552,8 +544,6 @@ export function FollowupDone({
       {/* In the server's HTML: the press waits for the script (#750). */}
       <Button
         type="submit"
-        size="sm"
-        variant="secondary"
         disabled={!running}
         aria-disabled={pending ? true : undefined}
         className={pending ? "cursor-default opacity-60" : undefined}
