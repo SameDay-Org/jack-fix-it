@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { element } from "@/lib/test-helpers";
 
@@ -13,16 +13,43 @@ import { FilterBar } from "./filter-bar";
 let root: Root;
 let container: HTMLDivElement;
 
+/** The bars being watched for their size, as the browser's `ResizeObserver` would hold them. */
+const watched: { target: Element; report: () => void }[] = [];
+
 beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element): void {
+        watched.push({ target, report: () => this.callback([], this as never) });
+      }
+      disconnect(): void {
+        watched.splice(0, watched.length);
+      }
+    },
+  );
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
+  watched.splice(0, watched.length);
 });
+
+/** Draws the bar `height` px tall, as layout would, and lets its observer see it. */
+async function drawBar(height: number): Promise<void> {
+  const bar = container.querySelector<HTMLElement>('[data-part="bar"]');
+  if (!bar) throw new Error("no bar");
+  bar.getBoundingClientRect = () => ({ height }) as DOMRect;
+  await act(async () => {
+    for (const { target, report } of watched) if (target === bar) report();
+  });
+}
 
 async function render(applied: string | null = null): Promise<void> {
   const form = createElement(
@@ -102,6 +129,28 @@ describe("the queue's filter bar", () => {
 
     await render(null);
     expect(container.querySelector("p")).toBeNull();
+  });
+
+  it("says its height, open or closed, to the block it heads, which its rows read (WCAG 2.4.11)", async () => {
+    await render();
+    const block = container;
+    expect(watched.map(({ target }) => target)).toEqual([block.firstElementChild]);
+
+    await drawBar(72);
+    expect(block.style.getPropertyValue("--work-bar")).toBe("72px");
+    // The fields open on a phone: the bar grows, and the rows' scroll margin with it.
+    await act(async () => toggle().click());
+    await drawBar(371.4);
+    expect(block.style.getPropertyValue("--work-bar")).toBe("372px");
+    await act(async () => toggle().click());
+    await drawBar(72);
+    expect(block.style.getPropertyValue("--work-bar")).toBe("72px");
+
+    // Gone with the bar: no stale height is left on the page.
+    await act(async () => root.unmount());
+    expect(block.style.getPropertyValue("--work-bar")).toBe("");
+    expect(watched).toEqual([]);
+    root = createRoot(container);
   });
 
   it("stays under the top bar, over the page's whole width, and never taller than a phone", async () => {

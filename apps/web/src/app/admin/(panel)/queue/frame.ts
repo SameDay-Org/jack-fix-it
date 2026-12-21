@@ -14,9 +14,16 @@ export const WORK = "-mt-3 flex flex-col";
 /**
  * The filters' bar. It stays under the top bar (56 px) while the list scrolls, over the whole
  * width of the page so no row shows beside it; on a phone it never takes more than the screen.
+ * It says its own height to the block it heads (`BAR_HEIGHT`), which the rows read.
  */
 export const BAR =
   "sticky top-14 z-10 -mx-4 bg-panel-canvas px-4 py-3 max-lg:max-h-[calc(100dvh-3.5rem)] max-lg:overflow-y-auto md:-mx-8 md:px-8";
+
+/**
+ * The bar's height as it is drawn, open or closed, on the block that holds the bar and the
+ * list (`WORK`): set by the bar itself (`FilterBar`), read by the rows (`ROWS`).
+ */
+export const BAR_HEIGHT = "--work-bar";
 
 /** The bar on a phone: one button that opens the fields. */
 export const BAR_PHONE = "flex min-h-12 items-center gap-3 lg:hidden";
@@ -35,10 +42,14 @@ export const LIST =
 export const HEAD =
   "hidden items-center gap-4 border-b border-panel-line bg-panel-sunken px-4 py-2 text-xs font-semibold tracking-wide uppercase lg:flex";
 /**
- * A row's link that takes the focus is scrolled clear of the top bar and the filters' bar
- * (56 px and up to 84 px): going up the list with Shift+Tab never lands under them.
+ * A row's link that takes the focus is scrolled clear of the filters' bar, at the height the
+ * bar has now (the fields open on a phone make it 370 px, closed it is 72), and of its row's
+ * padding above the link: going up the list with Shift+Tab never lands a row under the bar.
+ * The page's own scroll padding keeps it clear of the top bar (`layout.tsx`). Until the bar
+ * has measured itself, the closed bar's height stands in.
  */
-export const ROWS = "flex flex-col gap-2 lg:gap-0 [&_a]:scroll-mt-40";
+export const ROWS =
+  "flex flex-col gap-2 lg:gap-0 [&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+1rem)]";
 /** One request: a row of the table, or its card (`ListRow` gives the row; this, the card). */
 export const ROW =
   "max-lg:flex-col max-lg:items-stretch max-lg:gap-2 max-lg:rounded-md max-lg:border max-lg:bg-panel-raised max-lg:last:border-b lg:gap-4";
