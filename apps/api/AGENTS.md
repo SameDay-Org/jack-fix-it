@@ -205,9 +205,10 @@ read position (#734); the panel's routes come with the next pieces, which extend
   chat's row the same way, so a close and a send run one after the other. Limited to
   `SUPPORT_CHAT_MESSAGE_RATE_LIMIT` per `SUPPORT_CHAT_MESSAGE_RATE_WINDOW_SECONDS` per user per
   chat, counted as the create's limit is (a parsed attempt counts, refused or not; a body the
-  JSON parser refuses does not). `POST /v1/support/chats/{id}/read {up_to}` moves the caller's own marker forward only
-  (one upsert); a message of another chat is a 422 `invalid_message`. Logs carry ids and a
-  body's length, never a body or a cursor.
+  JSON parser refuses does not).
+- **The read position (#734).** `POST /v1/support/chats/{id}/read {up_to}` moves the caller's
+  own marker forward only (one upsert), in every status; a message of another chat is a 422
+  `invalid_message`. Logs carry ids and a body's length, never a body or a cursor.
 - **Account deletion** (`support_chat/erasure.py`, run by `accounts.eraser` for every role).
   The rows stay. The subject of each of the pro's chats and the body of every message in them,
   the team's too, become `ERASED_TEXT` (privacy-v2 7.2: an answer repeats the pro's name or
