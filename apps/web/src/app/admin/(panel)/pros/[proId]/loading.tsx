@@ -10,14 +10,12 @@ import {
   HEADER,
   HEADER_TEXT,
   KEY_FACT,
-  KEY_FACTS,
   KEY_TERM,
   PAGE,
   PANEL,
   SECTION,
   SECTION_HEAD,
   SECTION_TITLE,
-  SURFACE,
   TERM,
 } from "@/components/panel/detail";
 import { SkeletonControl, SkeletonLine, SkeletonWords } from "@/components/panel/skeleton";
@@ -27,7 +25,7 @@ import { requireStaff } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { PROS_PATH } from "../pros";
-import { AREAS, DOCUMENT, DOCUMENT_HEAD, DOCUMENTS, SIDE, WORK } from "./frame";
+import { AREAS, DOCUMENT, DOCUMENT_HEAD, DOCUMENTS, FACTS_BOX, SIDE, WORK } from "./frame";
 
 /** The key facts every pro has, in the page's order. */
 const KEY_FACT_NAMES = ["payouts", "experience", "categories", "joined"] as const;
@@ -76,7 +74,7 @@ export default async function ProLoading() {
           </div>
         </div>
       </div>
-      <div aria-hidden data-part="facts" className={cn(SURFACE, KEY_FACTS)}>
+      <div aria-hidden data-part="facts" className={FACTS_BOX}>
         {KEY_FACT_NAMES.map((name) => (
           <div key={name} className={KEY_FACT}>
             <SkeletonWords className={KEY_TERM}>{t(`admin.pros.detail.${name}`)}</SkeletonWords>

@@ -10,14 +10,12 @@ import {
   BADGES,
   COLUMNS,
   FACTS,
-  KEY_FACTS,
   KeyFact,
   Nothing,
   PAGE,
   PANEL,
   Section,
   SUBHEAD,
-  SURFACE,
   TERM,
 } from "@/components/panel/detail";
 import { ErrorState } from "@/components/panel/error-state";
@@ -53,6 +51,7 @@ import {
   DOCUMENT_HEAD,
   DOCUMENT_TITLE,
   DOCUMENTS,
+  FACTS_BOX,
   FILE_LINK,
   SIDE,
   WORK,
@@ -274,7 +273,7 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
           </>
         }
       />
-      <dl data-part="facts" className={cn(SURFACE, KEY_FACTS)}>
+      <dl data-part="facts" className={FACTS_BOX}>
         <KeyFact term={t("admin.pros.detail.payouts")}>
           {pro.payouts_enabled
             ? t("admin.pros.detail.payoutsEnabled")
@@ -348,6 +347,30 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
               </section>
             ) : null}
           </Section>
+
+          {/* The pro's own words and photo: read with the documents, before the decision. */}
+          {pro.bio || pro.photo ? (
+            <Section id="pro-bio" title={t("admin.pros.detail.bio")}>
+              <div className={PANEL}>
+                {pro.bio ? (
+                  <p className="text-sm break-words whitespace-pre-wrap text-panel-ink">
+                    {pro.bio}
+                  </p>
+                ) : null}
+                {pro.photo ? (
+                  <a
+                    href={fileHref(pro.id, PHOTO_FILE)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={FILE_LINK}
+                  >
+                    {t("admin.pros.detail.viewPhoto")}
+                    <ExternalLink aria-hidden className="size-4" />
+                  </a>
+                ) : null}
+              </div>
+            </Section>
+          ) : null}
         </div>
 
         <div data-part="side" className={SIDE}>
@@ -413,29 +436,6 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
               <Nothing>{t("admin.pros.detail.noAreas")}</Nothing>
             )}
           </Section>
-
-          {pro.bio || pro.photo ? (
-            <Section id="pro-bio" title={t("admin.pros.detail.bio")}>
-              <div className={PANEL}>
-                {pro.bio ? (
-                  <p className="text-sm break-words whitespace-pre-wrap text-panel-ink">
-                    {pro.bio}
-                  </p>
-                ) : null}
-                {pro.photo ? (
-                  <a
-                    href={fileHref(pro.id, PHOTO_FILE)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={FILE_LINK}
-                  >
-                    {t("admin.pros.detail.viewPhoto")}
-                    <ExternalLink aria-hidden className="size-4" />
-                  </a>
-                ) : null}
-              </div>
-            </Section>
-          ) : null}
         </div>
       </div>
     </div>

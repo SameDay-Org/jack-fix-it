@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PANEL, SECTION } from "@/components/panel/detail";
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 import { FakeCookieJar, routeFetch } from "@/lib/test-helpers";
@@ -104,9 +105,16 @@ describe("the pro's page (#781)", () => {
     const html = await page();
 
     const facts = /<dl data-part="facts"[\s\S]*?<\/dl>/.exec(html)?.[0] ?? "";
-    expect(classesAt(html, part("facts"))).toEqual(
-      expect.arrayContaining(["rounded-md", "border", "bg-panel-raised", "grid", "lg:grid-cols-4"]),
+    // Two by two until 1280 px: a date takes two lines in a column under about 190 px.
+    const grid = classesAt(html, part("facts"));
+    expect(grid).toEqual(
+      expect.arrayContaining(["rounded-md", "border", "bg-panel-raised", "grid", "grid-cols-2"]),
     );
+    expect(grid).toEqual(
+      expect.arrayContaining(["sm:grid-cols-2", "lg:grid-cols-2", "xl:grid-cols-4"]),
+    );
+    expect(grid).not.toEqual(expect.arrayContaining(["sm:grid-cols-3"]));
+    expect(grid).not.toEqual(expect.arrayContaining(["lg:grid-cols-4"]));
     const { payouts, payoutsMissing, experience, categories, joined, decided, reason } =
       en.admin.pros.detail;
     const order = [
@@ -118,8 +126,8 @@ describe("the pro's page (#781)", () => {
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(facts).toMatch(/<dd class="[^"]*\btabular-nums\b[^"]*">9<\/dd>/);
-    // Four for every pro, so the facts are one row from 1024 px and the page does not move
-    // under its loading view; the last decision is read with the decision.
+    // Four for every pro, so the facts keep their rows and the page does not move under its
+    // loading view; the last decision is read with the decision.
     expect(facts.match(/<dt /g)).toHaveLength(4);
     expect(facts).not.toContain(decided);
     const side = html.slice(html.search(part("side")));
@@ -128,7 +136,7 @@ describe("the pro's page (#781)", () => {
     expect(words(panel)).toContain(`${reason} The ID is blurry.`);
   });
 
-  it("puts the documents first, and the decision beside them from 1280 px, after them under that", async () => {
+  it("puts what the decision reads first, and the decision beside it from 1280 px, after it under that", async () => {
     api(() => Response.json(DECIDED));
     const html = await page();
 
@@ -137,10 +145,13 @@ describe("the pro's page (#781)", () => {
     );
     const work = between(html, "work", "side");
     const side = html.slice(html.search(part("side")));
-    expect(work).toContain('<h2 id="documents-title"');
+    // The documents, then the pro's own words and photo: both read before the decision.
+    const read = [...work.matchAll(/<h2 id="([^"]+)"/g)].map(([, id]) => id);
+    expect(read).toEqual(["documents-title", "pro-bio"]);
+    expect(work).toContain(`>${en.admin.pros.detail.viewPhoto}<`);
     const titles = [...side.matchAll(/<h2 id="([^"]+)"/g)].map(([, id]) => id);
-    expect(titles).toEqual(["decision-title", "areas-title", "pro-bio"]);
-    for (const id of ["documents-title", ...titles]) {
+    expect(titles).toEqual(["decision-title", "areas-title"]);
+    for (const id of [...read, ...titles]) {
       expect(html).toContain(`<section aria-labelledby="${id}"`);
     }
   });
@@ -154,10 +165,13 @@ describe("the pro's page (#781)", () => {
       "rounded-md border border-panel-line bg-panel-raised",
       "rounded-md border border-panel-line bg-panel-raised",
     ]);
-    expect(classesAt(work, /<li[^>]*>/)).toEqual(
-      expect.arrayContaining(["border-b", "last:border-b-0", "px-4", "py-4"]),
-    );
+    const row = classesAt(work, /<li[^>]*>/);
+    expect(row).toEqual(expect.arrayContaining(["border-b", "last:border-b-0", "px-4", "py-4"]));
     const link = classesAt(work, /<a [^>]*target="_blank"[^>]*>/);
+    // The link's reach stops short of the row's next part, so a tap on Approve never opens the file.
+    const size = (classes: string[], prefix: string): number =>
+      Number(classes.find((name) => name.startsWith(prefix))?.slice(prefix.length));
+    expect(size(link, "after:-inset-y-")).toBeLessThan(size(row, "gap-"));
     expect(link).toEqual(
       expect.arrayContaining([
         "relative",
@@ -182,6 +196,18 @@ describe("the pro's page (#781)", () => {
     const side = html.slice(html.search(part("side")));
 
     expect(side).toContain(en.admin.pros.detail.blockers.title);
+    // One panel under the heading and its sentence, holding the blockers and the buttons.
+    const panel =
+      /<section aria-labelledby="decision-title"[^>]*><div[^>]*>.*?<\/div><div class="([^"]*)">/.exec(
+        side,
+      );
+    expect(panel?.[1]).toBe(PANEL);
+    const inside = side.slice(
+      side.indexOf(`<div class="${PANEL}">`),
+      side.indexOf('id="areas-title"'),
+    );
+    expect(inside).toContain(en.admin.pros.detail.blockers.title);
+    expect(inside).toContain(`>${en.admin.pros.detail.decision.approve}</button>`);
     const approve = tagOf(side, "button", en.admin.pros.detail.decision.approve);
     expect(approve).toContain('type="button"');
     expect(classesIn(approve)).toEqual(
@@ -201,7 +227,7 @@ describe("the pro's page (#781)", () => {
 
     expect(side).toMatch(
       new RegExp(
-        `^<div data-part="side"[^>]*><div class="[^"]*"><p class="[^"]*\\bfont-semibold\\b[^"]*">${en.admin.pros.detail.deleted}</p>`,
+        `^<div data-part="side"[^>]*><div class="${PANEL}"><p class="[^"]*\\bfont-semibold\\b[^"]*">${en.admin.pros.detail.deleted}</p>`,
       ),
     );
     expect(side).not.toContain("decision-title");
@@ -305,6 +331,19 @@ describe("the pro page's loading view (#781)", () => {
     const realWork = between(real, "work", "side");
     expect(classesAt(frameWork, /<ul[^>]*>/)).toEqual(classesAt(realWork, /<ul[^>]*>/));
     expect(classesAt(frameWork, /<li[^>]*>/)).toEqual(classesAt(realWork, /<li[^>]*>/));
+    // Each column's first part, and the decision's panel.
+    const [frameSide, realSide] = [frame, real].map((html) =>
+      html.slice(html.search(part("side"))),
+    );
+    for (const [name, frameHtml, realHtml] of [
+      ["documents", frameWork, realWork],
+      ["decision", frameSide, realSide],
+    ] as const) {
+      const box = /^<div[^>]*><(?:div|section)[^>]*class="([^"]*)"/;
+      expect(box.exec(frameHtml)?.[1], name).toBe(SECTION);
+      expect(box.exec(realHtml)?.[1], name).toBe(SECTION);
+    }
+    expect(frameSide).toContain(`<div class="${PANEL}"><div class="flex flex-wrap gap-2">`);
   });
 });
 
