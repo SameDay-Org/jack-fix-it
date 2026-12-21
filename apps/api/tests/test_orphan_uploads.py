@@ -85,6 +85,7 @@ NOT_UPLOAD_KEYS = {
     "profile_photo_copies.file_key",
     "service_requests.idempotency_key",
     "support_tickets.idempotency_key",
+    "support_ticket_replies.idempotency_key",
     "disputes.idempotency_key",
     # Stripe's idempotency keys: a dispute's refund (#76), a job's transfer to its pro (#68).
     "refunds.idempotency_key",
