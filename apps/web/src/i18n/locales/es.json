@@ -973,6 +973,7 @@
       "noOlder": "No hay profesionales anteriores.",
       "newest": "Volver a los más recientes",
       "loadError": "No pudimos cargar los profesionales. Vuelve a intentarlo en un momento.",
+      "loading": "Cargando los profesionales…",
       "retry": "Reintentar",
       "detail": {
         "back": "Todos los profesionales",

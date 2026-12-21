@@ -1,8 +1,23 @@
 import Link from "next/link";
 
+import { Badge } from "@/components/panel/badge";
+import { buttonClass } from "@/components/panel/button";
+import { EmptyState } from "@/components/panel/empty-state";
+import { ErrorState } from "@/components/panel/error-state";
+import { ListRow } from "@/components/panel/list-row";
 import { PageHeader } from "@/components/panel/page-header";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardDescription } from "@/components/ui/card";
+import { WorkBar } from "@/components/panel/work-bar";
+import {
+  FACT_STATUS,
+  HEAD,
+  LIST,
+  ListFact,
+  ListTabs,
+  PAGING,
+  ROW,
+  ROWS,
+  WORK,
+} from "@/components/panel/work-list";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { apiGet } from "@/lib/api";
@@ -11,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../local-time";
 import { single } from "../support/tickets";
+import { FACT_COUNT, FACTS } from "./frame";
 import {
   categoryName,
   listHref,
@@ -20,13 +36,9 @@ import {
   type ProStatus,
   toStatus,
 } from "./pros";
+import { StatusBadge } from "./status-badge";
 
-// One row: who, what they do, where, their documents, since when they wait. Stacked on a
-// phone, columns from md up; the header row uses the same columns.
-const COLUMNS =
-  "md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_5rem_minmax(0,1.5fr)_minmax(0,1.2fr)] md:items-center md:gap-4";
-const PILL_LINK =
-  "inline-flex h-9 items-center rounded-pill bg-white px-4 text-sm font-semibold text-navy-900 shadow-sm outline-none hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+const DOCUMENT_STATUSES = ["pending", "approved", "rejected"] as const;
 
 /** One page of the list, or null when the API cannot be read (shown as the error state). */
 async function loadPros(
@@ -61,140 +73,146 @@ export default async function ProsPage({
   const page = await loadPros(await staffAuth(), status, cursor);
 
   return (
-    <div className="flex max-w-5xl flex-col gap-6">
+    <div className="flex max-w-6xl flex-col gap-6">
       <PageHeader title={t("admin.pros.title")} description={t("admin.pros.subtitle")} />
-      <nav aria-label={t("admin.pros.filter.label")} className="flex flex-wrap gap-2">
-        {PRO_STATUSES.map((value) => (
-          <Link
-            key={value}
-            href={listHref(value)}
-            aria-current={value === status ? "true" : undefined}
-            className={cn(
-              "inline-flex h-9 items-center gap-2 rounded-pill px-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2",
-              value === status
-                ? "bg-navy-900 text-white"
-                : "bg-white text-navy-900 shadow-sm hover:bg-gray-50",
-            )}
-          >
-            {t(`admin.pros.status.${value}`)}
-            {/* The API counts every pro of each status; without an answer, no number. */}
-            {page ? (
-              <span
-                className={cn(
-                  "rounded-pill px-2 text-xs",
-                  value === status ? "bg-navy-700" : "bg-gray-50",
-                )}
-              >
-                {page.counts[value]}
-              </span>
-            ) : null}
-          </Link>
-        ))}
-      </nav>
-      {page === null ? (
-        <Card role="alert" className="flex flex-col items-start gap-4">
-          <p className="font-semibold text-danger">{t("admin.pros.loadError")}</p>
-          <Link href={listHref(status)} className={PILL_LINK}>
-            {t("admin.pros.retry")}
-          </Link>
-        </Card>
-      ) : page.items.length === 0 ? (
-        <Card className="flex flex-col items-start gap-4">
-          {/* Past the last page (the older pros changed status meanwhile): not "none". */}
-          <CardDescription>
-            {cursor ? t("admin.pros.noOlder") : t(`admin.pros.empty.${status}`)}
-          </CardDescription>
-          {cursor ? (
-            <Link href={listHref(status)} className={PILL_LINK}>
-              {t("admin.pros.newest")}
-            </Link>
-          ) : null}
-        </Card>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div
-            aria-hidden
-            className={cn("hidden px-6 text-xs font-semibold text-gray-500 uppercase", COLUMNS)}
-          >
-            <span>{t("admin.pros.columns.pro")}</span>
-            <span>{t("admin.pros.columns.categories")}</span>
-            <span>{t("admin.pros.columns.zips")}</span>
-            <span>{t("admin.pros.columns.documents")}</span>
-            <span>{t("admin.pros.columns.submitted")}</span>
-          </div>
-          <ul className="flex flex-col gap-3">
-            {page.items.map((pro) => (
-              <li key={pro.id}>
-                <Link
-                  href={proHref(pro.id)}
-                  className={cn(
-                    "flex flex-col gap-2 rounded-lg bg-white px-4 py-4 text-navy-900 shadow-[0_8px_24px_rgb(1_23_46/0.08)] outline-none hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-green-700 md:px-6",
-                    COLUMNS,
-                  )}
-                >
-                  <span className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="truncate font-semibold">
-                      {pro.pro_deleted
-                        ? t("admin.deletedUser")
-                        : (pro.name ?? t("admin.pros.noName"))}
-                    </span>
-                    {pro.payouts_enabled ? null : (
-                      <Badge variant="muted" className="shrink-0">
-                        {t("admin.pros.noPayouts")}
-                      </Badge>
-                    )}
-                  </span>
-                  <span className="min-w-0 text-sm break-words">
-                    {pro.categories.length > 0
-                      ? pro.categories.map((category) => categoryName(category, locale)).join(", ")
-                      : t("admin.pros.noCategories")}
-                  </span>
-                  <span className="text-sm">
-                    <span className="text-gray-500 md:hidden">
-                      {t("admin.pros.columns.zips")}:{" "}
-                    </span>
-                    {pro.zip_count}
-                  </span>
-                  <span className="flex flex-wrap gap-1">
-                    {(["pending", "approved", "rejected"] as const).map((kind) =>
-                      pro.documents[kind] > 0 ? (
-                        <Badge key={kind} variant={kind === "pending" ? "warning" : "muted"}>
-                          {t(`admin.pros.documentCount.${kind}`, { count: pro.documents[kind] })}
-                        </Badge>
-                      ) : null,
-                    )}
-                    {pro.documents.pending + pro.documents.approved + pro.documents.rejected ===
-                    0 ? (
-                      <span className="text-sm text-gray-500">{t("admin.pros.noDocuments")}</span>
-                    ) : null}
-                  </span>
-                  <span className="text-sm text-gray-500">
-                    {pro.submitted_at ? (
-                      <LocalTime iso={pro.submitted_at} locale={locale} />
-                    ) : (
-                      t("admin.pros.nothingPending")
-                    )}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {cursor || page.next_cursor ? (
-            <div className="flex flex-wrap gap-3 pt-2">
-              {cursor ? (
-                <Link href={listHref(status)} className={PILL_LINK}>
+      <div data-part="work" className={WORK}>
+        <WorkBar>
+          {/* The API counts every pro of each status; without an answer, no number. */}
+          <ListTabs
+            label={t("admin.pros.filter.label")}
+            current={status}
+            locale={locale}
+            tabs={PRO_STATUSES.map((value) => ({
+              key: value,
+              href: listHref(value),
+              label: t(`admin.pros.status.${value}`),
+              count: page ? page.counts[value] : null,
+            }))}
+          />
+        </WorkBar>
+        {page === null ? (
+          <ErrorState
+            title={t("admin.pros.loadError")}
+            action={
+              <Link href={listHref(status)} className={buttonClass()}>
+                {t("admin.pros.retry")}
+              </Link>
+            }
+          />
+        ) : page.items.length === 0 ? (
+          // Past the last page (the older pros changed status meanwhile): not "none".
+          <EmptyState
+            title={cursor ? t("admin.pros.noOlder") : t(`admin.pros.empty.${status}`)}
+            action={
+              cursor ? (
+                <Link href={listHref(status)} className={buttonClass()}>
                   {t("admin.pros.newest")}
                 </Link>
-              ) : null}
-              {page.next_cursor ? (
-                <Link href={listHref(status, page.next_cursor)} className={PILL_LINK}>
-                  {t("admin.pros.older")}
-                </Link>
-              ) : null}
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            <div data-part="list" className={LIST}>
+              {/* For the eye: each row says its facts' names itself (`ListFact`). */}
+              <div aria-hidden data-part="head" className={cn(HEAD, "text-panel-muted")}>
+                <span className="min-w-0 flex-1">{t("admin.pros.columns.pro")}</span>
+                <div className={FACTS}>
+                  <span>{t("admin.pros.columns.documents")}</span>
+                  <span className={FACT_COUNT}>{t("admin.pros.columns.zips")}</span>
+                  <span>{t("admin.pros.columns.submitted")}</span>
+                </div>
+              </div>
+              <ul className={ROWS}>
+                {page.items.map((pro) => {
+                  const documents =
+                    pro.documents.pending + pro.documents.approved + pro.documents.rejected;
+                  return (
+                    <ListRow
+                      key={pro.id}
+                      href={proHref(pro.id)}
+                      wrap
+                      className={ROW}
+                      title={
+                        <>
+                          {pro.pro_deleted
+                            ? t("admin.deletedUser")
+                            : (pro.name ?? t("admin.pros.noName"))}
+                          {pro.payouts_enabled ? null : (
+                            <>
+                              {" "}
+                              <Badge className="align-middle">{t("admin.pros.noPayouts")}</Badge>
+                            </>
+                          )}
+                        </>
+                      }
+                      meta={
+                        <>
+                          <span className="sr-only">{t("admin.pros.columns.categories")}: </span>
+                          {pro.categories.length > 0
+                            ? pro.categories
+                                .map((category) => categoryName(category, locale))
+                                .join(", ")
+                            : t("admin.pros.noCategories")}
+                        </>
+                      }
+                      trailing={
+                        <div data-part="facts" className={FACTS}>
+                          <div className={FACT_STATUS}>
+                            <span className="sr-only">{t("admin.pros.columns.documents")}: </span>
+                            {DOCUMENT_STATUSES.map((kind) =>
+                              pro.documents[kind] > 0 ? (
+                                <StatusBadge key={kind} status={kind} className="tabular-nums">
+                                  {t(`admin.pros.documentCount.${kind}`, {
+                                    count: pro.documents[kind],
+                                  })}
+                                </StatusBadge>
+                              ) : null,
+                            )}
+                            {documents === 0 ? (
+                              <span className="text-sm text-panel-muted">
+                                {t("admin.pros.noDocuments")}
+                              </span>
+                            ) : null}
+                          </div>
+                          <ListFact label={t("admin.pros.columns.zips")} className={FACT_COUNT}>
+                            <span className="text-panel-ink tabular-nums">{pro.zip_count}</span>
+                          </ListFact>
+                          <ListFact label={t("admin.pros.columns.submitted")}>
+                            {pro.submitted_at ? (
+                              <span className="text-panel-ink">
+                                <LocalTime iso={pro.submitted_at} locale={locale} />
+                              </span>
+                            ) : (
+                              <span className="text-xs text-panel-muted">
+                                {t("admin.pros.nothingPending")}
+                              </span>
+                            )}
+                          </ListFact>
+                        </div>
+                      }
+                    />
+                  );
+                })}
+              </ul>
             </div>
-          ) : null}
-        </div>
-      )}
+            {cursor || page.next_cursor ? (
+              <div data-part="paging" className={PAGING}>
+                {cursor ? (
+                  <Link href={listHref(status)} className={buttonClass()}>
+                    {t("admin.pros.newest")}
+                  </Link>
+                ) : null}
+                {page.next_cursor ? (
+                  <Link href={listHref(status, page.next_cursor)} className={buttonClass()}>
+                    {t("admin.pros.older")}
+                  </Link>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
     </div>
   );
 }
