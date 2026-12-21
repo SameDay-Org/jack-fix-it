@@ -47,6 +47,7 @@ from sqlalchemy import Select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board
 from app.config import Settings
 from app.db import violated_constraint
 from app.email_layout import SenderIdentity
@@ -74,9 +75,11 @@ from app.modules.support.models import (
     IDEMPOTENCY_KEY_INDEX,
     SupportTicket,
     TicketRole,
-    TicketStatus,
 )
+from app.modules.support.models import TicketStatus as TicketStatus
+from app.modules.support.models import TicketTopic as TicketTopic
 from app.modules.support.repository import Before, JobRequest, SupportTicketRepository
+from app.modules.support.repository import OpenTicket as OpenTicket
 from app.modules.support.schemas import (
     MySupportTicketOut,
     MySupportTicketPage,
@@ -443,6 +446,14 @@ class SupportTicketService:
     def _size(self, limit: int | None) -> int:
         """`limit` above the maximum is capped, not refused."""
         return min(limit or self._config.list_default_limit, self._config.list_max_limit)
+
+
+async def open_tickets_board(session: AsyncSession, limit: int) -> Board[OpenTicket]:
+    """The tickets the team still has to settle (open or in progress), the newest first,
+    each named by its topic, for the panel's home board (#777): never a message, a
+    writer or a visitor's contact. The caller checks that the reader is staff. One
+    statement."""
+    return await SupportTicketRepository(session).open_board(limit)
 
 
 def _writers(tickets: list[SupportTicket]) -> set[uuid.UUID]:

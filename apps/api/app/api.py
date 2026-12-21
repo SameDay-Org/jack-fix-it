@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.errors import ErrorResponse
 from app.modules.accounts.router import router as account_router
 from app.modules.addresses.router import router as addresses_router
+from app.modules.adminhome.router import staff_router as staff_home_router
 from app.modules.auth.router import router as auth_router
 from app.modules.cancellations.router import customer_router as cancel_customer_router
 from app.modules.cancellations.router import pro_router as cancel_pro_router
@@ -111,6 +112,7 @@ v1_router.include_router(dispute_pro_router)
 v1_router.include_router(earnings_router)
 v1_router.include_router(staff_disputes_router)
 v1_router.include_router(staff_metrics_router)
+v1_router.include_router(staff_home_router)
 v1_router.include_router(my_rating_router)
 v1_router.include_router(terms_router)
 v1_router.include_router(account_router)
