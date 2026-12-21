@@ -1,0 +1,190 @@
+import { QueryClient } from "@tanstack/react-query";
+
+import { apiPost } from "../client";
+import type { PostBody } from "../http";
+import { attachQueryClient, login, sessionGeneration, sessionStore } from "../session";
+import {
+  authResponse,
+  callBody,
+  callHeader,
+  callPath,
+  callsTo,
+  deferred,
+  installFetchMock,
+  jsonResponse,
+  REFRESH_TOKEN_KEY,
+  resetSecureStore,
+  secureStoreMock,
+  settle,
+  storedRefreshToken,
+  user,
+  watchConsole,
+  type FetchMock,
+} from "./helpers";
+
+jest.mock("../config", () => jest.requireActual("./helpers").configMock);
+jest.mock("expo-secure-store", () => jest.requireActual("./helpers").secureStoreMock);
+
+// #773: while a sign-in is being applied (its answer taken, its token on its way to the store),
+// the device holds two accounts' credentials. A tap made then sends nothing, under either token.
+const LOGIN = "/v1/auth/login";
+const REFRESH = "/v1/auth/refresh";
+const LOGOUT = "/v1/auth/logout";
+const REQUESTS = "/v1/requests";
+const userB = { ...user, id: "22222222-2222-4222-8222-222222222222", email: "bea@example.com" };
+// What a tap on A's Review sends; its shape does not matter to the session.
+const BODY_A = { description: "A's draft" } as unknown as PostBody<"/v1/requests">;
+const SUPERSEDED = { name: "SessionExpiredError", reason: "superseded" };
+
+let fetchMock: FetchMock;
+let consoleWatch: ReturnType<typeof watchConsole>;
+const setItem = secureStoreMock.setItemAsync.getMockImplementation();
+
+/** Logins answer A's pair 1 and B's pair 2; a refresh answers pair 3 for A and 4 for B. */
+function serve(): void {
+  fetchMock.mockImplementation(async (url, init) => {
+    const path = new URL(url).pathname;
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
+    if (path === LOGIN) {
+      return jsonResponse(
+        200,
+        body.email === userB.email ? { ...authResponse(2), user: userB } : authResponse(1),
+      );
+    }
+    if (path === REFRESH) {
+      return jsonResponse(
+        200,
+        body.refresh_token === "refresh-2" ? { ...authResponse(4), user: userB } : authResponse(3),
+      );
+    }
+    if (path === REQUESTS) return jsonResponse(201, { id: "request-1" });
+    return jsonResponse(204);
+  });
+}
+
+/** Holds the store's write of `token` (the next account's) until `release()`. */
+function holdTokenWrite(token: string): { release: () => void } {
+  const write = deferred<void>();
+  secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+    if (key === REFRESH_TOKEN_KEY && value === token) await write.promise;
+    await setItem?.(key, value);
+  });
+  return { release: () => write.resolve() };
+}
+
+const signInA = () => login({ email: user.email, password: "password-a" });
+const signInB = () => login({ email: userB.email, password: "password-b" });
+const sent = (path: string) =>
+  callsTo(fetchMock, path).map((call) => callHeader(call, "Authorization"));
+
+beforeEach(async () => {
+  fetchMock = installFetchMock();
+  resetSecureStore();
+  attachQueryClient(new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } }));
+  consoleWatch = watchConsole();
+  serve();
+  await signInA();
+  fetchMock.mockClear();
+});
+
+afterEach(() => {
+  if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
+  consoleWatch.assertNoTokenLogged();
+  consoleWatch.restore();
+});
+
+describe("a sign-in being applied (#773)", () => {
+  it.each(["fresh", "at its expiry"] as const)(
+    "a tap on A's screen while B's sign-in is being stored sends nothing (A's access token %s)",
+    async (age) => {
+      if (age === "at its expiry") sessionStore.setState({ accessTokenExpiresAt: Date.now() - 1 });
+      const hold = holdTokenWrite("refresh-2");
+      const signingB = signInB();
+      await settle(); // B's answer is taken; its token write is held
+      expect(sessionStore.getState().user?.id).toBe(user.id);
+
+      const tap = apiPost(REQUESTS, BODY_A, { auth: true, generation: sessionGeneration() }).then(
+        () => "sent",
+        (error: unknown) => error,
+      );
+      await settle();
+      hold.release();
+      await signingB;
+
+      await expect(tap).resolves.toMatchObject(SUPERSEDED);
+      expect(sent(REQUESTS)).toEqual([]);
+      expect(sent(REFRESH)).toEqual([]);
+      expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
+      expect(storedRefreshToken()).toBe("refresh-2");
+    },
+  );
+
+  it("a tap pinned while B's sign-in is being stored, and sent once B is in, sends nothing", async () => {
+    const before = sessionGeneration();
+    const hold = holdTokenWrite("refresh-2");
+    const signingB = signInB();
+    await settle();
+    // The tap on A's screen: the session it is pinned to is still A's, with A on screen.
+    const pinned = sessionGeneration();
+    expect(pinned).toBe(before);
+    expect(sessionStore.getState().user?.id).toBe(user.id);
+
+    hold.release();
+    await signingB;
+    // The generation moved with B's account, in one step.
+    expect(sessionGeneration()).not.toBe(before);
+    expect(sessionStore.getState().user?.id).toBe(userB.id);
+
+    // The call reaches the client only now (it waited on a compression, a picker, a queue).
+    await expect(
+      apiPost(REQUESTS, BODY_A, { auth: true, generation: pinned }),
+    ).rejects.toMatchObject(SUPERSEDED);
+    expect(sent(REQUESTS)).toEqual([]);
+  });
+
+  it("A's refresh that lands while B's sign-in is being stored is not kept: B's token stays", async () => {
+    sessionStore.setState({ accessTokenExpiresAt: Date.now() - 1 });
+    const answer = deferred<Response>();
+    const serveRest = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, init) =>
+      new URL(url).pathname === REFRESH
+        ? answer.promise
+        : (serveRest?.(url, init) as Promise<Response>),
+    );
+    const call = apiPost(REQUESTS, BODY_A, { auth: true, generation: sessionGeneration() }).then(
+      () => "sent",
+      (error: unknown) => error,
+    );
+    await settle(); // A's refresh is on the wire
+    const hold = holdTokenWrite("refresh-2");
+    const signingB = signInB();
+    await settle();
+    answer.resolve(jsonResponse(200, authResponse(3)));
+    await settle();
+    hold.release();
+    await signingB;
+    await settle();
+
+    await expect(call).resolves.toMatchObject(SUPERSEDED);
+    expect(sent(REQUESTS)).toEqual([]);
+    expect(storedRefreshToken()).toBe("refresh-2");
+    expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
+    // A's rotated session is revoked, not left valid on the server.
+    expect(callsTo(fetchMock, LOGOUT).map(callBody)).toContainEqual({ refresh_token: "refresh-3" });
+  });
+
+  it("a second sign-in answered while the first is being stored is revoked: the first answer wins", async () => {
+    const hold = holdTokenWrite("refresh-2");
+    const signingB = signInB();
+    await settle();
+    const again = signInA();
+    await expect(again).rejects.toMatchObject(SUPERSEDED);
+    hold.release();
+    await signingB;
+
+    expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
+    expect(storedRefreshToken()).toBe("refresh-2");
+    expect(callsTo(fetchMock, LOGOUT).map(callBody)).toEqual([{ refresh_token: "refresh-1" }]);
+    expect(fetchMock.mock.calls.map(callPath)).toEqual([LOGIN, LOGIN, LOGOUT]);
+  });
+});
