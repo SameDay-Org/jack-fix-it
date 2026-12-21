@@ -182,7 +182,13 @@ active at a time. Its states are under "Support chat states".
 **Address book** (caderno de endereços): a customer's saved addresses, up to 4, each with a
 name ("Home", "Work"). Separate from the address a request stores.
 
-**Take rate**: the platform's percentage of each completed job. Value pending (#2).
+**Take rate**: the platform's percentage of each completed job. It is per pro and fixed on the
+quote when the quote is created (#611); the payment uses the quote's rate. While the fee tiers'
+switch is off, every pro pays the flat `platform_take_rate_bps`.
+
+**Fee tier**: a lower take rate a pro earns from their completed jobs and ratings of the last 12
+months (#611, decided 2026-12-17: base 15%, down to a 5% floor). Stored per pro and month in
+`pro_fee_tiers`; it applies only when the switch `platform_fee_tiers_enabled` is on.
 
 **Service area**: a region → city → ZIP entry stored in the database; it decides where requests
 are accepted and which pros are eligible.
