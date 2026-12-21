@@ -167,7 +167,7 @@ describe("the pros list's rows (#781)", () => {
       expect.arrayContaining([
         "gap-2",
         "lg:gap-0",
-        "[&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+2.25rem)]",
+        "[&_a]:scroll-mt-[calc(var(--work-bar,--spacing(21))+--spacing(9))]",
       ]),
     );
     expect(classesAt(html, part("list"))).toEqual(

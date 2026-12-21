@@ -62,7 +62,7 @@ export const HEAD =
  * bar has measured itself, the closed bar's height stands in.
  */
 export const ROWS =
-  "flex flex-col gap-2 lg:gap-0 [&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+2.25rem)]";
+  "flex flex-col gap-2 lg:gap-0 [&_a]:scroll-mt-[calc(var(--work-bar,--spacing(21))+--spacing(9))]";
 /** One row of the table, or its card (`ListRow` gives the row; this, the card). */
 export const ROW =
   "max-lg:flex-col max-lg:items-stretch max-lg:gap-2 max-lg:rounded-md max-lg:border max-lg:bg-panel-raised max-lg:last:border-b lg:gap-4";

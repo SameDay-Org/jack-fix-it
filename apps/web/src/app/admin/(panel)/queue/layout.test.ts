@@ -164,7 +164,7 @@ describe("the queue's rows (#780)", () => {
     // A focused row is scrolled clear of the filters' bar at the height the bar says it has
     // now (its padding above the link too); the page's scroll padding clears the top bar.
     expect(classesAt(html, /<ul[^>]*>/)).toContain(
-      "[&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+2.25rem)]",
+      "[&_a]:scroll-mt-[calc(var(--work-bar,--spacing(21))+--spacing(9))]",
     );
     expect(classesAt(html, part("list"))).toEqual(
       expect.arrayContaining(["lg:rounded-md", "lg:border", "lg:bg-panel-raised"]),

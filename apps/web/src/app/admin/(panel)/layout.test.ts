@@ -375,22 +375,70 @@ describe("NavBadge", () => {
  * a constant or a function silently does not (the rail cookie's name was once read as
  * `undefined`). The layout runs on the server, so it takes only components from them.
  */
+/** Every page's and kit part's source (not the tests), by its file name. */
+function panelSources(): [string, string][] {
+  const sources: [string, string][] = [];
+  for (const root of [
+    new URL("./", import.meta.url),
+    new URL("../../../components/panel/", import.meta.url),
+  ]) {
+    for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      if (!/\.tsx?$/.test(name) || /\.test\.tsx?$/.test(name)) continue;
+      sources.push([name, readFileSync(new URL(name.replaceAll("\\", "/"), root), "utf8")]);
+    }
+  }
+  return sources;
+}
+
+/** A class's variants and its utility: `lg:w-[32rem]` is `["lg"]` and `w-[32rem]`. */
+function variantsOf(token: string): [string[], string] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < token.length; index += 1) {
+    if (token[index] === "[") depth += 1;
+    if (token[index] === "]") depth -= 1;
+    if (token[index] === ":" && depth === 0) {
+      parts.push(token.slice(start, index));
+      start = index + 1;
+    }
+  }
+  return [parts, token.slice(start)];
+}
+
 describe("every panel page's width", () => {
   // The layout gives every page one centred width (`PAGE_WIDTH`); a page that capped its own
   // root again would sit narrower than its neighbours, against the sidebar.
   it("is the layout's alone: no page or kit part caps itself at a fixed column", () => {
-    const capped: string[] = [];
-    for (const root of [
-      new URL("./", import.meta.url),
-      new URL("../../../components/panel/", import.meta.url),
-    ]) {
-      for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
-        if (!/\.tsx?$/.test(name) || /\.test\.tsx?$/.test(name)) continue;
-        const source = readFileSync(new URL(name.replaceAll("\\", "/"), root), "utf8");
-        if (/\bmax-w-(3xl|4xl|5xl|6xl|7xl)\b/.test(source)) capped.push(name);
+    const capped = panelSources()
+      .filter(([, source]) => /\bmax-w-(3xl|4xl|5xl|6xl|7xl)\b/.test(source))
+      .map(([name]) => name);
+    expect(capped).toEqual([]);
+  });
+
+  // From 1440 px a page is a step bigger (theme/panel.css, "Wide screens"): its spacing and type
+  // steps grow, a rem does not. A column, a gap or a margin sized in rem would stay put while the
+  // text in it grew, and wrap or crowd it.
+  it("sizes nothing that applies from 1440 px in rem, so all of it grows with the page", () => {
+    const fixed: string[] = [];
+    for (const [name, source] of panelSources()) {
+      for (const token of source.split(/[\s"'`]+/)) {
+        if (!/\[[^\]]*\d(\.\d+)?rem/.test(token)) continue;
+        const [variants, utility] = variantsOf(token);
+        // Never on a wide screen: a phone's or a tablet's own size.
+        if (variants.includes("max-lg")) continue;
+        // The top bar is outside the page and keeps its height: what sits under it says so.
+        if (utility === "top-[3.5rem]") continue;
+        // A margin against the window, not a size in the page.
+        if (!/\d(\.\d+)?rem/.test(utility.replace(/calc\(100(%|vw|dvh)-[\d.]+rem\)/g, "")))
+          continue;
+        // A track from 1024 px that the same frame replaces from 1280 px.
+        const kind = utility.slice(0, utility.indexOf("-["));
+        if (variants.join(":") === "lg" && source.includes(`xl:${kind}-`)) continue;
+        fixed.push(`${name}: ${token}`);
       }
     }
-    expect(capped).toEqual([]);
+    expect(fixed).toEqual([]);
   });
 });
 
