@@ -811,6 +811,9 @@ class Settings(BaseSettings):
     # invalid subject, a 409 while one is active) counts.
     support_chat_create_limit: int = Field(default=5, gt=0)
     support_chat_create_window_seconds: int = Field(default=3_600, gt=0)
+    # Live support chat (#734): messages one user may send in one chat per window.
+    support_chat_message_rate_limit: int = Field(default=20, gt=0)
+    support_chat_message_rate_window_seconds: int = Field(default=60, gt=0)
     # The public support form (#643): tickets per visitor address, and per email, per window.
     # Both fail closed (#714): when Redis cannot count, the form answers 503 and stores nothing.
     support_public_ticket_limit: int = Field(default=5, gt=0)
