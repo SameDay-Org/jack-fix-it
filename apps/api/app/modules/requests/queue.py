@@ -10,7 +10,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from pydantic import JsonValue
+from sqlalchemy import Select, Subquery
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.board import Board
 
 # Re-exported: the queue's callers name these through this module (ADR 0003).
 from app.modules.requests.models import PreferredPeriod as PreferredPeriod
@@ -24,6 +27,7 @@ from app.modules.requests.queue_repository import QueueFilters as QueueFilters
 from app.modules.requests.queue_repository import QueueRow, RequestQueueRepository
 from app.modules.requests.queue_repository import QueueRules as QueueRules
 from app.modules.requests.queue_repository import QueueSources as QueueSources
+from app.modules.requests.queue_repository import WaitingRequest as WaitingRequest
 from app.modules.requests.repository import ServiceRequestRepository
 
 
@@ -120,6 +124,18 @@ class RequestQueueReader:
     async def counts(self, sources: QueueSources, rules: QueueRules) -> dict[QueueBucket, int]:
         """How many requests each bucket holds; a bucket with none is left out."""
         return await self._queue.counts(sources, rules)
+
+    async def waiting_board(self, zips: Subquery, limit: int) -> Board[WaitingRequest]:
+        """The requests waiting for someone to claim them, the one waiting longest first,
+        for the panel's home board (#777): received or reviewing, held by no agent and not
+        on hold for the customer. `zips` is AddressService.zips(). One statement."""
+        return await self._queue.waiting_board(zips, limit)
+
+    @staticmethod
+    def claimed_open_count(agent_id: uuid.UUID) -> Select[int]:
+        """How many requests the agent holds that are still open (received, reviewing,
+        finding a pro or quote ready), as a statement for another module's query (#777)."""
+        return RequestQueueRepository.claimed_open_count(agent_id)
 
     async def media_counts(self, request_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
         """How many photos and videos each request has; one with none is left out."""
