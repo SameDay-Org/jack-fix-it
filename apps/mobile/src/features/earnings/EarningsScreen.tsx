@@ -12,6 +12,7 @@ import { useMyProProfile } from "@/features/pro-profile";
 import { useGuardedPush } from "@/features/quotes/navigation";
 import { useRefetchOnReturn, useSettledError } from "@/features/quotes/useRequestQuotes";
 import { tokens } from "@/theme";
+import { useCaptureProtection } from "@/features/payments/useCaptureProtection";
 
 import {
   earningsFailure,
@@ -41,6 +42,8 @@ const Separator = () => <View className="h-3" />;
  */
 export function EarningsScreen() {
   const { t } = useTranslation();
+  // A money screen: out of screenshots, recordings and Recents while in front (#487).
+  useCaptureProtection("earnings");
   const query = useEarnings();
   const { data, error, refetch, isFetching, dataUpdatedAt } = query;
   const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = query;
