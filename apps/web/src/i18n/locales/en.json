@@ -974,6 +974,7 @@
       "noOlder": "No older pros.",
       "newest": "Back to the newest",
       "loadError": "We couldn't load the pros. Try again in a moment.",
+      "loading": "Loading the pros…",
       "retry": "Try again",
       "detail": {
         "back": "All pros",
