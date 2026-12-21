@@ -2,7 +2,14 @@ import { QueryClient } from "@tanstack/react-query";
 
 import { apiPost } from "../client";
 import type { PostBody } from "../http";
-import { attachQueryClient, login, sessionGeneration, sessionStore } from "../session";
+import {
+  attachQueryClient,
+  getAccessToken,
+  login,
+  onSignOut,
+  sessionGeneration,
+  sessionStore,
+} from "../session";
 import {
   authResponse,
   callBody,
@@ -126,11 +133,14 @@ describe("a sign-in being applied (#773)", () => {
     await settle();
     // The tap on A's screen: the session it is pinned to is still A's, with A on screen.
     const pinned = sessionGeneration();
-    expect(pinned).toBe(before);
-    expect(sessionStore.getState().user?.id).toBe(user.id);
-
-    hold.release();
-    await signingB;
+    try {
+      expect(pinned).toBe(before);
+      expect(sessionStore.getState().user?.id).toBe(user.id);
+    } finally {
+      // Released on a failure too: the next test's writes queue behind this one.
+      hold.release();
+      await signingB;
+    }
     // The generation moved with B's account, in one step.
     expect(sessionGeneration()).not.toBe(before);
     expect(sessionStore.getState().user?.id).toBe(userB.id);
@@ -171,6 +181,49 @@ describe("a sign-in being applied (#773)", () => {
     expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
     // A's rotated session is revoked, not left valid on the server.
     expect(callsTo(fetchMock, LOGOUT).map(callBody)).toContainEqual({ refresh_token: "refresh-3" });
+  });
+
+  it("A's refresh already being stored when B's answer lands is not kept: nothing is sent under it", async () => {
+    sessionStore.setState({ accessTokenExpiresAt: Date.now() - 1 });
+    const refreshed = holdTokenWrite("refresh-3"); // A's rotated token, on its way to the store
+    const call = apiPost(REQUESTS, BODY_A, { auth: true, generation: sessionGeneration() }).then(
+      () => "sent",
+      (error: unknown) => error,
+    );
+    await settle(); // A's refresh answered; its write is held
+    const signingB = signInB(); // B's answer lands; its write queues behind A's
+    await settle();
+    refreshed.release();
+    await settle();
+    await signingB;
+    await settle();
+
+    await expect(call).resolves.toMatchObject(SUPERSEDED);
+    expect(sent(REQUESTS)).toEqual([]);
+    expect(storedRefreshToken()).toBe("refresh-2");
+    expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
+    expect(callsTo(fetchMock, LOGOUT).map(callBody)).toContainEqual({ refresh_token: "refresh-3" });
+  });
+
+  it("what forgets A's data as B comes in gets no token if it asks for one", async () => {
+    const asked: Promise<unknown>[] = [];
+    const stop = onSignOut(() => {
+      asked.push(
+        getAccessToken().then(
+          (token) => token,
+          (error: unknown) => error,
+        ),
+      );
+    });
+    try {
+      await signInB();
+    } finally {
+      stop();
+    }
+
+    expect(asked).toHaveLength(1);
+    await expect(asked[0]).resolves.toMatchObject(SUPERSEDED);
+    expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
   });
 
   it("a second sign-in answered while the first is being stored is revoked: the first answer wins", async () => {

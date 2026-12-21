@@ -204,12 +204,14 @@ async function applyAuth(
   const wanted = (): boolean => isCurrent(startedIn) && (signIn || applyingSignIn !== startedIn);
   const written = await refreshTokenStorage.write(auth.refresh_token, wanted);
   if (!written || !wanted()) return false;
+  const previous = sessionStore.getState();
+  // Another account's data goes first, while a sign-in's barrier still refuses token lookups: a
+  // forgetter that asked for one would get nothing (#773).
+  if (previous.user && previous.user.id !== auth.user.id) forgetSessionData();
   // A sign-in's session begins here, in the same step that puts its account in the store (#773):
   // no instant has the new generation with the previous account's token in memory, so a tap is
   // pinned to the account on screen.
   const appliedIn = signIn ? nextGeneration() : startedIn;
-  const previous = sessionStore.getState();
-  if (previous.user && previous.user.id !== auth.user.id) forgetSessionData();
   // A logout was asked for this session: its tokens are kept, its account stays as it was.
   const account =
     isLeaving(appliedIn) && previous.user?.id === auth.user.id ? previous.user : auth.user;
