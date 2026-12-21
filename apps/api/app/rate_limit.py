@@ -214,9 +214,12 @@ def client_ip(request: Request) -> str:
 
 
 def normalized_ip(value: str) -> str | None:
-    """`value` as an address, the one form a bucket is keyed by; None when it is not one."""
+    """`value` as an address, the one form a bucket is keyed by; None when it is not one. An IPv6
+    zone id (`fe80::1%eth0`) is dropped: it is a local interface name, not part of the address,
+    and an unbounded string a caller could make each key different with."""
     try:
-        address = ipaddress.ip_address(value)
+        # Only an IPv6 address has a zone id; an IPv4 one with `%` stays no address.
+        address = ipaddress.ip_address(value.split("%", 1)[0] if ":" in value else value)
     except ValueError:
         return None
     # An IPv4 client on the dual-stack socket arrives as ::ffff:a.b.c.d: one client, one bucket.
