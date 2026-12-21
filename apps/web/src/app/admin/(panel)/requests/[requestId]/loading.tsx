@@ -85,8 +85,14 @@ export default async function RequestLoading() {
               ) : (
                 <SkeletonLine className="w-28" />
               )}
-              {/* Where the request came from, under the time it came. */}
-              {name === "created" ? <SkeletonLine size="xs" className="w-20" /> : null}
+              {/* A time takes two lines in a phone's two columns; where the request came from
+                  is under it. */}
+              {name === "created" ? (
+                <>
+                  <SkeletonLine className="w-12 sm:hidden" />
+                  <SkeletonLine size="xs" className="w-20" />
+                </>
+              ) : null}
             </div>
           </div>
         ))}
@@ -97,9 +103,11 @@ export default async function RequestLoading() {
           {heading(t("admin.requests.ops.title"))}
           <div className={PANEL}>
             <div className="flex flex-wrap gap-2">
+              {/* What a new request offers an agent who may act, the queue's daily work. */}
               {[
                 t("admin.requests.ops.note.open"),
                 t("admin.requests.ops.contacted.press"),
+                t("admin.requests.ops.classify.open"),
                 t("admin.requests.ops.followup.open"),
               ].map((label) => (
                 <SkeletonControl key={label} className={BUTTON}>
