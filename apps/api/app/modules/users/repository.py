@@ -187,6 +187,18 @@ class UserRepository:
         )
         return (await self._session.scalars(statement)).one_or_none()
 
+    async def get_by_id_for_key_share(self, user_id: uuid.UUID) -> User | None:
+        """FOR KEY SHARE until the transaction ends, read as last committed: the weakest row
+        lock, the one a foreign key takes. Only FOR UPDATE (an account deletion) waits for it,
+        and it waits for that."""
+        statement = (
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update(read=True, key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
     async def get_by_id_for_update(self, user_id: uuid.UUID) -> User | None:
         """FOR NO KEY UPDATE until the transaction ends, read as last committed."""
         statement = (

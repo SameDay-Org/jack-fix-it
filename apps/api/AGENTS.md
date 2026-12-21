@@ -149,8 +149,8 @@ targets are the `HOME_*` settings (1 to 30 days each: outside that the API does 
 
 A pro talks live with the BDC from the app (`app/modules/support_chat`; a module of its own,
 not `support`, whose tickets are another aggregate). Today the module holds the tables, their
-part of the account deletion and the pro's list and create (#733); the thread and the panel's
-routes come with the next pieces, which extend this section.
+part of the account deletion, the pro's list and create (#733) and the pro's thread, send and
+read position (#734); the panel's routes come with the next pieces, which extend this section.
 
 - **Tables.** `support_chats` (one conversation, named by its `subject`),
   `support_chat_messages` (append-only; `from_staff` tells the team's messages from the pro's)
@@ -165,7 +165,7 @@ routes come with the next pieces, which extend this section.
   (`ACTIVE_CHAT_INDEX`, over `requested` and `open`) refuses a second one. A create catches the
   violation by name (`app.db.violated_constraint`), so two creates racing give one chat.
 - **Order.** The service takes a message's `created_at` from the database clock under the
-  chat's row lock (`FOR UPDATE`) and writes `support_chats.last_message_at` in the same
+  chat's row lock (FOR NO KEY UPDATE) and writes `support_chats.last_message_at` in the same
   transaction, so a chat's messages commit in `(created_at, id)` order. The `after` cursor and
   the read markers rely on it.
 - **PII.** A subject and a body are stored as typed and never redacted: only the pro and the
@@ -187,6 +187,26 @@ routes come with the next pieces, which extend this section.
   The deletion takes the same row first (FOR UPDATE), so a chat either commits before the
   erasure runs, which erases and closes it, or is never written. Keep that order (the account,
   then the chat) in every writer of a chat.
+- **The pro's thread (#734).** `GET /v1/support/chats/{id}/messages` answers the chat (as in
+  the list) and its messages newest first, each `me` or `team` (never who on the team), with
+  `next_cursor` (older), `newest_cursor` and `more_after` (the poll: `after` returns only what
+  was stored strictly after a position, the oldest page-size first, as the job chat's #73
+  part 2), and `unread_count`. `after` with `cursor` (an empty one too), an empty `after` or a
+  tampered value is a 422. It never writes; a requested chat answers its status and no items.
+  Another pro's chat is the same 404 as an unknown id: one statement finds the chat by id and
+  owner (`SupportChatRepository.get_of_pro`).
+- **A send (#734).** `POST /v1/support/chats/{id}/messages {body}` (trimmed, 1 to 2000
+  characters) only while the chat is open: 409 `support_chat_not_accepted` while requested,
+  409 `support_chat_closed` once closed. Lock order: the pro's users row FOR KEY SHARE
+  (`UserService.get_current_key_shared`), then the chat FOR NO KEY UPDATE, the account
+  deletion's order (the user FOR UPDATE, then the chats in its erasure); a send that waited
+  for a deletion reads a deleted account and answers 403. The team's writes (piece 5) take the
+  chat's row the same way, so a close and a send run one after the other. Limited to
+  `SUPPORT_CHAT_MESSAGE_RATE_LIMIT` per `SUPPORT_CHAT_MESSAGE_RATE_WINDOW_SECONDS` per user per
+  chat, counted as the create's limit is (a parsed attempt counts, refused or not; a body the
+  JSON parser refuses does not). `POST /v1/support/chats/{id}/read {up_to}` moves the caller's own marker forward only
+  (one upsert); a message of another chat is a 422 `invalid_message`. Logs carry ids and a
+  body's length, never a body or a cursor.
 - **Account deletion** (`support_chat/erasure.py`, run by `accounts.eraser` for every role).
   The rows stay. The subject of each of the pro's chats and the body of every message in them,
   the team's too, become `ERASED_TEXT` (privacy-v2 7.2: an answer repeats the pro's name or
