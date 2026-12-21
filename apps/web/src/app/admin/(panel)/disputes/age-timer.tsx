@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { BADGE, BADGE_TONE } from "@/components/panel/badge";
 import { cn } from "@/lib/utils";
 
 import { type AgeLimits, type AgeTone, ageUnit, disputeAge } from "./disputes";
@@ -16,11 +17,11 @@ export type AgeTimerText = {
   late: string;
 };
 
-// The ops queue's timer colors: quiet, amber (navy text on the warning fill), red.
+// The queue's timer colors (its contact timer): quiet, amber (ink on it), red.
 const TONE: Record<AgeTone, string> = {
-  calm: "bg-gray-50 text-navy-900",
-  warn: "bg-warning text-navy-900",
-  late: "bg-danger text-white",
+  calm: BADGE_TONE.neutral,
+  warn: BADGE_TONE.warning,
+  late: BADGE_TONE.danger,
 };
 
 /** One minute: the age is said in minutes at most. */
@@ -56,10 +57,7 @@ export function AgeTimer({
     <span
       data-tone={tone}
       suppressHydrationWarning
-      className={cn(
-        "inline-flex items-center rounded-pill px-3 py-1 text-xs font-semibold whitespace-nowrap tabular-nums",
-        TONE[tone],
-      )}
+      className={cn(BADGE, "whitespace-nowrap tabular-nums", TONE[tone])}
     >
       {label}
     </span>

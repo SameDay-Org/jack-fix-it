@@ -1042,7 +1042,8 @@
         },
         "deleted": "Esta cuenta fue eliminada. No hay nada que revisar.",
         "legalNameHint": "Nombre de la cuenta. Compáralo con el documento de identificación.",
-        "legalNameMissing": "La cuenta no tiene nombre completo para comparar con el documento de identificación."
+        "legalNameMissing": "La cuenta no tiene nombre completo para comparar con el documento de identificación.",
+        "loading": "Cargando el profesional…"
       }
     },
     "kpis": {
