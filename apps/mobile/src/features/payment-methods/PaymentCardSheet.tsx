@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, Text, View } from "react-native";
 
 import { Button, SheetContent } from "@/components/ui";
+import { useCaptureProtection } from "@/features/payments/useCaptureProtection";
 
 import {
   PAYMENT_METHODS_QUERY_KEY,
@@ -28,6 +29,9 @@ import { shortSpokenCard, type Wallet } from "./cards";
  */
 export function PaymentCardSheet() {
   const { t } = useTranslation();
+  // Card data, with the wallet still visible behind the sheet: its own key, since the wallet's
+  // focus cleanup releases the wallet's as the sheet takes the focus (#487).
+  useCaptureProtection("payment-card");
   const { id } = useLocalSearchParams<{ id: string }>();
   // Read from the wallet on screen; fetched here only when a link opened the sheet before the
   // wallet had loaded. Kept as first loaded, so the card never changes under the customer's
