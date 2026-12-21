@@ -17,6 +17,7 @@ from decimal import Decimal
 from sqlalchemy import Select, Subquery
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board
 from app.config import Settings
 from app.integrations.storage import Storage
 from app.modules.categories.schemas import CategorySummary
@@ -28,12 +29,16 @@ from app.modules.pros.errors import (
     InvalidProfileError,
     InvalidServiceAreaError,
 )
-from app.modules.pros.models import ProProfile, ProVerificationStatus
+from app.modules.pros.models import ProDocumentType as ProDocumentType
+from app.modules.pros.models import ProProfile
+from app.modules.pros.models import ProVerificationStatus as ProVerificationStatus
 from app.modules.pros.repository import (
     PayoutsStored,
     ProDocumentRepository,
     ProProfileRepository,
 )
+from app.modules.pros.repository import PendingDocument as PendingDocument
+from app.modules.pros.repository import PendingPro as PendingPro
 from app.modules.pros.schemas import ProProfileOut, ProProfileUpdate
 from app.modules.service_areas.service import ServiceAreaService
 from app.modules.uploads.keys import owned_upload
@@ -154,8 +159,20 @@ def _payout_account(profile: ProProfile) -> PayoutAccount:
 class ProService:
     def __init__(self, session: AsyncSession) -> None:
         self._profiles = ProProfileRepository(session)
+        self._documents = ProDocumentRepository(session)
         self._users = UserService(session)
         self._categories = CategoryService(session)
+
+    async def pending_board(self, limit: int) -> Board[PendingPro]:
+        """The pros waiting for the team's decision, the newest first, for the panel's
+        home board (#777): the Pending list's own rule, so a deleted account is not one
+        (#607). The caller checks that the reader is staff. One statement."""
+        return await self._profiles.pending_board(left_out=UserService.deleted_ids(), limit=limit)
+
+    async def pending_documents_board(self, limit: int) -> Board[PendingDocument]:
+        """The documents waiting for review, the newest first, for the panel's home
+        board (#777). The caller checks that the reader is staff. One statement."""
+        return await self._documents.pending_board(limit)
 
     @staticmethod
     def users() -> Subquery:

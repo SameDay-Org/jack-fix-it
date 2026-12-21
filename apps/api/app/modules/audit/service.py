@@ -30,7 +30,10 @@ before and after carry ids, statuses, Stripe object ids and ISO timestamps only:
 """
 
 import uuid
+from collections.abc import Sequence
+from datetime import datetime
 
+from sqlalchemy import ColumnElement, Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.repository import AuditRepository
@@ -38,6 +41,7 @@ from app.modules.audit.types import (
     ActorNotStaffError,
     AuditAction,
     AuditEntity,
+    AuditMatch,
     AuditState,
     Operator,
     OperatorNotAdminError,
@@ -67,6 +71,18 @@ class AuditService:
     def __init__(self, session: AsyncSession) -> None:
         self._audit = AuditRepository(session)
         self._users = UserService(session)
+
+    @staticmethod
+    def count_since(
+        actor_id: uuid.UUID,
+        since: datetime | ColumnElement[datetime],
+        matches: Sequence[AuditMatch],
+    ) -> Select[int]:
+        """How many of the actions `matches` names `actor_id` took from `since` on, as a
+        statement for another module's query (#777: what a staff member closed today, on
+        the panel's home). A count only: no row, value or reason leaves the log. The
+        caller passes its own reader as `actor_id`, never an id from a request."""
+        return AuditRepository.count_since(actor_id, since, matches)
 
     async def admin_operator(self, email: str) -> uuid.UUID | None:
         """The user id of the active admin account with this email; None for anyone else

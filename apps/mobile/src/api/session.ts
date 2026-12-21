@@ -128,9 +128,21 @@ const isLeaving = (startedIn: number): boolean => leavingIn === startedIn;
  */
 export const isLeavingGeneration = (generation: number): boolean => isLeaving(generation);
 
-/** Refuses auth work started while the current session is signing out. */
-function ensureNotSigningOut(): void {
-  if (isSigningOut()) throw new SessionExpiredError("superseded");
+// Sign-in barrier (#773). From the moment a sign-in's answer is taken until its account is in the
+// store, the device holds two accounts' credentials: the previous one's in memory, the new one's on
+// its way to the stored token. A token lookup or a refresh asked then is refused as superseded, so
+// a tap made in that window sends nothing, under either token, and a refresh of the previous
+// session that lands then is not stored over the new token. Keyed by the generation the sign-in
+// started in: a sign-out meanwhile moves the generation, which lowers it for the next session.
+// The invariant: no instant has the new account's token readable with the previous account's
+// generation current, even when forgetting the previous account's data throws (then the device
+// signs out in the same step, `abandonSignIn`).
+let applyingSignIn: number | null = null;
+const isApplyingSignIn = (): boolean => applyingSignIn === generation;
+
+/** Refuses auth work started while the current session is signing out, or being replaced. */
+function ensureSessionSettled(): void {
+  if (isSigningOut() || isApplyingSignIn()) throw new SessionExpiredError("superseded");
 }
 
 // What features keep of a session outside the Query cache (a sent request's confirmation, a
@@ -149,9 +161,22 @@ export function onSignOut(forget: () => void): () => void {
   };
 }
 
+/**
+ * Clears the Query cache and runs every forgetter, each even when one before it throws: one
+ * failing feature does not keep the others' data. Throws the first failure once all have run.
+ */
 function forgetSessionData(): void {
-  queryClient?.clear();
-  for (const forget of sessionDataForgetters) forget();
+  const failures: unknown[] = [];
+  const attempt = (forget: () => void): void => {
+    try {
+      forget();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  attempt(() => queryClient?.clear());
+  for (const forget of sessionDataForgetters) attempt(forget);
+  if (failures.length > 0) throw failures[0];
 }
 
 /** Starts a sign-out: new generation, barrier up, memory and cache cleared. Synchronous on purpose. */
@@ -181,6 +206,27 @@ function endSignOut(startedIn: number): void {
 }
 
 /**
+ * A sign-in stored its token, and the previous account's data could not all be forgotten (#773).
+ * Neither account can be kept: the previous one's stored token is already replaced and part of its
+ * data is gone, and the new one would be shown over what a failing feature still holds. So the
+ * device signs out. Called in the same synchronous step as the failure: the previous session ends
+ * at once (every request or key pinned to it is refused) and a sign-out barrier goes up, so the
+ * new token is never readable under the previous generation. Then the new token is taken off the
+ * device and its server session revoked; a failed delete is kept as `cleanupPending`.
+ */
+async function abandonSignIn(refreshToken: string): Promise<void> {
+  const startedIn = nextGeneration();
+  signingOut = startedIn;
+  sessionStore.setState((state) => ({ ...SIGNED_OUT, cleanupPending: state.cleanupPending }));
+  try {
+    await forgetStoredToken(startedIn);
+    await revokeRemote(refreshToken);
+  } finally {
+    endSignOut(startedIn);
+  }
+}
+
+/**
  * Stores the pair for the session of `startedIn`; resolves to false when that session is gone.
  * With `onboarding`, the account enters its sign-up flow in the same update that signs it in, so
  * no render sees it signed in and off the flow. Otherwise the marker follows the account: the one
@@ -189,15 +235,31 @@ function endSignOut(startedIn: number): void {
 async function applyAuth(
   auth: AuthResponse,
   startedIn: number,
-  onboarding = false,
+  { signIn = false, onboarding = false } = {},
 ): Promise<boolean> {
-  const written = await refreshTokenStorage.write(auth.refresh_token, () => isCurrent(startedIn));
-  if (!written || !isCurrent(startedIn)) return false;
+  // A refresh is not stored while a sign-in replaces its session; the sign-in's own write is.
+  const wanted = (): boolean => isCurrent(startedIn) && (signIn || applyingSignIn !== startedIn);
+  const written = await refreshTokenStorage.write(auth.refresh_token, wanted);
+  if (!written || !wanted()) return false;
   const previous = sessionStore.getState();
-  if (previous.user && previous.user.id !== auth.user.id) forgetSessionData();
+  // Another account's data goes first, while a sign-in's barrier still refuses token lookups: a
+  // forgetter that asked for one would get nothing (#773). When forgetting fails, the device signs
+  // out before the barrier can drop: the previous generation never pairs with the new token.
+  if (previous.user && previous.user.id !== auth.user.id) {
+    try {
+      forgetSessionData();
+    } catch (error) {
+      await abandonSignIn(auth.refresh_token);
+      throw error;
+    }
+  }
+  // A sign-in's session begins here, in the same step that puts its account in the store (#773):
+  // no instant has the new generation with the previous account's token in memory, so a tap is
+  // pinned to the account on screen.
+  const appliedIn = signIn ? nextGeneration() : startedIn;
   // A logout was asked for this session: its tokens are kept, its account stays as it was.
   const account =
-    isLeaving(startedIn) && previous.user?.id === auth.user.id ? previous.user : auth.user;
+    isLeaving(appliedIn) && previous.user?.id === auth.user.id ? previous.user : auth.user;
   const onboardingUserId =
     onboarding || previous.onboardingUserId === auth.user.id ? auth.user.id : null;
   sessionStore.setState({
@@ -213,7 +275,7 @@ async function applyAuth(
     // Best effort, behind the token in the store's queue: without it the flow does not resume
     // after a relaunch, and nothing else is lost.
     void onboardingMarkerStorage
-      .write(auth.user.id, () => isCurrent(startedIn))
+      .write(auth.user.id, () => isCurrent(appliedIn))
       .catch(() => undefined);
   } else if (previous.onboardingUserId !== null && onboardingUserId === null) {
     void onboardingMarkerStorage.clear();
@@ -239,13 +301,20 @@ async function signIn<P extends SignInPath>(
 ): Promise<void> {
   const startedIn = generation;
   const auth = await sendRequest<AuthResponse>("POST", path, { body });
-  // A sign-out or another sign-in won while the request was in flight: the new server session is
-  // not ours to keep.
-  if (!isCurrent(startedIn)) {
+  // A sign-out or another sign-in won while the request was in flight, or another sign-in's answer
+  // is being applied (the first answer wins): the new server session is not ours to keep.
+  if (!isCurrent(startedIn) || applyingSignIn === startedIn) {
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
-  if (!(await applyAuth(auth, nextGeneration(), onboarding))) {
+  applyingSignIn = startedIn;
+  let applied: boolean;
+  try {
+    applied = await applyAuth(auth, startedIn, { signIn: true, onboarding });
+  } finally {
+    if (applyingSignIn === startedIn) applyingSignIn = null;
+  }
+  if (!applied) {
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
@@ -399,10 +468,11 @@ let refreshInFlight: RefreshInFlight | null = null;
  * Rotates the refresh token and resolves to the new access token. One refresh at a time per
  * session: every caller that needs one while it runs awaits the same promise, because two
  * refreshes with the same token make the server revoke the whole family. Refused during a
- * sign-out, since it would read the departing token.
+ * sign-out, since it would read the departing token, and while a sign-in is being applied (#773),
+ * since the stored token is then the next account's.
  */
 export async function refreshSession(): Promise<string> {
-  ensureNotSigningOut();
+  ensureSessionSettled();
   const inFlight =
     refreshInFlight?.generation === generation ? refreshInFlight : startRefresh(generation);
   return inFlight.promise;
@@ -448,10 +518,11 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
 
 /**
  * A usable access token: the one in memory while it is fresh, otherwise a refreshed one. Refused
- * during a sign-out, so a request started then never carries the departing credentials.
+ * during a sign-out, so a request started then never carries the departing credentials, and while
+ * a sign-in is being applied (#773), so a tap made then is sent under neither account's token.
  */
 export async function getAccessToken(): Promise<string> {
-  ensureNotSigningOut();
+  ensureSessionSettled();
   const { accessToken, accessTokenExpiresAt } = sessionStore.getState();
   const fresh =
     accessToken !== null &&
