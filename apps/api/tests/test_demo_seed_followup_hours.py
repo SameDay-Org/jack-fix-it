@@ -65,6 +65,15 @@ CASES = [
     pytest.param(at(ORDINARY, 23, 54), True, id="23:54"),
     pytest.param(at(ORDINARY, 23, 55), True, id="23:55 (the failed CI run)"),
     pytest.param(at(ORDINARY, 23, 58), True, id="23:58"),
+    # The exact cutoff: the clamped due time (23:59:00) is kept while it is still 30 seconds
+    # ahead, up to 23:58:30 inclusive; from the first instant after it, the last 90 seconds,
+    # the follow-up falls due tomorrow.
+    pytest.param(at(ORDINARY, 23, 58, 30), True, id="23:58:30 (last moment of the day's due time)"),
+    pytest.param(
+        at(ORDINARY, 23, 58, 30) + timedelta(microseconds=1),
+        False,
+        id="23:58:30.000001 (first moment of the fallback)",
+    ),
     pytest.param(at(ORDINARY, 23, 59), False, id="23:59 (the day's last minute)"),
     pytest.param(at(SPRING_FORWARD, 23, 30), True, id="23:30 on a 23-hour day"),
     pytest.param(at(SPRING_FORWARD, 23, 55), True, id="23:55 on a 23-hour day"),
@@ -79,7 +88,7 @@ def test_the_follow_up_is_due_ahead_and_by_midnight_unless_the_day_is_over(
 
     due = followup_due_today(moment, midnight)
 
-    assert due > moment + timedelta(seconds=30)
+    assert due >= moment + timedelta(seconds=30)  # exactly 30 s at the cutoff
     assert (due < midnight) is tonight
 
 

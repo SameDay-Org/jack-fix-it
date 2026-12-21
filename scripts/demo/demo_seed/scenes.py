@@ -499,9 +499,10 @@ def followup_due_today(now: datetime, midnight: datetime) -> datetime:
     ends `now`'s day: three hours from now, or twenty minutes before the midnight when the day
     is nearly over; never sooner than _TODAY_MIN_LEAD after now, and never past the midnight's
     last minute, or the follow-ups page (what is due by tonight) would leave it out (#786).
-    The API takes a follow-up only ahead of its clock, so in the day's last half minute or so
-    there is no such moment: it then falls due _TODAY_MIN_LEAD after now, tomorrow, and the page
-    lists the overdue follow-up alone."""
+    The API takes a follow-up only ahead of its clock, so from the first instant after 23:58:30
+    (the last 90 seconds: the clamped due time, a minute before the midnight, is then less than
+    _TODAY_SAFE_LEAD ahead) there is no such moment: it falls due _TODAY_MIN_LEAD after now,
+    tomorrow, and the page lists the overdue follow-up alone."""
     wanted = min(now + _TODAY_LEAD, midnight - _BEFORE_MIDNIGHT)
     due = min(max(wanted, now + _TODAY_MIN_LEAD), midnight - _TODAY_LAST_MINUTE)
     if due < now + _TODAY_SAFE_LEAD:

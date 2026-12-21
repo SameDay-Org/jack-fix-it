@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import SecretStr
@@ -23,6 +24,7 @@ from sqlalchemy import URL, make_url, text
 from app.config import Settings
 from app.db import Base, import_models
 from app.integrations.storage import PresignedUpload
+from app.modules.ops.router import get_ops_clock
 from tests.conftest import make_settings
 from tests.test_media_copies import MemoryStorage
 
@@ -35,7 +37,7 @@ import demo_api  # noqa: E402
 import seed_demo  # noqa: E402
 from demo_seed import cast, flows, guard, history, scenes, timeline  # noqa: E402
 from demo_seed.history import Case, CaseRun, Closing, Ending  # noqa: E402
-from demo_seed.world import SeedError, World, open_world  # noqa: E402
+from demo_seed.world import Actor, SeedError, World, open_world  # noqa: E402
 
 DAYS = 3
 SEED = 7
@@ -324,6 +326,83 @@ async def _nothing_in_the_future(world: World) -> bool:
     )
 
 
+async def _followups_at(
+    world: World, admin: Actor, instant: datetime
+) -> tuple[bool, list[str], int, Any]:
+    """What the admin's follow-ups page and badge show at ONE instant, and whether the seed's
+    "due later today" follow-up should be on them then: (expected, the page's notes, the
+    badge, the page). The expectation comes from the follow-up's due time and the end of the
+    business day at `instant`; the page and the badge are read with the operations clock
+    pinned to it (the app's own seam: the production list is unchanged), so a business
+    midnight passing between the three reads cannot make them disagree (#796)."""
+    end_of_day = await _scalar(
+        world,
+        "SELECT timezone(:zone, date_trunc('day', timezone(:zone, CAST(:at AS timestamptz)))"
+        " + interval '1 day')",
+        zone=world.settings.business_time_zone,
+        at=instant,
+    )
+    later_due = await _scalar(
+        world, "SELECT due_at FROM request_followups WHERE note = :note", note=cast.FOLLOWUP_TODAY
+    )
+    assert isinstance(end_of_day, datetime)
+    assert isinstance(later_due, datetime)
+    world.app.dependency_overrides[get_ops_clock] = lambda: lambda: instant  # a clock stuck at it
+    try:
+        page = await world.call(admin, "GET", "/v1/admin/followups", what="follow-ups")
+        badge = await world.call(admin, "GET", "/v1/admin/followups/summary", what="badge")
+    finally:
+        world.app.dependency_overrides.pop(get_ops_clock, None)
+    return (
+        later_due < end_of_day,
+        [item["note"] for item in page["items"]],
+        badge["due_today"],
+        page,
+    )
+
+
+async def test_the_followups_view_is_one_instant_across_the_business_midnight(
+    seeded: Seeded,
+) -> None:
+    """#796: the expectation, the page and the badge are read at ONE instant, so a business
+    midnight between the reads cannot split them. The follow-up is moved to just after a
+    midnight: at the second before it, it is not due by that night (1 item, badge 1); at the
+    second after, it is (2 items, badge 2). With the operations clock left free, the page and
+    the badge would follow the real clock instead, whichever instant the expectation used."""
+    async with open_world(seeded.settings, seeded.storage, seeded.stripe().stand_ins) as world:
+        admin = (await scenes.people_of(world)).admin
+        original = await _scalar(
+            world, "SELECT due_at FROM request_followups WHERE note = :n", n=cast.FOLLOWUP_TODAY
+        )
+        midnight = await _scalar(
+            world,
+            "SELECT timezone(:zone, date_trunc('day', timezone(:zone, CAST(:at AS timestamptz)))"
+            " + interval '1 day')",
+            zone=world.settings.business_time_zone,
+            at=original,
+        )
+        assert isinstance(original, datetime)
+        assert isinstance(midnight, datetime)
+
+        async def move_to(due: datetime) -> None:
+            async with world.session() as session:
+                await session.execute(
+                    text("UPDATE request_followups SET due_at = :due WHERE note = :n"),
+                    {"due": due, "n": cast.FOLLOWUP_TODAY},
+                )
+                await session.commit()
+
+        await move_to(midnight + timedelta(minutes=4))
+        try:
+            before = await _followups_at(world, admin, midnight - timedelta(seconds=1))
+            after = await _followups_at(world, admin, midnight + timedelta(seconds=1))
+        finally:
+            await move_to(original)
+
+    assert before[:3] == (False, [cast.FOLLOWUP_OVERDUE], 1)
+    assert after[:3] == (True, [cast.FOLLOWUP_OVERDUE, cast.FOLLOWUP_TODAY], 2)
+
+
 async def test_a_whole_run_makes_the_scenes(seeded: Seeded) -> None:
     lines, storage = seeded.lines, seeded.storage
     assert "Demo database ready." in lines
@@ -395,33 +474,17 @@ async def test_a_whole_run_makes_the_scenes(seeded: Seeded) -> None:
         # The admin's follow-ups, on the request waiting on its customer: the overdue one first
         # (set four hours ago, due two hours later), then the one due later today. The page
         # lists what is due by the end of the business day, so the second is there unless the
-        # run started in the day's last minute and it fell due tomorrow (#786): the
-        # expectation comes from the same clock, never from the hour the test happens to run.
-        end_of_day = await _scalar(
-            world,
-            "SELECT timezone(:zone, date_trunc('day', timezone(:zone, now())) + interval '1 day')",
-            zone=world.settings.business_time_zone,
-        )
-        later_due = await _scalar(
-            world,
-            "SELECT due_at FROM request_followups WHERE note = :note",
-            note=cast.FOLLOWUP_TODAY,
-        )
-        assert isinstance(end_of_day, datetime)
-        assert isinstance(later_due, datetime)
-        listed_later = later_due < end_of_day
-        followups = await world.call(admin, "GET", "/v1/admin/followups", what="follow-ups")
-        assert [item["note"] for item in followups["items"]] == [
-            cast.FOLLOWUP_OVERDUE,
-            *([cast.FOLLOWUP_TODAY] if listed_later else []),
-        ]
+        # run started in the day's last 90 seconds and it fell due tomorrow (#786). The
+        # expectation, the page and the badge all come from ONE instant (`_followups_at`), never
+        # from the hour the test happens to run, nor from a clock that moved between them.
+        instant = datetime.now(UTC)
+        listed_later, notes, due_today, followups = await _followups_at(world, admin, instant)
+        assert notes == [cast.FOLLOWUP_OVERDUE, *([cast.FOLLOWUP_TODAY] if listed_later else [])]
         overdue = followups["items"][0]
         assert {item["request_id"] for item in followups["items"]} == {overdue["request_id"]}
         assert {item["assigned_to"]["id"] for item in followups["items"]} == {str(admin.user_id)}
-        now = datetime.now(UTC)
-        assert datetime.fromisoformat(overdue["due_at"]) < now - timedelta(hours=1)
-        badge = await world.call(admin, "GET", "/v1/admin/followups/summary", what="badge")
-        assert badge["due_today"] == len(followups["items"])
+        assert datetime.fromisoformat(overdue["due_at"]) < instant - timedelta(hours=1)
+        assert due_today == len(followups["items"])
         # Due after it was made (not "after now": a run that ends past the due time is no flake).
         assert await _scalar(
             world,
