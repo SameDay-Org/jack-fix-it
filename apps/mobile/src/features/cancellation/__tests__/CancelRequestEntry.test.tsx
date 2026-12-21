@@ -202,6 +202,21 @@ describe("Cancel request on the request's screen (item 1, #652)", () => {
     },
   );
 
+  it("its question names no amount or card: Android draws it outside the capture block (#487)", async () => {
+    // It opens over the quote list, where the payment panel holds the block while a payment is due.
+    await renderEntry();
+    await tapAndAnswer("Cancel request");
+    const shown = alert.mock.calls.flatMap(([title, message, choices]) => [
+      title,
+      message ?? "",
+      ...((choices ?? []) as AlertButton[]).map((choice) => choice.text ?? ""),
+    ]);
+    expect(shown.length).toBeGreaterThan(2);
+    for (const text of shown) {
+      expect(text).not.toMatch(/visa|mastercard|american express|amex|\d{4}|\d{2}[ /]\d{2}|\$/i);
+    }
+  });
+
   it("asks first, says it is free, and cancels once on confirm", async () => {
     await renderEntry();
     await tapAndAnswer("Cancel request");

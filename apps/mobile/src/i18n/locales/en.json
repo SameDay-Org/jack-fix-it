@@ -565,7 +565,7 @@
       "deleteHint": "Asks before it deletes."
     },
     "delete": {
-      "title": "Delete {{card}}?",
+      "title": "Delete this card?",
       "body": "It leaves your wallet for good.",
       "bodyNextDefault": "It leaves your wallet for good. Another card becomes your default.",
       "bodyMaybeNextDefault": "It leaves your wallet for good. If it's your default, another card becomes your default.",
@@ -575,8 +575,8 @@
     "madeDefault": "{{card}} is now your default",
     "deleted": "{{card}} deleted",
     "failed": {
-      "setDefault": "We couldn't make {{card}} your default. Try again in a moment.",
-      "delete": "We couldn't delete {{card}}. Try again in a moment.",
+      "setDefault": "We couldn't make that card your default. Try again in a moment.",
+      "delete": "We couldn't delete that card. Try again in a moment.",
       "offline": "We couldn't confirm that change. Check your connection, then open your cards again to see where things stand.",
       "rateLimited": "That's a lot of changes at once. Try again in a moment.",
       "unavailable": "Cards can't be changed right now. Try again in a moment.",

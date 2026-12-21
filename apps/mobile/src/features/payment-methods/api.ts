@@ -109,13 +109,14 @@ function toastFailure(
   t: TFunction,
   error: unknown,
   action: "setDefault" | "delete",
-  { card, generation }: ChangeVariables,
+  { generation }: ChangeVariables,
 ): void {
   if (!isCurrentGeneration(generation) || error instanceof SessionExpiredError) return;
   const failure = walletFailure(error);
   const message =
     failure === "generic"
-      ? t(`paymentMethods.failed.${action}`, { card: shortSpokenCard(t, card) })
+      ? // No card data (#487): the toast host is app-wide, so it can outlive the protected wallet.
+        t(`paymentMethods.failed.${action}`)
       : t(`paymentMethods.failed.${failure}`);
   showToast({ message, tone: "danger" });
 }

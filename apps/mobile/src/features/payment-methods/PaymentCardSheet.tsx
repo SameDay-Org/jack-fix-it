@@ -15,7 +15,7 @@ import {
   useWalletBusy,
 } from "./api";
 import { CardFace, stackTone } from "./CardFace";
-import { shortSpokenCard, type Wallet } from "./cards";
+import type { Wallet } from "./cards";
 
 /**
  * A saved card, opened: a sheet route presented with `sheetOptions("fitToContents")`. It shows
@@ -79,7 +79,6 @@ export function PaymentCardSheet() {
   // The card as the wallet has it now; the one first opened when it has left the wallet.
   const shown = now?.some((saved) => saved.id === id) ? now : listed;
   const current = shown.find((saved) => saved.id === id) ?? card;
-  const spoken = shortSpokenCard(t, current);
   // Who is the default next is the server's choice: no card is named. When the wallet could not be
   // listed again and names no default, this card may be it: the dialog says so, as a maybe.
   const others = shown.length > 1;
@@ -98,7 +97,9 @@ export function PaymentCardSheet() {
       asking.current = false;
     };
     Alert.alert(
-      t("paymentMethods.delete.title", { card: spoken }),
+      // No card data in it (#487): Android draws this native alert in a window of its own, which
+      // the screen's capture block does not cover. The card stays in view on the sheet behind it.
+      t("paymentMethods.delete.title"),
       t(deleteBody),
       [
         { text: t("paymentMethods.delete.cancel"), style: "cancel", onPress: answered },

@@ -198,7 +198,7 @@ describe("PaymentCardSheet", () => {
   it.each([
     [
       new ApiError(500, "internal_error"),
-      "We couldn't make Mastercard ending 4444 your default. Try again in a moment.",
+      "We couldn't make that card your default. Try again in a moment.",
     ],
     [
       new ApiError(503, "payments_unavailable"),
@@ -254,12 +254,33 @@ describe("PaymentCardSheet", () => {
     await waitFor(() => expect(cachedWallet(client)).toEqual(["pm_visa*", "pm_amex"]));
   });
 
+  // A card's brand, last four or expiry, or an amount.
+  const CARD_DATA = /visa|mastercard|american express|amex|\d{4}|\d{2}[ /]\d{2}|\$/i;
+
+  it.each(["pm_visa", "pm_master", "pm_amex"])(
+    "the Delete question for %s carries no card data: Android draws it outside the capture block (#487)",
+    async (id) => {
+      await openCard(id);
+
+      await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
+
+      // Everything the native dialog shows: its title, its message and its buttons.
+      const shown = alert.mock.calls.flatMap(([title, message, choices]) => [
+        title,
+        message ?? "",
+        ...((choices ?? []) as AlertButton[]).map((choice) => choice.text ?? ""),
+      ]);
+      expect(shown.length).toBeGreaterThan(2);
+      for (const text of shown) expect(text).not.toMatch(CARD_DATA);
+    },
+  );
+
   it("Delete asks first, and Cancel deletes nothing", async () => {
     const { client } = await openCard("pm_master");
 
     await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
 
-    expect(alert.mock.calls[0][0]).toBe("Delete Mastercard ending 4444?");
+    expect(alert.mock.calls[0][0]).toBe("Delete this card?");
     expect(alert.mock.calls[0][1]).toBe("It leaves your wallet for good.");
     expect(buttons().map((button) => [button.text, button.style])).toEqual([
       ["Cancel", "cancel"],
@@ -329,10 +350,7 @@ describe("PaymentCardSheet", () => {
   });
 
   it.each([
-    [
-      new ApiError(500, "internal_error"),
-      "We couldn't delete Mastercard ending 4444. Try again in a moment.",
-    ],
+    [new ApiError(500, "internal_error"), "We couldn't delete that card. Try again in a moment."],
     [
       new ApiError(503, "payments_unavailable"),
       "Cards can't be changed right now. Try again in a moment.",
@@ -440,7 +458,7 @@ describe("PaymentCardSheet", () => {
     );
     expect(screen.getByRole("button", { name: "Usar por defecto" })).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Eliminar tarjeta" }));
-    expect(alert.mock.calls[0][0]).toBe("¿Eliminar Mastercard terminada en 4444?");
+    expect(alert.mock.calls[0][0]).toBe("¿Eliminar esta tarjeta?");
   });
 });
 
@@ -702,14 +720,8 @@ describe("an open sheet follows the wallet until it acts", () => {
     // Deleting it now says the default moves on, as Visa's did.
     await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
     expect(alert.mock.calls.map(([title, body]) => [title, body])).toEqual([
-      [
-        "Delete Visa ending 4242?",
-        "It leaves your wallet for good. Another card becomes your default.",
-      ],
-      [
-        "Delete American Express ending 0005?",
-        "It leaves your wallet for good. Another card becomes your default.",
-      ],
+      ["Delete this card?", "It leaves your wallet for good. Another card becomes your default."],
+      ["Delete this card?", "It leaves your wallet for good. Another card becomes your default."],
     ]);
   });
 
@@ -928,12 +940,9 @@ describe("an open sheet follows the wallet until it acts", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
 
     expect(alert.mock.calls.map(([title, body]) => [title, body])).toEqual([
+      ["Delete this card?", "It leaves your wallet for good. Another card becomes your default."],
       [
-        "Delete Visa ending 4242?",
-        "It leaves your wallet for good. Another card becomes your default.",
-      ],
-      [
-        "Delete Mastercard ending 4444?",
+        "Delete this card?",
         "It leaves your wallet for good. If it's your default, another card becomes your default.",
       ],
     ]);

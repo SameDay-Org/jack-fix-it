@@ -565,7 +565,7 @@
       "deleteHint": "Pregunta antes de eliminar."
     },
     "delete": {
-      "title": "¿Eliminar {{card}}?",
+      "title": "¿Eliminar esta tarjeta?",
       "body": "Saldrá de tu billetera definitivamente.",
       "bodyNextDefault": "Saldrá de tu billetera definitivamente. Otra tarjeta pasará a ser la predeterminada.",
       "bodyMaybeNextDefault": "Saldrá de tu billetera definitivamente. Si es tu tarjeta predeterminada, otra pasará a serlo.",
@@ -575,8 +575,8 @@
     "madeDefault": "{{card}} ahora es tu tarjeta predeterminada",
     "deleted": "{{card}} eliminada",
     "failed": {
-      "setDefault": "No pudimos hacer predeterminada {{card}}. Inténtalo de nuevo en un momento.",
-      "delete": "No pudimos eliminar {{card}}. Inténtalo de nuevo en un momento.",
+      "setDefault": "No pudimos hacer predeterminada esa tarjeta. Inténtalo de nuevo en un momento.",
+      "delete": "No pudimos eliminar esa tarjeta. Inténtalo de nuevo en un momento.",
       "offline": "No pudimos confirmar ese cambio. Revisa tu conexión y vuelve a abrir tus tarjetas para ver cómo quedaron.",
       "rateLimited": "Son muchos cambios seguidos. Inténtalo de nuevo en un momento.",
       "unavailable": "No se pueden cambiar las tarjetas ahora. Inténtalo de nuevo en un momento.",
