@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/panel/button";
 import { cn } from "@/lib/utils";
 
 import type { ClaimError, ClaimState } from "../actions";
@@ -51,12 +51,14 @@ export function ClaimControl({
   return (
     <form action={submit} className="flex flex-col">
       <div
-        className={cn("flex flex-wrap items-center gap-x-4 gap-y-2", kind !== null && "min-h-9")}
+        className={cn(
+          "flex flex-wrap items-center gap-x-4 gap-y-2",
+          kind !== null && "min-h-12 lg:min-h-10",
+        )}
       >
         {kind === null ? null : (
           <Button
             type="submit"
-            size="sm"
             variant={kind === "claim" ? "primary" : "secondary"}
             aria-disabled={pending ? true : undefined}
             onClick={pending ? (event) => event.preventDefault() : undefined}
@@ -65,7 +67,7 @@ export function ClaimControl({
             {kind === "claim" ? text.claim : text.release}
           </Button>
         )}
-        <p role="status" className="text-sm text-gray-500">
+        <p role="status" className="text-sm text-panel-muted">
           {pending ? text.saving : state.saved ? text.saved : ""}
         </p>
       </div>
@@ -74,7 +76,7 @@ export function ClaimControl({
           ref={alert}
           role="alert"
           tabIndex={-1}
-          className="mt-3 text-sm font-semibold text-danger outline-none"
+          className="mt-3 text-sm font-semibold text-panel-danger outline-none"
         >
           {error}
         </p>

@@ -1,16 +1,20 @@
 import type { components } from "@jack/shared";
 import type { TFunction } from "i18next";
-import { ArrowLeft, ExternalLink, Mail, MessageSquare, Phone } from "lucide-react";
+import { ExternalLink, Mail, MessageSquare, Phone, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 
+import { Badge } from "@/components/panel/badge";
+import { buttonClass } from "@/components/panel/button";
+import { ErrorState } from "@/components/panel/error-state";
+import { PageHeader } from "@/components/panel/page-header";
 import { PanelCrumb } from "@/components/panel/shell-slots";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { ApiError, apiGet } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../../local-time";
 import { ContactTimer } from "../../queue/contact-timer";
@@ -20,8 +24,8 @@ import {
   contactLinks,
   formatUsd,
   isUuid,
-  QUEUE_PATH,
   type RequestCard,
+  requestHref,
   requestMediaHref,
 } from "../../queue/queue";
 import { StatusBadge } from "../../queue/status-badge";
@@ -40,20 +44,33 @@ import { ClaimControl } from "./claim-control";
 import { intakeAnswerRows } from "./intake-answers";
 import { ActionBar } from "./ops-controls";
 import { actionBarText, FollowupsSection, NotesThread, opsText } from "./ops-sections";
+import {
+  ACTIONS,
+  ASIDE,
+  BackLink,
+  BADGES,
+  COLUMNS,
+  FACTS,
+  KEY_FACT,
+  KEY_FACTS,
+  KEY_TERM,
+  KEY_VALUE,
+  Nothing,
+  PAGE,
+  PANEL,
+  PARTS,
+  ROW,
+  Section,
+  SUBHEAD,
+  SURFACE,
+  TERM,
+} from "./section";
 
-const CONTACT_LINK =
-  "inline-flex h-11 items-center gap-2 rounded-pill bg-green-500 px-5 text-sm font-semibold text-navy-900 outline-none hover:bg-green-700 hover:text-white focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 const FILE_LINK =
-  "inline-flex items-center gap-1 self-start rounded-pill text-sm font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+  "inline-flex min-h-12 items-center gap-1 self-start text-sm font-semibold text-panel-ink underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink lg:min-h-0";
+/** A part's divider between what it says and what is filed under it. */
+const SPLIT = "flex flex-col gap-2 border-t border-panel-line pt-4";
 type CatalogCategory = components["schemas"]["CategoryOut"];
-
-const TERM = "text-gray-500";
-/**
- * A card's label and value pairs. The label column fits its text up to 40% of the card, then
- * wraps (#593): an `auto` column let a long intake question take the whole row at 390 px, which
- * squeezed its answer to one letter per line and scrolled the page sideways.
- */
-const FACTS = "grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm";
 
 /**
  * The active categories with their intake questions; none when the API cannot say. They name
@@ -135,11 +152,16 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
 
   if (card === "error") {
     return (
-      <div className="flex max-w-3xl flex-col gap-6">
+      <div className={PAGE}>
         <BackLink label={t("admin.requests.back")} />
-        <Card role="alert">
-          <p className="font-semibold text-danger">{t("admin.requests.loadError")}</p>
-        </Card>
+        <ErrorState
+          title={t("admin.requests.loadError")}
+          action={
+            <Link href={requestHref(requestId)} className={buttonClass()}>
+              {t("admin.queue.retry")}
+            </Link>
+          }
+        />
       </div>
     );
   }
@@ -193,319 +215,357 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
   };
 
   return (
-    <div className="flex max-w-3xl flex-col gap-6">
+    <div className={PAGE}>
       <BackLink label={t("admin.requests.back")} />
-      <Card className="flex flex-col gap-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <PanelCrumb label={card.public_code} />
-          <h1 className="text-2xl font-bold">{card.public_code}</h1>
-          <span className="flex flex-wrap items-center gap-2">
-            {card.urgency ? <Badge variant="warning">{t("admin.queue.urgent")}</Badge> : null}
-            {card.bucket === "other" ? null : (
-              <Badge variant="muted">{t(`admin.queue.tabs.${card.bucket}`)}</Badge>
-            )}
+      <PanelCrumb label={card.public_code} />
+      <PageHeader
+        title={card.public_code}
+        description={
+          <span data-part="badges" className={BADGES}>
             <StatusBadge status={card.status}>{t(`admin.queue.status.${card.status}`)}</StatusBadge>
-          </span>
-        </div>
-        <dl className={FACTS}>
-          <dt className={TERM}>{t("admin.requests.category")}</dt>
-          <dd>
-            {card.category ? categoryName(card.category, locale) : t("admin.queue.unclassified")}
-          </dd>
-          <dt className={TERM}>{t("admin.requests.created")}</dt>
-          <dd>
-            <LocalTime iso={card.created_at} locale={locale} />
-            <span className={`${TERM} block`}>{t(`admin.requests.origin.${card.origin}`)}</span>
-          </dd>
-          <dt className={TERM}>{t("admin.requests.firstContact")}</dt>
-          <dd>
-            {awaitsFirstContact(card) ? (
-              <ContactTimer
-                createdAt={card.created_at}
-                dueAt={card.first_contact_due_at}
-                serverNow={now.toISOString()}
-                text={{ left: t("admin.queue.timer.left"), late: t("admin.queue.timer.late") }}
-              />
-            ) : card.first_contact_at ? (
-              <LocalTime iso={card.first_contact_at} locale={locale} />
-            ) : (
-              t("admin.queue.timer.none")
-            )}
-          </dd>
-          {card.last_contact_at ? (
-            <>
-              <dt className={TERM}>{t("admin.requests.lastContact")}</dt>
-              <dd>
-                <LocalTime iso={card.last_contact_at} locale={locale} />
-              </dd>
-            </>
-          ) : null}
-          <dt className={TERM}>{t("admin.requests.customerSees")}</dt>
-          <dd>{customerStatus(t, card.customer_status)}</dd>
-          {card.next_action ? (
-            <>
-              <dt className={TERM}>{t("admin.requests.nextAction")}</dt>
-              <dd className="break-words whitespace-pre-wrap">{card.next_action}</dd>
-            </>
-          ) : null}
-        </dl>
-      </Card>
-
-      <Card className="flex flex-col gap-4">
-        <CardTitle>{t("admin.requests.ops.title")}</CardTitle>
-        <ActionBar
-          allowed={card.actions_allowed}
-          heldText={
-            holder?.name
-              ? t("admin.requests.ops.heldBy", { name: holder.name })
-              : t("admin.requests.ops.heldByNoName")
-          }
-          addNote={addNote.bind(null, card.id)}
-          markContacted={markContacted.bind(null, card.id)}
-          classify={classifyRequest.bind(null, card.id)}
-          schedule={scheduleFollowup.bind(null, card.id)}
-          contacted={card.first_contact_at !== null}
-          canClassify={canClassify && categories.length > 0}
-          categories={categories}
-          currentCategoryId={card.category?.id ?? null}
-          staff={staff}
-          selfId={user.id}
-          days={{
-            min: dayIn(now, zone),
-            max: dayIn(now.getTime() + maxDays * 86_400_000, zone),
-          }}
-          text={actionBarText(t, maxDays, zone, locale)}
-        />
-      </Card>
-
-      <Card className="flex flex-col gap-4">
-        <CardTitle>{t("admin.requests.customer.title")}</CardTitle>
-        <dl className={FACTS}>
-          <dt className={TERM}>{t("admin.requests.customer.name")}</dt>
-          <dd className="font-semibold break-words">{name}</dd>
-          <dt className={TERM}>{t("admin.requests.customer.phone")}</dt>
-          <dd className="break-words">{contact.phone ?? t("admin.requests.customer.noPhone")}</dd>
-          <dt className={TERM}>{t("admin.requests.customer.email")}</dt>
-          <dd className="break-all">{contact.email ?? t("admin.requests.customer.noEmail")}</dd>
-          <dt className={TERM}>{t("admin.requests.customer.language")}</dt>
-          <dd>{card.customer.language.toUpperCase()}</dd>
-          <dt className={TERM}>{t("admin.requests.customer.address")}</dt>
-          <dd className="break-words">
-            {card.address.line1}
-            {card.address.line2 ? `, ${card.address.line2}` : ""}
-            <br />
-            {card.address.city}, {card.address.state} {card.address.zip_code}
-          </dd>
-          {card.preferred_contact ? (
-            <>
-              <dt className={TERM}>{t("admin.requests.customer.prefers")}</dt>
-              <dd className="break-words">{card.preferred_contact}</dd>
-            </>
-          ) : null}
-        </dl>
-        <div className="flex flex-wrap gap-2">
-          {links.tel ? (
-            <a href={links.tel} className={CONTACT_LINK}>
-              <Phone aria-hidden className="size-4" />
-              {t("admin.requests.customer.call")}
-            </a>
-          ) : null}
-          {links.sms ? (
-            <a href={links.sms} className={CONTACT_LINK}>
-              <MessageSquare aria-hidden className="size-4" />
-              {t("admin.requests.customer.text")}
-            </a>
-          ) : null}
-          {links.mailto ? (
-            <a href={links.mailto} className={CONTACT_LINK}>
-              <Mail aria-hidden className="size-4" />
-              {t("admin.requests.customer.sendEmail")}
-            </a>
-          ) : null}
-        </div>
-      </Card>
-
-      <Card className="flex flex-col gap-4">
-        <CardTitle>{t("admin.requests.assignment.title")}</CardTitle>
-        <p className="text-sm">
-          {holder === null
-            ? t("admin.requests.assignment.nobody")
-            : mine
-              ? t("admin.requests.assignment.you")
-              : t("admin.requests.assignment.heldBy", {
-                  name: holder.name ?? t("admin.queue.agentNoName"),
-                })}
-        </p>
-        {/* Always the same control in the same place, so its last outcome survives the card's
-            refresh: a take that lost the race keeps its message once the button is gone. */}
-        <ClaimControl
-          action={(mayRelease ? releaseRequest : claimRequest).bind(null, card.id)}
-          kind={holder === null ? "claim" : mayRelease ? "release" : null}
-          text={claimText}
-        />
-      </Card>
-
-      <NotesThread notes={card.notes} selfId={user.id} t={t} locale={locale} />
-      <FollowupsSection
-        followups={card.followups}
-        requestId={card.id}
-        self={user}
-        t={t}
-        locale={locale}
-        zone={zone}
-        nowMs={now.getTime()}
-        text={opsText(t, maxDays)}
-      />
-
-      <Card className="flex flex-col gap-4">
-        <CardTitle>{t("admin.requests.request.title")}</CardTitle>
-        <p className="rounded-md bg-gray-50 p-4 break-words whitespace-pre-wrap">
-          {card.description}
-        </p>
-        {answers.length > 0 || card.preferred_date ? (
-          <dl className={FACTS}>
-            {card.preferred_date ? (
-              <>
-                <dt className={TERM}>{t("admin.requests.request.preferred")}</dt>
-                <dd>
-                  {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(
-                    new Date(`${card.preferred_date}T00:00:00Z`),
-                  )}
-                  {card.preferred_period
-                    ? ` · ${t(`admin.requests.request.period.${card.preferred_period}`)}`
-                    : ""}
-                </dd>
-              </>
+            {card.urgency ? (
+              <Badge tone="urgent">
+                <TriangleAlert aria-hidden className="size-3.5 text-panel-danger" />
+                {t("admin.queue.urgent")}
+              </Badge>
             ) : null}
-            {answers.map((row) => (
-              <div key={row.key} className="contents">
-                <dt className={`${TERM} break-words`}>{row.question}</dt>
-                <dd className="break-words whitespace-pre-wrap">{row.answer}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-        <section aria-labelledby="request-media" className="flex flex-col gap-2">
-          <h3 id="request-media" className="text-sm font-semibold text-gray-500">
-            {t("admin.requests.request.media")}
-          </h3>
-          {card.media.length === 0 && card.media_pending === 0 ? (
-            <CardDescription>{t("admin.requests.request.noMedia")}</CardDescription>
+            {card.bucket === "other" ? null : <Badge>{t(`admin.queue.tabs.${card.bucket}`)}</Badge>}
+          </span>
+        }
+      />
+      <dl data-part="facts" className={cn(SURFACE, KEY_FACTS)}>
+        <KeyFact term={t("admin.requests.category")}>
+          {card.category ? categoryName(card.category, locale) : t("admin.queue.unclassified")}
+        </KeyFact>
+        <KeyFact term={t("admin.requests.created")}>
+          <LocalTime iso={card.created_at} locale={locale} />
+          <span className="block text-xs text-panel-muted">
+            {t(`admin.requests.origin.${card.origin}`)}
+          </span>
+        </KeyFact>
+        <KeyFact term={t("admin.requests.firstContact")}>
+          {awaitsFirstContact(card) ? (
+            <ContactTimer
+              createdAt={card.created_at}
+              dueAt={card.first_contact_due_at}
+              serverNow={now.toISOString()}
+              text={{ left: t("admin.queue.timer.left"), late: t("admin.queue.timer.late") }}
+            />
+          ) : card.first_contact_at ? (
+            <LocalTime iso={card.first_contact_at} locale={locale} />
           ) : (
-            <ul className="flex flex-col gap-2">
-              {card.media.map((media, index) => (
-                <li key={index}>
-                  <a
-                    href={requestMediaHref(requestId, index)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={FILE_LINK}
-                  >
-                    {t(`admin.requests.request.open.${media.kind}`, { number: index + 1 })}
-                    <ExternalLink aria-hidden className="size-4" />
-                  </a>
-                </li>
-              ))}
-              {card.media_pending > 0 ? (
-                <li className="text-sm text-gray-500">
-                  {t("admin.requests.request.mediaPending", { count: card.media_pending })}
-                </li>
-              ) : null}
-            </ul>
+            t("admin.queue.timer.none")
           )}
-          {card.media.length > 0 ? (
-            <CardDescription>{t("admin.requests.request.filesOpenInNewTab")}</CardDescription>
-          ) : null}
-        </section>
-      </Card>
+        </KeyFact>
+        {card.last_contact_at ? (
+          <KeyFact term={t("admin.requests.lastContact")}>
+            <LocalTime iso={card.last_contact_at} locale={locale} />
+          </KeyFact>
+        ) : null}
+        <KeyFact term={t("admin.requests.customerSees")}>
+          {customerStatus(t, card.customer_status)}
+        </KeyFact>
+        {card.next_action ? (
+          <KeyFact
+            term={t("admin.requests.nextAction")}
+            className="col-span-full"
+            valueClassName="break-words whitespace-pre-wrap"
+          >
+            {card.next_action}
+          </KeyFact>
+        ) : null}
+      </dl>
 
-      <Card className="flex flex-col gap-4">
-        <CardTitle>{t("admin.requests.quotes.title")}</CardTitle>
-        {card.quotes.length === 0 ? (
-          <CardDescription>{t("admin.requests.quotes.none")}</CardDescription>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {card.quotes.map((quote) => (
-              <li
-                key={quote.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-500/30 px-4 py-3 text-sm"
-              >
-                <span className="flex min-w-0 flex-col">
-                  <span className="font-semibold break-words">
-                    {quote.pro_deleted
-                      ? t("admin.deletedUser")
-                      : (quote.pro_name ?? t("admin.queue.noName"))}
-                  </span>
-                  <span className="text-gray-500">
-                    {t("admin.requests.quotes.starts")}{" "}
-                    <LocalTime iso={quote.proposed_start_at} locale={locale} />
-                  </span>
-                </span>
-                <span className="flex items-center gap-2">
-                  <span className="font-semibold">{formatUsd(quote.amount_cents, locale)}</span>
-                  <Badge variant={quote.status === "accepted" ? "onNavy" : "muted"}>
-                    {t(`admin.requests.quotes.status.${quote.status}`)}
-                  </Badge>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <div data-part="columns" className={COLUMNS}>
+        <Section id="actions-title" title={t("admin.requests.ops.title")} className={ACTIONS}>
+          <div className={PANEL}>
+            <ActionBar
+              allowed={card.actions_allowed}
+              heldText={
+                holder?.name
+                  ? t("admin.requests.ops.heldBy", { name: holder.name })
+                  : t("admin.requests.ops.heldByNoName")
+              }
+              addNote={addNote.bind(null, card.id)}
+              markContacted={markContacted.bind(null, card.id)}
+              classify={classifyRequest.bind(null, card.id)}
+              schedule={scheduleFollowup.bind(null, card.id)}
+              contacted={card.first_contact_at !== null}
+              canClassify={canClassify && categories.length > 0}
+              categories={categories}
+              currentCategoryId={card.category?.id ?? null}
+              staff={staff}
+              selfId={user.id}
+              days={{
+                min: dayIn(now, zone),
+                max: dayIn(now.getTime() + maxDays * 86_400_000, zone),
+              }}
+              text={actionBarText(t, maxDays, zone, locale)}
+            />
+          </div>
+        </Section>
 
-      <Card className="flex flex-col gap-4">
-        <CardTitle>{t("admin.requests.job.title")}</CardTitle>
-        {card.job === null ? (
-          <CardDescription>{t("admin.requests.job.none")}</CardDescription>
-        ) : (
-          <>
-            <dl className={FACTS}>
-              <dt className={TERM}>{t("admin.requests.job.status")}</dt>
-              <dd>{t(`admin.requests.job.statuses.${card.job.status}`)}</dd>
-              {card.job.scheduled_start_at ? (
-                <>
-                  <dt className={TERM}>{t("admin.requests.job.scheduled")}</dt>
-                  <dd>
-                    <LocalTime iso={card.job.scheduled_start_at} locale={locale} />
-                  </dd>
-                </>
+        <div data-part="aside" className={ASIDE}>
+          <Section id="customer-title" title={t("admin.requests.customer.title")}>
+            <div className={PANEL}>
+              <dl className={FACTS}>
+                <dt className={TERM}>{t("admin.requests.customer.name")}</dt>
+                <dd className="font-semibold break-words text-panel-ink">{name}</dd>
+                <dt className={TERM}>{t("admin.requests.customer.phone")}</dt>
+                <dd className="break-words text-panel-ink">
+                  {contact.phone ?? t("admin.requests.customer.noPhone")}
+                </dd>
+                <dt className={TERM}>{t("admin.requests.customer.email")}</dt>
+                <dd className="break-all text-panel-ink">
+                  {contact.email ?? t("admin.requests.customer.noEmail")}
+                </dd>
+                <dt className={TERM}>{t("admin.requests.customer.language")}</dt>
+                <dd className="text-panel-ink">{card.customer.language.toUpperCase()}</dd>
+                <dt className={TERM}>{t("admin.requests.customer.address")}</dt>
+                <dd className="break-words text-panel-ink">
+                  {card.address.line1}
+                  {card.address.line2 ? `, ${card.address.line2}` : ""}
+                  <br />
+                  {card.address.city}, {card.address.state} {card.address.zip_code}
+                </dd>
+                {card.preferred_contact ? (
+                  <>
+                    <dt className={TERM}>{t("admin.requests.customer.prefers")}</dt>
+                    <dd className="break-words text-panel-ink">{card.preferred_contact}</dd>
+                  </>
+                ) : null}
+              </dl>
+              {links.tel || links.sms || links.mailto ? (
+                <div className="flex flex-wrap gap-2">
+                  {links.tel ? (
+                    <a href={links.tel} className={buttonClass()}>
+                      <Phone aria-hidden className="size-4" />
+                      {t("admin.requests.customer.call")}
+                    </a>
+                  ) : null}
+                  {links.sms ? (
+                    <a href={links.sms} className={buttonClass()}>
+                      <MessageSquare aria-hidden className="size-4" />
+                      {t("admin.requests.customer.text")}
+                    </a>
+                  ) : null}
+                  {links.mailto ? (
+                    <a href={links.mailto} className={buttonClass()}>
+                      <Mail aria-hidden className="size-4" />
+                      {t("admin.requests.customer.sendEmail")}
+                    </a>
+                  ) : null}
+                </div>
               ) : null}
-            </dl>
-            <section aria-labelledby="job-history" className="flex flex-col gap-2">
-              <h3 id="job-history" className="text-sm font-semibold text-gray-500">
-                {t("admin.requests.job.history")}
-              </h3>
-              <ol className="flex flex-col gap-1 text-sm">
-                {card.job.events.map((event, index) => (
-                  <li key={index} className="flex flex-wrap gap-x-2">
-                    <LocalTime iso={event.created_at} locale={locale} />
-                    <span className="font-semibold">
-                      {event.to_status
-                        ? t(`admin.requests.job.statuses.${event.to_status}`)
-                        : event.type}
-                    </span>
-                    {event.by_system ? (
-                      <span className="text-gray-500">{t("admin.requests.job.bySystem")}</span>
+            </div>
+          </Section>
+
+          <Section id="holder-title" title={t("admin.requests.assignment.title")}>
+            <div className={PANEL}>
+              <p className="text-sm text-panel-ink">
+                {holder === null
+                  ? t("admin.requests.assignment.nobody")
+                  : mine
+                    ? t("admin.requests.assignment.you")
+                    : t("admin.requests.assignment.heldBy", {
+                        name: holder.name ?? t("admin.queue.agentNoName"),
+                      })}
+              </p>
+              {/* Always the same control in the same place, so its last outcome survives the
+                  card's refresh: a take that lost the race keeps its message once the button
+                  is gone. */}
+              <ClaimControl
+                action={(mayRelease ? releaseRequest : claimRequest).bind(null, card.id)}
+                kind={holder === null ? "claim" : mayRelease ? "release" : null}
+                text={claimText}
+              />
+            </div>
+          </Section>
+        </div>
+
+        <div data-part="parts" className={PARTS}>
+          <NotesThread notes={card.notes} selfId={user.id} t={t} locale={locale} />
+          <FollowupsSection
+            followups={card.followups}
+            requestId={card.id}
+            self={user}
+            t={t}
+            locale={locale}
+            zone={zone}
+            nowMs={now.getTime()}
+            text={opsText(t, maxDays)}
+          />
+
+          <Section id="request-title" title={t("admin.requests.request.title")}>
+            <div className={PANEL}>
+              <p className="text-sm break-words whitespace-pre-wrap text-panel-ink">
+                {card.description}
+              </p>
+              {answers.length > 0 || card.preferred_date ? (
+                <dl className={FACTS}>
+                  {card.preferred_date ? (
+                    <>
+                      <dt className={TERM}>{t("admin.requests.request.preferred")}</dt>
+                      <dd className="text-panel-ink">
+                        {new Intl.DateTimeFormat(locale, {
+                          dateStyle: "medium",
+                          timeZone: "UTC",
+                        }).format(new Date(`${card.preferred_date}T00:00:00Z`))}
+                        {card.preferred_period
+                          ? ` · ${t(`admin.requests.request.period.${card.preferred_period}`)}`
+                          : ""}
+                      </dd>
+                    </>
+                  ) : null}
+                  {answers.map((row) => (
+                    <div key={row.key} className="contents">
+                      <dt className={cn(TERM, "break-words")}>{row.question}</dt>
+                      <dd className="break-words whitespace-pre-wrap">{row.answer}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+              <section aria-labelledby="request-media" className={SPLIT}>
+                <h3 id="request-media" className={SUBHEAD}>
+                  {t("admin.requests.request.media")}
+                </h3>
+                {card.media.length === 0 && card.media_pending === 0 ? (
+                  <Nothing>{t("admin.requests.request.noMedia")}</Nothing>
+                ) : (
+                  <ul className="flex flex-col lg:gap-1">
+                    {card.media.map((media, index) => (
+                      <li key={index}>
+                        <a
+                          href={requestMediaHref(requestId, index)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={FILE_LINK}
+                        >
+                          {t(`admin.requests.request.open.${media.kind}`, { number: index + 1 })}
+                          <ExternalLink aria-hidden className="size-4" />
+                        </a>
+                      </li>
+                    ))}
+                    {card.media_pending > 0 ? (
+                      <li className="text-sm text-panel-muted tabular-nums">
+                        {t("admin.requests.request.mediaPending", { count: card.media_pending })}
+                      </li>
                     ) : null}
+                  </ul>
+                )}
+                {card.media.length > 0 ? (
+                  <p className="text-xs text-panel-muted">
+                    {t("admin.requests.request.filesOpenInNewTab")}
+                  </p>
+                ) : null}
+              </section>
+            </div>
+          </Section>
+
+          <Section id="quotes-title" title={t("admin.requests.quotes.title")}>
+            {card.quotes.length === 0 ? (
+              <Nothing>{t("admin.requests.quotes.none")}</Nothing>
+            ) : (
+              <ul aria-labelledby="quotes-title" className={SURFACE}>
+                {card.quotes.map((quote) => (
+                  <li
+                    key={quote.id}
+                    className={cn(
+                      ROW,
+                      "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm",
+                    )}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="font-semibold break-words text-panel-ink">
+                        {quote.pro_deleted
+                          ? t("admin.deletedUser")
+                          : (quote.pro_name ?? t("admin.queue.noName"))}
+                      </span>
+                      <span className="text-panel-muted">
+                        {t("admin.requests.quotes.starts")}{" "}
+                        <LocalTime iso={quote.proposed_start_at} locale={locale} />
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-3">
+                      <span className="font-semibold text-panel-ink tabular-nums">
+                        {formatUsd(quote.amount_cents, locale)}
+                      </span>
+                      <Badge tone={quote.status === "accepted" ? "success" : "neutral"}>
+                        {t(`admin.requests.quotes.status.${quote.status}`)}
+                      </Badge>
+                    </span>
                   </li>
                 ))}
-              </ol>
-            </section>
-          </>
-        )}
-      </Card>
+              </ul>
+            )}
+          </Section>
+
+          <Section id="job-title" title={t("admin.requests.job.title")}>
+            {card.job === null ? (
+              <Nothing>{t("admin.requests.job.none")}</Nothing>
+            ) : (
+              <div className={PANEL}>
+                <dl className={FACTS}>
+                  <dt className={TERM}>{t("admin.requests.job.status")}</dt>
+                  <dd className="text-panel-ink">
+                    {t(`admin.requests.job.statuses.${card.job.status}`)}
+                  </dd>
+                  {card.job.scheduled_start_at ? (
+                    <>
+                      <dt className={TERM}>{t("admin.requests.job.scheduled")}</dt>
+                      <dd className="text-panel-ink">
+                        <LocalTime iso={card.job.scheduled_start_at} locale={locale} />
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+                <section aria-labelledby="job-history" className={SPLIT}>
+                  <h3 id="job-history" className={SUBHEAD}>
+                    {t("admin.requests.job.history")}
+                  </h3>
+                  <ol className="flex flex-col gap-1 text-sm text-panel-ink tabular-nums">
+                    {card.job.events.map((event, index) => (
+                      <li key={index} className="flex flex-wrap gap-x-2">
+                        <LocalTime iso={event.created_at} locale={locale} />
+                        <span className="font-semibold">
+                          {event.to_status
+                            ? t(`admin.requests.job.statuses.${event.to_status}`)
+                            : event.type}
+                        </span>
+                        {event.by_system ? (
+                          <span className="text-panel-muted">
+                            {t("admin.requests.job.bySystem")}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              </div>
+            )}
+          </Section>
+        </div>
+      </div>
     </div>
   );
 }
 
-function BackLink({ label }: { label: string }) {
+/** One of the key facts under the header: its name over its value. */
+function KeyFact({
+  term,
+  className,
+  valueClassName,
+  children,
+}: {
+  term: string;
+  className?: string;
+  valueClassName?: string;
+  children: ReactNode;
+}) {
   return (
-    <Link
-      href={QUEUE_PATH}
-      className="inline-flex items-center gap-2 self-start rounded-pill text-sm font-semibold text-navy-900 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2"
-    >
-      <ArrowLeft aria-hidden className="size-4" />
-      {label}
-    </Link>
+    <div className={cn(KEY_FACT, className)}>
+      <dt className={KEY_TERM}>{term}</dt>
+      <dd className={cn(KEY_VALUE, valueClassName)}>{children}</dd>
+    </div>
   );
 }
