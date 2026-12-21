@@ -1,5 +1,6 @@
 """ResendEmailSender against httpx.MockTransport: never calls Resend (#27)."""
 
+import asyncio
 import json
 import logging
 from collections.abc import Callable
@@ -212,3 +213,75 @@ async def test_logs_no_address_or_body(handler: Handler, caplog: pytest.LogCaptu
     assert caplog.records
     for secret in (TO, "ana.probe", SUBJECT, TEXT, HTML, "482915", API_KEY, "failed for"):
         assert secret not in output
+
+
+# ---- #797 B7: the adapter's whole send time is capped, and it never retries on its own ----
+
+
+def sender_with(timeout: float, transport: httpx.AsyncBaseTransport) -> ResendEmailSender:
+    return ResendEmailSender(
+        api_key=API_KEY, sender=SENDER, timeout_seconds=timeout, transport=transport
+    )
+
+
+@pytest.mark.parametrize("timeout", [0.5, 1.0, 5.0, 30.0])
+def test_the_send_budget_is_every_http_phase_in_turn(timeout: float) -> None:
+    """httpx applies the timeout to connect, write, read and pool separately: that is the most one
+    send can take, and the number callers read to know a send is over by a deadline."""
+    adapter = sender_with(timeout, httpx.MockTransport(lambda request: httpx.Response(200)))
+
+    assert adapter.send_budget_seconds == 4 * timeout
+
+
+async def test_the_send_budget_is_read_from_the_settings_timeout() -> None:
+    settings = make_settings(**TEST_EMAIL_SETTINGS, resend_timeout_seconds=7)
+
+    assert ResendEmailSender.from_settings(settings).send_budget_seconds == 28
+
+
+async def test_a_send_that_trickles_is_cut_at_the_budget_not_the_phase_timeout() -> None:
+    """A response that keeps answering a byte at a time never trips a per-phase timeout: the cap
+    on the whole send does, so `send_budget_seconds` is a bound, not a hope."""
+
+    async def trickling(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(30)  # far longer than the budget below
+        return httpx.Response(200, json={"id": "late"})
+
+    adapter = sender_with(0.05, httpx.MockTransport(trickling))  # budget 0.2 s
+    started = asyncio.get_running_loop().time()
+
+    with pytest.raises(EmailUnavailableError):
+        await adapter.send(TO, SUBJECT, TEXT, HTML, idempotency_key="k")
+
+    assert asyncio.get_running_loop().time() - started < 5
+
+
+@pytest.mark.parametrize("status", [500, 503, 409, 429])
+async def test_the_adapter_makes_one_request_per_send_and_never_retries_on_its_own(
+    status: int,
+) -> None:
+    """No internal retry: a same-key retry is the service's decision, made against the provider's
+    deadline, so the adapter must not make one past it by itself."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(status, json={"name": "service_unavailable"})
+
+    with pytest.raises(EmailUnavailableError):
+        await sender(handler).send(TO, SUBJECT, TEXT, HTML, idempotency_key="k")
+
+    assert len(calls) == 1
+
+
+async def test_a_lost_connection_is_one_request_too() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        raise httpx.ConnectError("connection refused")
+
+    with pytest.raises(EmailUnavailableError):
+        await sender(handler).send(TO, SUBJECT, TEXT, HTML)
+
+    assert len(calls) == 1

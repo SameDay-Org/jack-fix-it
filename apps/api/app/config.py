@@ -778,8 +778,15 @@ class Settings(BaseSettings):
     # Seconds the provider keeps an idempotency key (Resend: 24 hours). A try whose outcome is
     # unknown is retried only inside it, counted from the attempt's first submission; after it a
     # same-key retry would send again, so the reply becomes `unconfirmed` instead.
-    # `le`: Resend keeps a key 24 hours, so a longer window would retry under a forgotten key.
-    support_reply_dedup_window_seconds: int = Field(default=86_400, gt=0, le=86_400)
+    # The window is counted from OUR claim, which is never later than the provider first seeing the
+    # key, so it ends no later than the provider's 24 hours; the default sits an hour below that
+    # on purpose (clock skew, the claim-to-dispatch gap), and `le` is the hard cap: a longer window
+    # would retry under a key the provider forgot.
+    support_reply_dedup_window_seconds: int = Field(default=82_800, gt=0, le=86_400)
+    # A same-key retry is sent only while the window still has, at the moment of the provider
+    # call, the email adapter's whole send budget plus this margin left: the retry must be
+    # RECEIVED before the provider forgets the key, not merely decided on in time.
+    support_reply_dispatch_margin_seconds: int = Field(default=60, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)

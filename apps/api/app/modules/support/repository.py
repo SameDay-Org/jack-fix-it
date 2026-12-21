@@ -307,6 +307,17 @@ class SupportReplyRepository:
         )
         return set((await self._session.scalars(statement)).all())
 
+    async def dedup_time_left(self, reply_id: uuid.UUID, window: timedelta) -> timedelta | None:
+        """How long the provider will still keep the idempotency key of the reply's CURRENT
+        attempt, by the database's clock AT THIS CALL: `attempt_submitted_at + window - now()`.
+        Negative once it is past; None when there is no such reply. Always read fresh, right before
+        the decision that depends on it: it is the one clock read that gates a same-key retry."""
+        statement = select(SupportTicketReply.attempt_submitted_at + window - func.now()).where(
+            SupportTicketReply.id == reply_id
+        )
+        left = await self._session.scalar(statement)
+        return left if isinstance(left, timedelta) else None
+
     async def mark_unconfirmed(self, reply_id: uuid.UUID, seen: Claim) -> bool:
         """sending -> unconfirmed (terminal), only while `seen`, the claim the caller read under
         the row's lock, is still the current one. Whether it was."""

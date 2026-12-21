@@ -489,9 +489,14 @@ error, a bad key, a quota, a rate limit: `RESEND_ERRORS` in `app/integrations/em
 `failed`, and a refusal of a retry proves nothing about the first try. Resend refuses a `sending`
 reply until it has waited that long (keep it above `RESEND_TIMEOUT_SECONDS`), then tries it again
 under the same provider key, which Resend keeps for 24 hours and sends once.
-`SUPPORT_REPLY_DEDUP_WINDOW_SECONDS` (86400, and never more: the api refuses a larger value) is
-that retention, counted from the attempt's first
-submission: after it a same-key retry would send again, so the reply becomes `unconfirmed` (it may
+`SUPPORT_REPLY_DEDUP_WINDOW_SECONDS` (82800, 23 hours, and never more than 86400: the api refuses a
+larger value) is how long the api trusts that retention, counted from the attempt's first
+submission; the default sits an hour under the provider's 24 on purpose. A same-key retry is also
+sent only if, at the moment of the provider call, the window still has one send's whole time budget
+(the email adapter's own cap, four times `RESEND_TIMEOUT_SECONDS`) plus
+`SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS` (60) left: it must be received before the provider forgets
+the key, not merely decided on in time. If it is not, nothing is sent and the reply is
+`unconfirmed`. After the window a same-key retry would send again, so the reply becomes `unconfirmed` (it may
 have been delivered, nothing can tell) and staff must confirm (`confirm_may_duplicate`) to send it
 again as a new attempt, which can reach the writer twice.
 

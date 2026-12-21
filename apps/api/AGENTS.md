@@ -446,8 +446,12 @@ them idempotent: they can run twice.
   submission). `POST .../replies/{id}/resend` (claim and audit row committed first, again) works
   only from `failed` (a new attempt, a new provider key), or from a `sending` older than
   `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS` and still inside `SUPPORT_REPLY_DEDUP_WINDOW_SECONDS`
-  (24 h, Resend's key retention) of the attempt's FIRST submission (`attempt_submitted_at`): the
-  SAME key, so Resend sends it once. Past the window the reply is `unconfirmed` (terminal: it may
+  (23 h by default, an hour under Resend's 24 h key retention; 24 h is the hard cap) of the
+  attempt's FIRST submission (`attempt_submitted_at`), AND with the email adapter's whole send
+  budget (`send_budget_seconds`, read from it, enforced) plus `SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS`
+  left when the provider is called (asked again there, from the database's clock, after every
+  await): the SAME key, so Resend sends it once. With less left, nothing is sent and the reply is
+  `unconfirmed`. Past the window the reply is `unconfirmed` (terminal: it may
   have been delivered): a new send needs `{"confirm_may_duplicate": true}`, is a new attempt with
   a new key, and its audit row says so; never automatic. A sent one is 409 `reply_already_sent`,
   a recent `sending` one 409 `reply_sending`, an `unconfirmed` one without the flag 409

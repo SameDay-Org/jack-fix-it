@@ -5,6 +5,7 @@ Resend SDK. Nothing here logs an address, a subject, a body or a Resend response
 bodies can echo the request).
 """
 
+import asyncio
 import logging
 from typing import Final, Protocol
 
@@ -95,6 +96,13 @@ def is_certain_refusal(response: httpx.Response) -> bool:
 
 
 class EmailSender(Protocol):
+    @property
+    def send_budget_seconds(self) -> float:
+        """The most wall-clock time one `send` can take before it gives up, an enforced cap (the
+        adapter's total HTTP time, retries included: it makes none). A caller that must know a
+        send is over by a deadline reads it from here, never from a constant."""
+        ...
+
     async def send(
         self,
         to: str,
@@ -113,6 +121,11 @@ class EmailSender(Protocol):
         ...
 
 
+# httpx applies `timeout` to each of connect, write, read and pool separately: the worst case of
+# an unbounded trickle is more than one `timeout`, so the whole send is capped on top of it.
+HTTP_PHASES: Final = 4
+
+
 class ResendEmailSender:
     def __init__(
         self,
@@ -126,6 +139,12 @@ class ResendEmailSender:
         self._sender = sender
         self._timeout = timeout_seconds
         self._transport = transport
+
+    @property
+    def send_budget_seconds(self) -> float:
+        """The cap on one `send`: every HTTP phase's timeout in turn. There is no internal retry
+        (one request per call), so this is the whole time a call can take; it is enforced."""
+        return HTTP_PHASES * self._timeout
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ResendEmailSender":
@@ -157,11 +176,12 @@ class ResendEmailSender:
             else {**self._headers, "Idempotency-Key": idempotency_key}
         )
         try:
-            async with httpx.AsyncClient(
-                timeout=self._timeout, transport=self._transport
-            ) as client:
+            async with (
+                asyncio.timeout(self.send_budget_seconds),
+                httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client,
+            ):
                 response = await client.post(RESEND_EMAILS_URL, json=payload, headers=headers)
-        except httpx.HTTPError as error:
+        except (httpx.HTTPError, TimeoutError) as error:
             # The exception text may carry the request; log only its type.
             logger.error("email_unreachable", extra={"error": type(error).__name__})
             raise EmailUnavailableError from None

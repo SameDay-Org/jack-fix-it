@@ -28,6 +28,15 @@
     sent, resend -> 409, no email
   Every resend runs under the reply's row lock with the status read again under it, and commits
   its claim and audit row before any email.
+- A same-key retry must be RECEIVED while the provider still knows the key, not merely decided on
+  in time. Two checks ask the same question, `_no_time_for_a_retry`: is the time the key has left
+  (attempt_submitted_at + SUPPORT_REPLY_DEDUP_WINDOW_SECONDS - now, by the database's clock AT THAT
+  CALL) less than the adapter's whole send budget (`send_budget_seconds`, read from the sender)
+  plus SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS? The first, in `resend`, before the claim. The second
+  is the one that counts: in `_deliver`, immediately before the provider call, after every await
+  (the claim's commit, the locks, the audit row). If there is no time, nothing is sent: the reply
+  becomes `unconfirmed` (terminal) and answers 409 `reply_unconfirmed`. The adapter makes one
+  request per send and no internal retry, and caps the whole send at its budget.
 - A claim is (attempt, token): every claim, the first send, a retry of the same attempt and a new
   attempt, moves `claim_seq` by one. A try's outcome is recorded only while its own claim is still
   the current one (a compare-and-set on both); once a newer claim exists, a late answer of an older
@@ -121,7 +130,8 @@ class ReplyConfig:
     max_per_ticket: int
     daily_limit_per_staff: int
     sending_timeout: timedelta  # how long an unknown outcome waits before a resend
-    dedup_window: timedelta  # how long the provider keeps an idempotency key
+    dedup_window: timedelta  # how long we trust the provider to keep an idempotency key
+    dispatch_margin: timedelta  # kept on top of a send's own budget before the window's end
     sender: SenderIdentity  # the email's footer
 
     @classmethod
@@ -132,6 +142,7 @@ class ReplyConfig:
             daily_limit_per_staff=settings.support_reply_daily_limit_per_staff,
             sending_timeout=timedelta(seconds=settings.support_reply_sending_timeout_seconds),
             dedup_window=timedelta(seconds=settings.support_reply_dedup_window_seconds),
+            dispatch_margin=timedelta(seconds=settings.support_reply_dispatch_margin_seconds),
             sender=SenderIdentity.from_settings(settings),
         )
 
@@ -151,6 +162,7 @@ class _Delivery(StrEnum):
     SENT = "sent"
     REFUSED = "refused"  # the provider answered no, for certain
     UNKNOWN = "unknown"  # no answer, or a server error: it may have gone out
+    NO_TIME = "no_time"  # a same-key retry was NOT sent: the provider's key is about to expire
 
 
 @dataclass(frozen=True)
@@ -279,10 +291,10 @@ class SupportReplyService:
         if status is ReplyEmailStatus.SENT:
             await self._session.rollback()
             raise ReplyAlreadySentError
-        if status is ReplyEmailStatus.SENDING and await self._replies.expired_unknowns(
-            [reply.id], self._config.dedup_window
-        ):
-            # Past the provider's retention a same-key retry would send again: it is final.
+        if status is ReplyEmailStatus.SENDING and await self._no_time_for_a_retry(reply.id, email):
+            # Too late for a same-key retry (the window is over, or its end is nearer than one
+            # send can take): a retry could send again. The reply is final. (The same question
+            # is asked again, fresh, right before the provider call: see `_deliver`.)
             if not await self._replies.mark_unconfirmed(reply.id, seen):
                 await self._session.rollback()
                 raise ReplySendingError  # the claim moved under us: someone else is sending
@@ -436,7 +448,18 @@ class SupportReplyService:
         that earlier one: it stays `sending`. The outcome is recorded only while `claim` is still
         the current claim (a compare-and-set): when a newer claim exists, whatever this try's
         answer says (a refusal included: it says nothing about a retry in flight) is dropped."""
-        delivery = await self._deliver(reply_id, topic, body, recipient, claim.attempt, email)
+        delivery = await self._deliver(
+            reply_id, topic, body, recipient, claim.attempt, email, same_key_retry=retry_of_unknown
+        )
+        if delivery is _Delivery.NO_TIME:
+            # Nothing was sent. The same-key retry cannot be made safely any more: final.
+            marked = await self._replies.mark_unconfirmed(reply_id, claim)
+            await self._session.commit()
+            logger.info(
+                "support_reply_retry_dropped_at_deadline",
+                extra={"reply_id": str(reply_id), "attempt": claim.attempt, "marked": marked},
+            )
+            raise ReplyUnconfirmedError if marked else ReplySendingError
         if delivery is _Delivery.UNKNOWN or (delivery is _Delivery.REFUSED and retry_of_unknown):
             return
         outcome = ReplyEmailStatus.SENT if delivery is _Delivery.SENT else ReplyEmailStatus.FAILED
@@ -452,6 +475,16 @@ class SupportReplyService:
             )
         await self._session.commit()
 
+    async def _no_time_for_a_retry(self, reply_id: uuid.UUID, email: EmailSender) -> bool:
+        """Whether a same-key retry can no longer be made safely: the time the provider's key has
+        left, read from the database's clock NOW, is less than one send's whole budget (the
+        adapter's own cap, read from it) plus the margin. A retry must be RECEIVED while the
+        provider still knows the key, not merely be decided on in time. A reply that is gone
+        counts as no time."""
+        left = await self._replies.dedup_time_left(reply_id, self._config.dedup_window)
+        needed = timedelta(seconds=email.send_budget_seconds) + self._config.dispatch_margin
+        return left is None or left < needed
+
     async def _deliver(
         self,
         reply_id: uuid.UUID,
@@ -460,8 +493,16 @@ class SupportReplyService:
         recipient: _Recipient,
         attempt: int,
         email: EmailSender,
+        *,
+        same_key_retry: bool = False,
     ) -> _Delivery:
-        """One try of the email. A failure is logged with the ids only."""
+        """One try of the email. A failure is logged with the ids only.
+
+        A same-key retry is dispatched only if, by the database's clock NOW (after every await
+        since the decision: the claim's commit, the locks, the audit row), the provider's key
+        still has the send budget plus the margin left; otherwise nothing is sent (NO_TIME)."""
+        if same_key_retry and await self._no_time_for_a_retry(reply_id, email):
+            return _Delivery.NO_TIME
         content = ticket_reply_email(
             recipient.locale,
             topic,

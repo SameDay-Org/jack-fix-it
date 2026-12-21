@@ -15,10 +15,10 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, literal, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, get_app_settings
 from app.integrations.email import (
     EmailRefusedError,
     EmailUnavailableError,
@@ -28,6 +28,7 @@ from app.integrations.email import (
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.auth.models import RefreshToken
+from app.modules.support import repository as repository_module
 from app.modules.support.erasure import erase_messages
 from app.modules.support.models import (
     ReplyEmailStatus,
@@ -37,6 +38,7 @@ from app.modules.support.models import (
     TicketStatus,
     TicketTopic,
 )
+from app.modules.support.replies import SupportReplyService
 from app.modules.support.repository import Claim, SupportReplyRepository
 from app.modules.users.models import User
 from app.modules.users.service import UserService
@@ -76,6 +78,7 @@ class FakeSender:
     sent: list[SentEmail] = field(default_factory=list)
     error: Exception | None = None
     on_send: Any = None  # an async hook called with each message before it is accepted
+    send_budget_seconds: float = 0.0  # a fake answers at once: no time of its own
 
     async def send(
         self,
@@ -158,6 +161,12 @@ async def _stored(
     session.add(ticket)
     await session.commit()
     return ticket
+
+
+# What the service is configured with: the window a same-key retry is trusted for, and the margin
+# it keeps on top of one send's budget. Boundary tests are written against these, not 24 hours.
+WINDOW: Final = timedelta(seconds=make_settings().support_reply_dedup_window_seconds)
+MARGIN: Final = timedelta(seconds=make_settings().support_reply_dispatch_margin_seconds)
 
 
 def reply_path(ticket_id: object) -> str:
@@ -1453,13 +1462,13 @@ async def test_a_retry_inside_the_providers_window_reuses_the_key(
     world: JobWorld,
     sender: FakeSender,
 ) -> None:
-    """B5, 23 h 59 after the first submission: the provider still keeps the key."""
+    """B5, two margins before the window's end: the provider still keeps the key."""
     ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
     await age_attempt(
         db_session,
         reply_id,
-        since_submitted=timedelta(hours=23, minutes=59),
-        since_claim=timedelta(hours=23, minutes=59),
+        since_submitted=WINDOW - 2 * MARGIN,
+        since_claim=WINDOW - 2 * MARGIN,
     )
 
     retry = await db_client.post(
@@ -1476,14 +1485,14 @@ async def test_past_the_providers_window_the_reply_is_unconfirmed_and_nothing_is
     world: JobWorld,
     sender: FakeSender,
 ) -> None:
-    """B5, 24 h 01 after the first submission: a same-key retry could send a second copy, so
+    """B5, a margin past the window: a same-key retry could send a second copy, so
     nothing is sent; the reply becomes `unconfirmed` (terminal), whatever the claim's age."""
     ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
     await age_attempt(
         db_session,
         reply_id,
-        since_submitted=timedelta(hours=24, minutes=1),
-        since_claim=timedelta(hours=24, minutes=1),
+        since_submitted=WINDOW + MARGIN,
+        since_claim=WINDOW + MARGIN,
     )
     path = f"{reply_path(ticket_id)}/{reply_id}/resend"
 
@@ -1575,7 +1584,7 @@ async def test_repeated_uncertain_retries_do_not_extend_the_providers_window(
     await age_attempt(
         db_session,
         reply_id,
-        since_submitted=timedelta(hours=23, minutes=59),
+        since_submitted=WINDOW - 2 * MARGIN,
         since_claim=timedelta(hours=1),
     )
     [before] = await replies_of(db_session, ticket_id)
@@ -1727,10 +1736,164 @@ async def test_a_late_first_answer_never_overwrites_the_claim_of_a_same_attempt_
 async def test_the_dedup_window_is_capped_at_the_providers_retention() -> None:
     """Resend keeps an idempotency key 24 hours: a longer window would let a same-key retry send
     again after the provider forgot the key."""
-    assert make_settings().support_reply_dedup_window_seconds == 86_400
+    # The operational default sits an hour below the provider's 24 hours; 24 hours is the hard cap.
+    assert make_settings().support_reply_dedup_window_seconds == 82_800
+    assert make_settings(support_reply_dedup_window_seconds=86_400)
     assert (
         make_settings(support_reply_dedup_window_seconds=1).support_reply_dedup_window_seconds == 1
     )
     for too_long in (86_401, 172_800):
         with pytest.raises(ValidationError, match="support_reply_dedup_window_seconds"):
             make_settings(support_reply_dedup_window_seconds=too_long)
+
+
+# ---- Round 5 (#797 B7): a same-key retry must be RECEIVED while the provider knows the key ----
+
+PROVIDER_RETENTION: Final = timedelta(hours=24)
+HTTP_PHASES: Final = 4  # the adapter's budget is this many per-phase timeouts
+
+
+@dataclass(frozen=True)
+class DeadlineCase:
+    """A same-key retry decided with `left` seconds of the window left, dispatched `delay` seconds
+    later, through an adapter whose per-phase timeout is `timeout`. `sent`: whether the provider is
+    to be called at all; `claimed`: whether the retry's claim was made before it was dropped."""
+
+    timeout: float
+    left: float
+    delay: float
+    sent: bool
+    claimed: bool = True
+
+    @property
+    def id(self) -> str:
+        return f"timeout{self.timeout:g}-left{self.left:g}-delay{self.delay:g}"
+
+
+def deadline_cases() -> list[DeadlineCase]:
+    margin = float(MARGIN.total_seconds())
+    cases: list[DeadlineCase] = []
+    for timeout in (1.0, 5.0):
+        need = HTTP_PHASES * timeout + margin  # one send's whole budget plus the margin
+        cases += [
+            DeadlineCase(timeout, need + 1, 0, sent=True),
+            DeadlineCase(timeout, need, 0, sent=True),  # the boundary is inclusive
+            DeadlineCase(timeout, need - 1, 0, sent=False, claimed=False),  # decided too late
+            DeadlineCase(timeout, need + 2, 1, sent=True),
+            DeadlineCase(timeout, need + 2, 2, sent=True),  # exactly `need` left at the call
+            DeadlineCase(timeout, need + 2, 3, sent=False),  # one second short at the call
+            DeadlineCase(timeout, need + 1, 2, sent=False),  # the Gatekeeper's shape
+            DeadlineCase(timeout, need + 1, need + 6, sent=False),  # crosses the deadline itself
+            DeadlineCase(timeout, 3600, 2, sent=True),  # far inside: the control
+            DeadlineCase(timeout, -3600, 0, sent=False, claimed=False),  # long expired: control
+        ]
+    return cases
+
+
+class FrozenDatabaseClock:
+    """Stands in for `func` in the support repository: `now()` is a literal the test moves, every
+    other function is SQLAlchemy's. No sleeping, and the same clock for every statement."""
+
+    def __init__(self, at: list[datetime | None]) -> None:
+        self._at = at
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(func, name)
+
+    def now(self) -> Any:
+        moment = self._at[0]
+        return func.now() if moment is None else literal(moment)
+
+
+@pytest.mark.parametrize("case", deadline_cases(), ids=lambda c: c.id)
+async def test_a_same_key_retry_is_dispatched_only_with_the_send_budget_and_margin_left(
+    app: FastAPI,
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    monkeypatch: pytest.MonkeyPatch,
+    case: DeadlineCase,
+) -> None:
+    """Frozen clock, real commits, the real adapter on a local transport. The window is the
+    provider's own 24 hours here, so the provider's expiry IS the window's end and a retry that
+    arrives late is a second delivery. The eligibility of the retry is asked again, fresh, right
+    before the provider call: a decision that was valid `delay` seconds ago does not count."""
+    staff, ticket = committed_world
+    app.dependency_overrides[get_app_settings] = lambda: app.state.settings.model_copy(
+        update={"support_reply_dedup_window_seconds": int(PROVIDER_RETENTION.total_seconds())}
+    )
+    clock: list[datetime | None] = [None]
+    budget = timedelta(seconds=HTTP_PHASES * case.timeout)
+    provider_expiry: dict[str, datetime] = {}
+    calls: list[str] = []
+    deliveries: list[str] = []
+    original_deliver = SupportReplyService._deliver
+
+    async def provider(request: httpx.Request) -> httpx.Response:
+        key = request.headers["Idempotency-Key"]
+        calls.append(key)
+        if len(calls) == 1:
+            async with committed.sessions() as session:
+                [row] = await replies_of(session, ticket.id)
+                clock[0] = row.attempt_submitted_at + timedelta(milliseconds=100)
+        assert clock[0] is not None
+        # The worst case: the retry is received a whole budget after it was dispatched.
+        received = clock[0] + (budget if len(calls) > 1 else timedelta(0))
+        if key not in provider_expiry or received >= provider_expiry[key]:
+            provider_expiry[key] = received + PROVIDER_RETENTION
+            deliveries.append(key)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("the provider accepted it and the answer was lost")
+        return httpx.Response(200, json={"id": "local-provider-id"})
+
+    async def delayed_dispatch(self: SupportReplyService, *args: Any, **kwargs: Any) -> Any:
+        if calls and clock[0] is not None:
+            clock[0] += timedelta(seconds=case.delay)  # time passes between decision and call
+        return await original_deliver(self, *args, **kwargs)
+
+    monkeypatch.setattr(repository_module, "func", FrozenDatabaseClock(clock))
+    monkeypatch.setattr(SupportReplyService, "_deliver", delayed_dispatch)
+    app.dependency_overrides[get_email_sender] = lambda: ResendEmailSender(
+        api_key="fixture",
+        sender="support@example.invalid",
+        timeout_seconds=case.timeout,
+        transport=httpx.MockTransport(provider),
+    )
+
+    first = await reply(committed.client, staff, ticket.id)
+    assert (first.status_code, first.json()["email_status"]) == (201, "sending")
+    reply_id = uuid.UUID(first.json()["id"])
+    async with committed.sessions() as session:
+        row = await session.get(SupportTicketReply, reply_id, populate_existing=True)
+        assert row is not None
+        submitted = row.attempt_submitted_at
+    clock[0] = submitted + PROVIDER_RETENTION - timedelta(seconds=case.left)
+
+    answer = await committed.client.post(
+        f"{reply_path(ticket.id)}/{reply_id}/resend", headers=staff.headers
+    )
+
+    async with committed.sessions() as session:
+        stored = await session.get(SupportTicketReply, reply_id, populate_existing=True)
+        assert stored is not None
+        outcome = (stored.email_status, stored.send_attempts, stored.claim_seq)
+    assert len(deliveries) == 1, f"a second delivery under one key: calls={len(calls)}"
+    if case.sent:
+        assert (answer.status_code, answer.json()["email_status"]) == (200, "sent")
+        assert len(calls) == 2
+        assert set(calls) == {f"support-ticket-reply:{reply_id}:1"}
+        assert outcome == (ReplyEmailStatus.SENT, 1, 2)
+    else:
+        assert (answer.status_code, answer.json()["error"]["code"]) == (409, "reply_unconfirmed")
+        assert len(calls) == 1  # the provider was never asked again
+        assert outcome == (ReplyEmailStatus.UNCONFIRMED, 1, 2 if case.claimed else 1)
+
+
+def test_the_dispatch_margin_is_a_positive_setting_with_a_default_of_a_minute() -> None:
+    assert make_settings().support_reply_dispatch_margin_seconds == 60
+    assert (
+        make_settings(support_reply_dispatch_margin_seconds=5).support_reply_dispatch_margin_seconds
+        == 5
+    )
+    for bad in (0, -1):
+        with pytest.raises(ValidationError, match="support_reply_dispatch_margin_seconds"):
+            make_settings(support_reply_dispatch_margin_seconds=bad)
