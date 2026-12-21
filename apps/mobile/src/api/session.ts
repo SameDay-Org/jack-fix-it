@@ -134,6 +134,9 @@ export const isLeavingGeneration = (generation: number): boolean => isLeaving(ge
 // a tap made in that window sends nothing, under either token, and a refresh of the previous
 // session that lands then is not stored over the new token. Keyed by the generation the sign-in
 // started in: a sign-out meanwhile moves the generation, which lowers it for the next session.
+// The invariant: no instant has the new account's token readable with the previous account's
+// generation current, even when forgetting the previous account's data throws (then the device
+// signs out in the same step, `abandonSignIn`).
 let applyingSignIn: number | null = null;
 const isApplyingSignIn = (): boolean => applyingSignIn === generation;
 
@@ -158,9 +161,22 @@ export function onSignOut(forget: () => void): () => void {
   };
 }
 
+/**
+ * Clears the Query cache and runs every forgetter, each even when one before it throws: one
+ * failing feature does not keep the others' data. Throws the first failure once all have run.
+ */
 function forgetSessionData(): void {
-  queryClient?.clear();
-  for (const forget of sessionDataForgetters) forget();
+  const failures: unknown[] = [];
+  const attempt = (forget: () => void): void => {
+    try {
+      forget();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  attempt(() => queryClient?.clear());
+  for (const forget of sessionDataForgetters) attempt(forget);
+  if (failures.length > 0) throw failures[0];
 }
 
 /** Starts a sign-out: new generation, barrier up, memory and cache cleared. Synchronous on purpose. */
@@ -190,6 +206,27 @@ function endSignOut(startedIn: number): void {
 }
 
 /**
+ * A sign-in stored its token, and the previous account's data could not all be forgotten (#773).
+ * Neither account can be kept: the previous one's stored token is already replaced and part of its
+ * data is gone, and the new one would be shown over what a failing feature still holds. So the
+ * device signs out. Called in the same synchronous step as the failure: the previous session ends
+ * at once (every request or key pinned to it is refused) and a sign-out barrier goes up, so the
+ * new token is never readable under the previous generation. Then the new token is taken off the
+ * device and its server session revoked; a failed delete is kept as `cleanupPending`.
+ */
+async function abandonSignIn(refreshToken: string): Promise<void> {
+  const startedIn = nextGeneration();
+  signingOut = startedIn;
+  sessionStore.setState((state) => ({ ...SIGNED_OUT, cleanupPending: state.cleanupPending }));
+  try {
+    await forgetStoredToken(startedIn);
+    await revokeRemote(refreshToken);
+  } finally {
+    endSignOut(startedIn);
+  }
+}
+
+/**
  * Stores the pair for the session of `startedIn`; resolves to false when that session is gone.
  * With `onboarding`, the account enters its sign-up flow in the same update that signs it in, so
  * no render sees it signed in and off the flow. Otherwise the marker follows the account: the one
@@ -206,8 +243,16 @@ async function applyAuth(
   if (!written || !wanted()) return false;
   const previous = sessionStore.getState();
   // Another account's data goes first, while a sign-in's barrier still refuses token lookups: a
-  // forgetter that asked for one would get nothing (#773).
-  if (previous.user && previous.user.id !== auth.user.id) forgetSessionData();
+  // forgetter that asked for one would get nothing (#773). When forgetting fails, the device signs
+  // out before the barrier can drop: the previous generation never pairs with the new token.
+  if (previous.user && previous.user.id !== auth.user.id) {
+    try {
+      forgetSessionData();
+    } catch (error) {
+      await abandonSignIn(auth.refresh_token);
+      throw error;
+    }
+  }
   // A sign-in's session begins here, in the same step that puts its account in the store (#773):
   // no instant has the new generation with the previous account's token in memory, so a tap is
   // pinned to the account on screen.

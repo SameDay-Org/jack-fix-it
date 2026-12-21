@@ -241,3 +241,101 @@ describe("a sign-in being applied (#773)", () => {
     expect(fetchMock.mock.calls.map(callPath)).toEqual([LOGIN, LOGIN, LOGOUT]);
   });
 });
+
+describe("forgetting A's data fails once B's token is stored (#773)", () => {
+  const CLEANUP = "account-data cleanup failure";
+  /** A request on A's screen, with its idempotency key: refused or sent. */
+  const tapPinnedTo = (pinned: number) =>
+    apiPost(REQUESTS, BODY_A, {
+      auth: true,
+      generation: pinned,
+      idempotencyKey: "draft-a-key",
+    }).then(
+      () => "sent",
+      (error: unknown) => error,
+    );
+  const signedOutWithBRevoked = () => {
+    expect(sessionStore.getState()).toMatchObject({
+      status: "signedOut",
+      user: null,
+      accessToken: null,
+    });
+    expect(storedRefreshToken()).toBeNull();
+    expect(callsTo(fetchMock, LOGOUT).map(callBody)).toContainEqual({ refresh_token: "refresh-2" });
+  };
+
+  it("a forgetter that throws once: the device signs out, and A's queued and later taps send nothing", async () => {
+    const pinnedA = sessionGeneration();
+    const stop = onSignOut(() => {
+      stop(); // one-shot
+      throw new Error(CLEANUP);
+    });
+    const hold = holdTokenWrite("refresh-2");
+    const signingB = signInB().then(
+      () => "signed in",
+      (error: unknown) => error,
+    );
+    await settle();
+    const queued = tapPinnedTo(pinnedA); // made while B's token is on its way to the store
+    hold.release();
+
+    await expect(signingB).resolves.toMatchObject({ message: CLEANUP });
+    sessionStore.setState({ accessTokenExpiresAt: Date.now() - 1 });
+    const later = tapPinnedTo(pinnedA);
+
+    await expect(queued).resolves.toMatchObject(SUPERSEDED);
+    await expect(later).resolves.toMatchObject(SUPERSEDED);
+    expect(sent(REQUESTS)).toEqual([]);
+    expect(sent(REFRESH)).toEqual([]);
+    expect(sessionGeneration()).not.toBe(pinnedA);
+    signedOutWithBRevoked();
+  });
+
+  it("a forgetter that always throws: the rest still run, nothing is sent, and B can sign in again", async () => {
+    const pinnedA = sessionGeneration();
+    const stopFailing = onSignOut(() => {
+      throw new Error(CLEANUP);
+    });
+    const ranAfter = jest.fn();
+    const stopAfter = onSignOut(ranAfter);
+    try {
+      await expect(signInB()).rejects.toThrow(CLEANUP);
+
+      expect(ranAfter).toHaveBeenCalledTimes(1);
+      await expect(tapPinnedTo(pinnedA)).resolves.toMatchObject(SUPERSEDED);
+      await expect(getAccessToken()).rejects.toThrow();
+      expect(sent(REQUESTS)).toEqual([]);
+      expect(sent(REFRESH)).toEqual([]);
+      signedOutWithBRevoked();
+    } finally {
+      stopFailing();
+      stopAfter();
+    }
+
+    await signInB();
+    expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
+    expect(storedRefreshToken()).toBe("refresh-2");
+  });
+
+  it("a forgetter whose async cleanup rejects: B is in, and A's tap sends nothing under B", async () => {
+    const pinnedA = sessionGeneration();
+    const cleanup = async (): Promise<void> => {
+      await Promise.resolve();
+      throw new Error(CLEANUP);
+    };
+    let late: Promise<unknown> | undefined;
+    const stop = onSignOut(() => {
+      late = cleanup().catch((error: unknown) => error);
+    });
+    try {
+      await signInB();
+    } finally {
+      stop();
+    }
+
+    await expect(late).resolves.toMatchObject({ message: CLEANUP });
+    expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
+    await expect(tapPinnedTo(pinnedA)).resolves.toMatchObject(SUPERSEDED);
+    expect(sent(REQUESTS)).toEqual([]);
+  });
+});
