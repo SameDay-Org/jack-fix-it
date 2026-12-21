@@ -106,3 +106,12 @@ class StaffReplyLimitError(AppError):
     status_code = 429
     code = "staff_reply_limit"
     message = "You have reached today's limit of replies."
+
+
+class ReplyDailyCapError(AppError):
+    """All staff together send at most SUPPORT_REPLY_DAILY_CAP replies per rolling day (#818):
+    every reply is a real email on the account the password reset codes share."""
+
+    status_code = 429
+    code = "support_reply_daily_cap"
+    message = "Support has reached today's limit of replies. Try again later."

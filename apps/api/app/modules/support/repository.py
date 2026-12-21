@@ -2,17 +2,27 @@ import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Final
 
 from sqlalchemy import Select, Subquery, delete, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.board import Board, board_statement, read_board
+from app.modules.audit.service import AuditService
+from app.modules.audit.types import AuditAction
 from app.modules.support.models import (
     ReplyEmailStatus,
     SupportTicket,
     SupportTicketReply,
     TicketStatus,
     TicketTopic,
+)
+
+# The audit rows that each stand for one email a reply sent: a first send, and every new attempt
+# of a resend (a failed one, or a confirmed unknown one). The daily cap counts them (#818).
+EMAIL_ATTEMPT_ACTIONS: Final = (
+    AuditAction.SUPPORT_TICKET_REPLY,
+    AuditAction.SUPPORT_TICKET_REPLY_RESEND,
 )
 
 # Where a page starts: strictly before this (created_at, id).
@@ -283,6 +293,24 @@ class SupportReplyRepository:
                 func.pg_advisory_xact_lock(func.hashtextextended(f"support_reply:{staff_id}", 0))
             )
         )
+
+    async def lock_daily_cap(self) -> None:
+        """Serializes the global daily cap's check and insert across ALL staff (#818): a
+        transaction-scoped advisory lock, released at commit or rollback. Taken last of the reply
+        writer's locks (the ticket's row, the staff member's budget, then this one), always in
+        that order."""
+        await self._session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended("support_reply_daily_cap", 0)))
+        )
+
+    async def count_email_attempts_since(self, window: timedelta) -> int:
+        """The emails the replies sent within the last `window` by ANY staff member, by the
+        database's clock (#818): one per audit row of a first send and one per audit row of a
+        resend, each written in the transaction that claimed the attempt. Counted from the audit
+        log on purpose: it is append-only and an account deletion never touches it, while a
+        deleted reply row would give its slot back."""
+        statement = AuditService.count_all_since(func.now() - window, EMAIL_ATTEMPT_ACTIONS)
+        return int(await self._session.scalar(statement) or 0)
 
     async def stale_sending(
         self, reply_ids: Collection[uuid.UUID], waited: timedelta

@@ -84,6 +84,15 @@ class AuditService:
         caller passes its own reader as `actor_id`, never an id from a request."""
         return AuditRepository.count_since(actor_id, since, matches)
 
+    @staticmethod
+    def count_all_since(
+        since: datetime | ColumnElement[datetime], actions: Sequence[AuditAction]
+    ) -> Select[int]:
+        """How many of `actions` any staff member took from `since` on, as a statement for
+        another module's query (#818: the support replies' daily email cap). A count only: no
+        row, value or reason leaves the log."""
+        return AuditRepository.count_all_since(since, actions)
+
     async def admin_operator(self, email: str) -> uuid.UUID | None:
         """The user id of the active admin account with this email; None for anyone else
         (unknown, another role, suspended)."""
