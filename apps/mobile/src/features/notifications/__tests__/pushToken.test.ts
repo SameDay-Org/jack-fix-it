@@ -240,6 +240,23 @@ describe("logout", () => {
     expect(sessionStore.getState().status).toBe("signedOut");
   });
 
+  it("a staff account's logout sends nothing for the token, though the app's start armed the removal (#768)", async () => {
+    armPushTokenRemoval(); // as the root layout does at every start, before any account is known
+    await signInAs({ ...userA, id: "33333333-3333-4333-8333-333333333333", role: "agent" });
+
+    await logout();
+
+    expect(deviceCalls()).toEqual([]);
+    expect(notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+    // No mark either: nothing on the device says an account may hold its token.
+    const marks = secureStoreMock.setItemAsync.mock.calls.filter(
+      ([key]) => key === "jackfixit.notifications.pushToken",
+    );
+    expect(marks).toEqual([]);
+    expect(fetchMock.mock.calls.map(callPath)).toEqual(["/v1/auth/login", "/v1/auth/logout"]);
+    expect(sessionStore.getState().status).toBe("signedOut");
+  });
+
   it("waits for a registration still in flight, so the account's PUT never lands after its DELETE", async () => {
     await signInAs(userA);
     const put = deferred<Response>();

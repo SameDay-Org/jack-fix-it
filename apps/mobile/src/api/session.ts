@@ -321,7 +321,7 @@ export function login(body: PostBody<"/v1/auth/login">): Promise<void> {
 
 // Work a feature must finish with the departing session's credentials, before a person's logout
 // clears them (the push token's removal, #334).
-type SignOutTask = { run: () => Promise<void>; timeoutMs: number };
+type SignOutTask = { run: (account: SessionUser | null) => Promise<void>; timeoutMs: number };
 const signOutTasks = new Set<SignOutTask>();
 let tasksInFlight: { generation: number; promise: Promise<void> } | null = null;
 
@@ -329,11 +329,12 @@ let tasksInFlight: { generation: number; promise: Promise<void> } | null = null;
  * Registers `run` for every logout of a signed-in session: it runs before anything is cleared,
  * while the session can still call the API (each call pinned to it), and the logout waits for it
  * at most `timeoutMs`. Best effort: a failure or a timeout never stops the sign-out, and a session
- * the server ended (an expired refresh) has no credentials left to run it with. Returns the
- * unregister.
+ * the server ended (an expired refresh) has no credentials left to run it with. `run` gets the
+ * account that is signing out, or null when none is on screen: a start ending a logout it lost
+ * (#768). Returns the unregister.
  */
 export function beforeSignOut(
-  run: () => Promise<void>,
+  run: (account: SessionUser | null) => Promise<void>,
   options: { timeoutMs: number },
 ): () => void {
   const task: SignOutTask = { run, timeoutMs: options.timeoutMs };
@@ -344,11 +345,11 @@ export function beforeSignOut(
 }
 
 /** Settles when `task` does or after its `timeoutMs`, whichever comes first; never rejects. */
-function runBounded(task: SignOutTask): Promise<void> {
+function runBounded(task: SignOutTask, account: SessionUser | null): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, task.timeoutMs);
     Promise.resolve()
-      .then(task.run)
+      .then(() => task.run(account))
       .catch(() => undefined)
       .finally(() => {
         clearTimeout(timer);
@@ -363,9 +364,11 @@ function runBounded(task: SignOutTask): Promise<void> {
  * ending a lost logout (#768) has the credentials and no signed-in screen.
  */
 function runSignOutTasks(): Promise<void> | null {
-  if (signOutTasks.size === 0 || sessionStore.getState().accessToken === null) return null;
+  const { accessToken, user: account } = sessionStore.getState();
+  if (signOutTasks.size === 0 || accessToken === null) return null;
   if (tasksInFlight?.generation === generation) return tasksInFlight.promise;
-  const promise = Promise.all([...signOutTasks].map(runBounded)).then(() => {
+  const tasks = [...signOutTasks].map((task) => runBounded(task, account));
+  const promise = Promise.all(tasks).then(() => {
     if (tasksInFlight?.promise === promise) tasksInFlight = null;
   });
   tasksInFlight = { generation, promise };

@@ -276,6 +276,27 @@ describe("the intent of a logout that ends normally (#768)", () => {
     expect(storedRefreshToken()).toBeNull();
     expect(sessionStore.getState()).toEqual(SIGNED_OUT);
   });
+
+  it("tells its tasks whose logout it is: the account at a press, none at a start ending a lost one", async () => {
+    const accounts: (string | null)[] = [];
+    const stop = beforeSignOut(async (account) => void accounts.push(account?.id ?? null), {
+      timeoutMs: 3_000,
+    });
+    try {
+      serve();
+      await login({ email: user.email, password: "correct horse battery" });
+      await logout();
+      expect(accounts).toEqual([user.id]);
+
+      seedRefreshToken("refresh-1");
+      seedSignOutIntent("gen-1");
+      newStart();
+      await restoreSession();
+      expect(accounts).toEqual([user.id, null]);
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe("a sign-in after a lost logout (#768)", () => {

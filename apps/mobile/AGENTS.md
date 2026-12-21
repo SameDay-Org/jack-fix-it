@@ -95,8 +95,11 @@ options={sheetOptions([0.5, 0.95])} />`, or `"fitToContents"`), rendering `Sheet
   and the Query cache before its first await, and auth work started while it is in flight is
   refused as `superseded`; a newer sign-in is not held by it. A sign-out that cannot delete the
   stored token rejects with `LocalCleanupError` and sets `cleanupPending`; restore retries the
-  delete and never signs in from that entry. Cancelled callers send nothing, even after a shared
-  refresh. Never log a token. ESLint rejects `fetch` and `expo-secure-store` outside `src/api`.
+  delete and never signs in from that entry. A logout records a sign-out intent on the device at
+  the press (#768: the stored session's generation, no token copy), cleared with the token; a
+  start that finds one finishes that logout (its `beforeSignOut` tasks, the delete, the revoke)
+  before anything is shown, and until then only that logout refreshes the session. Cancelled
+  callers send nothing, even after a shared refresh. Never log a token. ESLint rejects `fetch` and `expo-secure-store` outside `src/api`.
 - Media (D6.2, #130): `useMediaUpload({ purpose })` (`src/features/media`) picks from the
   camera (photos only, after `requestCameraPermissionsAsync`; refused shows
   `MediaPermissionNotice` with "Open settings") or the system photo picker (no permission;

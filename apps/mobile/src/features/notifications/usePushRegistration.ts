@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 
 import { useSession } from "@/api";
 
+import { receivesPushes } from "./eligibility";
 import { refreshPermission, useNotificationPermission } from "./permission";
 import { armPushTokenRemoval, settleOwedPushToken, syncPushToken } from "./pushToken";
 
@@ -18,8 +19,7 @@ export function usePushRegistration(): void {
   const { user } = useSession();
   const permission = useNotificationPermission();
   const userId = user?.id;
-  // Only customers and pros receive pushes; the API refuses any other role.
-  const eligible = user?.role === "customer" || user?.role === "pro";
+  const eligible = user !== null && receivesPushes(user.role);
   const granted = permission === "granted";
   const active = eligible && granted && userId !== undefined;
   // Read, and not on: a token a previous account still holds must not stay with it.
