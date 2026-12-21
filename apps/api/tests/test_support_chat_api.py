@@ -652,6 +652,30 @@ async def test_creates_are_rate_limited_per_pro_and_a_refused_one_counts(
     assert len(await rows(db_session)) == 2
 
 
+async def test_a_body_the_parser_refuses_spends_no_create(
+    db_session: AsyncSession, world: JobWorld
+) -> None:
+    """The count's boundary: a create whose body was parsed counts, its subject's 422 and the
+    409 too (above). A body the JSON parser refuses never reaches the route: it spends no
+    slot, so two of them leave the limit of two for a create."""
+    app, limiter = limited_app(
+        db_session, support_chat_create_limit=2, support_chat_create_window_seconds=3_600
+    )
+    headers = {**world.pro.headers, "Content-Type": "application/json"}
+    async with _client(app) as client:
+        refused = [
+            await client.post(BASE, content=raw, headers=headers)
+            for raw in (b'{"subject": ', b"not json")
+        ]
+        created = await start(client, world.pro)
+
+    assert [(r.status_code, r.json()) for r in refused] == [(422, VALIDATION_ERROR)] * 2
+    assert created.status_code == 201, created.text
+    window = int(NOW // 3_600)
+    assert dict(limiter.counts) == {f"support_chat_create:{world.pro.id}:{window}": 1}
+    assert [str(chat.id) for chat in await rows(db_session)] == [created.json()["id"]]
+
+
 def test_the_limit_is_a_setting_with_its_documented_default() -> None:
     settings = make_settings()
 

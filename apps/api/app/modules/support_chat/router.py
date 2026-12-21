@@ -49,9 +49,11 @@ async def limit_chat_creates(
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
-    """SUPPORT_CHAT_CREATE_LIMIT creates per pro per SUPPORT_CHAT_CREATE_WINDOW_SECONDS. A
-    refused attempt (an invalid body, a 409) counts too: the limit bounds the attempts, not
-    the chats. Another role is refused before anything is counted."""
+    """SUPPORT_CHAT_CREATE_LIMIT creates per pro per SUPPORT_CHAT_CREATE_WINDOW_SECONDS. It
+    counts every create attempt whose body was parsed, a refused one too (a subject's 422,
+    the 409): the limit bounds the attempts, not the chats. A body the JSON parser refuses
+    (a 422 before the route runs) spends no slot, and another role is refused before
+    anything is counted."""
     await enforce_limit(
         limiter,
         "support_chat_create",

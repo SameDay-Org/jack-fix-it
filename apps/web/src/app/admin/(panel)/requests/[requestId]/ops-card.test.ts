@@ -203,8 +203,8 @@ describe("the request card's notes", () => {
       ([, text]) => text,
     );
     expect(bodies).toEqual([hostile, "First call: no answer."]);
-    expect(html).toMatch(/<span class="font-semibold text-navy-900">You<\/span>/);
-    expect(html).toMatch(/<span class="font-semibold text-navy-900">Sam<\/span>/);
+    expect(html).toMatch(/<span class="font-semibold text-panel-ink">You<\/span>/);
+    expect(html).toMatch(/<span class="font-semibold text-panel-ink">Sam<\/span>/);
     expect(html).toContain("Staff only: the customer and the pro never see these.");
   });
 
