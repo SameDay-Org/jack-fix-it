@@ -1,15 +1,33 @@
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { TFunction } from "i18next";
 
+import { Badge } from "@/components/panel/badge";
+import { buttonClass } from "@/components/panel/button";
+import {
+  BackLink,
+  BADGES,
+  COLUMNS,
+  FACTS,
+  KEY_FACTS,
+  KeyFact,
+  Nothing,
+  PAGE,
+  PANEL,
+  Section,
+  SUBHEAD,
+  SURFACE,
+  TERM,
+} from "@/components/panel/detail";
+import { ErrorState } from "@/components/panel/error-state";
+import { PageHeader } from "@/components/panel/page-header";
 import { PanelCrumb } from "@/components/panel/shell-slots";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { ApiError, apiGet } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../../local-time";
 import { isUuid } from "../../support/tickets";
@@ -24,13 +42,21 @@ import {
   PHOTO_FILE,
   type Pro,
   type ProDocument,
+  proHref,
   PROS_PATH,
   REASON_MAX_LENGTH,
 } from "../pros";
 import { StatusBadge } from "../status-badge";
-
-const FILE_LINK =
-  "inline-flex items-center gap-1 self-start rounded-pill text-sm font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+import {
+  AREAS,
+  DOCUMENT,
+  DOCUMENT_HEAD,
+  DOCUMENT_TITLE,
+  DOCUMENTS,
+  FILE_LINK,
+  SIDE,
+  WORK,
+} from "./frame";
 
 /** The pro, or why there is none to show. */
 async function loadPro(auth: RequestInit, proId: string): Promise<Pro | "not_found" | "error"> {
@@ -67,11 +93,6 @@ function controlText(t: TFunction): Omit<DecisionControlText, "label" | "approve
   };
 }
 
-/**
- * One document: its type, status and dates, a link that opens the file in a new tab, and the
- * review buttons while it is pending. The link is a short-lived URL the API signed for this
- * page view: it opens without a referrer, and neither the page nor the API answer is cached.
- */
 /** The pro's name, the heading that takes the focus after a decision on the pro (#463). */
 const PRO_HEADING = "pro-name";
 
@@ -80,6 +101,11 @@ function documentHeadingId(documentId: string): string {
   return `document-${documentId}`;
 }
 
+/**
+ * One document: its type, status and dates, a link that opens the file in a new tab, and the
+ * review buttons while it is pending. The link is a short-lived URL the API signed for this
+ * page view: it opens without a referrer, and neither the page nor the API answer is cached.
+ */
 function DocumentRow({
   pro,
   document,
@@ -98,48 +124,44 @@ function DocumentRow({
 }) {
   const type = t(`admin.pros.documentType.${document.doc_type}`);
   return (
-    <li className="flex flex-col gap-3 rounded-md border border-gray-500/30 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <li className={DOCUMENT}>
+      <div className={DOCUMENT_HEAD}>
         {reviewable ? (
-          <h3
-            id={documentHeadingId(document.id)}
-            tabIndex={-1}
-            className="rounded-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-green-700"
-          >
+          <h3 id={documentHeadingId(document.id)} tabIndex={-1} className={DOCUMENT_TITLE}>
             {type}
           </h3>
         ) : (
-          <span className="font-semibold">{type}</span>
+          <span className="font-semibold break-words text-panel-ink">{type}</span>
         )}
         <StatusBadge status={document.status}>
           {t(`admin.pros.documentStatus.${document.status}`)}
         </StatusBadge>
       </div>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-gray-500">{t("admin.pros.detail.submitted")}</dt>
-        <dd>
+      <dl className={FACTS}>
+        <dt className={TERM}>{t("admin.pros.detail.submitted")}</dt>
+        <dd className="tabular-nums">
           <LocalTime iso={document.created_at} locale={locale} />
         </dd>
-        <dt className="text-gray-500">{t("admin.pros.detail.expires")}</dt>
-        <dd className="flex flex-wrap items-center gap-2">
+        <dt className={TERM}>{t("admin.pros.detail.expires")}</dt>
+        <dd className="flex flex-wrap items-center gap-2 tabular-nums">
           {document.expires_on
             ? formatDay(document.expires_on, locale)
             : t("admin.pros.detail.noExpiry")}
           {isExpired(document.expires_on, now) ? (
-            <Badge variant="warning">{t("admin.pros.detail.expired")}</Badge>
+            <Badge tone="warning">{t("admin.pros.detail.expired")}</Badge>
           ) : null}
         </dd>
         {document.reviewed_at ? (
           <>
-            <dt className="text-gray-500">{t("admin.pros.detail.reviewed")}</dt>
-            <dd>
+            <dt className={TERM}>{t("admin.pros.detail.reviewed")}</dt>
+            <dd className="tabular-nums">
               <LocalTime iso={document.reviewed_at} locale={locale} />
             </dd>
           </>
         ) : null}
         {document.rejection_reason ? (
           <>
-            <dt className="text-gray-500">{t("admin.pros.detail.reason")}</dt>
+            <dt className={TERM}>{t("admin.pros.detail.reason")}</dt>
             <dd className="break-words whitespace-pre-wrap">{document.rejection_reason}</dd>
           </>
         ) : null}
@@ -173,10 +195,11 @@ function DocumentRow({
 }
 
 /**
- * One pro for review (D7.4, #41): the profile with the legal name, the documents with a preview link each and
- * their approve and reject buttons, then the decision on the pro, with what an approval still
- * needs. Reading this page is recorded by the API (it shows ID documents). An id that is not a
- * UUID never reaches the API.
+ * One pro for review (D7.4, #41), on the frame of a record's page: the name and its status, the
+ * key facts, then the documents with a preview link each and their approve and reject buttons,
+ * and beside them the decision on the pro, with what an approval still needs, over the profile.
+ * Reading this page is recorded by the API (it shows ID documents). An id that is not a UUID
+ * never reaches the API.
  */
 export default async function ProPage({ params }: { params: Promise<{ proId: string }> }) {
   // Cached per request: the layout already asked the API who this is.
@@ -189,132 +212,100 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
   if (pro === "not_found") notFound();
   const now = new Date();
 
+  if (pro === "error") {
+    return (
+      <div className={PAGE}>
+        <BackLink href={PROS_PATH} label={t("admin.pros.detail.back")} />
+        <ErrorState
+          title={t("admin.pros.detail.loadError")}
+          action={
+            <Link href={proHref(proId)} className={buttonClass()}>
+              {t("admin.pros.retry")}
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  const name = pro.pro_deleted
+    ? t("admin.deletedUser")
+    : (pro.legal_name ?? pro.name ?? t("admin.pros.noName"));
   return (
-    <div className="flex max-w-3xl flex-col gap-6">
-      <Link
-        href={PROS_PATH}
-        className="inline-flex items-center gap-2 self-start rounded-pill text-sm font-semibold text-navy-900 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2"
-      >
-        <ArrowLeft aria-hidden className="size-4" />
-        {t("admin.pros.detail.back")}
-      </Link>
-      {pro === "error" ? (
-        <Card role="alert">
-          <p className="font-semibold text-danger">{t("admin.pros.detail.loadError")}</p>
-        </Card>
-      ) : (
-        <>
-          <Card className="flex flex-col gap-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <PanelCrumb
-                label={
-                  pro.pro_deleted
-                    ? t("admin.deletedUser")
-                    : (pro.legal_name ?? pro.name ?? t("admin.pros.noName"))
-                }
-              />
-              <h1
-                id={PRO_HEADING}
-                tabIndex={-1}
-                className="rounded-sm text-2xl font-bold break-words outline-none focus-visible:ring-2 focus-visible:ring-green-700"
-              >
-                {pro.pro_deleted
-                  ? t("admin.deletedUser")
-                  : (pro.legal_name ?? pro.name ?? t("admin.pros.noName"))}
-              </h1>
+    <div className={PAGE}>
+      <BackLink href={PROS_PATH} label={t("admin.pros.detail.back")} />
+      <PanelCrumb label={name} />
+      <PageHeader
+        title={name}
+        titleId={PRO_HEADING}
+        description={
+          <>
+            <span data-part="badges" className={BADGES}>
               <StatusBadge status={pro.verification_status}>
                 {t(`admin.pros.status.${pro.verification_status}`)}
               </StatusBadge>
-            </div>
+            </span>
             {/* The name as on the account: staff match it to the name on the ID document. */}
-            <p className="-mt-4 text-sm text-gray-500">
+            <span className="mt-2 block">
               {pro.legal_name
                 ? t("admin.pros.detail.legalNameHint")
                 : t("admin.pros.detail.legalNameMissing")}
-            </p>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
-              <dt className="text-gray-500">{t("admin.pros.detail.payouts")}</dt>
-              <dd>
-                {pro.payouts_enabled
-                  ? t("admin.pros.detail.payoutsEnabled")
-                  : t("admin.pros.detail.payoutsMissing")}
-              </dd>
-              <dt className="text-gray-500">{t("admin.pros.detail.experience")}</dt>
-              <dd>{pro.years_of_experience ?? t("admin.pros.detail.notGiven")}</dd>
-              <dt className="text-gray-500">{t("admin.pros.detail.categories")}</dt>
-              <dd className="break-words">
-                {pro.categories.length > 0
-                  ? pro.categories.map((category) => categoryName(category, locale)).join(", ")
-                  : t("admin.pros.noCategories")}
-              </dd>
-              <dt className="text-gray-500">{t("admin.pros.detail.areas")}</dt>
-              <dd className="flex flex-wrap gap-1">
-                {pro.service_areas.length > 0
-                  ? pro.service_areas.map((area) => (
-                      <Badge key={area.id} variant="muted">
-                        {area.zip_code} {area.city}
-                      </Badge>
-                    ))
-                  : t("admin.pros.detail.noAreas")}
-              </dd>
-              <dt className="text-gray-500">{t("admin.pros.detail.joined")}</dt>
-              <dd>
-                <LocalTime iso={pro.created_at} locale={locale} />
-              </dd>
-              {pro.reviewed_at ? (
-                <>
-                  <dt className="text-gray-500">{t("admin.pros.detail.decided")}</dt>
-                  <dd>
-                    <LocalTime iso={pro.reviewed_at} locale={locale} />
-                  </dd>
-                </>
-              ) : null}
-              {pro.rejection_reason ? (
-                <>
-                  <dt className="text-gray-500">{t("admin.pros.detail.reason")}</dt>
-                  <dd className="break-words whitespace-pre-wrap">{pro.rejection_reason}</dd>
-                </>
-              ) : null}
-            </dl>
-            {pro.bio ? (
-              <section aria-labelledby="pro-bio" className="flex flex-col gap-2">
-                <h2 id="pro-bio" className="text-sm font-semibold text-gray-500">
-                  {t("admin.pros.detail.bio")}
-                </h2>
-                <p className="rounded-md bg-gray-50 p-4 break-words whitespace-pre-wrap">
-                  {pro.bio}
-                </p>
-              </section>
-            ) : null}
-            {pro.photo ? (
-              <a
-                href={fileHref(pro.id, PHOTO_FILE)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={FILE_LINK}
-              >
-                {t("admin.pros.detail.viewPhoto")}
-                <ExternalLink aria-hidden className="size-4" />
-              </a>
-            ) : null}
-          </Card>
-          <Card className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <CardTitle>{t("admin.pros.detail.documents")}</CardTitle>
-              <CardDescription>{t("admin.pros.detail.filesNote")}</CardDescription>
-            </div>
-            <p className="text-sm">
-              <span className="text-gray-500">{t("admin.pros.detail.required")}: </span>
+            </span>
+          </>
+        }
+      />
+      <dl data-part="facts" className={cn(SURFACE, KEY_FACTS)}>
+        <KeyFact term={t("admin.pros.detail.payouts")}>
+          {pro.payouts_enabled
+            ? t("admin.pros.detail.payoutsEnabled")
+            : t("admin.pros.detail.payoutsMissing")}
+        </KeyFact>
+        <KeyFact term={t("admin.pros.detail.experience")} valueClassName="tabular-nums">
+          {pro.years_of_experience ?? t("admin.pros.detail.notGiven")}
+        </KeyFact>
+        <KeyFact term={t("admin.pros.detail.categories")} valueClassName="break-words">
+          {pro.categories.length > 0
+            ? pro.categories.map((category) => categoryName(category, locale)).join(", ")
+            : t("admin.pros.noCategories")}
+        </KeyFact>
+        <KeyFact term={t("admin.pros.detail.joined")} valueClassName="tabular-nums">
+          <LocalTime iso={pro.created_at} locale={locale} />
+        </KeyFact>
+        {pro.reviewed_at ? (
+          <KeyFact term={t("admin.pros.detail.decided")} valueClassName="tabular-nums">
+            <LocalTime iso={pro.reviewed_at} locale={locale} />
+          </KeyFact>
+        ) : null}
+        {pro.rejection_reason ? (
+          <KeyFact
+            term={t("admin.pros.detail.reason")}
+            className="col-span-full"
+            valueClassName="break-words whitespace-pre-wrap"
+          >
+            {pro.rejection_reason}
+          </KeyFact>
+        ) : null}
+      </dl>
+
+      <div data-part="columns" className={COLUMNS}>
+        <div data-part="work" className={WORK}>
+          <Section
+            id="documents-title"
+            title={t("admin.pros.detail.documents")}
+            description={t("admin.pros.detail.filesNote")}
+          >
+            <p className="text-sm text-panel-ink">
+              <span className="text-panel-muted">{t("admin.pros.detail.required")}: </span>
               {pro.required_types.map((type) => t(`admin.pros.documentType.${type}`)).join(", ")}
             </p>
             {pro.missing_types.length > 0 ? (
-              <p className="text-sm font-semibold">
+              <p className="text-sm font-semibold text-panel-ink">
                 {t("admin.pros.detail.notSubmitted")}:{" "}
                 {pro.missing_types.map((type) => t(`admin.pros.documentType.${type}`)).join(", ")}
               </p>
             ) : null}
             {pro.documents.length > 0 ? (
-              <ul className="flex flex-col gap-3">
+              <ul className={DOCUMENTS}>
                 {pro.documents.map((document) => (
                   <DocumentRow
                     key={document.id}
@@ -328,14 +319,14 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
                 ))}
               </ul>
             ) : (
-              <CardDescription>{t("admin.pros.noDocuments")}</CardDescription>
+              <Nothing>{t("admin.pros.noDocuments")}</Nothing>
             )}
             {pro.history.length > 0 ? (
-              <section aria-labelledby="pro-history" className="flex flex-col gap-3">
-                <h3 id="pro-history" className="text-sm font-semibold text-gray-500">
+              <section aria-labelledby="pro-history" className="flex flex-col gap-2">
+                <h3 id="pro-history" className={SUBHEAD}>
                   {t("admin.pros.detail.history")}
                 </h3>
-                <ul className="flex flex-col gap-3">
+                <ul className={DOCUMENTS}>
                   {pro.history.map((document) => (
                     <DocumentRow
                       key={document.id}
@@ -350,53 +341,95 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
                 </ul>
               </section>
             ) : null}
-          </Card>
+          </Section>
+        </div>
+
+        <div data-part="side" className={SIDE}>
           {/* A deleted account (#607) has nothing left to review: no decision, no document
               buttons, whatever its documents' status says. */}
           {pro.pro_deleted ? (
-            <Card>
-              <p className="font-semibold">{t("admin.pros.detail.deleted")}</p>
-            </Card>
+            <p className={cn(PANEL, "font-semibold text-panel-ink")}>
+              {t("admin.pros.detail.deleted")}
+            </p>
           ) : (
-            <Card className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1">
-                <CardTitle>{t("admin.pros.detail.decision.title")}</CardTitle>
-                <CardDescription>{t("admin.pros.detail.decision.hint")}</CardDescription>
+            <Section
+              id="decision-title"
+              title={t("admin.pros.detail.decision.title")}
+              description={t("admin.pros.detail.decision.hint")}
+            >
+              <div className={PANEL}>
+                {pro.approval_blockers.length > 0 ? (
+                  <section aria-labelledby="pro-blockers" className="flex flex-col gap-2">
+                    <h3 id="pro-blockers" className="text-sm font-semibold text-panel-ink">
+                      {t("admin.pros.detail.blockers.title")}
+                    </h3>
+                    <ul className="list-disc pl-5 text-sm text-panel-ink">
+                      {pro.approval_blockers.map((blocker) => (
+                        <li key={`${blocker.kind}:${blocker.doc_type ?? ""}`}>
+                          {t(`admin.pros.detail.blockers.${blocker.kind}`, {
+                            type: blocker.doc_type
+                              ? t(`admin.pros.documentType.${blocker.doc_type}`)
+                              : "",
+                          })}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+                <DecisionControl
+                  action={decidePro.bind(null, pro.id)}
+                  offered={DECISIONS.filter((decision) => decision !== pro.verification_status)}
+                  focusAfter={PRO_HEADING}
+                  confirmApproval
+                  text={{
+                    ...controlText(t),
+                    label: t("admin.pros.detail.decision.title"),
+                    approve: t("admin.pros.detail.decision.approve"),
+                    reject: t("admin.pros.detail.decision.reject"),
+                  }}
+                />
               </div>
-              {pro.approval_blockers.length > 0 ? (
-                <section aria-labelledby="pro-blockers" className="flex flex-col gap-2">
-                  <h3 id="pro-blockers" className="text-sm font-semibold">
-                    {t("admin.pros.detail.blockers.title")}
-                  </h3>
-                  <ul className="list-disc pl-5 text-sm">
-                    {pro.approval_blockers.map((blocker) => (
-                      <li key={`${blocker.kind}:${blocker.doc_type ?? ""}`}>
-                        {t(`admin.pros.detail.blockers.${blocker.kind}`, {
-                          type: blocker.doc_type
-                            ? t(`admin.pros.documentType.${blocker.doc_type}`)
-                            : "",
-                        })}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-              <DecisionControl
-                action={decidePro.bind(null, pro.id)}
-                offered={DECISIONS.filter((decision) => decision !== pro.verification_status)}
-                focusAfter={PRO_HEADING}
-                confirmApproval
-                text={{
-                  ...controlText(t),
-                  label: t("admin.pros.detail.decision.title"),
-                  approve: t("admin.pros.detail.decision.approve"),
-                  reject: t("admin.pros.detail.decision.reject"),
-                }}
-              />
-            </Card>
+            </Section>
           )}
-        </>
-      )}
+
+          <Section id="areas-title" title={t("admin.pros.detail.areas")}>
+            {pro.service_areas.length > 0 ? (
+              <div className={cn(PANEL, AREAS)}>
+                {pro.service_areas.map((area) => (
+                  <Badge key={area.id} className="tabular-nums">
+                    {area.zip_code} {area.city}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <Nothing>{t("admin.pros.detail.noAreas")}</Nothing>
+            )}
+          </Section>
+
+          {pro.bio || pro.photo ? (
+            <Section id="pro-bio" title={t("admin.pros.detail.bio")}>
+              <div className={PANEL}>
+                {pro.bio ? (
+                  <p className="text-sm break-words whitespace-pre-wrap text-panel-ink">
+                    {pro.bio}
+                  </p>
+                ) : null}
+                {pro.photo ? (
+                  <a
+                    href={fileHref(pro.id, PHOTO_FILE)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={FILE_LINK}
+                  >
+                    {t("admin.pros.detail.viewPhoto")}
+                    <ExternalLink aria-hidden className="size-4" />
+                  </a>
+                ) : null}
+              </div>
+            </Section>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }
