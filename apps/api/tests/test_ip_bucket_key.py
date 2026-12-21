@@ -1,6 +1,8 @@
 """The key a per-IP limit counts a caller by (#817): an IPv4 address is its own key, an IPv6
 address is its /64, so a client holding a /64 cannot take a new bucket per address."""
 
+import ipaddress
+
 import pytest
 from starlette.requests import Request
 
@@ -35,6 +37,36 @@ def request_from(host: str | None, *headers: tuple[str, str]) -> Request:
 )
 def test_bucket_key(address: str, key: str) -> None:
     assert bucket_ip(address) == key
+
+
+# #822: every IPv6 address is bucketed by its /64, global or not. Railway's private network
+# (fd12::/16), link-local, loopback and documentation addresses reach the same limits.
+NON_GLOBAL_V6 = [
+    ("fd12:3456:789a:1::5", "fd12:3456:789a:1::/64"),  # unique-local (Railway's private network)
+    ("fe80::1234:5678:9abc:def0", "fe80::/64"),  # link-local
+    ("::1", "::/64"),  # loopback
+    ("::", "::/64"),  # unspecified
+    ("2001:db8:1:2::7", "2001:db8:1:2::/64"),  # documentation
+    ("ff02::1", "ff02::/64"),  # multicast
+]
+GLOBAL_V6 = [
+    ("2606:4700:4700::1111", "2606:4700:4700::/64"),
+    ("2a00:1450:4001:81b::200e", "2a00:1450:4001:81b::/64"),
+]
+
+
+@pytest.mark.parametrize(("address", "key"), NON_GLOBAL_V6 + GLOBAL_V6)
+def test_every_ipv6_address_is_bucketed_by_its_64_global_or_not(address: str, key: str) -> None:
+    assert bucket_ip(address) == key
+    # Another address of the same /64 is the same bucket, wherever the /64 is.
+    other = ipaddress.IPv6Address(int(ipaddress.ip_network(key).network_address) + 0xCAFE)
+    assert bucket_ip(str(other)) == key
+
+
+@pytest.mark.parametrize(("address", "key"), NON_GLOBAL_V6 + GLOBAL_V6)
+def test_every_entry_point_buckets_an_ipv6_address_by_its_64(address: str, key: str) -> None:
+    assert client_ip(request_from(address)) == key
+    assert visitor_ip(request_from("10.0.0.1", (VISITOR_IP_HEADER, address))) == key
 
 
 @pytest.mark.parametrize("value", ["", "unknown", "203.0.113.7%eth0", "2001:db8::1/64", "1.2.3"])
