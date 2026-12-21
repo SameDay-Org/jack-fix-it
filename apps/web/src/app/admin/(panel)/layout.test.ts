@@ -335,6 +335,14 @@ describe("the panel shell", () => {
     const html = await render();
     expect(html).toMatch(/<div role="alert"[^>]*><\/div><div role="status"[^>]*><\/div>/);
   });
+
+  it("keeps whatever takes the focus clear of the top bar that stays over the page (WCAG 2.4.11)", async () => {
+    const html = await render();
+    // The page scrolls under a 56 px bar (`h-14`): its scroll padding is the bar's height.
+    expect(html).toMatch(/<header class="sticky top-0 [^"]*\bh-14\b/);
+    const frame = /^<div data-panel="true"[^>]*class="([^"]*)"/.exec(html)?.[1]?.split(" ");
+    expect(frame).toContain("[html:has(&)]:scroll-pt-14");
+  });
 });
 
 describe("NavBadge", () => {
