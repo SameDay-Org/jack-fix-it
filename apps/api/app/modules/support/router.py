@@ -377,7 +377,8 @@ _REPLY_ERRORS: dict[int | str, dict[str, Any]] = {
     ),
     status.HTTP_429_TOO_MANY_REQUESTS: _error(
         "ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff "
-        "member sent their most replies today."
+        "member sent their most replies today; support_reply_daily_cap: all staff together sent "
+        "their most replies today."
     ),
 }
 ReplyIdempotencyKey = Annotated[

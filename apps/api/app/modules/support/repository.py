@@ -284,6 +284,20 @@ class SupportReplyRepository:
             )
         )
 
+    async def lock_daily_cap(self) -> None:
+        """Serializes the global daily cap's check and insert across ALL staff (#818): a
+        transaction-scoped advisory lock, released at commit or rollback. Taken last of the reply
+        writer's locks (the ticket's row, the staff member's budget, then this one), always in
+        that order."""
+        await self._session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended("support_reply_daily_cap", 0)))
+        )
+
+    async def count_since(self, window: timedelta) -> int:
+        """Every staff member's replies within the last `window`, by the database's clock."""
+        statement = select(func.count()).where(SupportTicketReply.created_at > func.now() - window)
+        return int(await self._session.scalar(statement) or 0)
+
     async def stale_sending(
         self, reply_ids: Collection[uuid.UUID], waited: timedelta
     ) -> set[uuid.UUID]:

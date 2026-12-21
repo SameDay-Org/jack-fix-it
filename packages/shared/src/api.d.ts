@@ -13906,7 +13906,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today. */
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today; support_reply_daily_cap: all staff together sent their most replies today. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13987,7 +13987,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today. */
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today; support_reply_daily_cap: all staff together sent their most replies today. */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -50,7 +50,9 @@
   transaction lock keyed by the staff id), so the limits are counted and the reply inserted one
   staff member's send at a time, across tickets: at most SUPPORT_REPLY_MAX_PER_TICKET replies per
   ticket and SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF per staff member per rolling day, exactly (429,
-  each with its own code).
+  each with its own code). Then, under one more advisory lock (always last of the three),
+  SUPPORT_REPLY_DAILY_CAP replies by ALL staff together per rolling day (429
+  `support_reply_daily_cap`, #818): the shared email account's quota is not any one member's.
 - An Idempotency-Key (a UUID, per staff member) makes a retried send answer the first reply (200,
   not 201) and send nothing; the same key from another text or another ticket is a 409.
 - The email: From the configured sender, Reply-To the SUPPORT_REPLY_TO mailbox (a setting, never
@@ -93,6 +95,7 @@ from app.modules.support.email_copy import TICKET_REPLY, ticket_reply_email
 from app.modules.support.errors import (
     NoRecipientError,
     ReplyAlreadySentError,
+    ReplyDailyCapError,
     ReplyIdempotencyKeyReusedError,
     ReplyNotFoundError,
     ReplySendingError,
@@ -131,6 +134,7 @@ class ReplyConfig:
     reply_to: str  # the support mailbox a person's answer reaches
     max_per_ticket: int
     daily_limit_per_staff: int
+    daily_cap: int  # all staff together, per rolling day
     sending_timeout: timedelta  # how long an unknown outcome waits before a resend
     dispatch_start_limit: timedelta  # a dispatch must start this soon after its request began
     sender: SenderIdentity  # the email's footer
@@ -141,6 +145,7 @@ class ReplyConfig:
             reply_to=settings.support_reply_to,
             max_per_ticket=settings.support_reply_max_per_ticket,
             daily_limit_per_staff=settings.support_reply_daily_limit_per_staff,
+            daily_cap=settings.support_reply_daily_cap,
             sending_timeout=timedelta(seconds=settings.support_reply_sending_timeout_seconds),
             dispatch_start_limit=timedelta(
                 seconds=settings.support_reply_dispatch_start_limit_seconds
@@ -438,6 +443,12 @@ class SupportReplyService:
         if sent_today >= self._config.daily_limit_per_staff:
             await self._session.rollback()
             raise StaffReplyLimitError
+        # All staff together (#818): one more lock, always after the staff member's own.
+        await self._replies.lock_daily_cap()
+        if await self._replies.count_since(DAILY_WINDOW) >= self._config.daily_cap:
+            await self._session.rollback()
+            logger.warning("support_reply_daily_cap_reached", extra={"staff_id": str(staff.id)})
+            raise ReplyDailyCapError
 
     async def _send_and_record(
         self,
