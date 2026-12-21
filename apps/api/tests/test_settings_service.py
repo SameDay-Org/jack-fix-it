@@ -13,6 +13,7 @@ from app.modules.settings.service import (
     DISPATCH_MAX_PROS,
     DISPATCH_MAX_PROS_DEFAULT,
     INT4_MAX,
+    PLATFORM_FEE_TIERS_ENABLED,
     PLATFORM_TAKE_RATE_BPS,
     SettingsService,
 )
@@ -204,3 +205,49 @@ async def test_a_malformed_take_rate_raises_and_logs_the_key_only(
     output = JsonFormatter().format(record)
     assert "value" not in output
     assert not mentions_number(output, 10001)
+
+
+# The fee tiers' switch (#611): off unless exactly a JSON true.
+
+
+async def put_switch(session: AsyncSession, value: JsonValue) -> None:
+    await session.execute(delete(Setting).where(Setting.key == PLATFORM_FEE_TIERS_ENABLED))
+    session.add(Setting(key=PLATFORM_FEE_TIERS_ENABLED, value=value))
+    await session.flush()
+
+
+async def test_fee_tiers_switch_absent_is_off_and_logs_nothing(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    await db_session.execute(delete(Setting).where(Setting.key == PLATFORM_FEE_TIERS_ENABLED))
+
+    with caplog.at_level(logging.WARNING):
+        assert await SettingsService(db_session).platform_fee_tiers_enabled() is False
+
+    assert invalid_logs(caplog) == []
+
+
+async def test_the_seeded_fee_tiers_switch_is_off(db_session: AsyncSession) -> None:
+    assert await SettingsService(db_session).platform_fee_tiers_enabled() is False
+
+
+async def test_fee_tiers_switch_reads_true_and_false(db_session: AsyncSession) -> None:
+    await put_switch(db_session, True)
+    assert await SettingsService(db_session).platform_fee_tiers_enabled() is True
+
+    await put_switch(db_session, False)
+    assert await SettingsService(db_session).platform_fee_tiers_enabled() is False
+
+
+@pytest.mark.parametrize("value", ["true", 1, None, {}], ids=["string", "one", "null", "object"])
+async def test_malformed_fee_tiers_switch_is_off_and_logs_the_key_only(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture, value: JsonValue
+) -> None:
+    await put_switch(db_session, value)
+
+    with caplog.at_level(logging.WARNING):
+        assert await SettingsService(db_session).platform_fee_tiers_enabled() is False
+
+    [record] = invalid_logs(caplog)
+    assert record.__dict__["key"] == PLATFORM_FEE_TIERS_ENABLED
+    assert "value" not in JsonFormatter().format(record)

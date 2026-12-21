@@ -11,14 +11,17 @@ lock, so two quotes on one request take turns) it checks, in this order:
 - the amount and the duration are within the platform's caps, when set: else 422. A cap set
   to an invalid value is not "no cap": 503 not_configured, like a missing TTL;
 - the platform's take rate (settings `platform_take_rate_bps`, default 1500) is valid when
-  set: else 503 not_configured, never a fee of 0.
+  set: else 503 not_configured, never a fee of 0. It is read before any write, and the pro's
+  rate (settings `platform_fee_tiers_enabled`, `pro_fee_tiers`) is stored on the quote.
 Then, in the caller's transaction: the quote (pending, expires_at = now + TTL), the dispatch
 marked quoted, and the first quote moves the request from finding_pro to quote_ready (SYSTEM).
 Once that commits, the customer gets a new quote push (#55); a push that cannot be queued is
 logged, never undone.
-The amount is the pro's own price in cents, stored as given. The response shows the pro what
-they will receive: the amount split at the take rate by app.money.split_amount (#246). The split
-is not stored: the job freezes it at payment (#58, #61), with the same function.
+The amount is the pro's own price in cents, stored as given. The take rate the pro pays is
+fixed on the quote when it is created (#611: PlatformFeeService.rate_for, the flat take rate
+while the fee tiers' switch is off), and the response shows the pro what they will receive: the
+amount split at that rate by app.money.split_amount (#246). The split itself is not stored: the
+job freezes it at payment (#58, #61), with the same function and the quote's own rate.
 
 The customer reads the quotes of their own request (else 404, the same body as the request
 itself) while it shows the quote screen (quote_ready, and accepted while the payment is
@@ -75,6 +78,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import NotFoundError
 from app.modules.dispatch.service import DispatchService
+from app.modules.fees.service import PlatformFeeService
 from app.modules.jobs.service import SYSTEM
 from app.modules.notifications.events import push_new_quote, push_quote_accepted
 from app.modules.pros.service import ProCard, ProService
@@ -132,6 +136,7 @@ class QuoteService:
         self._ratings = ProRatings(session, review_publish_after)
         self._requests = RequestStateMachine(session)
         self._settings = SettingsService(session)
+        self._fees = PlatformFeeService(session)
         self._pros = ProService(session)
         self._customer_requests = CustomerRequestReader(session)
         self._users = UserService(session)
@@ -159,7 +164,7 @@ class QuoteService:
             logger.error("quote_not_configured", extra={"key": QUOTE_TTL_HOURS})
             raise SettingNotConfiguredError
         await self._check_caps(data)
-        take_rate_bps = await self._take_rate_bps()
+        take_rate_bps = await self._take_rate_bps(pro_id)
 
         now = datetime.now(UTC)
         savepoint = await self._session.begin_nested()
@@ -169,6 +174,7 @@ class QuoteService:
                     request_id=request.id,
                     pro_id=pro_id,
                     amount_cents=data.amount_cents,
+                    take_rate_bps=take_rate_bps,
                     scope=data.scope,
                     approach=data.approach,
                     duration_minutes=data.duration_minutes,
@@ -378,9 +384,9 @@ class QuoteService:
         ):
             raise QuoteOutOfBoundsError
 
-    async def _take_rate_bps(self) -> int:
+    async def _take_rate_bps(self, pro_id: uuid.UUID) -> int:
         try:
-            return await self._settings.platform_take_rate_bps()
+            return await self._fees.rate_for(pro_id)
         except SettingMalformedError as error:
             # Logged by the settings service too (setting_invalid, the key only).
             logger.error("quote_not_configured", extra={"key": error.key})
@@ -429,14 +435,17 @@ def _known(contact: ContactPoints | None) -> KnownValues:
 
 @dataclass(frozen=True)
 class LockedQuote:
-    """A quote as the payment (#58) reads it under its row lock: ids, the price, the status.
-    Never the scope, the approach or the pro's payout."""
+    """A quote as the payment (#58) reads it under its row lock: ids, the price, the status and
+    the take rate fixed on it (#611). Never the scope, the approach or the pro's payout."""
 
     id: uuid.UUID
     request_id: uuid.UUID
     pro_id: uuid.UUID
     amount_cents: int
     accepted: bool  # the request's accepted quote (status accepted)
+    # The rate fixed when the quote was created (#611); None on a quote that has none: the
+    # payment then reads the current setting, as before.
+    take_rate_bps: int | None
 
 
 @dataclass(frozen=True)
@@ -506,6 +515,7 @@ class QuoteReader:
             pro_id=quote.pro_id,
             amount_cents=quote.amount_cents,
             accepted=quote.status is QuoteStatus.ACCEPTED,
+            take_rate_bps=quote.take_rate_bps,
         )
 
 

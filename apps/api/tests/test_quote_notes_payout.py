@@ -5,6 +5,7 @@ import logging
 import re
 import unicodedata
 import uuid
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
@@ -16,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.integrations.storage import get_storage
 from app.modules.dispatch.models import DispatchStatus, RequestDispatch
+from app.modules.fees.models import ProFeeTier
+from app.modules.fees.service import period_start
 from app.modules.quotes.models import Quote
 from app.modules.quotes.schemas import (
     CustomerQuote,
@@ -25,7 +28,9 @@ from app.modules.quotes.schemas import (
 )
 from app.modules.requests.models import RequestStatus
 from app.modules.settings.models import Setting
+from app.modules.settings.service import PLATFORM_FEE_TIERS_ENABLED
 from app.modules.users.types import UserRole
+from app.money import split_amount
 from app.observability import JsonFormatter
 from app.queue import get_job_queue
 from tests.conftest import make_settings
@@ -179,6 +184,96 @@ async def test_an_invalid_take_rate_503_and_nothing_written(
     [refused] = [r for r in caplog.records if r.message == "quote_not_configured"]
     assert invalid.__dict__["key"] == refused.__dict__["key"] == TAKE_RATE
     assert '"value"' not in "\n".join(JsonFormatter().format(r) for r in caplog.records)
+
+
+# The rate is fixed on the quote (#611)
+
+
+async def put_tier(session: AsyncSession, pro_id: uuid.UUID, rate: int | None) -> None:
+    """The pro's tier row for the current UTC month, and the switch on."""
+    await set_setting(session, PLATFORM_FEE_TIERS_ENABLED, True)
+    session.add(
+        ProFeeTier(
+            pro_id=pro_id,
+            period_start=period_start(datetime.now(UTC).date()),
+            jobs_completed=12,
+            rating_count=3,
+            rating_tenths=47,
+            tier_rate_bps=rate,
+        )
+    )
+    await session.flush()
+
+
+async def test_quote_freezes_the_pros_rate(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await put_tier(db_session, world.me.profile_id, 1000)
+    request_id = await make_request(db_session, world)
+    dispatch_id = await dispatch(db_session, request_id, world.me)
+
+    response = await db_client.post(
+        quote_path(dispatch_id), headers=world.me.caller.headers, json=body(amount_cents=8000)
+    )
+
+    assert response.status_code == 201, response.text
+    out = response.json()
+    assert (out["pro_payout_cents"], out["platform_fee_cents"]) == (7200, 800)
+    [stored] = await quotes_of(db_session, request_id)
+    assert stored.take_rate_bps == 1000
+    # A later tier change does not touch the stored rate.
+    await db_session.execute(delete(ProFeeTier))
+    await db_session.refresh(stored)
+    assert stored.take_rate_bps == 1000
+
+
+async def test_quote_freezes_the_flat_rate_while_tiers_are_off(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await put_tier(db_session, world.me.profile_id, 1000)
+    await set_setting(db_session, PLATFORM_FEE_TIERS_ENABLED, False)
+    request_id = await make_request(db_session, world)
+    dispatch_id = await dispatch(db_session, request_id, world.me)
+
+    response = await db_client.post(
+        quote_path(dispatch_id), headers=world.me.caller.headers, json=body(amount_cents=8000)
+    )
+
+    assert response.status_code == 201, response.text
+    out = response.json()
+    assert (out["pro_payout_cents"], out["platform_fee_cents"]) == (6800, 1200)
+    [stored] = await quotes_of(db_session, request_id)
+    assert stored.take_rate_bps == 1500
+
+
+async def test_opportunity_detail_shows_the_pros_own_rate(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await put_tier(db_session, world.me.profile_id, 1000)
+    await put_tier(db_session, world.other.profile_id, 800)
+    mine = await dispatch(db_session, await make_request(db_session, world), world.me)
+    theirs = await dispatch(db_session, await make_request(db_session, world), world.other)
+
+    seen_by_me = await db_client.get(detail_path(mine), headers=world.me.caller.headers)
+    seen_by_them = await db_client.get(detail_path(theirs), headers=world.other.caller.headers)
+
+    assert seen_by_me.json()["take_rate_bps"] == 1000
+    assert seen_by_them.json()["take_rate_bps"] == 800
+
+
+async def test_the_preview_and_the_quote_agree(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await put_tier(db_session, world.me.profile_id, 1200)
+    request_id = await make_request(db_session, world)
+    dispatch_id = await dispatch(db_session, request_id, world.me)
+
+    shown = (await db_client.get(detail_path(dispatch_id), headers=world.me.caller.headers)).json()
+    out = (await quote(db_client, world.me, dispatch_id)).json()
+
+    assert (
+        out["platform_fee_cents"] == split_amount(AMOUNT, shown["take_rate_bps"]).platform_fee_cents
+    )
 
 
 @pytest.mark.parametrize("field", ["pro_payout_cents", "platform_fee_cents", "take_rate_bps"])

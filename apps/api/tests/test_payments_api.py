@@ -9,7 +9,7 @@ import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -37,12 +37,15 @@ from app.integrations.stripe_payments import (
     TipIntentFacts,
     get_stripe_payments,
 )
+from app.modules.fees.models import ProFeeTier
+from app.modules.fees.service import period_start
 from app.modules.payments.models import Payment, PaymentStatus
 from app.modules.payments.schemas import PaymentSheetOut
 from app.modules.payments.service import PaymentsConfig
 from app.modules.pros.models import ProProfile, ProVerificationStatus
 from app.modules.quotes.models import QuoteStatus
 from app.modules.requests.models import RequestStatus
+from app.modules.settings.service import PLATFORM_FEE_TIERS_ENABLED
 from app.modules.users.models import User
 from app.modules.users.types import UserRole
 from app.money import split_amount
@@ -427,13 +430,26 @@ async def pay(
 
 
 async def accepted_request(
-    session: AsyncSession, world: World, *, amount: int = 10_000, pending: int = 1
+    session: AsyncSession,
+    world: World,
+    *,
+    amount: int = 10_000,
+    pending: int = 1,
+    quote_take_rate_bps: int | None = None,
 ) -> tuple[uuid.UUID, uuid.UUID, QuotingPro]:
     """An accepted request with its accepted quote from a hireable pro, plus `pending` pending
-    quotes from other pros: (request id, accepted quote id, its pro)."""
+    quotes from other pros: (request id, accepted quote id, its pro). The accepted quote has
+    the rate fixed on it (#611), or none (a quote made before it)."""
     request_id = await make_request(session, world, RequestStatus.ACCEPTED)
     pro = await quoting_pro(session)
-    quote_id = await add_quote(session, request_id, pro, amount=amount, status=QuoteStatus.ACCEPTED)
+    quote_id = await add_quote(
+        session,
+        request_id,
+        pro,
+        amount=amount,
+        status=QuoteStatus.ACCEPTED,
+        take_rate_bps=quote_take_rate_bps,
+    )
     for n in range(pending):
         await add_quote(session, request_id, await quoting_pro(session), amount=amount + 1 + n)
     return request_id, quote_id, pro
@@ -572,6 +588,105 @@ async def test_take_rate_comes_from_settings(
         assert response.json()["error"]["code"] == "not_configured"
         assert await payments_of(db_session, quote_id) == []
         assert stripe_fake.intent_calls == []
+
+
+# The rate fixed on the quote (#611): the payment never reads the setting for a quote that has one
+
+
+async def test_payment_uses_the_quotes_frozen_rate(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    stripe_fake: FakeStripePayments,
+) -> None:
+    """The quote was made at 1000 and the setting says 1500: the payment freezes 1000."""
+    request_id, quote_id, _ = await accepted_request(db_session, world, quote_take_rate_bps=1000)
+
+    response = await pay(db_client, world, request_id, quote_id)
+
+    assert response.status_code == 200, response.text
+    [payment] = await payments_of(db_session, quote_id)
+    split = split_amount(10_000, 1000)
+    assert (payment.take_rate_bps, payment.platform_fee_cents, payment.pro_payout_cents) == (
+        1000,
+        split.platform_fee_cents,
+        split.pro_payout_cents,
+    )
+    assert (split.platform_fee_cents, split.pro_payout_cents) == (1000, 9000)
+
+
+async def test_frozen_rate_ignores_a_malformed_setting(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    stripe_fake: FakeStripePayments,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The setting is not read for a quote that has a rate: no 503, nothing logged about it."""
+    await set_setting(db_session, TAKE_RATE, "abc")
+    request_id, quote_id, _ = await accepted_request(db_session, world, quote_take_rate_bps=1000)
+
+    with caplog.at_level(logging.DEBUG):
+        response = await pay(db_client, world, request_id, quote_id)
+
+    assert response.status_code == 200, response.text
+    [payment] = await payments_of(db_session, quote_id)
+    assert payment.take_rate_bps == 1000
+    assert events(caplog, "setting_invalid") == []
+
+
+async def test_legacy_quote_without_rate_reads_the_setting(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    stripe_fake: FakeStripePayments,
+) -> None:
+    """A quote with no rate (made before #611, or by the old API during its deploy) uses the
+    current setting; test_take_rate_comes_from_settings covers a malformed one (503)."""
+    await set_setting(db_session, TAKE_RATE, 2_000)
+    request_id, quote_id, _ = await accepted_request(db_session, world, quote_take_rate_bps=None)
+
+    response = await pay(db_client, world, request_id, quote_id)
+
+    assert response.status_code == 200, response.text
+    [payment] = await payments_of(db_session, quote_id)
+    assert (payment.take_rate_bps, payment.platform_fee_cents) == (2_000, 2_000)
+
+
+async def test_tier_change_after_the_quote_changes_nothing(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    stripe_fake: FakeStripePayments,
+) -> None:
+    """A quote at 1500 (switch off); then the switch goes on and the pro gets a 1000 tier row.
+    The payment still freezes 1500 (decision B)."""
+    request_id, quote_id, pro = await accepted_request(
+        db_session, world, quote_take_rate_bps=TAKE_RATE_BPS
+    )
+    await set_setting(db_session, PLATFORM_FEE_TIERS_ENABLED, True)
+    now = datetime.now(UTC)
+    db_session.add(
+        ProFeeTier(
+            pro_id=pro.profile_id,
+            period_start=period_start(now.date()),
+            jobs_completed=12,
+            rating_count=3,
+            rating_tenths=47,
+            tier_rate_bps=1000,
+        )
+    )
+    await db_session.flush()
+
+    response = await pay(db_client, world, request_id, quote_id)
+
+    assert response.status_code == 200, response.text
+    [payment] = await payments_of(db_session, quote_id)
+    assert (payment.take_rate_bps, payment.platform_fee_cents, payment.pro_payout_cents) == (
+        TAKE_RATE_BPS,
+        1_500,
+        8_500,
+    )
 
 
 # Who, and which quote

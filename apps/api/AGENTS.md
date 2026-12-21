@@ -326,8 +326,8 @@ them idempotent: they can run twice.
   requests, then the user's row FOR UPDATE (a payment's order); the checks read each stage
   before the next. A request the account sent before the deletion may still write after its
   commit: the worker erases the account again after `ACCOUNT_DELETION_SETTLE_SECONDS`. Kept
-  untouched: jobs, payments, transfers, refunds, cancellations, disputes, reviews, quotes and the
-  audit log. The shared name readers (`UserService.public_names`, `first_names`, `legal_name`)
+  untouched: jobs, payments, transfers, refunds, cancellations, disputes, reviews, quotes, the
+  pros' fee tiers (`pro_fee_tiers`: numbers and dates only, #611) and the audit log. The shared name readers (`UserService.public_names`, `first_names`, `legal_name`)
   show "Deleted user", and a deleted pro is never hireable. The files' rows go at once; the
   worker deletes the files from storage (those rows named, and every other upload under
   `u/<user id>/` but the job and dispute photos; the last pass comes after the upload URLs'
@@ -540,6 +540,21 @@ them idempotent: they can run twice.
   replies on the user's tickets (`support.erasure`); no foreign key cascades. It updates the
   tickets FIRST and deletes the replies after (#818): a reply in flight holds its ticket's row
   lock, so the UPDATE waits for it and the DELETE then finds it.
+
+## Platform fee (#611)
+
+The platform's take rate is per pro and fixed on the quote. `PlatformFeeService.rate_for(pro_id)`
+(`fees/service.py`) is the one answer: the flat `platform_take_rate_bps` while the setting
+`platform_fee_tiers_enabled` is not exactly `true` (seeded `false`; anything else reads as off and
+logs `setting_invalid`, the key only); with it on, the pro's `pro_fee_tiers` row for the current
+UTC month, else the previous month's, never above the base; no row or a NULL tier is the base. A
+malformed base raises `SettingMalformedError` (503) with the switch on or off. The opportunity
+detail's `take_rate_bps` and the quote use it; the quote stores it in `quotes.take_rate_bps` when
+it is created, and the payment uses that stored rate and never reads the setting again. Only a
+quote without one (made before #611, or by the API still running during its deploy) reads the
+current `platform_take_rate_bps`. `pro_fee_tiers` is only written by a later part (the monthly
+recompute); `split_amount` is still the only split. Other modules reach the fees through the
+service only.
 
 ## Stripe webhooks (#40, #280)
 
