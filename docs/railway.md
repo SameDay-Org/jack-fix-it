@@ -243,8 +243,10 @@ Pass the password with `-a`: `redis-cli -u` turns the URL's empty user name into
 service has no volume, and that the api log shows `location_redis_ephemeral` after the first
 position. Confirm the exact dashboard steps on the first setup and update this section.
 
-Leave `HOST` unset: the default `::` listens on IPv6 (private network) and IPv4 (public proxy
-and healthcheck) on one socket.
+Leave `HOST` unset: the default `::` listens on IPv6 and IPv4 on one socket. The private network
+is IPv6, and the public proxy and the healthcheck connect over IPv4; Railway environments created
+after 2025-10-16 also give `railway.internal` IPv4 addresses, with no published range (see "The
+api's client address" below for why that matters).
 
 #### Geocode on save (#384)
 
@@ -497,15 +499,34 @@ on the api service, with `FORWARDED_ALLOW_IPS` the edge's range (`100.64.0.0/10`
 
 The trust model (`app/client_ip.py`):
 
-- The header counts only when the TCP peer is in `FORWARDED_ALLOW_IPS`, that is, the edge.
-  Anyone else connecting, including a service on `railway.internal`, keeps its own socket address
-  and a header it sends is ignored. A forged `X-Real-IP` therefore cannot choose a limit bucket.
+- `FORWARDED_ALLOW_IPS` is a **deployment assumption, not proof of the edge's identity**: the api
+  cannot tell that a peer in the list is Railway's edge, only that you said so. The header counts
+  only when the TCP peer is in that list. A caller outside the list keeps its own socket address
+  and a header it sends is ignored, so a forged `X-Real-IP` from such a caller cannot choose a
+  limit bucket. That includes a service on `railway.internal`, but only for as long as its
+  addresses stay outside the list: Railway publishes no range for them (environments created after
+  2025-10-16 also have IPv4 addresses there), so if they fell inside `100.64.0.0/10` those services
+  would be trusted. That is the same set uvicorn already trusts for `X-Forwarded-For` today, so it
+  is not new, and the staging step below checks it.
 - The edge overwrites `X-Real-IP` with the address it saw, so a visitor cannot choose it either. A
-  Railway employee says so on the forum (link above); it is not a versioned guarantee.
+  Railway employee says so on the forum (link above); it is not a versioned guarantee. The order
+  and count of `X-Forwarded-For` entries are unsupported and not guaranteed by Railway, which is
+  why the api does not use it here.
 - The header's last value counts; a value that is not an address, or a missing header, leaves the
   socket address. IPv6 and IPv4-mapped forms are one address (`::ffff:1.2.3.4` is `1.2.3.4`).
 - A caller that really connects from inside `FORWARDED_ALLOW_IPS` can name any address in the
-  header. Keep the list to the edge's range, never `*`, on a public deployment.
+  header. Keep the list to the edge's range: with the header set, the api refuses to start in
+  staging or production when the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`), because a direct
+  caller would then never be limited and could fill a visitor's bucket. Locally it is allowed.
+- It fails to one shared bucket, quietly, in two ways, so the api logs a WARNING for each (at most
+  once per `CLIENT_IP_WARN_INTERVAL_SECONDS`, 60 by default, never with an address, never for a
+  health check): `client_ip_header_missing_from_trusted_peer` (the header is missing or is not an
+  address: a typo such as `x-real-ip2`, or an edge that stopped setting it) and
+  `client_ip_header_from_untrusted_peer` (a peer that is not in the list sent the header: the
+  proxy's address is not in `FORWARDED_ALLOW_IPS`, the default `127.0.0.1` for one). Look for them
+  in `railway logs` after switching it on.
+- An IPv6 zone id (`fe80::1%eth0`) is dropped from an address; limits key per address, so an IPv6
+  visitor with a whole `/64` has many keys (as before).
 - Unset, nothing changes: uvicorn reads `X-Forwarded-For` for the peers in `FORWARDED_ALLOW_IPS`.
   Set, uvicorn's own reading is turned off, so a rebuilt `X-Forwarded-For` is never used.
 
@@ -519,6 +540,13 @@ a limit of its own. From one network send it N + 1 times, each time with a diffe
 from the other network must be `422`, not `429` (the limit is per visitor, not one shared edge
 address). `railway logs --http` (the api service) shows
 the `srcIp` of every request: compare it with the address each network really has.
+
+One more check, for the private network: from inside the project (for example a shell on the web
+service, or `railway ssh`), `curl -4` and `curl -6` to `api.railway.internal` (the api's port)
+`/v1/waitlist` N + 1 times with the same spoofed `X-Real-IP` header and a fresh email on each call:
+the last must be `429`. Spoofed headers from an internal caller must not choose a bucket; if the
+calls are never limited, the internal addresses are inside `FORWARDED_ALLOW_IPS` and the list
+must be narrowed before the header is switched on.
 
 The web server calls the API over the private network; browsers and the mobile app use the
 api's public domain. `SITE_URL` is read when the site is built: it gives the showcase page
