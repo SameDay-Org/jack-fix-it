@@ -64,6 +64,18 @@ const sdkCalls = () => ({
   present: jest.mocked(presentPaymentSheet).mock.calls.length,
 });
 const NONE = { stripe: 0, sheet: 0, present: 0 };
+/** Keys that are not a Stripe publishable key: a secret or restricted one, or a malformed one. */
+const NOT_PUBLISHABLE = [
+  "sk_test_jack",
+  "sk_live_jack",
+  "rk_live_jack",
+  "pk_jack",
+  "pk_test_",
+  "pk_prod_jack",
+  " pk_test_jack",
+  "pk_test_jack\n",
+  "",
+];
 
 describe("openPaymentSheet", () => {
   it("initializes Stripe with the API's key, the merchant id and the app scheme", async () => {
@@ -154,6 +166,27 @@ describe("openPaymentSheet", () => {
     } finally {
       spies.forEach((spy) => spy.mockRestore());
     }
+  });
+
+  it("opens nothing with a key that is not a publishable one: Stripe's native code never sees it", async () => {
+    for (const key of NOT_PUBLISHABLE) {
+      await expect(
+        openPaymentSheet(
+          { ...SHEET, publishable_key: key },
+          { merchantName: "John Got It", stillWanted: () => true },
+        ),
+      ).resolves.toEqual({ kind: "failed", reason: "unavailable" });
+    }
+    expect(sdkCalls()).toEqual(NONE);
+    // A publishable key, live or test, opens it.
+    await expect(
+      openPaymentSheet(
+        { ...SHEET, publishable_key: "pk_live_Jack51" },
+        { merchantName: "John Got It", stillWanted: () => true },
+      ),
+    ).resolves.toEqual({ kind: "paid" });
+    await expect(open()).resolves.toEqual({ kind: "paid" });
+    expect(sdkCalls()).toEqual({ stripe: 2, sheet: 2, present: 2 });
   });
 
   it("a live key uses Google Pay's production wallet", async () => {
@@ -335,6 +368,21 @@ describe("openSetupSheet", () => {
     await expect(save()).resolves.toEqual({ kind: "failed", reason: "unavailable" });
     expect(sdkCalls()).toEqual({ stripe: 2, sheet: 1, present: 0 });
     expectNothingLogged();
+  });
+
+  it("opens nothing with a key that is not a publishable one, and logs none of them", async () => {
+    for (const key of NOT_PUBLISHABLE) {
+      await expect(
+        openSetupSheet(
+          { ...SETUP, publishable_key: key },
+          { merchantName: "John Got It", stillWanted: () => true },
+        ),
+      ).resolves.toEqual({ kind: "failed", reason: "unavailable" });
+    }
+    expect(sdkCalls()).toEqual(NONE);
+    expect(
+      logged().filter((line) => NOT_PUBLISHABLE.some((key) => key !== "" && line.includes(key))),
+    ).toEqual([]);
   });
 
   it("opens nothing while an ended session's reset keeps failing, and logs only the error's class", async () => {
