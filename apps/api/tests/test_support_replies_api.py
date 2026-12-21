@@ -1802,7 +1802,11 @@ async def test_the_state_space_never_dispatches_a_key_twice_or_after_a_newer_att
     staff, ticket = committed_world
     caplog.set_level(logging.INFO, logger="app.modules.support.replies")
     app.dependency_overrides[get_app_settings] = lambda: app.state.settings.model_copy(
-        update={"support_reply_max_per_ticket": 1000, "support_reply_daily_limit_per_staff": 1000}
+        update={
+            "support_reply_max_per_ticket": 1000,
+            "support_reply_daily_limit_per_staff": 1000,
+            "support_reply_daily_cap": 1000,
+        }
     )
     clock = ProcessClock()
     use_process_clock(app, clock)

@@ -483,6 +483,15 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
 | `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100) cap the replies, each one a real email on the shared Resend account                                      | no     | #775            |
 
+`SUPPORT_REPLY_TO` (api, #818) must be exactly ONE plain email address: a list, a display name, a
+quoted part, whitespace or a line break stops the api and the worker at startup (unset: the default
+applies). `SUPPORT_REPLY_DAILY_CAP` (api, 30 by default, #818) caps the reply EMAILS of all staff
+together per rolling day: every new attempt that calls the provider (a first send, a resend, a
+confirmed resend) takes a slot, counted from the append-only audit log, so deleting a reply or an
+account gives none back; past it the api answers 429 `support_reply_daily_cap`. The free Resend plan
+sends 100 a day, shared with the reset codes and the public form's confirmations: keep the cap well
+under it, and raise it with the plan.
+
 `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS` (api, 300 by default, #775): a staff reply is stored
 `sending` before its email goes, and stays so whenever the outcome is not known: a lost answer, a
 timeout, an unreachable provider, a server error, a 409 idempotency answer (another request holds
@@ -545,9 +554,12 @@ The trust model (`app/client_ip.py`):
   why the api does not use it here.
 - The header's last value counts; a value that is not an address, or a missing header, leaves the
   socket address. IPv6 and IPv4-mapped forms are one address (`::ffff:1.2.3.4` is `1.2.3.4`).
+  A per-IP limit counts an IPv6 client by its **/64** (`2001:db8:1:2::/64`), so one client with a
+  /64 cannot take a new bucket per address (#817); an IPv4 client is counted by its address.
 - A caller that really connects from inside `FORWARDED_ALLOW_IPS` can name any address in the
   header. Keep the list to the edge's range: with the header set, the api refuses to start when
-  the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`), because a direct caller would then never be
+  the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`, or networks that together cover a whole
+  family, such as `0.0.0.0/1,128.0.0.0/1` or `::/1,8000::/1`: they are collapsed first, #817), because a direct caller would then never be
   limited and could fill a visitor's bucket. That applies in staging and production **and on any
   Railway deployment whatever `APP_ENV` says**: Railway sets `RAILWAY_ENVIRONMENT_NAME`,
   `RAILWAY_ENVIRONMENT_ID`, `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE_ID` and `RAILWAY_DEPLOYMENT_ID`

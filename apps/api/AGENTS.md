@@ -467,7 +467,11 @@ them idempotent: they can run twice.
   proof of the edge: with the header set, staging, production and any Railway deployment (whatever APP_ENV says) refuse a list that trusts every
   address); any other peer, a missing header or a value that is no address keeps the socket's, and
   the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
-  a route: use `client_ip`. The trust model: `docs/railway.md`.
+  a route: use `client_ip`. The trust model: `docs/railway.md`. The "trusts every address" guard
+  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817); it never
+  refuses a routable network, since the edge's range may be public. `client_ip` and the web
+  service's forwarded visitor (`web_service.visitor_ip`) are bucket KEYS (`rate_limit.bucket_ip`):
+  an IPv6 client is its /64, an IPv4 one its address; never store them as the client's address.
   **APP_ENV on Railway (#812):** `Settings` refuses to start when any Railway variable
   (`config.RAILWAY_MARKERS`) is set and APP_ENV is absent (`model_fields_set`, so the env or a
   `.env` both count): an absent one is `development` and would skip every staging/production
@@ -518,10 +522,24 @@ them idempotent: they can run twice.
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
   `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
   exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
-  commit, so one staff member's sends count and insert one at a time across tickets).
+  commit, so one staff member's sends count and insert one at a time across tickets). All staff
+  together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429
+  `support_reply_daily_cap`, counted under a third advisory lock taken after the other two (the
+  free Resend plan's 100 a day is shared with the reset codes and the public form's
+  confirmations; raise it with the plan). EVERY new attempt that calls the provider takes a slot,
+  in the transaction that claims it: a first send, a resend of a failed reply, a confirmed new
+  attempt of an unknown one; a replay and a refused resend take none. The count is of AUDIT rows
+  (`support_ticket.reply` and `.reply_resend`, `AuditService.count_all_since`): append-only and
+  untouched by an account deletion, so deleting replies never gives a slot back, and an unknown
+  outcome keeps its slot. (A Redis counter like the public form's `ConfirmationBudget` would
+  forget on a flush and could not share the claim's transaction; the replies table is erasable.) `SUPPORT_REPLY_TO` must be
+  exactly one plain email address (no list, display name, quoted part or line break), checked at
+  startup.
   An `Idempotency-Key` (per staff member) makes a retry answer the first reply (200) and send
   nothing. The body and the address are never logged or audited. Account deletion deletes the
-  replies on the user's tickets (`support.erasure`); no foreign key cascades.
+  replies on the user's tickets (`support.erasure`); no foreign key cascades. It updates the
+  tickets FIRST and deletes the replies after (#818): a reply in flight holds its ticket's row
+  lock, so the UPDATE waits for it and the DELETE then finds it.
 
 ## Stripe webhooks (#40, #280)
 

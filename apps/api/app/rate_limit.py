@@ -28,6 +28,8 @@ from app.errors import AppError
 logger = logging.getLogger(__name__)
 
 KEY_PREFIX: Final = "rl"
+# An IPv6 client counts as one bucket per /64, the smallest network an ISP or a host is given.
+IPV6_BUCKET_PREFIX_LENGTH: Final = 64
 # Not a secret: the key development and test runs use when RATE_LIMIT_KEY_SECRET is unset.
 # Settings refuses to start staging or production without the real one.
 DEVELOPMENT_HMAC_KEY: Final = "jack-fix-it-development-rate-limit-key-not-secret"
@@ -203,14 +205,15 @@ async def enforce_limit(
 
 
 def client_ip(request: Request) -> str:
-    """The caller's address.
+    """The key a per-IP limit counts the caller by: their address (an IPv6 one as its /64, see
+    `bucket_ip`).
 
     Behind a proxy, uvicorn takes it from X-Forwarded-For, only for proxies in FORWARDED_ALLOW_IPS.
     """
     if request.client is None:
         return "unknown"
     host = request.client.host
-    return normalized_ip(host) or host
+    return bucket_ip(host) or host
 
 
 def normalized_ip(value: str) -> str | None:
@@ -226,6 +229,20 @@ def normalized_ip(value: str) -> str | None:
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
         return str(address.ipv4_mapped)
     return str(address)
+
+
+def bucket_ip(value: str) -> str | None:
+    """The key a per-IP limit counts `value` by, None when it is not an address (#817). An IPv4
+    address is its own key. An IPv6 address is keyed by its /64 (`2001:db8:1:2::/64`): the
+    network a household or a host is given, so one client with a /64 cannot take a fresh bucket
+    per address (2^64 of them) and never meet its limit."""
+    address = normalized_ip(value)
+    if address is None:
+        return None
+    parsed = ipaddress.ip_address(address)
+    if isinstance(parsed, ipaddress.IPv6Address):
+        return str(ipaddress.ip_network((parsed, IPV6_BUCKET_PREFIX_LENGTH), strict=False))
+    return address
 
 
 def limit_per_ip(scope: str) -> Callable[..., Awaitable[None]]:

@@ -37,6 +37,7 @@ EDGE_RANGE = "100.64.0.0/10"
 VISITOR = "203.0.113.7"
 OTHER_VISITOR = "198.51.100.23"
 VISITOR_V6 = "2001:db8::7"
+VISITOR_V6_KEY = "2001:db8::/64"  # an IPv6 client is counted by its /64 (#817)
 ELSEWHERE = "192.0.2.50"  # a peer outside the edge's range, e.g. a direct caller
 HEADER = "x-real-ip"
 
@@ -86,8 +87,9 @@ async def test_a_value_that_is_no_address_falls_back_to_the_peer(value: str) -> 
 
 
 async def test_ipv6_and_ipv4_mapped_forms_normalize_to_one_address() -> None:
-    assert await seen(EDGE, {HEADER: VISITOR_V6}) == VISITOR_V6
-    assert await seen(EDGE, {HEADER: "2001:0DB8:0:0:0:0:0:7"}) == VISITOR_V6
+    assert await seen(EDGE, {HEADER: VISITOR_V6}) == VISITOR_V6_KEY
+    assert await seen(EDGE, {HEADER: "2001:0DB8:0:0:0:0:0:7"}) == VISITOR_V6_KEY
+    assert await seen(EDGE, {HEADER: "2001:db8::ffff:1:2"}) == VISITOR_V6_KEY  # the same /64
     assert await seen(EDGE, {HEADER: f"::ffff:{VISITOR}"}) == VISITOR
 
 
@@ -301,8 +303,8 @@ def test_an_ipv6_zone_id_is_dropped_and_no_key_is_made_of_it() -> None:
 
 
 async def test_a_zone_id_in_the_header_of_the_edge_is_one_bucket_not_a_new_key() -> None:
-    assert await seen(EDGE, {HEADER: "fe80::1%one"}) == "fe80::1"
-    assert await seen(EDGE, {HEADER: "fe80::1%" + "z" * 4000}) == "fe80::1"
+    assert await seen(EDGE, {HEADER: "fe80::1%one"}) == "fe80::/64"
+    assert await seen(EDGE, {HEADER: "fe80::1%" + "z" * 4000}) == "fe80::/64"
 
 
 class Ticking:

@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlsplit
 
+from email_validator import EmailNotValidError, validate_email
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from starlette.requests import Request
@@ -74,16 +75,27 @@ def running_on_railway() -> bool:
 
 
 def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
-    """Whether FORWARDED_ALLOW_IPS trusts any address: `*`, or a network of prefix length 0."""
+    """Whether FORWARDED_ALLOW_IPS trusts every address of a family: `*`, a network of prefix
+    length 0, or networks that together cover one (0.0.0.0/1 with 128.0.0.0/1, ::/1 with 8000::/1,
+    #817): the networks of each family are collapsed first, so a union is a /0 as well. A list
+    that covers less than a whole family (a /1 alone, say) is the operator's to judge: the edge's
+    own range may well be public, so nothing here refuses a routable network."""
+    v4: list[ipaddress.IPv4Network] = []
+    v6: list[ipaddress.IPv6Network] = []
     for entry in (part.strip() for part in forwarded_allow_ips.split(",")):
         if entry == "*":
             return True
         try:
-            if ipaddress.ip_network(entry).prefixlen == 0:
-                return True
+            network = ipaddress.ip_network(entry)
         except ValueError:
             continue
-    return False
+        if isinstance(network, ipaddress.IPv4Network):
+            v4.append(network)
+        else:
+            v6.append(network)
+    return any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(v4)) or any(
+        network.prefixlen == 0 for network in ipaddress.collapse_addresses(v6)
+    )
 
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
@@ -829,6 +841,13 @@ class Settings(BaseSettings):
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
     support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
+    # The most reply EMAILS, ALL staff together, per rolling day (#818): a first send and every new
+    # attempt (a resend, a confirmed resend) each count one; past it the answer is a 429
+    # `support_reply_daily_cap` and no email goes. One staff member's own limit above equals the
+    # free Resend plan's whole daily quota (100), which the password reset codes and the public
+    # form's confirmations share; this cap is what keeps replies below it. Keep it well under the
+    # plan's daily quota less the confirmations' cap, and raise it with the plan.
+    support_reply_daily_cap: int = Field(default=30, gt=0)
     # An email whose outcome is not known is NEVER sent again by the api: its reply stays
     # `sending`, and once it has been so for this many seconds it counts as `unconfirmed`: the
     # only way to send it again is a staff member's explicit confirmation (a new attempt, a new
@@ -987,6 +1006,19 @@ class Settings(BaseSettings):
                 f"on Railway (APP_ENV is {self.app_env})"
             )
         return self
+
+    @field_validator("support_reply_to")
+    @classmethod
+    def _support_reply_to_is_one_address(cls, value: str) -> str:
+        """Exactly ONE plain address (#818): it goes to the provider as the email's Reply-To, so a
+        list ("a@x.com, b@y.com"), a display name ("Support <a@x.com>"), a quoted local part,
+        surrounding whitespace or a line break (a header injection) must stop startup. The
+        message names the setting, never the value."""
+        try:
+            validate_email(value, check_deliverability=False)
+        except EmailNotValidError:
+            raise ValueError("SUPPORT_REPLY_TO must be exactly one plain email address") from None
+        return value
 
     @field_validator("database_url")
     @classmethod
