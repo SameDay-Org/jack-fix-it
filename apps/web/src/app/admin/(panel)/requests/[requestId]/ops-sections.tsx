@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 
-import { Card, CardDescription, CardTitle } from "@/components/ui/card";
+import { Badge, type BadgeTone } from "@/components/panel/badge";
 import type { Locale } from "@/i18n/config";
 import { cn } from "@/lib/utils";
 
@@ -8,12 +8,13 @@ import { LocalTime } from "../../local-time";
 import { completeFollowup } from "../actions";
 import { type DueTone, dueTone, type Followup, type Note, OPS_ERRORS } from "../ops";
 import { type ActionBarText, FollowupDone, KeptDoneRefusal, type OpsText } from "./ops-controls";
+import { Nothing, ROW, Section, SURFACE } from "./section";
 
-// Overdue is red, due today amber (navy text on the warning fill), as the queue's timers; a
-// word goes with the color.
-const TONE: Record<Exclude<DueTone, "later">, string> = {
-  overdue: "bg-danger text-white",
-  today: "bg-warning text-navy-900",
+// Overdue is red, due today amber (ink on the fill), as the queue's timers; a word goes with
+// the color.
+const TONE: Record<Exclude<DueTone, "later">, BadgeTone> = {
+  overdue: "danger",
+  today: "warning",
 };
 
 /** The zone's name as people say it ("Eastern Time"), in the reader's language. */
@@ -90,17 +91,19 @@ export function NotesThread({
   // The API sends them oldest first.
   const newestFirst = [...notes].reverse();
   return (
-    <Card className="flex flex-col gap-4">
-      <CardTitle id="notes-title">{t("admin.requests.ops.notes.title")}</CardTitle>
-      <p className="text-sm text-gray-500">{t("admin.requests.ops.notes.hint")}</p>
+    <Section
+      id="notes-title"
+      title={t("admin.requests.ops.notes.title")}
+      description={t("admin.requests.ops.notes.hint")}
+    >
       {notes.length === 0 ? (
-        <CardDescription>{t("admin.requests.ops.notes.none")}</CardDescription>
+        <Nothing>{t("admin.requests.ops.notes.none")}</Nothing>
       ) : (
-        <ol aria-labelledby="notes-title" className="flex flex-col gap-3">
+        <ol aria-labelledby="notes-title" className={SURFACE}>
           {newestFirst.map((note) => (
-            <li key={note.id} className="flex flex-col gap-2 rounded-md bg-gray-50 p-4">
-              <p className="text-sm text-gray-500">
-                <span className="font-semibold text-navy-900">
+            <li key={note.id} className={cn(ROW, "flex flex-col gap-1")}>
+              <p className="text-xs text-panel-muted">
+                <span className="font-semibold text-panel-ink">
                   {note.author.id === selfId
                     ? t("admin.requests.ops.notes.you")
                     : (note.author.name ?? t("admin.requests.ops.notes.noName"))}
@@ -108,14 +111,14 @@ export function NotesThread({
                 {" · "}
                 <LocalTime iso={note.created_at} locale={locale} />
               </p>
-              <p data-note className="break-words whitespace-pre-wrap">
+              <p data-note className="text-sm break-words whitespace-pre-wrap text-panel-ink">
                 {note.body}
               </p>
             </li>
           ))}
         </ol>
       )}
-    </Card>
+    </Section>
   );
 }
 
@@ -149,14 +152,16 @@ export function FollowupsSection({
   const offersDone = (followup: Followup) =>
     followup.done_at === null && (followup.assigned_to.id === self.id || self.role === "admin");
   return (
-    <Card className="flex flex-col gap-4">
-      <CardTitle id="followups-title">{t("admin.requests.ops.followups.title")}</CardTitle>
-      <CardDescription>{t(`admin.requests.ops.followups.scope.${scope}`)}</CardDescription>
+    <Section
+      id="followups-title"
+      title={t("admin.requests.ops.followups.title")}
+      description={t(`admin.requests.ops.followups.scope.${scope}`)}
+    >
       <KeptDoneRefusal offered={followups.filter(offersDone).map(({ id }) => id)} text={text}>
         {followups.length === 0 ? (
-          <CardDescription>{t(`admin.requests.ops.followups.none.${scope}`)}</CardDescription>
+          <Nothing>{t(`admin.requests.ops.followups.none.${scope}`)}</Nothing>
         ) : (
-          <ul aria-labelledby="followups-title" className="flex flex-col gap-3">
+          <ul aria-labelledby="followups-title" className={SURFACE}>
             {followups.map((followup) => {
               const done = followup.done_at !== null;
               const tone = done ? "later" : dueTone(followup.due_at, nowMs, zone);
@@ -166,27 +171,23 @@ export function FollowupsSection({
                   key={followup.id}
                   data-followup={done ? "done" : tone}
                   className={cn(
-                    "flex flex-col gap-2 rounded-md p-4",
-                    done ? "bg-gray-50 text-gray-500" : "bg-white ring-1 ring-gray-500/20",
+                    ROW,
+                    "flex flex-col gap-2 text-sm",
+                    done ? "text-panel-muted" : "text-panel-ink",
                   )}
                 >
                   <p className="break-words whitespace-pre-wrap">{followup.note}</p>
-                  <p className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="text-gray-500">{t("admin.requests.ops.followups.due")}</span>
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className="text-panel-muted">
+                      {t("admin.requests.ops.followups.due")}
+                    </span>
                     <LocalTime iso={followup.due_at} locale={locale} />
                     {tone === "later" ? null : (
-                      <span
-                        className={cn(
-                          "inline-flex items-center rounded-pill px-3 py-0.5 text-xs font-semibold",
-                          TONE[tone],
-                        )}
-                      >
-                        {t(`admin.requests.ops.followups.${tone}`)}
-                      </span>
+                      <Badge tone={TONE[tone]}>{t(`admin.requests.ops.followups.${tone}`)}</Badge>
                     )}
                   </p>
-                  <p className="text-sm">
-                    <span className="text-gray-500">
+                  <p>
+                    <span className="text-panel-muted">
                       {t("admin.requests.ops.followups.assignee")}{" "}
                     </span>
                     {mine
@@ -194,7 +195,7 @@ export function FollowupsSection({
                       : (followup.assigned_to.name ?? t("admin.requests.ops.followups.noName"))}
                   </p>
                   {done ? (
-                    <p className="text-sm">
+                    <p>
                       {t("admin.requests.ops.followups.doneAt")}{" "}
                       <LocalTime iso={followup.done_at as string} locale={locale} />
                     </p>
@@ -212,6 +213,6 @@ export function FollowupsSection({
           </ul>
         )}
       </KeptDoneRefusal>
-    </Card>
+    </Section>
   );
 }
