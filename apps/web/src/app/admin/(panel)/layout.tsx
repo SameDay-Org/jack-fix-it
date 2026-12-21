@@ -102,7 +102,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
       initialRail={rail}
       initialKeys={keys}
       lang={locale}
-      className={`${siteFont.className} min-h-dvh bg-panel-canvas text-panel-ink lg:flex`}
+      className={`${siteFont.className} min-h-dvh bg-panel-canvas text-panel-ink lg:flex [html:has(&)]:scroll-pt-14`}
     >
       <a
         href="#panel-main"
