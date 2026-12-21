@@ -98,6 +98,9 @@ def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
     )
 
 
+# The longest local part of an address (RFC 5321 §4.5.3.1.1).
+SUPPORT_REPLY_TO_LOCAL_MAX: Final = 64
+
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
 
@@ -840,13 +843,16 @@ class Settings(BaseSettings):
     # sends per rolling day. Each reply is a real email on the free Resend plan's account.
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
-    support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
+    # One staff member's share of the day's replies, kept BELOW the cap on all staff together
+    # (`support_reply_daily_cap`, 30): one member, or a stolen staff session, cannot spend the
+    # whole day's cap and block the others. Raise both with the paid Resend plan (#823).
+    support_reply_daily_limit_per_staff: int = Field(default=10, gt=0)
     # The most reply EMAILS, ALL staff together, per rolling day (#818): a first send and every new
     # attempt (a resend, a confirmed resend) each count one; past it the answer is a 429
-    # `support_reply_daily_cap` and no email goes. One staff member's own limit above equals the
-    # free Resend plan's whole daily quota (100), which the password reset codes and the public
-    # form's confirmations share; this cap is what keeps replies below it. Keep it well under the
-    # plan's daily quota less the confirmations' cap, and raise it with the plan.
+    # `support_reply_daily_cap` and no email goes. The free Resend plan sends 100 a day in all,
+    # which the password reset codes and the public form's confirmations share; this cap is what
+    # keeps replies below it. Keep it well under the plan's daily quota less the confirmations'
+    # cap, and above one staff member's limit above; raise it with the plan.
     support_reply_daily_cap: int = Field(default=30, gt=0)
     # An email whose outcome is not known is NEVER sent again by the api: its reply stays
     # `sending`, and once it has been so for this many seconds it counts as `unconfirmed`: the
@@ -994,14 +1000,18 @@ class Settings(BaseSettings):
     @field_validator("support_reply_to")
     @classmethod
     def _support_reply_to_is_one_address(cls, value: str) -> str:
-        """Exactly ONE plain address (#818): it goes to the provider as the email's Reply-To, so a
-        list ("a@x.com, b@y.com"), a display name ("Support <a@x.com>"), a quoted local part,
-        surrounding whitespace or a line break (a header injection) must stop startup. The
-        message names the setting, never the value."""
+        """Exactly ONE plain ASCII address (#818, #823): it goes to the provider as the email's
+        Reply-To, so a list ("a@x.com, b@y.com"), a display name ("Support <a@x.com>"), a quoted
+        local part, surrounding whitespace or a line break (a header injection) must stop startup;
+        so must a non-ASCII address (a look-alike letter reads as another mailbox) and a local part
+        over 64 characters (RFC 5321). The message names the setting, never the value."""
+        refused = ValueError("SUPPORT_REPLY_TO must be exactly one plain ASCII email address")
+        if not value.isascii() or len(value.rpartition("@")[0]) > SUPPORT_REPLY_TO_LOCAL_MAX:
+            raise refused
         try:
             validate_email(value, check_deliverability=False)
         except EmailNotValidError:
-            raise ValueError("SUPPORT_REPLY_TO must be exactly one plain email address") from None
+            raise refused from None
         return value
 
     @field_validator("database_url")
