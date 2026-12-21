@@ -114,13 +114,18 @@ describe("the pro's page (#781)", () => {
       `${experience} 9`,
       `${categories} Plumbing`,
       joined,
-      decided,
-      `${reason} The ID is blurry.`,
     ].map((fact) => words(facts).indexOf(fact));
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(facts).toMatch(/<dd class="[^"]*\btabular-nums\b[^"]*">9<\/dd>/);
-    expect(facts).toMatch(/<div class="[^"]*\bcol-span-full\b[^"]*"><dt[^>]*>Reason<\/dt>/);
+    // Four for every pro, so the facts are one row from 1024 px and the page does not move
+    // under its loading view; the last decision is read with the decision.
+    expect(facts.match(/<dt /g)).toHaveLength(4);
+    expect(facts).not.toContain(decided);
+    const side = html.slice(html.search(part("side")));
+    const panel = side.slice(0, side.indexOf("<button"));
+    expect(words(panel)).toContain(`${decided} `);
+    expect(words(panel)).toContain(`${reason} The ID is blurry.`);
   });
 
   it("puts the documents first, and the decision beside them from 1280 px, after them under that", async () => {
@@ -196,7 +201,7 @@ describe("the pro's page (#781)", () => {
 
     expect(side).toMatch(
       new RegExp(
-        `^<div data-part="side"[^>]*><p class="[^"]*\\bfont-semibold\\b[^"]*">${en.admin.pros.detail.deleted}</p>`,
+        `^<div data-part="side"[^>]*><div class="[^"]*"><p class="[^"]*\\bfont-semibold\\b[^"]*">${en.admin.pros.detail.deleted}</p>`,
       ),
     );
     expect(side).not.toContain("decision-title");

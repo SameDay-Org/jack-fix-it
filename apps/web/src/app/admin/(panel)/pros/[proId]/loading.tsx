@@ -80,7 +80,11 @@ export default async function ProLoading() {
         {KEY_FACT_NAMES.map((name) => (
           <div key={name} className={KEY_FACT}>
             <SkeletonWords className={KEY_TERM}>{t(`admin.pros.detail.${name}`)}</SkeletonWords>
-            <SkeletonLine className="w-24" />
+            <div className="flex flex-col items-start">
+              <SkeletonLine className="w-24" />
+              {/* A time takes two lines in a phone's two columns. */}
+              {name === "joined" ? <SkeletonLine className="w-12 sm:hidden" /> : null}
+            </div>
           </div>
         ))}
       </div>

@@ -231,6 +231,26 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
   const name = pro.pro_deleted
     ? t("admin.deletedUser")
     : (pro.legal_name ?? pro.name ?? t("admin.pros.noName"));
+  // The last decision on the pro and its reason, read with the decision (or where it would be).
+  const lastDecision =
+    pro.reviewed_at || pro.rejection_reason ? (
+      <dl className={FACTS}>
+        {pro.reviewed_at ? (
+          <>
+            <dt className={TERM}>{t("admin.pros.detail.decided")}</dt>
+            <dd className="tabular-nums">
+              <LocalTime iso={pro.reviewed_at} locale={locale} />
+            </dd>
+          </>
+        ) : null}
+        {pro.rejection_reason ? (
+          <>
+            <dt className={TERM}>{t("admin.pros.detail.reason")}</dt>
+            <dd className="break-words whitespace-pre-wrap">{pro.rejection_reason}</dd>
+          </>
+        ) : null}
+      </dl>
+    ) : null;
   return (
     <div className={PAGE}>
       <BackLink href={PROS_PATH} label={t("admin.pros.detail.back")} />
@@ -271,20 +291,6 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
         <KeyFact term={t("admin.pros.detail.joined")} valueClassName="tabular-nums">
           <LocalTime iso={pro.created_at} locale={locale} />
         </KeyFact>
-        {pro.reviewed_at ? (
-          <KeyFact term={t("admin.pros.detail.decided")} valueClassName="tabular-nums">
-            <LocalTime iso={pro.reviewed_at} locale={locale} />
-          </KeyFact>
-        ) : null}
-        {pro.rejection_reason ? (
-          <KeyFact
-            term={t("admin.pros.detail.reason")}
-            className="col-span-full"
-            valueClassName="break-words whitespace-pre-wrap"
-          >
-            {pro.rejection_reason}
-          </KeyFact>
-        ) : null}
       </dl>
 
       <div data-part="columns" className={COLUMNS}>
@@ -348,9 +354,10 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
           {/* A deleted account (#607) has nothing left to review: no decision, no document
               buttons, whatever its documents' status says. */}
           {pro.pro_deleted ? (
-            <p className={cn(PANEL, "font-semibold text-panel-ink")}>
-              {t("admin.pros.detail.deleted")}
-            </p>
+            <div className={PANEL}>
+              <p className="font-semibold text-panel-ink">{t("admin.pros.detail.deleted")}</p>
+              {lastDecision}
+            </div>
           ) : (
             <Section
               id="decision-title"
@@ -358,6 +365,7 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
               description={t("admin.pros.detail.decision.hint")}
             >
               <div className={PANEL}>
+                {lastDecision}
                 {pro.approval_blockers.length > 0 ? (
                   <section aria-labelledby="pro-blockers" className="flex flex-col gap-2">
                     <h3 id="pro-blockers" className="text-sm font-semibold text-panel-ink">
