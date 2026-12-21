@@ -1666,6 +1666,34 @@ export interface paths {
         patch: operations["staff_set_ticket_status_v1_admin_support_tickets__ticket_id__patch"];
         trace?: never;
     };
+    "/v1/support/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my conversations with the team (live chat)
+         * @description The caller's own conversations, open and closed, newest first, each with its unread
+         *     count; `unread_total` counts every conversation of theirs, whatever the page. Never
+         *     anyone else's.
+         */
+        get: operations["list_my_chats_v1_support_chats_get"];
+        put?: never;
+        /**
+         * Start a conversation with the team (live chat)
+         * @description Opens a conversation named by `subject`. It starts `requested`: the pro waits until
+         *     someone on the team accepts it, and writes only then. One conversation at a time: a new
+         *     one can start once the team has closed the last.
+         */
+        post: operations["start_chat_v1_support_chats_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/agents": {
         parameters: {
             query?: never;
@@ -7941,6 +7969,80 @@ export interface components {
             status: components["schemas"]["RequestStatus"];
             note: components["schemas"]["NoteOut"];
         };
+        /** SupportChatIn */
+        SupportChatIn: {
+            /**
+             * Subject
+             * @description What the conversation is about, trimmed: 1 to 80 characters. It names the conversation and is read by the team only.
+             */
+            subject: string;
+        };
+        /**
+         * SupportChatOut
+         * @description One of the caller's conversations with the team.
+         */
+        SupportChatOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Subject
+             * @description The conversation's name, as the pro typed it.
+             */
+            subject: string;
+            /** @description requested: waiting for the team to accept it, nobody writes yet; open: accepted, both sides write; closed: the team closed it, read-only for good. */
+            status: components["schemas"]["SupportChatStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Accepted At
+             * @description When the team accepted it; null before.
+             */
+            accepted_at: string | null;
+            /**
+             * Closed At
+             * @description Set while the conversation is closed.
+             */
+            closed_at: string | null;
+            /**
+             * Last Message At
+             * @description When its newest message was sent; null while it has none.
+             */
+            last_message_at: string | null;
+            /**
+             * Unread Count
+             * @description The team's messages after the caller's read position in this conversation.
+             */
+            unread_count: number;
+        };
+        /** SupportChatPage */
+        SupportChatPage: {
+            /**
+             * Items
+             * @description Newest first.
+             */
+            items: components["schemas"]["SupportChatOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for older conversations.
+             */
+            next_cursor: string | null;
+            /**
+             * Unread Total
+             * @description The team's unread messages across all of the caller's conversations, not only this page's: the badge on the Account tab's Live chat row.
+             */
+            unread_total: number;
+        };
+        /**
+         * SupportChatStatus
+         * @enum {string}
+         */
+        SupportChatStatus: "requested" | "open" | "closed";
         /** SupportTicketCreatedOut */
         SupportTicketCreatedOut: {
             /**
@@ -13559,6 +13661,128 @@ export interface operations {
             /** @description validation_error: an unknown status, a field other than status, or a ticket_id that is not a UUID. */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_my_chats_v1_support_chats_get: {
+        parameters: {
+            query?: {
+                /** @description Page size; capped. */
+                limit?: number | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatPage"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only pros talk to the team here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a bad cursor or limit. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_chat_v1_support_chats_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportChatIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only pros talk to the team here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description support_chat_active: the caller already has a conversation requested or open; nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a subject empty, blank or longer than 80 characters, or a field other than subject. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many attempts; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds until the current limit window ends. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

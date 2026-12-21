@@ -52,6 +52,7 @@ from app.modules.staff.router import router as staff_router
 from app.modules.support.router import public_router as public_support_router
 from app.modules.support.router import router as support_router
 from app.modules.support.router import staff_router as staff_support_router
+from app.modules.support_chat.router import router as support_chat_router
 from app.modules.terms.router import router as terms_router
 from app.modules.tips.router import router as tips_router
 from app.modules.uploads.router import router as uploads_router
@@ -98,6 +99,7 @@ v1_router.include_router(notification_preferences_router)
 v1_router.include_router(support_router)
 v1_router.include_router(public_support_router)
 v1_router.include_router(staff_support_router)
+v1_router.include_router(support_chat_router)
 v1_router.include_router(staff_router)
 v1_router.include_router(public_staff_router)
 v1_router.include_router(staff_ops_router)
