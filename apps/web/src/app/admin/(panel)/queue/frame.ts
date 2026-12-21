@@ -13,15 +13,25 @@ export const WORK = "-mt-3 flex flex-col";
 
 /**
  * The filters' bar. It stays under the top bar (56 px) while the list scrolls, over the whole
- * width of the page so no row shows beside it; on a phone it never takes more than the screen.
- * It says its own height to the block it heads (`BAR_HEIGHT`), which the rows read.
+ * width of the page so no row shows beside it, as long as it leaves the list most of the screen
+ * (`STICK_SHARE`). Taller than that (the fields open on a short screen, or zoomed in), it is an
+ * ordinary block that scrolls away with the page (`data-sticks="false"`, set by `FilterBar`),
+ * so it never covers the row that has the focus (WCAG 2.4.11). It says its own height to the
+ * block it heads (`BAR_HEIGHT`), which the rows read.
  */
 export const BAR =
-  "sticky top-14 z-10 -mx-4 bg-panel-canvas px-4 py-3 max-lg:max-h-[calc(100dvh-3.5rem)] max-lg:overflow-y-auto md:-mx-8 md:px-8";
+  "sticky top-14 z-10 -mx-4 bg-panel-canvas px-4 py-3 max-lg:max-h-[calc(100dvh-3.5rem)] max-lg:overflow-y-auto md:-mx-8 md:px-8 data-[sticks=false]:static data-[sticks=false]:max-h-none data-[sticks=false]:overflow-visible";
+
+/**
+ * The share of the screen's height the bar may take and still stay put: the list keeps at
+ * least the rest, less the top bar, to show the row that has the focus.
+ */
+export const STICK_SHARE = 0.4;
 
 /**
  * The bar's height as it is drawn, open or closed, on the block that holds the bar and the
- * list (`WORK`): set by the bar itself (`FilterBar`), read by the rows (`ROWS`).
+ * list (`WORK`): set by the bar itself (`FilterBar`), read by the rows (`ROWS`). Zero while the
+ * bar scrolls away with the page: then it covers nothing.
  */
 export const BAR_HEIGHT = "--work-bar";
 
@@ -43,13 +53,15 @@ export const HEAD =
   "hidden items-center gap-4 border-b border-panel-line bg-panel-sunken px-4 py-2 text-xs font-semibold tracking-wide uppercase lg:flex";
 /**
  * A row's link that takes the focus is scrolled clear of the filters' bar, at the height the
- * bar has now (the fields open on a phone make it 370 px, closed it is 72), and of its row's
- * padding above the link: going up the list with Shift+Tab never lands a row under the bar.
+ * bar has now (the fields open on a phone make it 370 px, closed it is 72), and of what is
+ * above the link in its row (its padding, and from 1024 px the centering of a title beside
+ * taller facts: up to 34 px, measured in Spanish): going up the list with Shift+Tab never
+ * lands a row under the bar.
  * The page's own scroll padding keeps it clear of the top bar (`layout.tsx`). Until the bar
  * has measured itself, the closed bar's height stands in.
  */
 export const ROWS =
-  "flex flex-col gap-2 lg:gap-0 [&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+1rem)]";
+  "flex flex-col gap-2 lg:gap-0 [&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+2.25rem)]";
 /** One request: a row of the table, or its card (`ListRow` gives the row; this, the card). */
 export const ROW =
   "max-lg:flex-col max-lg:items-stretch max-lg:gap-2 max-lg:rounded-md max-lg:border max-lg:bg-panel-raised max-lg:last:border-b lg:gap-4";

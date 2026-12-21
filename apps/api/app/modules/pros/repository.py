@@ -8,6 +8,7 @@ from sqlalchemy import Sequence as DbSequence
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board, board_statement, read_board
 from app.modules.pros.models import (
     PAYOUTS_READ_SEQUENCE,
     ProCategory,
@@ -47,6 +48,29 @@ class DocumentSummary:
     approved: int = 0
     rejected: int = 0
     oldest_pending_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class PendingPro:
+    """A profile waiting for the team's decision, as the home board names it (#777): the
+    account (for its first name) and its categories."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    created_at: datetime
+    category_ids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True)
+class PendingDocument:
+    """A document waiting for review, as the home board names it (#777): whose and of
+    which type. Never its file."""
+
+    id: uuid.UUID
+    pro_id: uuid.UUID
+    user_id: uuid.UUID
+    doc_type: ProDocumentType
+    created_at: datetime
 
 
 class ProProfileRepository:
@@ -423,6 +447,31 @@ class ProProfileRepository:
         )
         return {status: count for status, count in (await self._session.execute(statement)).all()}
 
+    async def pending_board(self, *, left_out: Select[uuid.UUID], limit: int) -> Board[PendingPro]:
+        """The profiles waiting for a decision (count_by_status's pending: the accounts
+        among `left_out` not counted, #607), the newest first, each with its category ids,
+        for the home board (#777). One statement."""
+        trades = (
+            select(func.array_agg(ProCategory.category_id))
+            .where(ProCategory.pro_id == ProProfile.id)
+            .scalar_subquery()
+        )
+        statement = board_statement(
+            select(ProProfile.id, ProProfile.user_id, ProProfile.created_at, trades).where(
+                ProProfile.verification_status == ProVerificationStatus.PENDING,
+                ProProfile.user_id.not_in(left_out),
+            ),
+            ProProfile.id,
+            ProProfile.created_at,
+            oldest_first=False,
+            limit=limit,
+        )
+        return await read_board(
+            self._session,
+            statement,
+            lambda row: PendingPro(row[0], row[1], row[2], tuple(row[3] or ())),
+        )
+
     async def category_ids_of(
         self, pro_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, list[uuid.UUID]]:
@@ -489,6 +538,31 @@ class ProProfileRepository:
 class ProDocumentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def pending_board(self, limit: int) -> Board[PendingDocument]:
+        """The documents waiting for review, the newest first, each with its pro's
+        account, for the home board (#777). A deleted account has none: its documents go
+        with it (pros.erasure). One statement."""
+        statement = board_statement(
+            select(
+                ProDocument.id,
+                ProDocument.pro_id,
+                ProProfile.user_id,
+                ProDocument.doc_type,
+                ProDocument.created_at,
+            )
+            .join(ProProfile, ProProfile.id == ProDocument.pro_id)
+            .where(ProDocument.status == ProDocumentStatus.PENDING),
+            ProDocument.id,
+            ProDocument.created_at,
+            oldest_first=False,
+            limit=limit,
+        )
+        return await read_board(
+            self._session,
+            statement,
+            lambda row: PendingDocument(row[0], row[1], row[2], row[3], row[4]),
+        )
 
     @staticmethod
     def file_keys_among(keys: Collection[str]) -> Select[str]:
