@@ -19,6 +19,7 @@ from app.modules.payments.transfers import ReleaseOutcome, TransferService
 from app.modules.pros.models import ProProfile
 from app.observability import configure_logging, init_sentry
 from tests.conftest import make_settings
+from tests.helpers import mentions_number
 from tests.job_world import PAYOUT, build_world
 from tests.test_sentry_scrubbing import TEST_DSN, MemoryTransport, _payloads, sentry_transport
 from tests.test_stripe_connect import (
@@ -207,9 +208,12 @@ async def test_errors_carry_the_code_never_the_text(
 
     assert raised.value.__cause__ is None
     assert raised.value.__suppress_context__
-    for leak in (ACCOUNT, CHARGE, str(PAYOUT)):
+    for leak in (ACCOUNT, CHARGE):
         assert leak not in str(raised.value)
         assert leak not in caplog.text
+    # The amount as a number of its own: an id or a clock can spell 17000 (#448, #815).
+    assert not mentions_number(str(raised.value), PAYOUT)
+    assert not mentions_number(caplog.text, PAYOUT)
 
 
 async def test_a_refused_release_reaches_sentry_without_ids_or_amounts(
@@ -253,12 +257,16 @@ async def test_a_refused_release_reaches_sentry_without_ids_or_amounts(
         assert event["extra"]["stripe_code"] == "insufficient_funds"
         assert event["extra"]["job_id"] == str(job.id)
         assert event["extra"]["payment_id"] == str(payment)
-    leaks = (ACCOUNT, CHARGE, INTENT, TRANSFER, str(PAYOUT), "Insufficient funds")
+    leaks = (ACCOUNT, CHARGE, INTENT, TRANSFER, "Insufficient funds")
     wire = "\n".join(payloads)
     rendered = caplog.text + "".join(str(r.__dict__) for r in caplog.records)
     for leak in leaks:
         assert leak not in wire, leak
         assert leak not in rendered, leak
+    # The amount as a number of its own: the job, payment and transfer ids in the event, and a
+    # record's clock, can spell 17000 (#448, #815).
+    assert not mentions_number(wire, PAYOUT)
+    assert not mentions_number(rendered, PAYOUT)
     assert uuid.UUID(events[0]["extra"]["transfer_id"])
 
 

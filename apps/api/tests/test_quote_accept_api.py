@@ -31,7 +31,7 @@ from app.modules.users.types import UserAccount, UserRole
 from app.observability import JsonFormatter
 from app.queue import get_job_queue
 from tests.conftest import make_settings
-from tests.helpers import REVIEW_PUBLISH_AFTER
+from tests.helpers import REVIEW_PUBLISH_AFTER, mentions_number
 from tests.test_dispatch import record_commits
 from tests.test_opportunities_api import NOT_FOUND, T0, World, build_world, make_request
 from tests.test_quote_list_api import (
@@ -630,8 +630,10 @@ async def test_accepting_a_quote_pushes_the_pro_once(
     assert timeouts == [ENQUEUE_TIMEOUT]  # the configured bound, not the default
     # No personal data in the logs: no name, amount, scope or contact.
     output = "\n".join(JsonFormatter().format(record) for record in caplog.records)
-    for secret in (pros[1].email, "María", "Pérez", str(AMOUNT_PROBE), "Replace the faucet", code):
+    for secret in (pros[1].email, "María", "Pérez", "Replace the faucet", code):
         assert secret not in output, secret
+    # The amount as a number of its own, never digits in the lines' ids or clocks (#815).
+    assert not mentions_number(output, AMOUNT_PROBE)
     assert await statuses(db_session, request_id) == (
         RequestStatus.ACCEPTED,
         {other: QuoteStatus.PENDING, chosen: QuoteStatus.ACCEPTED},
@@ -765,8 +767,10 @@ async def test_accept_survives_a_failed_push_enqueue(
     assert payload["user_id"] == str(pros[0].user_id)
     assert payload["message_id"] == f"quote_accepted:{quote_id}"
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
-    for secret in (pros[0].email, "María", "Pérez", str(AMOUNT_PROBE), "Replace the faucet", code):
+    for secret in (pros[0].email, "María", "Pérez", "Replace the faucet", code):
         assert secret not in output, secret
+    # The amount as a number of its own, never digits in the lines' ids or clocks (#815).
+    assert not mentions_number(output, AMOUNT_PROBE)
 
 
 async def test_a_quote_without_a_dispatch_still_pushes_its_pro_home(

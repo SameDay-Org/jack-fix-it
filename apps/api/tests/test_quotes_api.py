@@ -694,5 +694,7 @@ async def test_enqueue_failure_or_timeout_does_not_fail_quote(
     assert payload["user_id"] == str(world.customer_id)
     assert payload["message_id"] == f"quote:{response.json()['id']}"
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
-    for secret in (code, "probe-scope-text", str(AMOUNT)):
+    for secret in (code, "probe-scope-text"):
         assert secret not in output
+    # The amount as a number of its own: the line's ids and clock can spell 98765 (#815).
+    assert not mentions_number(output, AMOUNT)

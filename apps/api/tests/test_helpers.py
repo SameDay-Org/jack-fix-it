@@ -214,6 +214,8 @@ def test_a_logged_number_is_found(text: str) -> None:
     "text",
     [
         "5f398765-1a2b-4c3d-8e9f-0a1b2c3d4e5f",  # inside a uuid's group
+        "a1b2c3d4-98765c3d-8e9f-0a1b2c3d4e5f",  # across a uuid's groups
+        "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",  # inside a request id (a uuid's hex)
         "a1b2c3d4-9876-4c3d-8e9f-98765b2c3d4e",  # a uuid group starting with it
         "pi_fake0abc_secret_98765abc",  # a hex secret
         "2026-11-06T12:34:56.987650+00:00",  # a timestamp's fraction
@@ -223,6 +225,30 @@ def test_a_logged_number_is_found(text: str) -> None:
 )
 def test_digits_inside_ids_and_clocks_are_not_a_number(text: str) -> None:
     assert not mentions_number(text, 98765)
+
+
+def test_a_uuid_group_that_is_the_number_is_not_the_number() -> None:
+    """#815: a tip_id can hold the 4-digit amount as a whole group, between two hyphens."""
+    spelled = "a1b2c3d4-1250-4c3d-8e9f-0a1b2c3d4e5f"
+
+    assert not mentions_number(spelled, 1250)
+    assert not mentions_number(f'{{"tip_id": "{spelled}"}}', 1250)
+    assert mentions_number(f'{{"tip_id": "{spelled}", "detail": "amount=1250"}}', 1250)
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ('{"zip": "00001"}', True),
+        ("geo_reverse:00001:1", True),
+        ("zip 00001.", True),
+        ("1", False),  # the same value without its zeros is another text
+        ("a1b2c3d4-0000-4c3d-8e9f-00001b2c3d4e", False),  # inside a uuid
+        ("100001", False),  # inside a longer number
+    ],
+)
+def test_a_number_written_with_its_zeros_is_found_as_written(text: str, found: bool) -> None:
+    assert mentions_number(text, "00001") is found
 
 
 def test_json_fields_are_every_key_and_scalar_at_any_depth() -> None:

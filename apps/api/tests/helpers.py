@@ -70,11 +70,12 @@ def log_fields(records: list[logging.LogRecord]) -> list[str]:
     )
 
 
-def mentions_number(text: str, number: int) -> bool:
+def mentions_number(text: str, number: int | str) -> bool:
     """Whether `text` (a log line, a response body) carries `number` as a number of its own: signed
     or with a fraction (98765, -98765, 98765.5), never a digit run inside a uuid, a hex id, a
-    longer number or a timestamp's fraction, which random ids and clocks produce by chance."""
-    pattern = rf"(?<![\w.-])-?{number}(?:\.\d+)?(?![\w-])(?!\.\d)"
+    longer number or a timestamp's fraction, which random ids and clocks produce by chance. A
+    string is a number written with its leading zeros, as a ZIP is ("00001")."""
+    pattern = rf"(?<![\w.-])-?{re.escape(str(number))}(?:\.\d+)?(?![\w-])(?!\.\d)"
     return re.search(pattern, text) is not None
 
 

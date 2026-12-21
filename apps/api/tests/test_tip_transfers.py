@@ -52,6 +52,7 @@ from app.modules.users.models import User
 from app.modules.webhooks.events import AfterCommit, StripeEvent
 from app.modules.webhooks.handlers import handler_for
 from tests.conftest import make_settings
+from tests.helpers import mentions_number
 from tests.job_world import JobWorld, build_world, job_row, make_job
 from tests.log_fields import logged_text
 from tests.test_payments_api import TIP_CHARGE, FakeStripePayments
@@ -71,8 +72,9 @@ __all__ = ["Clock"]
 
 TIP = 1_250
 CUSTOMER = "cus_probe273a2"
-# Stripe objects the fakes hold; none may reach a log, nor the amount.
-LEAKS = (ACCOUNT, TIP_CHARGE, CUSTOMER, "tr_probe68", "pi_probe273a2", str(TIP))
+# Stripe objects the fakes hold; none may reach a log, nor the amount (TIP), which is matched
+# as a number of its own: a random tip_id or request id spells 1250 now and then (#815).
+LEAKS = (ACCOUNT, TIP_CHARGE, CUSTOMER, "tr_probe68", "pi_probe273a2")
 
 
 async def committed_tip(
@@ -170,6 +172,7 @@ def assert_no_leak(caplog: pytest.LogCaptureFixture) -> None:
     rendered = logged_text(caplog.records)
     for leak in LEAKS:
         assert leak not in rendered, leak
+    assert not mentions_number(rendered, TIP), TIP
 
 
 def messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -199,6 +202,30 @@ def test_the_leak_check_reads_fields_not_the_clock(caplog: pytest.LogCaptureFixt
     )
     with pytest.raises(AssertionError):
         assert_no_leak(caplog)
+
+
+def test_the_leak_check_reads_the_amount_never_digits_in_an_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#815: a tip_id whose hex spells the amount, as a whole group or inside one, and a request
+    id that does, are no leak; the amount as a value, or a Stripe id, is."""
+    spelled = uuid.UUID("12501250-1250-4250-8250-125012501250")
+    record = logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
+    record.tip_id = str(spelled)
+    record.request_id = spelled.hex
+    caplog.records.clear()
+    caplog.records.append(record)
+    assert str(TIP) in logged_text(caplog.records)  # the old check failed here
+    assert_no_leak(caplog)
+
+    for field, value in (("detail", f"amount={TIP}"), ("amount_cents", TIP), ("to", ACCOUNT)):
+        caplog.records.clear()
+        leaking = logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
+        leaking.tip_id = str(spelled)
+        setattr(leaking, field, value)
+        caplog.records.append(leaking)
+        with pytest.raises(AssertionError):
+            assert_no_leak(caplog)
 
 
 # --- One transfer of the whole tip ----------------------------------------------------------
