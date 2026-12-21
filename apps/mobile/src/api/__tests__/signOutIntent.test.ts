@@ -230,6 +230,29 @@ describe("a logout the app was killed in (#768)", () => {
     expect(storedRefreshToken()).toBe("refresh-1");
     expect(storedSignOutIntent()).toBe("gen-1");
   });
+
+  it("a start whose refresh cannot read the intent routes as signed out, never left restoring", async () => {
+    // No logout was lost. The start reads that; the refresh's own read then fails (the keychain).
+    seedRefreshToken("refresh-1");
+    serve();
+    const getItem = secureStoreMock.getItemAsync.getMockImplementation();
+    let reads = 0;
+    secureStoreMock.getItemAsync.mockImplementation(async (key: string) => {
+      if (key === SIGN_OUT_INTENT_KEY && ++reads > 1) throw new Error("keychain locked");
+      return (await getItem?.(key)) ?? null;
+    });
+    try {
+      await restoreSession();
+    } finally {
+      if (getItem) secureStoreMock.getItemAsync.mockImplementation(getItem);
+    }
+
+    expect(reads).toBe(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+    // Nothing deleted: the next start restores the session.
+    expect(storedRefreshToken()).toBe("refresh-1");
+  });
 });
 
 describe("the intent of a logout that ends normally (#768)", () => {

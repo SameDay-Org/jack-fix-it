@@ -566,7 +566,14 @@ export async function restoreSession(): Promise<void> {
   try {
     await refreshSession();
   } catch (error) {
-    if (!isCurrent(startedIn) || error instanceof SessionExpiredError) return;
+    // A sign-out or a sign-in took over: the session is theirs.
+    if (!isCurrent(startedIn)) return;
+    // Refused with nothing ended: the refresh could not read the intent (#768). As when the start
+    // cannot: signed out, nothing deleted, and the next start reads again.
+    if (error instanceof SessionExpiredError) {
+      sessionStore.setState(SIGNED_OUT);
+      return;
+    }
     sessionStore.setState({
       ...SIGNED_OUT,
       restoreFailure: isServerUnreachable(error) ? "offline" : null,
