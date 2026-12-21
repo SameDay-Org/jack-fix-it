@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, Text, View } from "react-native";
 
 import { Button, SheetContent } from "@/components/ui";
+import { useCaptureProtection } from "@/features/payments/useCaptureProtection";
 
 import {
   PAYMENT_METHODS_QUERY_KEY,
@@ -14,7 +15,7 @@ import {
   useWalletBusy,
 } from "./api";
 import { CardFace, stackTone } from "./CardFace";
-import { shortSpokenCard, type Wallet } from "./cards";
+import type { Wallet } from "./cards";
 
 /**
  * A saved card, opened: a sheet route presented with `sheetOptions("fitToContents")`. It shows
@@ -28,6 +29,9 @@ import { shortSpokenCard, type Wallet } from "./cards";
  */
 export function PaymentCardSheet() {
   const { t } = useTranslation();
+  // Card data, with the wallet still visible behind the sheet: its own key, since the wallet's
+  // focus cleanup releases the wallet's as the sheet takes the focus (#487).
+  useCaptureProtection("payment-card");
   const { id } = useLocalSearchParams<{ id: string }>();
   // Read from the wallet on screen; fetched here only when a link opened the sheet before the
   // wallet had loaded. Kept as first loaded, so the card never changes under the customer's
@@ -75,7 +79,6 @@ export function PaymentCardSheet() {
   // The card as the wallet has it now; the one first opened when it has left the wallet.
   const shown = now?.some((saved) => saved.id === id) ? now : listed;
   const current = shown.find((saved) => saved.id === id) ?? card;
-  const spoken = shortSpokenCard(t, current);
   // Who is the default next is the server's choice: no card is named. When the wallet could not be
   // listed again and names no default, this card may be it: the dialog says so, as a maybe.
   const others = shown.length > 1;
@@ -94,7 +97,9 @@ export function PaymentCardSheet() {
       asking.current = false;
     };
     Alert.alert(
-      t("paymentMethods.delete.title", { card: spoken }),
+      // No card data in it (#487): Android draws this native alert in a window of its own, which
+      // the screen's capture block does not cover. The card stays in view on the sheet behind it.
+      t("paymentMethods.delete.title"),
       t(deleteBody),
       [
         { text: t("paymentMethods.delete.cancel"), style: "cancel", onPress: answered },

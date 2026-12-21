@@ -20,6 +20,7 @@ import { useMyProProfile } from "@/features/pro-profile";
 import { useGuardedPush } from "@/features/quotes/navigation";
 import { useSettledError } from "@/features/quotes/useRequestQuotes";
 import { tokens } from "@/theme";
+import { useCaptureProtection } from "@/features/payments/useCaptureProtection";
 
 import {
   payoutsFailure,
@@ -82,6 +83,8 @@ function useReturnLink(
  */
 export function PayoutsScreen() {
   const { t } = useTranslation();
+  // A money screen: out of screenshots, recordings and Recents while in front (#487).
+  useCaptureProtection("payouts");
   const { data, error, isFetching, refetch } = usePayoutsStatus();
   const shownError = useSettledError(data, error);
   const setup = usePayoutSetup(data === undefined || SETTABLE.includes(data.status));
