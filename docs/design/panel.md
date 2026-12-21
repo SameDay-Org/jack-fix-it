@@ -133,6 +133,9 @@ to use the interface (an icon that carries a state, a control's edge, a focus ri
 | `panel-ink`       | `panel-warning`      | 8.69:1  | 4.5:1 (text) | The figure on a due badge                         |
 | `panel-ink`       | `panel-success-soft` | 15.97:1 | 4.5:1 (text) | Text on a success tint                            |
 | `panel-ink`       | `panel-warning-soft` | 15.50:1 | 4.5:1 (text) | Text on a warning tint                            |
+| `panel-raised`    | `panel-ink`          | 18.05:1 | 4.5:1 (text) | The open tab of a list                            |
+| `panel-raised`    | `panel-danger`       | 4.84:1  | 4.5:1 (text) | The words on a late timer                         |
+| `panel-raised`    | `panel-brand-ink`    | 4.89:1  | 4.5:1 (text) | A primary button under the pointer                |
 | `panel-ink`       | `panel-danger-soft`  | 16.14:1 | 4.5:1 (text) | Text on an error tint                             |
 | `panel-info`      | `panel-info-soft`    | 12.37:1 | 4.5:1 (text) | Text on a notice tint                             |
 | `panel-nav-ink`   | `panel-nav`          | 18.05:1 | 4.5:1 (text) | The open section, the wordmark                    |
@@ -184,7 +187,7 @@ is the one dark surface, beside the page.
 | Token  | Size | Used for                                                      |
 | ------ | ---- | ------------------------------------------------------------- |
 | `xs`   | 6    | Keycaps, tooltips, skeleton lines                             |
-| `sm`   | 12   | Controls: a navigation item, a field, a button inside a menu  |
+| `sm`   | 12   | Controls: a navigation item, a field, a button                |
 | `md`   | 16   | Containers: a card, a menu, a dialog, a toast, an empty state |
 | `pill` | full | Badges, chips, avatars, a segmented control                   |
 
@@ -366,7 +369,9 @@ picks its icon (`neutral`, `positive`, `negative`, `warning`).
 ### ListRow
 
 One record in a `<ul>` or `<ol>`: a title, a muted line, and slots before and after. With `href`
-the whole row is one link, named by the title. `density` is `comfortable` or `compact`.
+the whole row is one link, named by the title. `density` is `comfortable` or `compact`. A name
+that does not fit is cut with an ellipsis; with `wrap` it runs on to the next line, for a work
+list where nothing may be hidden (the queue).
 
 ```tsx
 <ul className="rounded-md border border-panel-line bg-panel-raised">
@@ -386,6 +391,43 @@ everything else.
 
 ```tsx
 <EmptyState title={t("admin.followups.empty.today")} />
+```
+
+### ErrorState
+
+Data that could not be read, said once where it would be: one sentence and at most one way on
+(a retry, the way back). The box of an `EmptyState`, announced as an alert; the icon carries
+the state and the words stay ink.
+
+```tsx
+<ErrorState title={t("admin.queue.loadError")} action={<Link href={href}>{retry}</Link>} />
+```
+
+### Badge
+
+What a record is, in two or three words: a pill of caption type. `tone` says how to read it,
+and the words always say it too: `neutral` (a fact with no call to act), `info` (under way),
+`success`, `warning` (waits on the team: the amber fill, ink on it), `danger` (late or failed:
+the red fill, the one place white sits on a state) and `urgent` (flagged for speed: the red
+tint, with an icon in `text-panel-danger`). `BADGE` and `BADGE_TONE` are the same box and
+tones for what is not a `Badge` (the queue's running timer).
+
+```tsx
+<Badge tone="warning">{t("admin.queue.status.received")}</Badge>
+```
+
+### Button and fields
+
+`Button` is 48 px tall where the pointer may be a finger and 40 px from 1024 px, with a
+control's radius: `primary` for the one action a screen is for (the accent as a fill, ink on
+it), `secondary` (the default) for every other. `buttonClass()` gives a link the same box.
+`Input`, `Select`, `Textarea` and `Label` (`field.tsx`) share a field's box: the control edge
+on a raised surface, the same two heights, and 16 px type under 1024 px so a phone does not
+zoom in on focus.
+
+```tsx
+<Button type="submit" variant="primary">{t("admin.queue.filters.apply")}</Button>
+<Link href={href} className={buttonClass()}>{t("admin.queue.filters.clear")}</Link>
 ```
 
 ### Skeleton
@@ -472,6 +514,29 @@ the page did, so they fade in; the rows themselves stay server components.
   ))}
 </LiveRows>
 ```
+
+## A work list
+
+The queue is the pattern (`app/admin/(panel)/queue/`); the other lists follow it (#781, #782).
+
+- **Tabs** are chips in the list's own order, each with its count as a plain tabular figure
+  (a count of zero is a fact here, so it shows). The open one is filled with ink. They wrap;
+  none hides behind a scroll.
+- **The filters are a toolbar** that stays under the top bar while the list scrolls. From
+  1024 px it is one line of fields with the primary button at its end. On a phone it is one
+  button that opens the fields and says how many filters are applied; the fields are hidden,
+  never taken away, so what was typed stays.
+- **A row says its facts in one order**: who and what, status, time (a deadline, an age), who
+  holds it. From 1024 px the facts are columns of a fixed width under a header that names them
+  for the eye; under that each request is a card with the same facts, each with its name
+  beside it. The names are in every row for a screen reader at any width.
+- **The whole row is the link** (`ListRow`), one Tab stop per record, and nothing else in the
+  row takes the focus. A row that takes the focus is scrolled clear of the bars that stay at
+  the top (a scroll margin on its link), so going up the list never lands under them.
+- **Long values wrap** (`wrap`): a name of 80 characters makes its row taller, never wider.
+- **Nothing to show** is an `EmptyState` with the action that helps (clear the filters, back
+  to the start); **nothing read** is an `ErrorState` with a retry, and the tabs and the
+  filters stay.
 
 ## What we do not do
 

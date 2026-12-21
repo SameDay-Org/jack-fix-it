@@ -51,8 +51,10 @@ apply.
     document does not state, and on a pair under its bar; a new role goes into the CSS and the
     document's tables together.
   - Pages are built from the kit in `src/components/panel/`: `PageHeader` (the page's one `h1`),
-    `Stat`, `ListRow`, `EmptyState`, `Skeleton*`, `Toast` (`toast()` from `toast-store`), `Kbd`,
-    `Count`, `LiveRows`. Every `loading.tsx` is its page's own frame (the same column, the
+    `Stat`, `ListRow`, `EmptyState`, `ErrorState`, `Badge`, `Button` (`buttonClass()` for a
+    link), the fields (`Input`, `Select`, `Textarea`, `Label`), `Skeleton*`, `Toast` (`toast()`
+    from `toast-store`), `Kbd`, `Count`, `LiveRows`. A list of records follows the queue ("A
+    work list" in the document): tabs, a toolbar that stays, rows that become cards. Every `loading.tsx` is its page's own frame (the same column, the
     page's heading, sentence and controls' room, rows in the page's shape at each width), with
     one `sr-only` `role="status"` sentence; the page's test compares the two
     (`loading-test-helpers.ts`).
