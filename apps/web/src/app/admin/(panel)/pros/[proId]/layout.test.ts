@@ -207,6 +207,14 @@ describe("the pro's page (#781)", () => {
     expect(await page()).toMatch(
       /<span class="[^"]*\btabular-nums\b[^"]*">33301 Fort Lauderdale<\/span>/,
     );
+    // Side by side, wrapping: the panel's column is turned into rows (50 ZIPs make 50 lines else).
+    const areas = /<div class="([^"]*)"><span class="[^"]*tabular-nums[^"]*">33301/.exec(
+      await page(),
+    );
+    expect(areas?.[1]?.split(" ")).toEqual(
+      expect.arrayContaining(["flex-row", "flex-wrap", "gap-1.5"]),
+    );
+    expect(areas?.[1]?.split(" ")).not.toContain("flex-col");
 
     api(() => Response.json(pro({ service_areas: [], bio: null })));
     const html = await page();

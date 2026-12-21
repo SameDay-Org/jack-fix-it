@@ -28,5 +28,8 @@ export const DOCUMENT_TITLE =
 export const FILE_LINK =
   "relative inline-flex items-center gap-1 self-start text-sm font-semibold text-panel-ink underline after:absolute after:-inset-x-2 after:-inset-y-3.5 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink lg:after:hidden";
 
-/** The pro's service areas: a ZIP and its city each, wrapping. */
-export const AREAS = "flex flex-wrap gap-1.5";
+/**
+ * The pro's service areas: a ZIP and its city each, side by side and wrapping. Laid on a `PANEL`,
+ * whose column it turns into wrapping rows (a pro may serve 50 ZIPs).
+ */
+export const AREAS = "flex-row flex-wrap gap-1.5";
