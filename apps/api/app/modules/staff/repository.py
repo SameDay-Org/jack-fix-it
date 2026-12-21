@@ -59,6 +59,7 @@ class StaffInviteRepository:
             .where(StaffInvite.user_id.in_(user_ids))
             .distinct(StaffInvite.user_id)
             .order_by(StaffInvite.user_id, StaffInvite.created_at.desc(), StaffInvite.id.desc())
+            .execution_options(populate_existing=True)
         )
         return {invite.user_id: invite for invite in await self._session.scalars(statement)}
 
@@ -96,3 +97,31 @@ class StaffInviteRepository:
             .values(revoked_at=now)
         )
         return bool(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
+
+    async def revoke_open_for_user(self, user_id: uuid.UUID, now: datetime) -> uuid.UUID | None:
+        """Revokes the agent's open invite, if any (at most one: uq_staff_invites_open_user),
+        and returns its id: a deactivation kills the link (#722)."""
+        statement = (
+            update(StaffInvite)
+            .where(
+                StaffInvite.user_id == user_id,
+                StaffInvite.accepted_at.is_(None),
+                StaffInvite.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+            .returning(StaffInvite.id)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def never_accepted(self, user_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+        """The accounts among `user_ids` that were invited and never accepted an invite: their
+        password is one nobody knows (#721), so they are not a team member yet and the password
+        reset must not serve them (#722). An account with no invite (made by the CLI) or with an
+        accepted one is not among them."""
+        if not user_ids:
+            return set()
+        invited = select(StaffInvite.user_id).where(StaffInvite.user_id.in_(user_ids))
+        accepted = select(StaffInvite.user_id).where(
+            StaffInvite.user_id.in_(user_ids), StaffInvite.accepted_at.is_not(None)
+        )
+        return set((await self._session.scalars(invited.except_(accepted))).all())

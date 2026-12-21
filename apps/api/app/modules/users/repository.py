@@ -233,6 +233,9 @@ class UserRepository:
             update(User).where(User.id == user_id).values(password_hash=password_hash)
         )
 
+    async def set_status(self, user_id: uuid.UUID, status: UserStatus) -> None:
+        await self._session.execute(update(User).where(User.id == user_id).values(status=status))
+
     async def phone_verified_by_other(self, phone: str, user_id: uuid.UUID) -> bool:
         statement = select(User.id).where(
             User.phone == phone, User.phone_verified_at.is_not(None), User.id != user_id

@@ -279,9 +279,10 @@ class SupportTicketService:
         self, data: PublicSupportTicketIn, email: EmailSender, budget: ConfirmationBudget
     ) -> SupportTicketCreatedOut:
         """A visitor's ticket from the public form (#643), committed, then its confirmation
-        email unless the hourly cap across all visitors is reached (#714: the ticket stays, no
-        email goes, a warning with the ticket id and no address is logged); see the module
-        doc. Answers what an app user's create answers: never the message or the email."""
+        email unless the hourly or the daily cap across all visitors is reached (#714, #753: the
+        ticket stays, no email goes, a warning with the ticket id, the window and no address is
+        logged); see the module doc. Answers what an app user's create answers: never the
+        message or the email."""
         if data.website:
             # A bot filled what people never see: the same answer, nothing stored or sent.
             logger.info("support_public_ticket_honeypot")
