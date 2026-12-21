@@ -759,6 +759,10 @@ class Settings(BaseSettings):
     support_ticket_create_window_seconds: int = Field(default=3_600, gt=0)
     # How long a ticket create's Idempotency-Key answers its retries with the ticket (#380).
     support_ticket_idempotency_window_seconds: int = Field(default=86_400, gt=0)
+    # Live support chat (#733): chats one pro may start per window; a refused create (an
+    # invalid subject, a 409 while one is active) counts.
+    support_chat_create_limit: int = Field(default=5, gt=0)
+    support_chat_create_window_seconds: int = Field(default=3_600, gt=0)
     # The public support form (#643): tickets per visitor address, and per email, per window.
     # Both fail closed (#714): when Redis cannot count, the form answers 503 and stores nothing.
     support_public_ticket_limit: int = Field(default=5, gt=0)
