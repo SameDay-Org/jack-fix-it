@@ -1,5 +1,6 @@
 """Settings, read only from environment variables (plus apps/api/.env for local development)."""
 
+import ipaddress
 import logging
 import re
 from functools import lru_cache
@@ -46,6 +47,21 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
 # x-jfi-* header carries a caller's own value, never an edge's.
 _UVICORN_CLIENT_HEADER = "x-forwarded-for"
 _FORBIDDEN_CLIENT_HEADER_PREFIX = "x-jfi-"
+
+
+def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
+    """Whether FORWARDED_ALLOW_IPS trusts any address: `*`, or a network of prefix length 0."""
+    for entry in (part.strip() for part in forwarded_allow_ips.split(",")):
+        if entry == "*":
+            return True
+        try:
+            if ipaddress.ip_network(entry).prefixlen == 0:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
 
@@ -244,6 +260,9 @@ class Settings(BaseSettings):
     # (#762): x-real-ip on Railway, whose edge rebuilds X-Forwarded-For. Unset: uvicorn reads
     # X-Forwarded-For as before. See app/client_ip.py for the trust boundary.
     client_ip_header: str | None = None
+    # Seconds between two WARNING lines of one kind about that header's use (#762): the header
+    # missing from a trusted proxy, or sent by a peer that is not one.
+    client_ip_warn_interval_seconds: int = Field(default=60, gt=0)
     # Object storage, S3-compatible (R2 or Railway Buckets), reached only through presigned URLs.
     # Required in staging and production; without it, upload endpoints answer a generic 500.
     s3_endpoint_url: str | None = None
@@ -851,6 +870,20 @@ class Settings(BaseSettings):
         ):
             raise ValueError("CLIENT_IP_HEADER must be one plain header name (not an x-jfi-* one)")
         return name
+
+    @model_validator(mode="after")
+    def _client_ip_header_needs_a_proxy_list(self) -> Self:
+        """With CLIENT_IP_HEADER, FORWARDED_ALLOW_IPS names the one thing that may set it. A list
+        that trusts everyone (`*`, 0.0.0.0/0, ::/0) lets any direct caller name its own address:
+        never limited, and able to fill a victim's bucket. Refused where it is public (#762)."""
+        if self.client_ip_header is None or self.app_env not in ("staging", "production"):
+            return self
+        if _trusts_every_peer(self.forwarded_allow_ips):
+            raise ValueError(
+                "FORWARDED_ALLOW_IPS must list the proxy's addresses, not every address, "
+                f"when CLIENT_IP_HEADER is set and APP_ENV is {self.app_env}"
+            )
+        return self
 
     @field_validator("database_url")
     @classmethod

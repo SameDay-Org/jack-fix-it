@@ -93,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ClientIpHeaderMiddleware,
             header=settings.client_ip_header,
             forwarded_allow_ips=settings.forwarded_allow_ips,
+            warn_interval=settings.client_ip_warn_interval_seconds,
         )
     register_error_handlers(app)
     return app

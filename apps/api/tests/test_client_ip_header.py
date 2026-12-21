@@ -5,6 +5,7 @@ ignored, whatever it says. The per-IP limits key on the resolved address.
 """
 
 import asyncio
+import logging
 
 import httpx
 import pytest
@@ -17,8 +18,18 @@ from app import serve
 from app.client_ip import ClientIpHeaderMiddleware, TrustedPeers
 from app.errors import register_error_handlers
 from app.main import create_app
-from app.rate_limit import client_ip, get_rate_limiter, limit_per_ip
-from tests.conftest import InMemoryRateLimiter, make_settings
+from app.rate_limit import client_ip, get_rate_limiter, limit_per_ip, normalized_ip
+from tests.conftest import (
+    TEST_EMAIL_SETTINGS,
+    TEST_RATE_LIMIT_SETTINGS,
+    TEST_REFRESH_SETTINGS,
+    TEST_STORAGE_SETTINGS,
+    TEST_STRIPE_SETTINGS,
+    TEST_TWILIO_SETTINGS,
+    TEST_WEB_SERVICE_SETTINGS,
+    InMemoryRateLimiter,
+    make_settings,
+)
 
 # Documentation addresses (RFC 5737, RFC 3849) standing in for real ones.
 EDGE = "100.64.3.9"  # inside Railway's 100.64.0.0/10
@@ -232,3 +243,205 @@ async def test_over_a_real_socket_the_header_wins_and_x_forwarded_for_does_not()
     assert through_edge.text == VISITOR
     assert only_forwarded.text == "::ffff:127.0.0.1"  # the peer, untouched
     assert both.text == VISITOR
+
+
+# ---- The Vault's follow-ups on #803 (N2, N3, N4) ----
+
+
+def public_settings(app_env: str, **overrides: object) -> object:
+    """Settings complete for staging or production, so only the one rule under test can fail."""
+    complete: dict[str, object] = {
+        "app_env": app_env,
+        "jwt_secret": "s" * 32,
+        **TEST_STORAGE_SETTINGS,
+        **TEST_TWILIO_SETTINGS,
+        **TEST_RATE_LIMIT_SETTINGS,
+        **TEST_REFRESH_SETTINGS,
+        **TEST_WEB_SERVICE_SETTINGS,
+        **TEST_EMAIL_SETTINGS,
+        **TEST_STRIPE_SETTINGS,
+    }
+    return make_settings(**{**complete, **overrides})
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+@pytest.mark.parametrize(
+    "allowed", ["*", "0.0.0.0/0", "::/0", "100.64.0.0/10, 0.0.0.0/0", " * ", "::ffff:0:0/0, ::/0"]
+)
+def test_the_header_with_an_everyone_allowlist_is_refused_where_it_is_public(
+    app_env: str, allowed: str
+) -> None:
+    """N2: with the header set, every peer trusted means a direct caller is never limited and can
+    fill a victim's bucket: refused at startup in staging and production."""
+    with pytest.raises(ValidationError, match="FORWARDED_ALLOW_IPS must list the proxy"):
+        public_settings(app_env, client_ip_header=HEADER, forwarded_allow_ips=allowed)
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_a_proxy_list_is_accepted_and_so_is_everyone_without_the_header(app_env: str) -> None:
+    public_settings(app_env, client_ip_header=HEADER, forwarded_allow_ips=EDGE_RANGE)
+    public_settings(app_env, client_ip_header=HEADER, forwarded_allow_ips="100.64.0.0/10,::1")
+    # Without the header nothing here changes: uvicorn's own X-Forwarded-For handling, as before.
+    public_settings(app_env, forwarded_allow_ips="*")
+
+
+@pytest.mark.parametrize("app_env", ["development", "test"])
+def test_the_everyone_allowlist_stays_allowed_locally(app_env: str) -> None:
+    settings = make_settings(app_env=app_env, client_ip_header=HEADER, forwarded_allow_ips="*")
+
+    assert settings.client_ip_header == HEADER
+
+
+def test_an_ipv6_zone_id_is_dropped_and_no_key_is_made_of_it() -> None:
+    """N4: `fe80::1%eth0` is one address, and a 4 KB zone id cannot make a 4 KB bucket key."""
+    assert normalized_ip("fe80::1%eth0") == "fe80::1"
+    assert normalized_ip("fe80::1%" + "z" * 4000) == "fe80::1"
+    assert normalized_ip("203.0.113.7%eth0") is None  # a zone id belongs to IPv6 only
+    assert normalized_ip("%eth0") is None
+
+
+async def test_a_zone_id_in_the_header_of_the_edge_is_one_bucket_not_a_new_key() -> None:
+    assert await seen(EDGE, {HEADER: "fe80::1%one"}) == "fe80::1"
+    assert await seen(EDGE, {HEADER: "fe80::1%" + "z" * 4000}) == "fe80::1"
+
+
+class Ticking:
+    """A clock the test moves."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def warned(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+THROTTLED: dict[tuple[int, str, str], ClientIpHeaderMiddleware] = {}
+
+
+def throttled_middleware(clock: Ticking, header: str, allowed: str) -> ClientIpHeaderMiddleware:
+    app = FastAPI()
+
+    @app.get("/{rest:path}")
+    async def anything(rest: str) -> dict[str, str]:
+        return {}
+
+    return ClientIpHeaderMiddleware(
+        app, header=header, forwarded_allow_ips=allowed, warn_interval=60, clock=clock
+    )
+
+
+async def call_through(
+    clock: Ticking,
+    peer: str,
+    headers: dict[str, str] | None = None,
+    *,
+    header: str = HEADER,
+    path: str = "/ip",
+    allowed: str = EDGE_RANGE,
+) -> None:
+    # One middleware per clock and configuration: its throttle is what the tests watch.
+    wrapped = THROTTLED.setdefault(
+        (id(clock), header, allowed), throttled_middleware(clock, header, allowed)
+    )
+    transport = httpx.ASGITransport(app=wrapped, client=(peer, 40_000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        await client.get(path, headers=headers)
+
+
+async def test_a_missing_or_invalid_header_from_the_edge_warns_once_a_minute(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """N3, case 1: the edge is trusted but the header is not there (a typo in the setting, an
+    edge that stopped setting it) or is no address: every visitor falls into one bucket."""
+    caplog.set_level(logging.WARNING)
+    clock = Ticking()
+
+    await call_through(clock, EDGE)  # missing
+    await call_through(clock, EDGE, {HEADER: "not-an-address"})  # invalid, same minute
+    first = warned(caplog)
+    clock.now += 59
+    await call_through(clock, EDGE)
+    within = warned(caplog)
+    clock.now += 2  # 61 seconds after the first
+    await call_through(clock, EDGE)
+
+    assert first == ["client_ip_header_missing_from_trusted_peer"]
+    assert within == first
+    assert warned(caplog) == first * 2
+
+
+async def test_a_typo_in_the_header_name_shows_up_as_the_edge_header_missing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+
+    await call_through(Ticking(), EDGE, {"x-real-ip": VISITOR}, header="x-real-ip2")
+
+    assert warned(caplog) == ["client_ip_header_missing_from_trusted_peer"]
+
+
+async def test_the_header_from_a_peer_that_is_not_trusted_warns(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """N3, case 2: the proxy is not in FORWARDED_ALLOW_IPS (the default 127.0.0.1, say): its
+    header is ignored and every visitor shares the proxy's bucket."""
+    caplog.set_level(logging.WARNING)
+    clock = Ticking()
+
+    await call_through(clock, EDGE, {HEADER: VISITOR}, allowed="127.0.0.1")
+    await call_through(clock, EDGE, {HEADER: VISITOR}, allowed="127.0.0.1")
+
+    assert warned(caplog) == ["client_ip_header_from_untrusted_peer"]
+
+
+async def test_the_two_warnings_are_throttled_separately() -> None:
+    clock = Ticking()
+    middleware = ClientIpHeaderMiddleware(
+        probe_app(), header=HEADER, forwarded_allow_ips=EDGE_RANGE, warn_interval=60, clock=clock
+    )
+
+    middleware._warn("one")
+    middleware._warn("two")
+    assert set(middleware._last_warned) == {"one", "two"}
+
+
+@pytest.mark.parametrize(
+    ("peer", "headers", "path"),
+    [
+        (EDGE, {HEADER: VISITOR}, "/ip"),  # the normal case
+        (ELSEWHERE, None, "/ip"),  # a direct caller, no header: nothing to say
+        (EDGE, None, "/health/ready"),  # Railway's own health check has no visitor
+        (EDGE, None, "/health"),
+        (ELSEWHERE, {HEADER: VISITOR}, "/health/ready"),
+    ],
+)
+async def test_the_normal_cases_and_health_checks_never_warn(
+    caplog: pytest.LogCaptureFixture, peer: str, headers: dict[str, str] | None, path: str
+) -> None:
+    caplog.set_level(logging.WARNING)
+
+    await call_through(Ticking(), peer, headers, path=path)
+
+    assert warned(caplog) == []
+
+
+async def test_a_warning_carries_no_address(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    await call_through(Ticking(), EDGE, {HEADER: "not-an-address-198.51.100.99"})
+    await call_through(Ticking(), ELSEWHERE, {HEADER: VISITOR}, allowed="127.0.0.1")
+
+    text = " ".join(r.getMessage() + str(r.__dict__) for r in caplog.records)
+    for address in (EDGE, ELSEWHERE, VISITOR, "198.51.100.99"):
+        assert address not in text
+
+
+def test_the_warning_interval_is_a_setting() -> None:
+    assert make_settings().client_ip_warn_interval_seconds == 60
+    assert make_settings(client_ip_warn_interval_seconds=5).client_ip_warn_interval_seconds == 5
+    with pytest.raises(ValidationError):
+        make_settings(client_ip_warn_interval_seconds=0)
