@@ -929,11 +929,11 @@ describe("PayoutsScreen: what a press came to, once the status moves on", () => 
 describe("screen capture (#487)", () => {
   it("is blocked while Payouts is in front, released on blur, and blocked again on focus", async () => {
     await open(payouts("not_started"));
-    expect(preventScreenCaptureAsync).toHaveBeenCalledWith("payouts");
+    expect(preventScreenCaptureAsync).toHaveBeenCalledWith(expect.stringMatching(/^payouts#/));
     expect(allowScreenCaptureAsync).not.toHaveBeenCalled();
 
     await act(async () => navigation.setFocused(false));
-    expect(allowScreenCaptureAsync).toHaveBeenCalledWith("payouts");
+    expect(allowScreenCaptureAsync).toHaveBeenCalledWith(expect.stringMatching(/^payouts#/));
 
     await act(async () => navigation.setFocused(true));
     expect(preventScreenCaptureAsync).toHaveBeenCalledTimes(2);

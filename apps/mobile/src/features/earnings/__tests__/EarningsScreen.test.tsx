@@ -318,11 +318,11 @@ describe("screen capture (#487)", () => {
     jest.mocked(preventScreenCaptureAsync).mockClear();
     jest.mocked(allowScreenCaptureAsync).mockClear();
     await renderWithQuery(<EarningsScreen />);
-    expect(preventScreenCaptureAsync).toHaveBeenCalledWith("earnings");
+    expect(preventScreenCaptureAsync).toHaveBeenCalledWith(expect.stringMatching(/^earnings#/));
     expect(allowScreenCaptureAsync).not.toHaveBeenCalled();
 
     await act(async () => navigation.setFocused(false));
-    expect(allowScreenCaptureAsync).toHaveBeenCalledWith("earnings");
+    expect(allowScreenCaptureAsync).toHaveBeenCalledWith(expect.stringMatching(/^earnings#/));
 
     await act(async () => navigation.setFocused(true));
     expect(preventScreenCaptureAsync).toHaveBeenCalledTimes(2);

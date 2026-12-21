@@ -903,9 +903,13 @@ describe("screen capture (#487)", () => {
     jest.mocked(allowScreenCaptureAsync).mockClear();
 
     const blur = effect(); // the screen comes into focus
-    expect(preventScreenCaptureAsync).toHaveBeenCalledWith("payment-methods");
+    expect(preventScreenCaptureAsync).toHaveBeenCalledWith(
+      expect.stringMatching(/^payment-methods#/),
+    );
     expect(allowScreenCaptureAsync).not.toHaveBeenCalled();
     blur?.(); // and leaves it
-    expect(allowScreenCaptureAsync).toHaveBeenCalledWith("payment-methods");
+    expect(allowScreenCaptureAsync).toHaveBeenCalledWith(
+      expect.stringMatching(/^payment-methods#/),
+    );
   });
 });

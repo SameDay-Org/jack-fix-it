@@ -64,8 +64,9 @@ function refreshQuotes(queryClient: QueryClient, requestId: string): void {
  * payment the sheet reports as done so the card can confirm it (`startConfirming`). Every step
  * belongs to the session the tap started in: after a sign-out or another sign-in nothing more is
  * sent or opened, and a late answer changes nothing. The sheet only opens while the card is still
- * mounted. The total is announced as the sheet opens, and only while the request screen is in
- * front (#487): never after the screen left, nor for a sheet that does not open. A 409 that
+ * mounted and the request screen is in front (#801): an answer that lands with another screen in
+ * front ends the attempt, and Pay is offered again on the way back. The total is announced as the
+ * sheet opens (#487): never after the screen left, nor for a sheet that does not open. A 409 that
  * means the quote changed (`payment_not_available`, or a 404: the quote is gone) refreshes the
  * quotes and says so in a toast; canceling the sheet says nothing.
  */
@@ -157,7 +158,9 @@ export function usePayQuote(requestId: string, quoteId: string) {
 
         const result = await openPaymentSheet(sheet, {
           merchantName: t("brand.name"),
-          stillWanted: () => mounted.current && current(),
+          // Not over another screen (#801): an answer that lands with the request screen behind
+          // another ends the attempt (Pay is offered again on the way back).
+          stillWanted: () => mounted.current && focused.current && current(),
           signal: controller.signal,
           onPresent: () => {
             if (!focused.current) return;
