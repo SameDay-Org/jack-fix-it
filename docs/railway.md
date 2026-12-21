@@ -545,9 +545,12 @@ The trust model (`app/client_ip.py`):
   why the api does not use it here.
 - The header's last value counts; a value that is not an address, or a missing header, leaves the
   socket address. IPv6 and IPv4-mapped forms are one address (`::ffff:1.2.3.4` is `1.2.3.4`).
+  A per-IP limit counts an IPv6 client by its **/64** (`2001:db8:1:2::/64`), so one client with a
+  /64 cannot take a new bucket per address (#817); an IPv4 client is counted by its address.
 - A caller that really connects from inside `FORWARDED_ALLOW_IPS` can name any address in the
   header. Keep the list to the edge's range: with the header set, the api refuses to start when
-  the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`), because a direct caller would then never be
+  the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`, or networks that together cover a whole
+  family, such as `0.0.0.0/1,128.0.0.0/1` or `::/1,8000::/1`: they are collapsed first, #817), because a direct caller would then never be
   limited and could fill a visitor's bucket. That applies in staging and production **and on any
   Railway deployment whatever `APP_ENV` says**: Railway sets `RAILWAY_ENVIRONMENT_NAME`,
   `RAILWAY_ENVIRONMENT_ID`, `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE_ID` and `RAILWAY_DEPLOYMENT_ID`
