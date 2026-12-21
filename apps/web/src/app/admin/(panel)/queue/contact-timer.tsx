@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { BADGE, BADGE_TONE } from "@/components/panel/badge";
 import { cn } from "@/lib/utils";
 
 import { contactTimer, formatClock, type TimerTone } from "./queue";
@@ -12,12 +13,12 @@ export type ContactTimerText = {
   late: string;
 };
 
-// Calm is quiet, the second half of the time is amber (navy text on the warning fill), late
-// is red: the same three states as words, so color is never the only signal.
+// Calm is quiet, the second half of the time is amber (ink on the fill), late is red: the
+// same three states as words, so color is never the only signal. A badge's box and tones.
 const TONE: Record<TimerTone, string> = {
-  calm: "bg-gray-50 text-navy-900",
-  soon: "bg-warning text-navy-900",
-  late: "bg-danger text-white",
+  calm: BADGE_TONE.neutral,
+  soon: BADGE_TONE.warning,
+  late: BADGE_TONE.danger,
 };
 
 /**
@@ -49,10 +50,7 @@ export function ContactTimer({
     <span
       data-tone={tone}
       suppressHydrationWarning
-      className={cn(
-        "inline-flex items-center rounded-pill px-3 py-1 text-xs font-semibold whitespace-nowrap tabular-nums",
-        TONE[tone],
-      )}
+      className={cn(BADGE, "whitespace-nowrap tabular-nums", TONE[tone])}
     >
       {label}
     </span>
