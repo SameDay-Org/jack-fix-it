@@ -827,7 +827,8 @@ class Settings(BaseSettings):
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
     support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
-    # The most staff replies, ALL staff together, per rolling day (#818): past it a reply is a 429
+    # The most reply EMAILS, ALL staff together, per rolling day (#818): a first send and every new
+    # attempt (a resend, a confirmed resend) each count one; past it the answer is a 429
     # `support_reply_daily_cap` and no email goes. One staff member's own limit above equals the
     # free Resend plan's whole daily quota (100), which the password reset codes and the public
     # form's confirmations share; this cap is what keeps replies below it. Keep it well under the

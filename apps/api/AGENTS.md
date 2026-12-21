@@ -495,7 +495,13 @@ them idempotent: they can run twice.
   together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429
   `support_reply_daily_cap`, counted under a third advisory lock taken after the other two (the
   free Resend plan's 100 a day is shared with the reset codes and the public form's
-  confirmations; raise it with the plan). A resend is not counted. `SUPPORT_REPLY_TO` must be
+  confirmations; raise it with the plan). EVERY new attempt that calls the provider takes a slot,
+  in the transaction that claims it: a first send, a resend of a failed reply, a confirmed new
+  attempt of an unknown one; a replay and a refused resend take none. The count is of AUDIT rows
+  (`support_ticket.reply` and `.reply_resend`, `AuditService.count_all_since`): append-only and
+  untouched by an account deletion, so deleting replies never gives a slot back, and an unknown
+  outcome keeps its slot. (A Redis counter like the public form's `ConfirmationBudget` would
+  forget on a flush and could not share the claim's transaction; the replies table is erasable.) `SUPPORT_REPLY_TO` must be
   exactly one plain email address (no list, display name, quoted part or line break), checked at
   startup.
   An `Idempotency-Key` (per staff member) makes a retry answer the first reply (200) and send

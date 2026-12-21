@@ -6,7 +6,7 @@ from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
-from app.modules.audit.types import AuditMatch, AuditState
+from app.modules.audit.types import AuditAction, AuditMatch, AuditState
 
 
 class AuditRepository:
@@ -38,6 +38,22 @@ class AuditRepository:
                 AuditLog.actor_user_id == actor_user_id,
                 AuditLog.created_at >= since,
                 or_(*taken),
+            )
+        )
+
+    @staticmethod
+    def count_all_since(
+        since: datetime | ColumnElement[datetime], actions: Sequence[AuditAction]
+    ) -> Select[int]:
+        """How many rows of ANY actor are one of `actions` from `since` on, as a statement for
+        another module's query: a number, never a row (#818: the emails the support replies
+        sent today, whatever staff member sent them)."""
+        return (
+            select(func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.created_at >= since,
+                AuditLog.action.in_([action.value for action in actions]),
             )
         )
 

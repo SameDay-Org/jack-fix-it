@@ -16,9 +16,14 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.integrations.email import EmailRefusedError
+from app.modules.audit.models import AuditLog
+from app.modules.audit.service import AuditService
+from app.modules.audit.types import AuditAction
 from app.modules.auth.models import RefreshToken
+from app.modules.support.erasure import erase_messages
 from app.modules.support.models import ReplyEmailStatus, SupportTicketReply
-from app.modules.support.repository import SupportReplyRepository
+from app.modules.support.repository import EMAIL_ATTEMPT_ACTIONS, SupportReplyRepository
 from app.modules.users.models import User
 from app.modules.users.types import UserRole
 from tests.audit_helpers import make_staff
@@ -27,11 +32,15 @@ from tests.job_world import JobWorld, Party, headers_for
 from tests.test_support_replies_api import (
     REPLY,
     FakeSender,
+    age_claim,
     committed_ticket,
     committed_world,
     replies_of,
     reply,
+    reply_path,
     sender,
+    unknown_reply,
+    user_ticket,
     visitor_ticket,
     world,
 )
@@ -130,6 +139,41 @@ def test_the_daily_cap_must_be_positive(value: int) -> None:
 
 
 # --- N2: the cap across staff -------------------------------------------------------------------
+#
+# The cap counts the audit rows of the emails the replies sent (a first send's and each resend's):
+# append-only, and an account deletion never touches them. The tests below plant such rows to set
+# the day's count, and send for real (audit rows are written in the test's transaction).
+
+DAY: Final = timedelta(days=1)
+
+
+async def attempts_today(session: AsyncSession) -> int:
+    return await SupportReplyRepository(session).count_email_attempts_since(DAY)
+
+
+async def plant_attempts(
+    session: AsyncSession,
+    staff_id: uuid.UUID,
+    count: int,
+    *,
+    age: timedelta = timedelta(0),
+    action: AuditAction = AuditAction.SUPPORT_TICKET_REPLY,
+) -> None:
+    """`count` audit rows of a staff member's email attempts, `age` old (ids only, as the real
+    ones: no text, no address)."""
+    session.add_all(
+        AuditLog(
+            actor_user_id=staff_id,
+            action=action.value,
+            entity_type="support_ticket",
+            entity_id=uuid.uuid4(),
+            before={},
+            after={},
+            created_at=datetime.now(UTC) - age,
+        )
+        for _ in range(count)
+    )
+    await session.commit()
 
 
 async def test_all_staff_together_are_capped_per_day(
@@ -160,48 +204,34 @@ async def test_all_staff_together_are_capped_per_day(
     assert await replies_of(db_session, tickets[3]) == []
 
 
-async def test_a_reply_older_than_a_day_does_not_count_toward_the_daily_cap(
+async def test_attempts_older_than_a_day_do_not_count_toward_the_daily_cap(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     sender: FakeSender,
 ) -> None:
-    old = [await visitor_ticket(db_session) for _ in range(CAP)]
-    for ticket in old:
-        db_session.add(
-            SupportTicketReply(
-                ticket_id=ticket.id,
-                staff_user_id=world.admin.id,
-                body="earlier",
-                email_status=ReplyEmailStatus.SENT,
-                created_at=datetime.now(UTC) - timedelta(days=1, minutes=1),
-            )
-        )
+    await plant_attempts(db_session, world.admin.id, CAP, age=DAY + timedelta(minutes=1))
     fresh = await visitor_ticket(db_session)
     await db_session.commit()
 
     response = await reply(db_client, world.agent, fresh.id)
 
     assert response.status_code == 201, response.text
+    assert await attempts_today(db_session) == 1
 
 
+@pytest.mark.parametrize(
+    "action", [AuditAction.SUPPORT_TICKET_REPLY, AuditAction.SUPPORT_TICKET_REPLY_RESEND]
+)
 async def test_a_refusal_at_the_cap_sends_no_email_and_logs_no_text(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     sender: FakeSender,
     caplog: pytest.LogCaptureFixture,
+    action: AuditAction,
 ) -> None:
-    done = [await visitor_ticket(db_session) for _ in range(CAP)]
-    for ticket in done:
-        db_session.add(
-            SupportTicketReply(
-                ticket_id=ticket.id,
-                staff_user_id=world.admin.id,
-                body="earlier",
-                email_status=ReplyEmailStatus.SENT,
-            )
-        )
+    await plant_attempts(db_session, world.admin.id, CAP, action=action)
     fresh = await visitor_ticket(db_session)
     await db_session.commit()
 
@@ -212,6 +242,211 @@ async def test_a_refusal_at_the_cap_sends_no_email_and_logs_no_text(
     assert sender.sent == []
     assert "support_reply_daily_cap_reached" in caplog.text
     assert REPLY not in caplog.text
+
+
+async def test_attempts_of_the_last_day_count_toward_the_daily_cap(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """Rolling: an attempt 23 hours ago still holds its slot (the other test: 25 hours does not)."""
+    await plant_attempts(db_session, world.admin.id, CAP, age=DAY - timedelta(hours=1))
+    fresh = await visitor_ticket(db_session)
+    await db_session.commit()
+
+    response = await reply(db_client, world.agent, fresh.id)
+
+    assert (response.status_code, response.json()["error"]["code"]) == (
+        429,
+        "support_reply_daily_cap",
+    )
+
+
+async def test_other_audit_actions_are_not_email_attempts(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    await plant_attempts(
+        db_session,
+        world.admin.id,
+        CAP + 2,
+        action=AuditAction.SUPPORT_TICKET_SET_STATUS,
+    )
+    fresh = await visitor_ticket(db_session)
+    await db_session.commit()
+
+    assert (await reply(db_client, world.agent, fresh.id)).status_code == 201
+
+
+async def test_a_resend_of_a_failed_reply_takes_a_slot(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """The first send takes one, the resend a second, another reply the third: a resend at the cap
+    is refused, sends nothing and changes nothing."""
+    ticket, other = await visitor_ticket(db_session), await visitor_ticket(db_session)
+    ticket_id, other_id = ticket.id, other.id
+    sender.error = EmailRefusedError()  # a refusal (4xx): certain not to have been sent
+    first = await reply(db_client, world.agent, ticket_id)
+    assert (first.status_code, first.json()["email_status"]) == (201, "failed")
+    resend_path = f"{reply_path(ticket_id)}/{first.json()['id']}/resend"
+    assert await attempts_today(db_session) == 1
+
+    resent = await db_client.post(resend_path, headers=world.agent.headers)
+
+    assert (resent.status_code, resent.json()["email_status"]) == (200, "failed")
+    assert await attempts_today(db_session) == 2
+    sender.error = None
+    assert (await reply(db_client, world.admin, other_id)).status_code == 201
+    assert await attempts_today(db_session) == CAP
+    sent_before = len(sender.sent)
+
+    refused = await db_client.post(resend_path, headers=world.agent.headers)
+
+    assert (refused.status_code, refused.json()["error"]["code"]) == (
+        429,
+        "support_reply_daily_cap",
+    )
+    assert len(sender.sent) == sent_before
+    assert await attempts_today(db_session) == CAP
+    [stored] = await replies_of(db_session, ticket_id)
+    assert (stored.email_status, stored.send_attempts) == (ReplyEmailStatus.FAILED, 2)
+
+
+async def test_a_confirmed_new_attempt_of_an_unknown_reply_takes_a_slot(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
+    assert await attempts_today(db_session) == 1  # the unknown outcome keeps its slot
+    await age_claim(db_session, reply_id, timedelta(hours=1))
+    path = f"{reply_path(ticket_id)}/{reply_id}/resend"
+
+    confirmed = await db_client.post(
+        path, json={"confirm_may_duplicate": True}, headers=world.agent.headers
+    )
+
+    assert (confirmed.status_code, confirmed.json()["email_status"]) == (200, "sent")
+    assert await attempts_today(db_session) == 2
+
+
+async def test_a_confirmed_new_attempt_at_the_cap_is_refused_and_sends_nothing(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    await plant_attempts(db_session, world.admin.id, CAP - 1)
+    ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
+    assert await attempts_today(db_session) == CAP
+    await age_claim(db_session, reply_id, timedelta(hours=1))
+    path = f"{reply_path(ticket_id)}/{reply_id}/resend"
+
+    refused = await db_client.post(
+        path, json={"confirm_may_duplicate": True}, headers=world.agent.headers
+    )
+
+    assert (refused.status_code, refused.json()["error"]["code"]) == (
+        429,
+        "support_reply_daily_cap",
+    )
+    assert sender.sent == []
+    assert await attempts_today(db_session) == CAP
+    [stored] = await replies_of(db_session, ticket_id)
+    assert stored.send_attempts == 1  # no new claim, no new key
+
+
+async def test_a_replay_and_a_refused_resend_take_no_slot(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    ticket = await visitor_ticket(db_session)
+    ticket_id = ticket.id
+    key = uuid.uuid4()
+    first = await reply(db_client, world.agent, ticket_id, key=key)
+    assert first.status_code == 201
+    assert await attempts_today(db_session) == 1
+    resend_path = f"{reply_path(ticket_id)}/{first.json()['id']}/resend"
+
+    replayed = [await reply(db_client, world.agent, ticket_id, key=key) for _ in range(3)]
+    already_sent = await db_client.post(resend_path, headers=world.agent.headers)
+
+    assert [r.status_code for r in replayed] == [200, 200, 200]
+    assert already_sent.status_code == 409  # reply_already_sent
+    assert await attempts_today(db_session) == 1
+    assert len(sender.sent) == 1
+
+    # An unknown outcome that has not outlived its dispatch, and one that has but is not confirmed.
+    unknown_ticket, unknown_id = await unknown_reply(db_client, db_session, world, sender)
+    path = f"{reply_path(unknown_ticket)}/{unknown_id}/resend"
+    assert await attempts_today(db_session) == 2
+    assert (await db_client.post(path, headers=world.agent.headers)).status_code == 409
+    await age_claim(db_session, unknown_id, timedelta(hours=1))
+    assert (await db_client.post(path, headers=world.agent.headers)).status_code == 409
+    assert await attempts_today(db_session) == 2
+
+
+async def test_erasing_the_writers_account_gives_no_slot_back(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """The replies of a deleted account are deleted with it; the slots they used are not."""
+    mine = [await user_ticket(db_session, world.customer.id) for _ in range(CAP)]
+    mine_ids = [ticket.id for ticket in mine]
+    visitor = await visitor_ticket(db_session)
+    visitor_id = visitor.id
+    senders = [world.agent, world.agent, world.admin]
+    for ticket_id, staff in zip(mine_ids, senders, strict=True):
+        assert (await reply(db_client, staff, ticket_id)).status_code == 201
+    assert await attempts_today(db_session) == CAP
+
+    await erase_messages(db_session, world.customer.id)
+    await db_session.commit()
+
+    for ticket_id in mine_ids:
+        assert await replies_of(db_session, ticket_id) == []
+    assert await attempts_today(db_session) == CAP
+    capped = await reply(db_client, world.admin, visitor_id)
+    assert (capped.status_code, capped.json()["error"]["code"]) == (
+        429,
+        "support_reply_daily_cap",
+    )
+    assert len(sender.sent) == CAP
+
+
+async def test_the_slots_of_the_reply_rows_are_not_what_is_counted(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """Reply rows without an audit row (a deleted account's, or old ones) take no slot: only the
+    attempts the audit log recorded do."""
+    ticket = await visitor_ticket(db_session)
+    db_session.add_all(
+        SupportTicketReply(
+            ticket_id=ticket.id,
+            staff_user_id=world.admin.id,
+            body="earlier",
+            email_status=ReplyEmailStatus.SENT,
+        )
+        for _ in range(CAP + 1)
+    )
+    fresh = await visitor_ticket(db_session)
+    await db_session.commit()
+
+    assert (await reply(db_client, world.agent, fresh.id)).status_code == 201
 
 
 # --- N2: the cap is exact across staff under concurrency ---------------------------------------
@@ -240,52 +475,45 @@ async def second_staff(committed: Committed) -> AsyncIterator[Party]:
         yield staff
 
 
-@pytest.fixture
-async def earlier_staff(committed: Committed) -> AsyncIterator[Party]:
-    """Who sent the day's earlier replies: not one of the two that race."""
-    async for staff in _temporary_staff(committed):
-        yield staff
-
-
 async def test_the_daily_cap_is_exact_across_staff_under_concurrency(
     committed: Committed,
     committed_world: tuple[Party, Any],
     second_staff: Party,
-    earlier_staff: Party,
     sender: FakeSender,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CAP - 1 replies exist; two DIFFERENT staff send to two tickets at once. Each has its own
+    """CAP - 1 attempts exist; two DIFFERENT staff send to two tickets at once. Each has its own
     staff lock, so only the global lock keeps them apart: the first pauses right after it counted,
-    long enough for the second to reach the lock; without it both see one free slot."""
+    long enough for the second to reach the lock; without it both see one free slot.
+
+    The audit log is append-only: a committed row could never be deleted, so the audit writes are
+    stood in for by a count (committed_world records none), added to what the log holds."""
     first_staff, first_ticket = committed_world
     tickets = [first_ticket, await committed_ticket(committed)]
-    earlier = await committed_ticket(committed)  # the day's earlier replies, off the two
-    async with committed.sessions() as session:
-        session.add_all(
-            SupportTicketReply(
-                ticket_id=earlier.id,
-                staff_user_id=earlier_staff.id,
-                body=REPLY,
-                email_status=ReplyEmailStatus.SENT,
-            )
-            for _ in range(CAP - 1)
-        )
-        await session.commit()
-    counted = SupportReplyRepository.count_since
+    recorded = CAP - 1  # the day's earlier attempts, and then each audit write of a send
+    real_count = SupportReplyRepository.count_email_attempts_since
+
+    async def audit_stand_in(
+        self: AuditService, staff_id: uuid.UUID, action: AuditAction, *args: object
+    ) -> None:
+        nonlocal recorded
+        if action in EMAIL_ATTEMPT_ACTIONS:  # the status change's row is not an email
+            recorded += 1
+
+    monkeypatch.setattr(AuditService, "record_staff_action", audit_stand_in)
     first_counted, release = asyncio.Event(), asyncio.Event()
     counts = 0
 
     async def first_count_waits(self: SupportReplyRepository, *args: Any) -> int:
         nonlocal counts
-        result = await counted(self, *args)
+        result = await real_count(self, *args) + recorded
         counts += 1
         if counts == 1:  # the one that holds the global lock: it waits for the other to queue
             first_counted.set()
             await release.wait()
         return result
 
-    monkeypatch.setattr(SupportReplyRepository, "count_since", first_count_waits)
+    monkeypatch.setattr(SupportReplyRepository, "count_email_attempts_since", first_count_waits)
 
     async def waiting_for_the_lock() -> int:
         async with committed.sessions() as session:
@@ -323,14 +551,11 @@ async def test_the_daily_cap_is_exact_across_staff_under_concurrency(
         "support_reply_daily_cap"
     }
     assert len(sender.sent) == 1
+    assert recorded == CAP
     async with committed.sessions() as session:
-        total = await session.scalar(
+        stored = await session.scalar(
             select(func.count())
             .select_from(SupportTicketReply)
-            .where(
-                SupportTicketReply.staff_user_id.in_(
-                    [first_staff.id, second_staff.id, earlier_staff.id]
-                )
-            )
+            .where(SupportTicketReply.staff_user_id.in_([first_staff.id, second_staff.id]))
         )
-    assert total == CAP
+    assert stored == 1

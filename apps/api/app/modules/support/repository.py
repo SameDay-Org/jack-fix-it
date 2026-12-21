@@ -2,17 +2,27 @@ import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Final
 
 from sqlalchemy import Select, Subquery, delete, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.board import Board, board_statement, read_board
+from app.modules.audit.service import AuditService
+from app.modules.audit.types import AuditAction
 from app.modules.support.models import (
     ReplyEmailStatus,
     SupportTicket,
     SupportTicketReply,
     TicketStatus,
     TicketTopic,
+)
+
+# The audit rows that each stand for one email a reply sent: a first send, and every new attempt
+# of a resend (a failed one, or a confirmed unknown one). The daily cap counts them (#818).
+EMAIL_ATTEMPT_ACTIONS: Final = (
+    AuditAction.SUPPORT_TICKET_REPLY,
+    AuditAction.SUPPORT_TICKET_REPLY_RESEND,
 )
 
 # Where a page starts: strictly before this (created_at, id).
@@ -293,9 +303,13 @@ class SupportReplyRepository:
             select(func.pg_advisory_xact_lock(func.hashtextextended("support_reply_daily_cap", 0)))
         )
 
-    async def count_since(self, window: timedelta) -> int:
-        """Every staff member's replies within the last `window`, by the database's clock."""
-        statement = select(func.count()).where(SupportTicketReply.created_at > func.now() - window)
+    async def count_email_attempts_since(self, window: timedelta) -> int:
+        """The emails the replies sent within the last `window` by ANY staff member, by the
+        database's clock (#818): one per audit row of a first send and one per audit row of a
+        resend, each written in the transaction that claimed the attempt. Counted from the audit
+        log on purpose: it is append-only and an account deletion never touches it, while a
+        deleted reply row would give its slot back."""
+        statement = AuditService.count_all_since(func.now() - window, EMAIL_ATTEMPT_ACTIONS)
         return int(await self._session.scalar(statement) or 0)
 
     async def stale_sending(

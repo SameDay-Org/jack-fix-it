@@ -51,8 +51,11 @@
   staff member's send at a time, across tickets: at most SUPPORT_REPLY_MAX_PER_TICKET replies per
   ticket and SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF per staff member per rolling day, exactly (429,
   each with its own code). Then, under one more advisory lock (always last of the three),
-  SUPPORT_REPLY_DAILY_CAP replies by ALL staff together per rolling day (429
-  `support_reply_daily_cap`, #818): the shared email account's quota is not any one member's.
+  SUPPORT_REPLY_DAILY_CAP emails by ALL staff together per rolling day (429
+  `support_reply_daily_cap`, #818): the shared email account's quota is not any one member's. The
+  count is of audit rows (a first send's and each resend's, written in the claiming transaction),
+  so EVERY new attempt that calls the provider takes a slot, an unknown outcome keeps it, and
+  deleting a reply or an account gives none back; a replay and a refused resend take none.
 - An Idempotency-Key (a UUID, per staff member) makes a retried send answer the first reply (200,
   not 201) and send nothing; the same key from another text or another ticket is a 409.
 - The email: From the configured sender, Reply-To the SUPPORT_REPLY_TO mailbox (a setting, never
@@ -342,6 +345,7 @@ class SupportReplyService:
             await self._session.rollback()
             raise
         body, topic = reply.body, ticket.topic
+        await self._reserve_daily_cap(staff)  # a new attempt calls the provider: it takes a slot
         claim = await self._replies.claim_attempt(reply.id, seen)
         if claim is None:
             await self._session.rollback()
@@ -443,9 +447,19 @@ class SupportReplyService:
         if sent_today >= self._config.daily_limit_per_staff:
             await self._session.rollback()
             raise StaffReplyLimitError
-        # All staff together (#818): one more lock, always after the staff member's own.
+        await self._reserve_daily_cap(staff)
+
+    async def _reserve_daily_cap(self, staff: UserAccount) -> None:
+        """The slot of ONE new provider attempt in the day's cap for all staff together (#818),
+        taken in the transaction that claims the attempt: a first send, a resend of a failed
+        reply, a confirmed new attempt of an unknown one. A replay that sends nothing and a
+        resend that is refused never get here. One advisory lock, always after the others (the
+        ticket's or the reply's row, then the staff member's budget), serializes count and
+        claim across all staff; the claim's audit row, committed with it, IS the slot, so it is
+        never given back: not when the outcome is unknown, not when the reply is later deleted
+        (the audit log is append-only and an account deletion leaves it)."""
         await self._replies.lock_daily_cap()
-        if await self._replies.count_since(DAILY_WINDOW) >= self._config.daily_cap:
+        if await self._replies.count_email_attempts_since(DAILY_WINDOW) >= self._config.daily_cap:
             await self._session.rollback()
             logger.warning("support_reply_daily_cap_reached", extra={"staff_id": str(staff.id)})
             raise ReplyDailyCapError
