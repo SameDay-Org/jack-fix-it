@@ -74,14 +74,31 @@ def running_on_railway() -> bool:
     return any(os.environ.get(name, "").strip() for name in RAILWAY_MARKERS)
 
 
+# Address space no peer connects from, added to each family's list BEFORE the cover check (#822):
+# a list that leaves out only this space trusts every peer that can exist, and would otherwise
+# pass ("0.0.0.0/1,128.0.0.0/2,192.0.0.0/3" is everything but multicast and reserved space). Only
+# the check reads them: no list gains a trusted peer.
+_NO_PEER_V4: Final = (ipaddress.IPv4Network("224.0.0.0/3"),)  # multicast and reserved
+_NO_PEER_V6: Final = (
+    ipaddress.IPv6Network("::ffff:0:0/96"),  # IPv4-mapped: a peer on it is read as its IPv4
+    ipaddress.IPv6Network("ff00::/8"),  # multicast
+)
+
+
 def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
     """Whether FORWARDED_ALLOW_IPS trusts every address of a family: `*`, a network of prefix
     length 0, or networks that together cover one (0.0.0.0/1 with 128.0.0.0/1, ::/1 with 8000::/1,
-    #817): the networks of each family are collapsed first, so a union is a /0 as well. A list
-    that covers less than a whole family (a /1 alone, say) is the operator's to judge: the edge's
-    own range may well be public, so nothing here refuses a routable network."""
-    v4: list[ipaddress.IPv4Network] = []
-    v6: list[ipaddress.IPv6Network] = []
+    #817): the networks of each family are collapsed first, so a union is a /0 as well. The space
+    no peer connects from (`_NO_PEER_V4`, `_NO_PEER_V6`) counts as covered, so a list that skips
+    only that space is a /0 too (#822). A list that covers less than a whole family (a /1 alone,
+    say) is the operator's to judge: the edge's own range may well be public, so nothing here
+    refuses a routable network.
+
+    An entry with an IPv6 zone id (`::%eth0/1`) is read as the network without its zone: it can
+    complete a cover, so a list that only covers a family through zoned entries is refused. That
+    over-refusal is the safe direction: a zone names a local interface, never an edge's range."""
+    v4: list[ipaddress.IPv4Network] = list(_NO_PEER_V4)
+    v6: list[ipaddress.IPv6Network] = list(_NO_PEER_V6)
     for entry in (part.strip() for part in forwarded_allow_ips.split(",")):
         if entry == "*":
             return True
@@ -975,7 +992,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _client_ip_header_needs_a_proxy_list(self) -> Self:
         """With CLIENT_IP_HEADER, FORWARDED_ALLOW_IPS names the one thing that may set it. A list
-        that trusts everyone (`*`, 0.0.0.0/0, ::/0) lets any direct caller name its own address:
+        that trusts everyone (`*`, a /0, or networks that together cover a whole family, #817,
+        #822) lets any direct caller name its own address:
         never limited, and able to fill a victim's bucket. Refused where it is public (#762):
         in staging and production, AND on any Railway deployment whatever APP_ENV says (an absent
         APP_ENV is `development`; a value outside the known set is already a startup error, since

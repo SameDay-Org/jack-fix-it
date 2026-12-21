@@ -468,7 +468,8 @@ them idempotent: they can run twice.
   address); any other peer, a missing header or a value that is no address keeps the socket's, and
   the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
   a route: use `client_ip`. The trust model: `docs/railway.md`. The "trusts every address" guard
-  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817); it never
+  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817), with the space no peer
+  connects from (`224.0.0.0/3`, `::ffff:0:0/96`, `ff00::/8`) counted as covered (#822); it never
   refuses a routable network, since the edge's range may be public. `client_ip` and the web
   service's forwarded visitor (`web_service.visitor_ip`) are bucket KEYS (`rate_limit.bucket_ip`):
   an IPv6 client is its /64, an IPv4 one its address; never store them as the client's address.

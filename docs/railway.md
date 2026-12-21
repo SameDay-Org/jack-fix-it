@@ -559,7 +559,7 @@ The trust model (`app/client_ip.py`):
 - A caller that really connects from inside `FORWARDED_ALLOW_IPS` can name any address in the
   header. Keep the list to the edge's range: with the header set, the api refuses to start when
   the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`, or networks that together cover a whole
-  family, such as `0.0.0.0/1,128.0.0.0/1` or `::/1,8000::/1`: they are collapsed first, #817), because a direct caller would then never be
+  family, such as `0.0.0.0/1,128.0.0.0/1` or `::/1,8000::/1`: they are collapsed first, #817; space no peer connects from, `224.0.0.0/3`, `::ffff:0:0/96` and `ff00::/8`, counts as covered, so a list that skips only that is refused too, #822), because a direct caller would then never be
   limited and could fill a visitor's bucket. That applies in staging and production **and on any
   Railway deployment whatever `APP_ENV` says**: Railway sets `RAILWAY_ENVIRONMENT_NAME`,
   `RAILWAY_ENVIRONMENT_ID`, `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE_ID` and `RAILWAY_DEPLOYMENT_ID`
