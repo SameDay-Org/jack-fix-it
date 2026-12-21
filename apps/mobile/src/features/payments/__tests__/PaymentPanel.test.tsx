@@ -1037,7 +1037,9 @@ describe("screen capture (#487)", () => {
   /** When `fn` was last called for `key` (0: never). */
   const lastCall = (fn: jest.Mock, key: string) =>
     fn.mock.calls.reduce<number>(
-      (at, [called], index) => (called === key ? fn.mock.invocationCallOrder[index] : at),
+      // Each screen holds `<type>#<instance>` (#801).
+      (at, [called], index) =>
+        String(called).startsWith(`${key}#`) ? fn.mock.invocationCallOrder[index] : at,
       0,
     );
   /** `key` holds the capture block now: its last call was a prevent. */
@@ -1113,7 +1115,7 @@ describe("the total's announcement, only over the protected screen (#487)", () =
     expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
   });
 
-  it("an answer that lands with another screen in front says no amount", async () => {
+  it("an answer that lands with another screen in front opens no sheet and says no amount; Pay opens it on the way back (#801)", async () => {
     const answer = deferred<PaymentSheetOut>();
     api.payment = () => answer.promise;
     const view = await openUnpaid();
@@ -1123,9 +1125,36 @@ describe("the total's announcement, only over the protected screen (#487)", () =
     jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
 
     await act(async () => answer.resolve(SHEET));
-    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
 
+    // Stripe's sheet never covers the other screen, and the attempt is over.
+    expect(presentPaymentSheet).not.toHaveBeenCalled();
     expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
+
+    // Back on the request: Pay is offered again, and a tap opens the sheet.
+    await act(async () => navigation.setFocused(true));
+    api.payment = () => Promise.resolve(SHEET);
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(2);
+    await view.unmount();
+  });
+
+  it("a screen in front only while the answer is on its way does not stop the sheet (#801)", async () => {
+    const answer = deferred<PaymentSheetOut>();
+    api.payment = () => answer.promise;
+    const view = await openUnpaid();
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1));
+    await act(async () => navigation.setFocused(false));
+    await act(async () => navigation.setFocused(true));
+
+    await act(async () => answer.resolve(SHEET));
+
+    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
+      "Total $180.50. Opening payment.",
+    );
     await view.unmount();
   });
 
