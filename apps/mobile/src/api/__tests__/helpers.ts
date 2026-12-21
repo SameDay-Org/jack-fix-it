@@ -69,6 +69,11 @@ export function seedSignOutIntent(generation: string, intent: string = generatio
   stored.set(SIGN_OUT_INTENT_KEY, intent);
 }
 
+/** A session stored under its own generation, as a sign-in since #768 leaves it. */
+export function seedSessionGeneration(generation: string): void {
+  stored.set(SESSION_GENERATION_KEY, generation);
+}
+
 export const storedSignOutIntent = (): string | null => stored.get(SIGN_OUT_INTENT_KEY) ?? null;
 
 /** What the device holds now, for `restoreSecureStore` to put back (a process that died here). */

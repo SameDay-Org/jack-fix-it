@@ -27,6 +27,7 @@ import {
   restoreSecureStore,
   secureStoreMock,
   seedRefreshToken,
+  seedSessionGeneration,
   seedSignOutIntent,
   SESSION_GENERATION_KEY,
   settle,
@@ -649,4 +650,341 @@ describe("a sign-in with the sign-in barrier (#768, #773)", () => {
     expect(storedRefreshToken()).toBe("refresh-b");
     expect(storedSignOutIntent()).toBeNull();
   });
+});
+
+type Owner = "A" | "B";
+type Press =
+  | "before B's answer"
+  | "before B's token write"
+  | "before B's generation write"
+  | "before B's intent delete";
+type Row = [
+  press: Press,
+  write: "stores" | "fails",
+  forgetter: "forgets" | "throws",
+  restart: "while A's cleanup waits" | "after A's cleanup",
+];
+
+/** B's write each press waits on: 1 its token, 2 its generation, 3 the old intent's delete. */
+const HELD_WRITE: Record<Press, 0 | 1 | 2 | 3> = {
+  "before B's answer": 0,
+  "before B's token write": 1,
+  "before B's generation write": 2,
+  "before B's intent delete": 3,
+};
+
+/** The value each write of an intent carried, in order. */
+const intentWrites = (): unknown[] =>
+  (secureStoreMock.setItemAsync.mock.calls as unknown[][])
+    .filter(([key]) => key === SIGN_OUT_INTENT_KEY)
+    .map(([, value]) => value);
+
+const ownerOf = (token: string | null): Owner | null =>
+  token === null ? null : token === "refresh-b" ? "B" : "A";
+
+/**
+ * Holds B's `step`th write until `release()`; the write then runs, or throws when `fails`.
+ * `reached` resolves once the write waits.
+ */
+function holdWriteOfB(
+  step: 1 | 2 | 3,
+  fails: boolean,
+): { reached: Promise<void>; release: () => void; end: () => void } {
+  const setItem = secureStoreMock.setItemAsync.getMockImplementation();
+  const deleteItem = secureStoreMock.deleteItemAsync.getMockImplementation();
+  const reached = deferred<void>();
+  const released = deferred<void>();
+  let written = 0;
+  const hold = async (k: number): Promise<void> => {
+    if (k !== step) return;
+    reached.resolve();
+    await released.promise;
+    if (fails) throw new Error(`B's write ${k} fails`);
+  };
+  secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+    const k =
+      key === REFRESH_TOKEN_KEY && value === "refresh-b"
+        ? 1
+        : key === SESSION_GENERATION_KEY && written === 1
+          ? 2
+          : 0;
+    if (k) await hold(k);
+    await setItem?.(key, value);
+    if (k) written = k;
+  });
+  secureStoreMock.deleteItemAsync.mockImplementation(async (key: string) => {
+    const k = key === SIGN_OUT_INTENT_KEY && written === 2 ? 3 : 0;
+    if (k) await hold(k);
+    await deleteItem?.(key);
+    if (k) written = k;
+  });
+  return {
+    reached: reached.promise,
+    release: () => released.resolve(),
+    end: () => {
+      released.resolve();
+      if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
+      if (deleteItem) secureStoreMock.deleteItemAsync.mockImplementation(deleteItem);
+    },
+  };
+}
+
+/**
+ * The store's model: the device after each step, in queue order.
+ * - B's write stores its token, then its generation (the commit), then deletes the old intent. A
+ *   failed token write leaves A's token; a failed generation write takes B's token off; a failed
+ *   delete changes nothing else.
+ * - A's intent is written, naming the stored generation, only if no sign-in was stored between the
+ *   press and its turn.
+ * - B's sign-in that cannot forget A's data takes its own token off (abandoned).
+ * - A's cleanup, once done, ends A only while A is the session in memory.
+ * Returns the intents written, what the device holds when the process stops, and what the next start
+ * shows: nothing when the intent names the stored generation (that session is ended), else the
+ * stored token's account.
+ */
+function modelled([press, write, forgetter, restart]: Row): {
+  signedInB: boolean;
+  intentsWritten: string[];
+  token: Owner | null;
+  intentPending: boolean;
+  next: Owner | null;
+} {
+  const failsAt = write === "fails" ? HELD_WRITE[press] : 0;
+  const device: { token: Owner | null; generation: string; intent: string | null } = {
+    token: "A",
+    generation: "gen-a",
+    intent: null,
+  };
+  const intentsWritten: string[] = [];
+  let signInsStored = 0;
+  const intentTurn = (): void => {
+    if (signInsStored > 0) return;
+    device.intent = device.generation;
+    intentsWritten.push(device.intent);
+  };
+  if (press === "before B's answer") intentTurn();
+  let committed = false;
+  if (failsAt !== 1) {
+    device.token = "B";
+    if (failsAt === 2) device.token = null;
+    else {
+      device.generation = "gen-b";
+      if (failsAt !== 3) device.intent = null;
+      signInsStored += 1;
+      committed = true;
+    }
+  }
+  if (press !== "before B's answer") intentTurn();
+  if (committed && forgetter === "throws") Object.assign(device, { token: null, intent: null });
+  if (!committed && restart === "after A's cleanup")
+    Object.assign(device, { token: null, intent: null });
+  const intentPending = device.intent !== null && device.intent === device.generation;
+  return {
+    signedInB: committed && forgetter === "forgets",
+    intentsWritten,
+    token: device.token,
+    intentPending,
+    next: intentPending ? null : device.token,
+  };
+}
+
+// Where A's logout is asked, how B's held write ends, and what forgetting A's data does; each one
+// with a restart while A's cleanup waits and after it.
+const CASES: [Press, Row[1], Row[2]][] = [
+  ["before B's answer", "stores", "forgets"],
+  ["before B's answer", "stores", "throws"],
+  ["before B's token write", "stores", "forgets"],
+  ["before B's token write", "stores", "throws"],
+  ["before B's token write", "fails", "forgets"],
+  ["before B's generation write", "stores", "forgets"],
+  ["before B's generation write", "stores", "throws"],
+  ["before B's generation write", "fails", "forgets"],
+  ["before B's intent delete", "stores", "forgets"],
+  ["before B's intent delete", "stores", "throws"],
+  ["before B's intent delete", "fails", "forgets"],
+];
+const ROWS: Row[] = CASES.flatMap((row) =>
+  (["while A's cleanup waits", "after A's cleanup"] as const).map((restart): Row => [
+    ...row,
+    restart,
+  ]),
+);
+
+// A logout asked while a sign-in is being stored (#798 review B2): the intent is bound to the session
+// the logout was asked in. A sign-in that commits before the intent's turn in the store's queue
+// takes the device, and its session is never ended by the earlier logout.
+describe("a logout asked while a sign-in is being stored (#768, #798 review B2)", () => {
+  it("the Gatekeeper's composition probe: B, signed in after A's logout was asked, stays signed in after A's cleanup and a restart", async () => {
+    seedRefreshToken("refresh-1");
+    const server = serveTwoAccounts();
+    await restoreSession();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+    stopTask();
+    const cleanup = deferred<void>();
+    stopTask = beforeSignOut(() => cleanup.promise, { timeoutMs: 3_000 });
+    const storedB = deferred<void>();
+    const releaseWrite = deferred<void>();
+    const write = secureStoreMock.setItemAsync.getMockImplementation()!;
+    secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+      await write(key, value);
+      if (key === REFRESH_TOKEN_KEY && value === "refresh-b") {
+        storedB.resolve();
+        await releaseWrite.promise;
+      }
+    });
+    const signingB = login({ email: ACCOUNT_B.email, password: "fixture-password" });
+    await storedB.promise;
+    const leavingA = logout();
+    try {
+      releaseWrite.resolve();
+      await signingB;
+      expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+      cleanup.resolve();
+      await leavingA;
+      expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+      expect(server.liveSessions(ACCOUNT_B)).toBe(1);
+      const staleIntentNamesB = storedSignOutIntent() === storedSessionGeneration();
+      newStart();
+      await restoreSession();
+      expect({
+        staleIntentNamesB,
+        restoredAsB: sessionStore.getState().user?.id === ACCOUNT_B.id,
+        liveSessionsB: server.liveSessions(ACCOUNT_B),
+      }).toEqual({ staleIntentNamesB: false, restoredAsB: true, liveSessionsB: 1 });
+    } finally {
+      releaseWrite.resolve();
+      cleanup.resolve();
+      secureStoreMock.setItemAsync.mockImplementation(write);
+      await signingB.catch(() => undefined);
+      await leavingA.catch(() => undefined);
+    }
+  });
+
+  it("the same with a forgetter that throws: B is abandoned and revoked once, and no intent ever names B's session", async () => {
+    seedRefreshToken("refresh-1");
+    const server = serveTwoAccounts();
+    await restoreSession();
+    stopTask();
+    const cleanup = deferred<void>();
+    stopTask = beforeSignOut(() => cleanup.promise, { timeoutMs: 3_000 });
+    const held = holdWriteOfB(2, false);
+    const stopForgetting = onSignOut(() => {
+      throw new Error("cleanup failure");
+    });
+    const signingB = login({ email: ACCOUNT_B.email, password: "fixture-password" });
+    await held.reached;
+    const leavingA = logout();
+    try {
+      held.release();
+      await expect(signingB).rejects.toThrow("cleanup failure");
+      expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+      cleanup.resolve();
+      await leavingA;
+      stopForgetting();
+      expect(intentWrites()).toEqual([]);
+      expect(storedRefreshToken()).toBeNull();
+
+      newStart();
+      await restoreSession();
+
+      expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+      expect(seen.some(({ user: id }) => id === user.id)).toBe(false);
+      expect(callsTo(fetchMock, LOGOUT).map(callBody)).toEqual([{ refresh_token: "refresh-b" }]);
+      expect(server.liveSessions(ACCOUNT_B)).toBe(0);
+    } finally {
+      stopForgetting();
+      held.end();
+      cleanup.resolve();
+      await signingB.catch(() => undefined);
+      await leavingA.catch(() => undefined);
+    }
+  });
+
+  // Every place A's logout can be asked among B's writes, each way they end, and a restart with A's
+  // cleanup still waiting (the process died) or done, against the store's model above.
+  it.each(ROWS)(
+    "A's logout asked %s, B's held write %s, a forgetter that %s, restart %s",
+    async (...row) => {
+      const [press, write, forgetter, restart] = row;
+      const model = modelled(row);
+      seedRefreshToken("refresh-1");
+      seedSessionGeneration("gen-a");
+      const server = serveTwoAccounts();
+      await restoreSession();
+      expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+      stopTask();
+      const cleanup = deferred<void>();
+      stopTask = beforeSignOut(() => cleanup.promise, { timeoutMs: 3_000 });
+      const stopForgetting =
+        forgetter === "throws"
+          ? onSignOut(() => {
+              throw new Error("cleanup failure");
+            })
+          : () => undefined;
+      const step = HELD_WRITE[press];
+      const held = step === 0 ? null : holdWriteOfB(step, write === "fails");
+      let leavingA: Promise<void> = Promise.resolve();
+      let signingB: Promise<boolean> = Promise.resolve(false);
+      try {
+        if (!held) {
+          leavingA = logout();
+          await settle(); // the intent's turn comes before B's answer
+        }
+        signingB = login({ email: ACCOUNT_B.email, password: "fixture-password" }).then(
+          () => true,
+          () => false,
+        );
+        if (held) {
+          await held.reached;
+          leavingA = logout();
+          held.release();
+        }
+        expect(await signingB).toBe(model.signedInB);
+        await settle();
+        stopForgetting();
+        if (restart === "after A's cleanup") {
+          cleanup.resolve();
+          await leavingA;
+        }
+
+        // The process stops here: what the device holds, against the model.
+        const intent = storedSignOutIntent();
+        expect({
+          token: ownerOf(storedRefreshToken()),
+          intentPending: intent !== null && intent === storedSessionGeneration(),
+        }).toEqual({ token: model.token, intentPending: model.intentPending });
+        // At no instant did an intent name any session but A's.
+        expect(intentWrites()).toEqual(model.intentsWritten);
+        if (restart === "while A's cleanup waits") {
+          // It died with A's cleanup waiting: what it would do next reaches neither the device nor
+          // the server.
+          const kept = snapshotSecureStore();
+          server.down = true;
+          cleanup.resolve();
+          await leavingA.catch(() => undefined);
+          restoreSecureStore(kept);
+          server.down = false;
+        }
+
+        newStart();
+        await restoreSession();
+
+        if (model.next === "B")
+          expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+        else expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+        expect(model.next).not.toBe("A");
+        expect(seen.some(({ user: id }) => id === user.id)).toBe(false);
+        expect(server.liveSessions(ACCOUNT_B)).toBe(model.next === "B" ? 1 : 0);
+        // A's token on the device at the restart: its logout ended there, revoked on the server.
+        if (model.token === "A") expect(server.liveSessions(user)).toBe(0);
+        expect(storedSignOutIntent()).toBeNull();
+      } finally {
+        stopForgetting();
+        held?.end();
+        cleanup.resolve();
+        await signingB;
+        await leavingA.catch(() => undefined);
+      }
+    },
+  );
 });

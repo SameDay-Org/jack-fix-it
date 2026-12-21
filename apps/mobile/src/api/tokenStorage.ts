@@ -38,6 +38,13 @@ function serialized<T>(operation: () => Promise<T>): Promise<T> {
   return next;
 }
 
+// The sign-ins this process stored, counted as each one's write ends (#768, #798 review). A sign-out
+// intent notes the count when the logout is asked: a sign-in counted before the intent's turn in the
+// queue (its write was queued first) has taken the device, and the stored session is not the one
+// the logout was asked in. Counted at the end of the write, not at its commit: until then the
+// sign-in is not on screen, so a logout asked meanwhile is the previous session's.
+let storedSignIns = 0;
+
 /** A session generation: unique per sign-in on this device. An id, not a secret. */
 const newGeneration = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -74,6 +81,7 @@ export const refreshTokenStorage = {
         throw error;
       }
       await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined);
+      storedSignIns += 1;
       return true;
     }),
 
@@ -104,11 +112,16 @@ export type SignOutIntent = "pending" | "none" | "unreadable";
  */
 export const signOutIntentStorage = {
   /**
-   * Records that the stored session is signing out. A session stored before generations existed
-   * gets one now. Resolves to whether it was recorded.
+   * Records that the session on the device is signing out, bound to that session: call it when the
+   * logout is asked. An intent only ever ends the session it was created for: when a sign-in's write,
+   * queued ahead of it, stores a new session before its turn, nothing is recorded (the earlier
+   * session's token is already replaced). A session stored before generations existed gets one now.
+   * Resolves to whether it was recorded.
    */
-  record: (): Promise<boolean> =>
-    serialized(async () => {
+  record: (): Promise<boolean> => {
+    const askedAfter = storedSignIns;
+    return serialized(async () => {
+      if (storedSignIns !== askedAfter) return false;
       let current = await SecureStore.getItemAsync(SESSION_GENERATION_KEY);
       if (current === null) {
         current = newGeneration();
@@ -116,7 +129,8 @@ export const signOutIntentStorage = {
       }
       await SecureStore.setItemAsync(SIGN_OUT_INTENT_KEY, current, WRITE_OPTIONS);
       return true;
-    }).catch(() => false),
+    }).catch(() => false);
+  },
 
   /**
    * "pending" when the intent names the stored session. One that names another generation is no

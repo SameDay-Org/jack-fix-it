@@ -454,7 +454,9 @@ export function logout(): Promise<void> {
   const startedIn = generation;
   leavingIn = startedIn;
   // On the device first, queued ahead of the tasks' storage work (#768): if the app is killed
-  // before the session ends, the next start ends it (`finishLostLogout`).
+  // before the session ends, the next start ends it (`finishLostLogout`). Bound to this session,
+  // asked now: a sign-in whose write is ahead in the queue and stores a new session first has
+  // taken the device, and that session is not this logout's to end (#798 review).
   void signOutIntentStorage.record();
   return leave(startedIn);
 }
