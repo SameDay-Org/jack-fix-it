@@ -10,6 +10,7 @@ import {
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
+import { allowScreenCaptureAsync, preventScreenCaptureAsync } from "expo-screen-capture";
 import { AccessibilityInfo } from "react-native";
 
 import { apiGet, apiPost, ApiError, NetworkError } from "@/api";
@@ -1028,4 +1029,118 @@ it("only the accepted quote's card has a payment", async () => {
   await openUnpaid();
   expect(screen.queryByTestId(payTestId(OTHER))).toBeNull();
   expect(screen.queryByTestId(payTestId(quote(3)))).toBeNull();
+});
+
+describe("screen capture (#487)", () => {
+  const prevent = jest.mocked(preventScreenCaptureAsync);
+  const allow = jest.mocked(allowScreenCaptureAsync);
+  /** When `fn` was last called for `key` (0: never). */
+  const lastCall = (fn: jest.Mock, key: string) =>
+    fn.mock.calls.reduce<number>(
+      (at, [called], index) => (called === key ? fn.mock.invocationCallOrder[index] : at),
+      0,
+    );
+  /** `key` holds the capture block now: its last call was a prevent. */
+  const holding = (key: string) => lastCall(prevent, key) > lastCall(allow, key);
+
+  beforeEach(() => {
+    prevent.mockClear();
+    allow.mockClear();
+  });
+
+  it("the panel blocks capture while Pay is offered and the screen is in front; a blur releases it", async () => {
+    await openUnpaid();
+    expect(holding("payment-panel")).toBe(true);
+
+    await act(async () => navigation.setFocused(false));
+    expect(holding("payment-panel")).toBe(false);
+
+    await act(async () => navigation.setFocused(true));
+    expect(holding("payment-panel")).toBe(true);
+  });
+
+  it("the quote list alone, with no accepted quote, never blocks capture", async () => {
+    api.quotes = () => Promise.resolve(list([QUOTE, OTHER]));
+    await renderWithQuery(<App />);
+    await screen.findByText("$180.50");
+    expect(prevent).not.toHaveBeenCalled();
+  });
+
+  it("a booked panel (Paid) holds nothing: no payment is due", async () => {
+    api.job = () => Promise.resolve(JOB);
+    await renderWithQuery(<App />);
+    await screen.findByTestId(`${payTestId(ACCEPTED)}-paid`);
+    expect(holding("payment-panel")).toBe(false);
+  });
+
+  it("the accept sheet blocks capture while it is up, released on blur and when it closes", async () => {
+    api.quotes = () => Promise.resolve(list([QUOTE, OTHER]));
+    await renderWithQuery(<App />);
+    await screen.findByText("$180.50");
+    expect(holding("accept-quote")).toBe(false);
+    await fireEvent.press(
+      screen.getByRole("button", { name: "Accept the quote from María P. for $180.50" }),
+    );
+    expect(holding("accept-quote")).toBe(true);
+
+    await act(async () => navigation.setFocused(false));
+    expect(holding("accept-quote")).toBe(false);
+    await act(async () => navigation.setFocused(true));
+    expect(holding("accept-quote")).toBe(true);
+
+    await act(async () => router.back());
+    expect(holding("accept-quote")).toBe(false);
+  });
+});
+
+describe("the total's announcement, only over the protected screen (#487)", () => {
+  // TalkBack may display what it speaks: the total is said as the sheet opens over the request.
+  const TOTAL = /180\.50|\$/;
+  const said = () => jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.flat();
+
+  it("an answer that lands after the screen left says no amount, and opens no sheet", async () => {
+    const answer = deferred<PaymentSheetOut>();
+    api.payment = () => answer.promise;
+    const view = await openUnpaid();
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1));
+    await view.unmount();
+    jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+
+    await act(async () => answer.resolve(SHEET));
+
+    expect(presentPaymentSheet).not.toHaveBeenCalled();
+    expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
+  });
+
+  it("an answer that lands with another screen in front says no amount", async () => {
+    const answer = deferred<PaymentSheetOut>();
+    api.payment = () => answer.promise;
+    const view = await openUnpaid();
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1));
+    await act(async () => navigation.setFocused(false));
+    jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+
+    await act(async () => answer.resolve(SHEET));
+    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+
+    expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
+    await view.unmount();
+  });
+
+  it("a sheet that does not open says no amount", async () => {
+    jest.mocked(initPaymentSheet).mockResolvedValue({
+      error: { code: PaymentSheetError.Failed, message: "init failed" },
+    } as Awaited<ReturnType<typeof initPaymentSheet>>);
+    const view = await openUnpaid();
+
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(initPaymentSheet).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
+
+    expect(presentPaymentSheet).not.toHaveBeenCalled();
+    expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
+    await view.unmount();
+  });
 });
