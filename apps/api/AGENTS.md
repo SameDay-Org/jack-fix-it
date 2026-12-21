@@ -468,6 +468,12 @@ them idempotent: they can run twice.
   address); any other peer, a missing header or a value that is no address keeps the socket's, and
   the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
   a route: use `client_ip`. The trust model: `docs/railway.md`.
+  **APP_ENV on Railway (#812):** `Settings` refuses to start when any Railway variable
+  (`config.RAILWAY_MARKERS`) is set and APP_ENV is absent (`model_fields_set`, so the env or a
+  `.env` both count): an absent one is `development` and would skip every staging/production
+  check. It covers the api, the worker, alembic and the scripts (they all build `Settings`);
+  nothing else was changed, and a machine with no Railway variable keeps the `development`
+  default.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),

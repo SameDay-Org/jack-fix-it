@@ -58,7 +58,7 @@ environment as **shared variables** referenced from both services, so the two ne
 
 | Variable                           | Value                                                                       | Secret          | Source     |
 | ---------------------------------- | --------------------------------------------------------------------------- | --------------- | ---------- |
-| `APP_ENV`                          | `staging` or `production`                                                   | no              | D3.1 (#22) |
+| `APP_ENV`                          | `staging` or `production`; REQUIRED on Railway (#812)                       | no              | D3.1 (#22) |
 | `LOG_LEVEL`                        | `INFO`                                                                      | no              | D3.1 (#22) |
 | `PORT`                             | `8000` (set it explicitly so web can reference it)                          | no              | D3.1 (#22) |
 | `DATABASE_URL`                     | `${{Postgres.DATABASE_URL}}` (normalized to asyncpg by the app)             | yes (reference) | D3.1 (#22) |
@@ -351,7 +351,7 @@ never logs `worker_started`. Use the same values as api.
 
 | Variable                           | Value                                                                                   | Secret          | Source      |
 | ---------------------------------- | --------------------------------------------------------------------------------------- | --------------- | ----------- |
-| `APP_ENV`                          | same as api                                                                             | no              | D3.1 (#22)  |
+| `APP_ENV`                          | same as api; REQUIRED on Railway, or it refuses to start (#812)                         | no              | D3.1 (#22)  |
 | `LOG_LEVEL`                        | same as api                                                                             | no              | D3.1 (#22)  |
 | `DATABASE_URL`                     | `${{Postgres.DATABASE_URL}}`                                                            | yes (reference) | D3.1 (#22)  |
 | `REDIS_URL`                        | `${{Redis.REDIS_URL}}`                                                                  | yes (reference) | D3.1 (#22)  |
@@ -554,8 +554,11 @@ The trust model (`app/client_ip.py`):
   on every deployment ("Railway-provided variables", docs.railway.com/reference/variables; the
   page does not say "runtime" in so many words, so this is the one thing to confirm on staging),
   and any one of them non-empty counts. `APP_ENV` is one of `development`, `test`, `staging`,
-  `production`: a misspelling is a startup error (never `development`), but an absent one IS
-  `development`, so set it explicitly on every Railway service. Only a machine with none of the
+  `production`: a misspelling is a startup error (never `development`), and so is an ABSENT one on
+  a Railway deployment (#812: the api, the worker, alembic and every script refuse to start with
+  "APP_ENV must be set on a Railway deployment"; elsewhere an absent one is still `development`,
+  for a developer's machine and CI). Set it on every Railway service, the worker and the
+  pre-deploy command included. Only a machine with none of the
   Railway variables and `APP_ENV` development or test may trust everyone.
 - It fails to one shared bucket, quietly, in two ways, so the api logs a WARNING for each (at most
   once per `CLIENT_IP_WARN_INTERVAL_SECONDS`, 60 by default, never with an address, never for a
