@@ -16,7 +16,7 @@ export const BUTTON_BOX =
  * - `secondary`: every other action.
  */
 export const buttonClass = cva(
-  `${BUTTON_BOX} transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink disabled:pointer-events-none`,
+  `${BUTTON_BOX} transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink disabled:pointer-events-none`,
   {
     variants: {
       variant: {

@@ -65,7 +65,7 @@ import {
 import { StatusBadge } from "./status-badge";
 
 const FOCUS =
-  "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink";
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink";
 const LABEL = cn(FIELD_LABEL, "text-panel-muted");
 
 /** `load`'s answer, or null when the API cannot be read. */

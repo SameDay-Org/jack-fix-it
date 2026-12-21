@@ -226,3 +226,32 @@ describe("the panel's motion", () => {
     expect(Number(enter)).toBeLessThanOrEqual(200);
   });
 });
+
+const PAGES_PATH = new URL("../app/admin/(panel)/", import.meta.url);
+
+/** Every source file under a folder, tests left out, with its name. */
+function sources(folder: URL): { name: string; source: string }[] {
+  return readdirSync(folder, { recursive: true, encoding: "utf8" })
+    .map((name) => name.replaceAll("\\", "/"))
+    .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name))
+    .map((name) => ({ name, source: readFileSync(new URL(name, folder), "utf8") }));
+}
+
+describe("the panel's focus ring", () => {
+  // Tailwind v4's `outline-none` sets `--tw-outline-style: none`, and `focus-visible:outline-2`
+  // draws with that style: on one element the two leave no outline at all (#780).
+  it("is never cancelled by outline-none on the element that draws it", () => {
+    const files = [...sources(KIT_PATH), ...sources(PAGES_PATH)];
+    expect(files.length).toBeGreaterThan(40);
+    let outlined = 0;
+    for (const { name, source } of files) {
+      for (const [literal] of source.matchAll(/"[^"\n]*"|`[^`]*`|'[^'\n]*'/g)) {
+        if (!/(?<![\w:-])focus-visible:outline-(?:\d|\[)/.test(literal)) continue;
+        outlined += 1;
+        expect(literal, name).not.toMatch(/(?<![\w:-])outline-none\b/);
+      }
+    }
+    // The button and the queue's tabs draw their ring this way.
+    expect(outlined).toBeGreaterThanOrEqual(2);
+  });
+});
