@@ -9,6 +9,7 @@ import { Count, COUNT_MS } from "./count";
 import { LiveRows, markNewRows } from "./live-rows";
 import { Toaster } from "./toast";
 import { dismissToast, toast, toastsNow, TOAST_SUCCESS_MS } from "./toast-store";
+import { WorkBar } from "./work-bar";
 
 // React's act() expects to be told it runs in a test.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -224,5 +225,97 @@ describe("LiveRows", () => {
       createElement("table", null, element(LiveRows, { as: "tbody" }, createElement("tr"))),
     );
     expect(container.querySelector("tbody > tr")).not.toBeNull();
+  });
+});
+
+describe("WorkBar", () => {
+  /** The elements being watched for their size, as the browser's `ResizeObserver` holds them. */
+  const watched: { target: Element; report: () => void }[] = [];
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element): void {
+          watched.push({ target, report: () => this.callback([], this as never) });
+        }
+        disconnect(): void {
+          watched.splice(0, watched.length);
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    watched.splice(0, watched.length);
+  });
+
+  async function draw(height: number, top = 56): Promise<void> {
+    const bar = container.querySelector<HTMLElement>('[data-part="bar"]');
+    if (!bar) throw new Error("no bar");
+    bar.getBoundingClientRect = () => ({ height, top }) as DOMRect;
+    await act(async () => {
+      for (const { target, report } of watched) if (target === bar) report();
+    });
+  }
+
+  it("is the list's sticky bar, and says its height to the block it heads as it changes", async () => {
+    await render(element(WorkBar, {}, createElement("nav", null, "tabs")));
+    const bar = container.querySelector<HTMLElement>('[data-part="bar"]');
+    expect(bar?.className.split(" ")).toEqual(expect.arrayContaining(["sticky", "top-14"]));
+    expect(watched.map(({ target }) => target)).toEqual([bar]);
+
+    await draw(64);
+    expect(container.style.getPropertyValue("--work-bar")).toBe("64px");
+    // Long tabs wrap to a second line: the rows' scroll margin follows.
+    await draw(111.2);
+    expect(container.style.getPropertyValue("--work-bar")).toBe("112px");
+
+    await act(async () => root.unmount());
+    expect(container.style.getPropertyValue("--work-bar")).toBe("");
+    expect(watched).toEqual([]);
+    root = createRoot(container);
+  });
+
+  it("scrolls away with the page when it would take over 40% of the screen, covering nothing", async () => {
+    vi.stubGlobal("innerHeight", 390);
+    await render(element(WorkBar, {}, createElement("nav", null, "tabs")));
+    const bar = container.querySelector<HTMLElement>('[data-part="bar"]');
+    if (!bar) throw new Error("no bar");
+    const scrolled = vi.fn();
+    bar.scrollIntoView = scrolled;
+
+    await draw(112);
+    expect(bar.dataset.sticks).toBe("true");
+    expect(container.style.getPropertyValue("--work-bar")).toBe("112px");
+    // Taller than 156 px on a 390 px screen, its place above the screen: it goes, and comes back
+    // into view under the top bar; the rows keep no room for it.
+    await draw(200, -600);
+    expect(bar.dataset.sticks).toBe("false");
+    expect(container.style.getPropertyValue("--work-bar")).toBe("0px");
+    expect(scrolled).toHaveBeenCalledExactlyOnceWith({ block: "start" });
+    expect(bar.className.split(" ")).toContain("data-[sticks=false]:static");
+
+    // A taller screen (the phone turned upright, the zoom undone): it stays put again.
+    vi.stubGlobal("innerHeight", 844);
+    await act(async () => window.dispatchEvent(new Event("resize")));
+    expect(bar.dataset.sticks).toBe("true");
+    expect(container.style.getPropertyValue("--work-bar")).toBe("200px");
+  });
+
+  it("is not moved when it stops staying put where the page already shows it", async () => {
+    vi.stubGlobal("innerHeight", 390);
+    await render(element(WorkBar, {}, createElement("nav", null, "tabs")));
+    const bar = container.querySelector<HTMLElement>('[data-part="bar"]');
+    if (!bar) throw new Error("no bar");
+    const scrolled = vi.fn();
+    bar.scrollIntoView = scrolled;
+
+    // Opened at the top of the page: it is where it was, in view.
+    await draw(200, 120);
+    expect(bar.dataset.sticks).toBe("false");
+    expect(scrolled).not.toHaveBeenCalled();
   });
 });
