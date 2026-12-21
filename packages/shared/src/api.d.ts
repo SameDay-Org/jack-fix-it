@@ -1764,6 +1764,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/agents/{user_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate an agent
+         * @description Suspends the agent: every session of theirs ends at once (access and refresh tokens),
+         *     they cannot sign in, and an open invite link stops working. Audited with the optional
+         *     reason. The agent can be activated again.
+         */
+        post: operations["deactivate_agent_v1_admin_agents__user_id__deactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{user_id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reactivate an agent
+         * @description Makes a suspended agent active again, audited with the optional reason. No session is
+         *     restored: the agent signs in again. An agent who never accepted an invite needs a new one
+         *     (POST /v1/admin/agents/{id}/invite).
+         */
+        post: operations["reactivate_agent_v1_admin_agents__user_id__reactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff-invites/accept": {
         parameters: {
             query?: never;
@@ -2795,6 +2839,17 @@ export interface components {
              * @enum {string}
              */
             locale: "en" | "es";
+        };
+        /**
+         * AgentStatusChangeIn
+         * @description The body of a deactivation or a reactivation (#722); the whole body is optional.
+         */
+        AgentStatusChangeIn: {
+            /**
+             * Reason
+             * @description Why, in the staff's own words, up to 500 characters: kept in the audit log only, never shown to the agent.
+             */
+            reason?: string | null;
         };
         /** AmountMetric */
         AmountMetric: {
@@ -13881,6 +13936,148 @@ export interface operations {
             };
         };
     };
+    deactivate_agent_v1_admin_agents__user_id__deactivate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentStatusChangeIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent with this id (an admin is not one). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description agent_already_inactive: the account is suspended. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a reason that is empty or longer than 500 characters, or any other field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reactivate_agent_v1_admin_agents__user_id__reactivate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentStatusChangeIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent with this id (an admin is not one). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description agent_already_active: the account is active. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a reason that is empty or longer than 500 characters, or any other field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     accept_invite_v1_staff_invites_accept_post: {
         parameters: {
             query?: never;
@@ -14892,7 +15089,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description request_held: another agent holds the request (they, or an admin, act on it). */
+            /** @description assignee_invite_not_accepted: the assignee is an invited agent who has not accepted the invite yet; request_held: another agent holds the request. */
             409: {
                 headers: {
                     [name: string]: unknown;

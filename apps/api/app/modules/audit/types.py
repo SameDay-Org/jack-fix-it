@@ -87,6 +87,10 @@ class AuditAction(StrEnum):
     STAFF_INVITE = "staff.invite"
     STAFF_INVITE_RESEND = "staff.invite_resend"
     STAFF_INVITE_ACCEPT = "staff.invite_accept"
+    # An admin deactivated a BDC agent (status suspended, every session ended, the open invite
+    # revoked) or reactivated them (status active, no session restored) (#722).
+    STAFF_DEACTIVATE = "staff.deactivate"
+    STAFF_REACTIVATE = "staff.reactivate"
 
 
 class AuditEntityType(StrEnum):

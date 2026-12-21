@@ -4,6 +4,7 @@ Codes live in the real Redis of REDIS_URL under a unique prefix; email goes to a
 """
 
 import asyncio
+import hashlib
 import itertools
 import json
 import logging
@@ -14,7 +15,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -33,9 +34,10 @@ from app.modules.auth.email_copy import PASSWORD_RESET_CODE, password_reset_code
 from app.modules.auth.models import RefreshToken
 from app.modules.auth.password_reset import ResetCodeStore, get_reset_code_store
 from app.modules.auth.repository import RefreshTokenRepository
+from app.modules.staff.models import StaffInvite
 from app.modules.users.models import User
 from app.modules.users.service import UserService
-from app.modules.users.types import UserCredentials, UserStatus
+from app.modules.users.types import UserCredentials, UserRole, UserStatus
 from app.observability import JsonFormatter
 from app.rate_limit import (
     DEVELOPMENT_HMAC_KEY,
@@ -1053,3 +1055,145 @@ async def test_reset_revokes_the_replacement_of_a_refresh_in_flight(
     replacement = await refresh(client, rotated.json()["refresh_token"])
     assert replacement.status_code == 401
     assert replacement.json()["error"]["code"] == "invalid_refresh_token"
+
+
+# Staff accounts (#722): an invited agent who never accepted the invite is not served
+
+
+AGENT_EMAIL = "agent.reset.722@example.com"
+INVITE_TOKEN = "T" * 43
+
+
+async def invited_agent(
+    session: AsyncSession, state: str = "pending", email: str = AGENT_EMAIL
+) -> uuid.UUID:
+    """An agent made by an invite (#721), with a password nobody knows, and one invite in
+    `state`: pending, expired, revoked or accepted."""
+    now = datetime.now(UTC)
+    agent = User(
+        email=email,
+        password_hash=security.hash_password(secrets.token_urlsafe(32)),
+        role=UserRole.AGENT,
+    )
+    session.add(agent)
+    await session.flush()
+    expired = state == "expired"
+    session.add(
+        StaffInvite(
+            user_id=agent.id,
+            created_by=agent.id,
+            token_hash=hashlib.sha256(INVITE_TOKEN.encode()).hexdigest(),
+            created_at=now - timedelta(days=5 if expired else 0),
+            expires_at=now - timedelta(days=2) if expired else now + timedelta(hours=72),
+            accepted_at=now if state == "accepted" else None,
+            revoked_at=now if state == "revoked" else None,
+        )
+    )
+    await session.commit()
+    return agent.id
+
+
+@pytest.mark.parametrize("state", ["pending", "expired", "revoked"])
+async def test_an_agent_who_never_accepted_the_invite_is_answered_like_an_unknown_email(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    redis: Redis,
+    prefix: str,
+    state: str,
+) -> None:
+    await invited_agent(db_session, state)
+
+    invited = await forgot(db_client, AGENT_EMAIL)
+    unknown = await forgot(db_client, UNKNOWN_EMAIL)
+
+    assert (invited.status_code, invited.content) == (unknown.status_code, unknown.content)
+    assert invited.headers.keys() == unknown.headers.keys()
+    assert sender.sent == []
+    assert await stored(redis, prefix, AGENT_EMAIL) == {}
+
+
+async def test_the_reset_does_not_let_a_pending_agent_in_without_the_link(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    """The measured hole: an invite 30 days old, the link dead, and the reset set a password."""
+    await invited_agent(db_session, "expired")
+
+    await forgot(db_client, AGENT_EMAIL)
+    blocked = await login(db_client, AGENT_EMAIL, NEW_PASSWORD)
+
+    assert sender.sent == []
+    assert blocked.status_code == 401
+
+
+async def test_a_code_issued_before_an_invite_cannot_be_spent_by_a_pending_agent(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    codes: list[str],
+) -> None:
+    agent_id = await invited_agent(db_session, "accepted")
+    await forgot(db_client, AGENT_EMAIL)
+    [email] = sender.sent
+    # The account is invited again, say, and no invite of it was accepted any more.
+    await db_session.execute(
+        update(StaffInvite).where(StaffInvite.user_id == agent_id).values(accepted_at=None)
+    )
+    await db_session.commit()
+
+    response = await reset(db_client, email.code, email=AGENT_EMAIL)
+
+    assert response.status_code == 400
+    assert response.json() == INVALID_CODE
+    assert (await login(db_client, AGENT_EMAIL, NEW_PASSWORD)).status_code == 401
+
+
+async def test_after_the_invite_is_accepted_the_reset_works(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    await invited_agent(db_session, "pending")
+    await forgot(db_client, AGENT_EMAIL)
+    assert sender.sent == []
+    accepted = await db_client.post(
+        "/v1/staff-invites/accept",
+        json={"token": INVITE_TOKEN, "new_password": "the password the agent chose"},
+    )
+    assert accepted.status_code == 204
+
+    await forgot(db_client, AGENT_EMAIL)
+    [email] = sender.sent
+    response = await reset(db_client, email.code, email=AGENT_EMAIL)
+
+    assert response.status_code == 204
+    assert (await login(db_client, AGENT_EMAIL, NEW_PASSWORD)).status_code == 200
+
+
+async def test_an_agent_made_by_the_cli_resets_normally(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    db_session.add(
+        User(email=AGENT_EMAIL, password_hash=security.hash_password("old"), role=UserRole.AGENT)
+    )
+    await db_session.commit()
+
+    await forgot(db_client, AGENT_EMAIL)
+    [email] = sender.sent
+    response = await reset(db_client, email.code, email=AGENT_EMAIL)
+
+    assert response.status_code == 204
+    assert (await login(db_client, AGENT_EMAIL, NEW_PASSWORD)).status_code == 200
+
+
+async def test_a_deactivated_agent_is_still_refused(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    agent_id = await invited_agent(db_session, "accepted")
+    await db_session.execute(
+        update(User).where(User.id == agent_id).values(status=UserStatus.SUSPENDED)
+    )
+    await db_session.commit()
+
+    response = await forgot(db_client, AGENT_EMAIL)
+
+    assert response.status_code == 202
+    assert sender.sent == []

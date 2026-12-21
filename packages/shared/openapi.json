@@ -7523,6 +7523,218 @@
         }
       }
     },
+    "/v1/admin/agents/{user_id}/deactivate": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Deactivate an agent",
+        "description": "Suspends the agent: every session of theirs ends at once (access and refresh tokens),\nthey cannot sign in, and an open invite link stops working. Audited with the optional\nreason. The agent can be activated again.",
+        "operationId": "deactivate_agent_v1_admin_agents__user_id__deactivate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentStatusChangeIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMemberOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a reason that is empty or longer than 500 characters, or any other field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no agent with this id (an admin is not one).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "agent_already_inactive: the account is suspended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/agents/{user_id}/reactivate": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Reactivate an agent",
+        "description": "Makes a suspended agent active again, audited with the optional reason. No session is\nrestored: the agent signs in again. An agent who never accepted an invite needs a new one\n(POST /v1/admin/agents/{id}/invite).",
+        "operationId": "reactivate_agent_v1_admin_agents__user_id__reactivate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentStatusChangeIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMemberOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a reason that is empty or longer than 500 characters, or any other field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no agent with this id (an admin is not one).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "agent_already_active: the account is active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/staff-invites/accept": {
       "post": {
         "tags": [
@@ -8991,7 +9203,7 @@
             }
           },
           "409": {
-            "description": "request_held: another agent holds the request (they, or an admin, act on it).",
+            "description": "assignee_invite_not_accepted: the assignee is an invited agent who has not accepted the invite yet; request_held: another agent holds the request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11818,6 +12030,29 @@
         ],
         "title": "AgentIn",
         "description": "The only thing this route can create is an agent: the role is not a field."
+      },
+      "AgentStatusChangeIn": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1,
+                "pattern": "^[^\\x00]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why, in the staff's own words, up to 500 characters: kept in the audit log only, never shown to the agent."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AgentStatusChangeIn",
+        "description": "The body of a deactivation or a reactivation (#722); the whole body is optional."
       },
       "AmountMetric": {
         "properties": {
