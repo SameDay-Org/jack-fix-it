@@ -2,8 +2,8 @@
 
 import { useActionState, useEffect, useId, useState } from "react";
 
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/input";
+import { Button } from "@/components/panel/button";
+import { Label, Textarea } from "@/components/panel/field";
 
 import type { ReviewError, ReviewState } from "./actions";
 import { type Decision, REASON_MAX_LENGTH } from "./pros";
@@ -104,7 +104,6 @@ export function DecisionControl({
                   type={asks ? "button" : "submit"}
                   name={asks ? undefined : "decision"}
                   value={asks ? undefined : decision}
-                  size="sm"
                   variant={decision === "approved" ? "primary" : "secondary"}
                   autoFocus={decision === returnTo}
                   aria-disabled={pending ? true : undefined}
@@ -118,12 +117,13 @@ export function DecisionControl({
           </div>
         ) : null
       ) : (
-        <div className="flex flex-col gap-3 rounded-md bg-gray-50 p-4">
+        // The second step, set apart on the sunken fill: what is asked, then confirm or cancel.
+        <div className="flex flex-col gap-3 rounded-md bg-panel-sunken p-4">
           <input type="hidden" name="decision" value={step} />
           {step === "rejected" ? (
             <div className="flex flex-col gap-1">
               <Label htmlFor={reasonId}>{text.reasonLabel}</Label>
-              <textarea
+              <Textarea
                 id={reasonId}
                 name="reason"
                 required
@@ -131,19 +131,18 @@ export function DecisionControl({
                 maxLength={REASON_MAX_LENGTH}
                 autoFocus
                 aria-describedby={`${reasonId}-hint`}
-                className="w-full rounded-md border border-gray-500/30 bg-white px-4 py-3 text-base text-navy-900 outline-none focus-visible:border-green-700 focus-visible:ring-2 focus-visible:ring-green-700/30"
               />
-              <p id={`${reasonId}-hint`} className="text-sm text-gray-500">
+              <p id={`${reasonId}-hint`} className="text-sm text-panel-muted">
                 {text.reasonHint}
               </p>
             </div>
           ) : (
-            <p className="text-sm font-semibold">{text.approveQuestion}</p>
+            <p className="text-sm font-semibold text-panel-ink">{text.approveQuestion}</p>
           )}
           <div className="flex flex-wrap gap-2">
             <Button
               type="submit"
-              size="sm"
+              variant="primary"
               autoFocus={step === "approved"}
               aria-disabled={pending ? true : undefined}
               onClick={ignoreWhilePending}
@@ -151,13 +150,14 @@ export function DecisionControl({
             >
               {step === "approved" ? text.confirmApprove : text.confirmReject}
             </Button>
-            <Button type="button" size="sm" variant="secondary" onClick={cancel}>
+            <Button type="button" variant="secondary" onClick={cancel}>
               {text.cancel}
             </Button>
           </div>
         </div>
       )}
-      <p role="status" className="mt-3 text-sm text-gray-500 empty:mt-0">
+      {/* Always rendered, empty while there is nothing to say, so what it says is announced. */}
+      <p role="status" className="mt-3 text-sm text-panel-muted empty:mt-0">
         {pending
           ? text.saving
           : state.saved
@@ -165,7 +165,7 @@ export function DecisionControl({
             : ""}
       </p>
       {error ? (
-        <p role="alert" className="mt-3 text-sm font-semibold text-danger">
+        <p role="alert" className="mt-3 text-sm font-semibold text-panel-danger">
           {error}
         </p>
       ) : null}
