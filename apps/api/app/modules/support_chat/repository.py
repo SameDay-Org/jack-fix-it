@@ -15,9 +15,12 @@ Before = tuple[datetime, uuid.UUID]
 class SupportChatRepository:
     """Queries only: support_chats, support_chat_messages, support_chat_reads.
 
-    Every read here names the pro in its own statement, on `support_chats.pro_user_id`: that
-    column alone says whose a chat is. A message or a read-marker row never does (the tables
-    accept any user as a sender or a reader)."""
+    `support_chats.pro_user_id` alone says whose a chat is. A message or a read-marker row never
+    does (the tables accept any user as a sender or a reader). The chat lookups and the unread
+    counts (get_of_pro, page_of_pro, unread_of_pro, unread_in) name the pro in their own
+    statement. The thread's child helpers (messages_before, messages_after, message_in_chat,
+    move_read) name only the chat id they are given: they rely on the caller having found that
+    chat through get_of_pro first, which every service method does before calling them."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
