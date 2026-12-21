@@ -483,6 +483,15 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
 | `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100) cap the replies, each one a real email on the shared Resend account                                      | no     | #775            |
 
+`SUPPORT_REPLY_TO` (api, #818) must be exactly ONE plain email address: a list, a display name, a
+quoted part, whitespace or a line break stops the api and the worker at startup (unset: the default
+applies). `SUPPORT_REPLY_DAILY_CAP` (api, 30 by default, #818) caps the reply EMAILS of all staff
+together per rolling day: every new attempt that calls the provider (a first send, a resend, a
+confirmed resend) takes a slot, counted from the append-only audit log, so deleting a reply or an
+account gives none back; past it the api answers 429 `support_reply_daily_cap`. The free Resend plan
+sends 100 a day, shared with the reset codes and the public form's confirmations: keep the cap well
+under it, and raise it with the plan.
+
 `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS` (api, 300 by default, #775): a staff reply is stored
 `sending` before its email goes, and stays so whenever the outcome is not known: a lost answer, a
 timeout, an unreachable provider, a server error, a 409 idempotency answer (another request holds

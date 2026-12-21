@@ -516,10 +516,24 @@ them idempotent: they can run twice.
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
   `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
   exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
-  commit, so one staff member's sends count and insert one at a time across tickets).
+  commit, so one staff member's sends count and insert one at a time across tickets). All staff
+  together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429
+  `support_reply_daily_cap`, counted under a third advisory lock taken after the other two (the
+  free Resend plan's 100 a day is shared with the reset codes and the public form's
+  confirmations; raise it with the plan). EVERY new attempt that calls the provider takes a slot,
+  in the transaction that claims it: a first send, a resend of a failed reply, a confirmed new
+  attempt of an unknown one; a replay and a refused resend take none. The count is of AUDIT rows
+  (`support_ticket.reply` and `.reply_resend`, `AuditService.count_all_since`): append-only and
+  untouched by an account deletion, so deleting replies never gives a slot back, and an unknown
+  outcome keeps its slot. (A Redis counter like the public form's `ConfirmationBudget` would
+  forget on a flush and could not share the claim's transaction; the replies table is erasable.) `SUPPORT_REPLY_TO` must be
+  exactly one plain email address (no list, display name, quoted part or line break), checked at
+  startup.
   An `Idempotency-Key` (per staff member) makes a retry answer the first reply (200) and send
   nothing. The body and the address are never logged or audited. Account deletion deletes the
-  replies on the user's tickets (`support.erasure`); no foreign key cascades.
+  replies on the user's tickets (`support.erasure`); no foreign key cascades. It updates the
+  tickets FIRST and deletes the replies after (#818): a reply in flight holds its ticket's row
+  lock, so the UPDATE waits for it and the DELETE then finds it.
 
 ## Stripe webhooks (#40, #280)
 
