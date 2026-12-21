@@ -28,6 +28,7 @@ import {
   SkeletonWords,
 } from "./skeleton";
 import { Stat, type StatTone } from "./stat";
+import { ListFact, ListTabs, TAB, TAB_REACH } from "./work-list";
 
 const html = renderToStaticMarkup;
 const classesOf = (markup: string): string[] =>
@@ -442,5 +443,66 @@ describe("ErrorState", () => {
     expect(markup).toMatch(/<p class="[^"]*\btext-panel-ink\b[^"]*">x<\/p>/);
     expect(classesOf(markup)).toEqual(classesOf(html(createElement(EmptyState, { title: "x" }))));
     expect(markup).not.toContain("<a ");
+  });
+});
+
+describe("ListTabs", () => {
+  const tabs = [
+    { key: "pending", href: "/admin/pros", label: "Pending", count: 7 },
+    { key: "approved", href: "/admin/pros?status=approved", label: "Approved", count: 0 },
+    { key: "rejected", href: "/admin/pros?status=rejected", label: "Rejected" },
+  ];
+
+  it("is a named navigation of links, the open one marked for a screen reader and filled with ink", () => {
+    const markup = html(
+      createElement(ListTabs, { label: "Status", tabs, current: "approved", locale: "en" }),
+    );
+    expect(markup).toMatch(/^<nav data-part="tabs" aria-label="Status"/);
+    const links = markup.match(/<a [^>]*>/g) ?? [];
+    expect(links).toHaveLength(3);
+    expect(links.filter((link) => link.includes('aria-current="true"'))).toEqual([
+      expect.stringContaining('href="/admin/pros?status=approved"'),
+    ]);
+    expect(classesOf(links[1] ?? "")).toEqual(
+      expect.arrayContaining(["bg-panel-ink", "text-panel-raised", "border-panel-ink"]),
+    );
+    expect(classesOf(links[0] ?? "")).toEqual(
+      expect.arrayContaining(["bg-panel-raised", "border-panel-line", "hover:bg-panel-sunken"]),
+    );
+  });
+
+  it("is a 40 px chip reaching 48 px under 1024 px, with a focus ring nothing cancels", () => {
+    const markup = html(
+      createElement(ListTabs, { label: "Status", tabs, current: "pending", locale: "en" }),
+    );
+    for (const link of markup.match(/<a [^>]*>/g) ?? []) {
+      const classes = classesOf(link);
+      expect(classes).toEqual(expect.arrayContaining([...TAB.split(" "), ...TAB_REACH.split(" ")]));
+      expect(classes).toEqual(
+        expect.arrayContaining([
+          "focus-visible:outline-2",
+          "focus-visible:outline-panel-brand-ink",
+        ]),
+      );
+      expect(classes).not.toContain("outline-none");
+    }
+  });
+
+  it("says a count in tabular numerals, zero included, and none it does not know", () => {
+    const markup = html(
+      createElement(ListTabs, { label: "Status", tabs, current: "pending", locale: "en" }),
+    );
+    expect(markup).toMatch(/Pending<span class="tabular-nums [^"]*">7<\/span>/);
+    expect(markup).toMatch(/Approved<span class="tabular-nums [^"]*">0<\/span>/);
+    expect(markup).toMatch(/>Rejected<\/a>/);
+  });
+});
+
+describe("ListFact", () => {
+  it("names its fact beside it on a phone and for a screen reader only from 1024 px", () => {
+    const markup = html(element(ListFact, { label: "ZIPs" }, "12"));
+    expect(markup).toBe(
+      '<div class="flex max-w-full min-w-0 items-baseline gap-1.5 text-sm lg:block"><span class="shrink-0 text-xs text-panel-muted lg:sr-only">ZIPs</span>12</div>',
+    );
   });
 });

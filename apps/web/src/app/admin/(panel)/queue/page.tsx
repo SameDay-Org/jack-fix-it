@@ -1,10 +1,8 @@
 import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
 
 import { Badge } from "@/components/panel/badge";
 import { Button, buttonClass } from "@/components/panel/button";
-import { Count } from "@/components/panel/count";
 import { EmptyState } from "@/components/panel/empty-state";
 import { ErrorState } from "@/components/panel/error-state";
 import { Input, Label, Select } from "@/components/panel/field";
@@ -12,6 +10,7 @@ import { ListRow } from "@/components/panel/list-row";
 import { LiveRows } from "@/components/panel/live-rows";
 import { PageHeader } from "@/components/panel/page-header";
 import { PanelUpdated } from "@/components/panel/shell-slots";
+import { ListFact, ListTabs } from "@/components/panel/work-list";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { apiGet } from "@/lib/api";
@@ -23,7 +22,6 @@ import { AutoRefresh } from "./auto-refresh";
 import { ContactTimer } from "./contact-timer";
 import { FilterBar } from "./filter-bar";
 import {
-  FACT,
   FACT_AGE,
   FACT_STATUS,
   FACTS,
@@ -38,8 +36,6 @@ import {
   PAGING,
   ROW,
   ROWS,
-  TAB,
-  TAB_REACH,
   WORK,
 } from "./frame";
 import {
@@ -64,8 +60,6 @@ import {
 } from "./queue";
 import { StatusBadge } from "./status-badge";
 
-const FOCUS =
-  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink";
 const LABEL = cn(FIELD_LABEL, "text-panel-muted");
 
 /** `load`'s answer, or null when the API cannot be read. */
@@ -119,40 +113,17 @@ export default async function QueuePage({
       <AutoRefresh everyMs={queueRefreshMs()} />
       {page ? <PanelUpdated at={now.toISOString()} /> : null}
       <PageHeader title={t("admin.queue.title")} description={t("admin.queue.subtitle")} />
-      <nav
-        data-part="tabs"
-        aria-label={t("admin.queue.tabsLabel")}
-        className="flex flex-wrap gap-2"
-      >
-        {QUEUE_TABS.map((value) => {
-          const count = bucketCount(summary, value);
-          return (
-            <Link
-              key={value}
-              href={queueHref(value, filters)}
-              aria-current={value === tab ? "true" : undefined}
-              className={cn(
-                TAB,
-                TAB_REACH,
-                FOCUS,
-                "group/tab",
-                value === tab
-                  ? "border-panel-ink bg-panel-ink text-panel-raised"
-                  : "border-panel-line bg-panel-raised text-panel-ink hover:bg-panel-sunken",
-              )}
-            >
-              {t(`admin.queue.tabs.${value}`)}
-              {count === null ? null : (
-                <Count
-                  value={count}
-                  locale={locale}
-                  className="font-normal text-panel-muted group-aria-[current=true]/tab:text-panel-raised"
-                />
-              )}
-            </Link>
-          );
-        })}
-      </nav>
+      <ListTabs
+        label={t("admin.queue.tabsLabel")}
+        current={tab}
+        locale={locale}
+        tabs={QUEUE_TABS.map((value) => ({
+          key: value,
+          href: queueHref(value, filters),
+          label: t(`admin.queue.tabs.${value}`),
+          count: bucketCount(summary, value),
+        }))}
+      />
       <div data-part="work" className={WORK}>
         <FilterBar
           toggle={t("admin.queue.filters.toggle")}
@@ -289,7 +260,7 @@ export default async function QueuePage({
         ) : (
           <>
             <div data-part="list" className={LIST}>
-              {/* For the eye: each row says its facts' names itself (`Fact`). */}
+              {/* For the eye: each row says its facts' names itself (`ListFact`). */}
               <div aria-hidden data-part="head" className={cn(HEAD, "text-panel-muted")}>
                 <span className="min-w-0 flex-1">{t("admin.queue.columns.request")}</span>
                 <div className={FACTS}>
@@ -349,7 +320,7 @@ export default async function QueuePage({
                               <Badge>{t(`admin.queue.tabs.${item.bucket}`)}</Badge>
                             ) : null}
                           </div>
-                          <Fact label={t("admin.queue.columns.firstContact")}>
+                          <ListFact label={t("admin.queue.columns.firstContact")}>
                             {awaitsFirstContact(item) ? (
                               <ContactTimer
                                 createdAt={item.created_at}
@@ -367,13 +338,13 @@ export default async function QueuePage({
                                 {t("admin.queue.timer.none")}
                               </span>
                             )}
-                          </Fact>
-                          <Fact label={t("admin.queue.columns.age")} className={FACT_AGE}>
+                          </ListFact>
+                          <ListFact label={t("admin.queue.columns.age")} className={FACT_AGE}>
                             <span className="text-panel-ink tabular-nums">
                               {t(`admin.queue.age.${age.unit}`, { count: age.count })}
                             </span>
-                          </Fact>
-                          <Fact label={t("admin.queue.columns.agent")}>
+                          </ListFact>
+                          <ListFact label={t("admin.queue.columns.agent")}>
                             {item.assigned_agent ? (
                               <span className="min-w-0 break-words text-panel-ink">
                                 {item.assigned_agent.name ?? t("admin.queue.agentNoName")}
@@ -383,7 +354,7 @@ export default async function QueuePage({
                                 {t("admin.queue.unassigned")}
                               </span>
                             )}
-                          </Fact>
+                          </ListFact>
                         </div>
                       }
                     />
@@ -408,27 +379,6 @@ export default async function QueuePage({
           </>
         )}
       </div>
-    </div>
-  );
-}
-
-/**
- * One fact of a row. Its name is written beside it on a phone, where no header names the
- * columns, and kept for a screen reader from 1024 px, where the header is only for the eye.
- */
-function Fact({
-  label,
-  className,
-  children,
-}: {
-  label: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={cn(FACT, className)}>
-      <span className="shrink-0 text-xs text-panel-muted lg:sr-only">{label}</span>
-      {children}
     </div>
   );
 }
