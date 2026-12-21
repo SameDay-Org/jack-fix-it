@@ -458,10 +458,10 @@ async def staff_resend_reply(
     email: Annotated[EmailSender, Depends(get_email_sender)],
     data: SupportReplyResendIn | None = None,
 ) -> SupportReplySentOut:
-    """Tries the email of a reply again, once per call: only a `failed` one (the provider refused
-    it), or a `sending` one that waited SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS (the same try again,
-    under the same provider key, and only inside the provider's idempotency window). Past it the
-    reply is `unconfirmed` (it may have been delivered): a new send, a new attempt under a new
-    key, needs `{"confirm_may_duplicate": true}` and is audited as confirmed. The claim and its
-    audit row are committed before the email goes; the outcome is recorded after."""
+    """Sends the email of a reply again as a NEW attempt (a new provider key), once per call: only a
+    `failed` one (the provider refused it for certain), or an `unconfirmed` one (its outcome stayed
+    unknown past SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS, so it may have been delivered) with
+    `{"confirm_may_duplicate": true}`, audited as confirmed. A `sending` one younger than that
+    answers 409 `reply_sending`; the api never sends an unknown outcome again by itself. The claim
+    and its audit row are committed before the email goes; the outcome is recorded after."""
     return await replies.resend(user, ticket_id, reply_id, data, email)

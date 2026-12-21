@@ -116,9 +116,13 @@ async def test_a_reply_of_2000_characters_goes_in_and_attempts_start_at_one(
 
     attempts = await db_session.scalar(text("SELECT send_attempts FROM support_ticket_replies"))
     assert attempts == 1
-    # The attempt's first submission is stamped by the database with the row.
+    # The claim's time is stamped by the database at the statement that writes the row (its
+    # `clock_timestamp()`, never earlier than the transaction's `now()` that stamps created_at).
     assert await db_session.scalar(
-        text("SELECT attempt_submitted_at = created_at FROM support_ticket_replies")
+        text(
+            "SELECT claimed_at >= created_at AND claimed_at < created_at + interval '1 minute' "
+            "FROM support_ticket_replies"
+        )
     )
     # The claim token starts at one too (the first send is claim 1).
     assert await db_session.scalar(text("SELECT claim_seq FROM support_ticket_replies")) == 1

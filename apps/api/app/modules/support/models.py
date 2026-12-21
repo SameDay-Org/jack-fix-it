@@ -174,14 +174,13 @@ class SupportTicketReply(IdTimestampsMixin, Base):
     audit row. The writer's address is not stored here: the ticket knows it (a visitor's
     contact_email, an app user's account). `email_status` is `sending` from the moment a try is
     claimed (committed BEFORE the email goes), `sent` once the provider accepted the message,
-    `failed` when it refused it for certain; a try whose outcome is not known stays `sending`,
-    and becomes `unconfirmed` once the provider's idempotency window has passed since the
-    attempt was first submitted (`attempt_submitted_at`).
+    `failed` when it refused it for certain; a try whose outcome is not known stays `sending` and
+    is NEVER sent again by the api: after the sending timeout it counts as `unconfirmed`, and only
+    a staff member's explicit confirmation sends it again (a new attempt, a new key).
     `claim_seq` is the token of the current claim: an outcome counts only for the claim it came
     from.
-    `send_attempts` counts the tries and keys each one to the provider: a retry after a refusal
-    is a new message (new attempt), a retry of a try whose outcome is not known reuses its
-    attempt, so the provider sends it once. The idempotency key and fingerprint make a retried
+    `send_attempts` counts the tries and keys each one to the provider: every try is a new message
+    (a new attempt, a new key) dispatched once. The idempotency key and fingerprint make a retried
     send answer the first reply instead of writing a second.
     """
 
@@ -213,14 +212,15 @@ class SupportTicketReply(IdTimestampsMixin, Base):
         str_enum(ReplyEmailStatus, "email_status")
     )
     send_attempts: Mapped[int] = mapped_column(SmallInteger, server_default="1")
-    # The current attempt's FIRST submission to the provider: it bounds the retries that the
-    # provider's idempotency key still makes safe. A retry of the attempt does not move it.
-    attempt_submitted_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
     # The token of the CURRENT claim: every claim (the first send, a retry of the same attempt, a
     # new attempt) moves it by one, and a try's outcome is recorded only while its own claim is
     # still the current one, so a late answer never overwrites what a newer claim did (#797).
     claim_seq: Mapped[int] = mapped_column(Integer, server_default="1")
+    # When the current claim was made, by the database's clock at the claim's statement (not the
+    # transaction's start): how long a reply has been `sending`. A coarse clock, only used to end
+    # the wait; it never authorizes a dispatch.
+    claimed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
     idempotency_key: Mapped[uuid.UUID | None]
     idempotency_fingerprint: Mapped[str | None] = mapped_column(String(64))

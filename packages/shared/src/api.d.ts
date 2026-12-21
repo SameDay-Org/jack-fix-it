@@ -1703,12 +1703,12 @@ export interface paths {
         put?: never;
         /**
          * Send a reply whose email was not delivered again (staff)
-         * @description Tries the email of a reply again, once per call: only a `failed` one (the provider refused
-         *     it), or a `sending` one that waited SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS (the same try again,
-         *     under the same provider key, and only inside the provider's idempotency window). Past it the
-         *     reply is `unconfirmed` (it may have been delivered): a new send, a new attempt under a new
-         *     key, needs `{"confirm_may_duplicate": true}` and is audited as confirmed. The claim and its
-         *     audit row are committed before the email goes; the outcome is recorded after.
+         * @description Sends the email of a reply again as a NEW attempt (a new provider key), once per call: only a
+         *     `failed` one (the provider refused it for certain), or an `unconfirmed` one (its outcome stayed
+         *     unknown past SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS, so it may have been delivered) with
+         *     `{"confirm_may_duplicate": true}`, audited as confirmed. A `sending` one younger than that
+         *     answers 409 `reply_sending`; the api never sends an unknown outcome again by itself. The claim
+         *     and its audit row are committed before the email goes; the outcome is recorded after.
          */
         post: operations["staff_resend_reply_v1_admin_support_tickets__ticket_id__replies__reply_id__resend_post"];
         delete?: never;
@@ -8050,7 +8050,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes, then tries it again under the same key); unconfirmed: its outcome stayed unknown past the provider's retention, so it may have been delivered (a new send needs confirm_may_duplicate). */
+            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown for those minutes, so it may have been delivered (a new send needs confirm_may_duplicate). */
             email_status: components["schemas"]["ReplyEmailStatus"];
         };
         /**
@@ -8092,7 +8092,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes, then tries it again under the same key); unconfirmed: its outcome stayed unknown past the provider's retention, so it may have been delivered (a new send needs confirm_may_duplicate). */
+            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown for those minutes, so it may have been delivered (a new send needs confirm_may_duplicate). */
             email_status: components["schemas"]["ReplyEmailStatus"];
             /** @description The ticket's status after the reply: an open ticket moves to in_progress, a closed one stays closed. */
             ticket_status: components["schemas"]["TicketStatus"];

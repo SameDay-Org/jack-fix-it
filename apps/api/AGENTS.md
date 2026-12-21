@@ -443,20 +443,18 @@ them idempotent: they can run twice.
   `RESEND_ERRORS` in `integrations/email.py`, one row per documented (status, name)) or still
   `sending` (not known: a lost answer, a timeout, a 5xx, **a 409 idempotency answer**, an
   unparseable or unlisted answer; and a refusal of a RETRY, which says nothing about the first
-  submission). `POST .../replies/{id}/resend` (claim and audit row committed first, again) works
-  only from `failed` (a new attempt, a new provider key), or from a `sending` older than
-  `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS` and still inside `SUPPORT_REPLY_DEDUP_WINDOW_SECONDS`
-  (23 h by default, an hour under Resend's 24 h key retention; 24 h is the hard cap) of the
-  attempt's FIRST submission (`attempt_submitted_at`), AND with the email adapter's whole send
-  budget (`send_budget_seconds`, read from it, enforced) plus `SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS`
-  left when the provider is called (asked again there, from the database's clock, after every
-  await): the SAME key, so Resend sends it once. With less left, nothing is sent and the reply is
-  `unconfirmed`. Past the window the reply is `unconfirmed` (terminal: it may
-  have been delivered): a new send needs `{"confirm_may_duplicate": true}`, is a new attempt with
-  a new key, and its audit row says so; never automatic. A sent one is 409 `reply_already_sent`,
-  a recent `sending` one 409 `reply_sending`, an `unconfirmed` one without the flag 409
-  `reply_unconfirmed`. The provider key is `support-ticket-reply:<reply id>:<attempt>`, stable per
-  reply and attempt. A try's outcome is recorded only for its own claim (attempt AND `claim_seq`
+  submission). `POST .../replies/{id}/resend` (claim and audit row committed first, again) sends a NEW attempt
+  (a new provider key): from `failed`, or from `unconfirmed` (a `sending` older than
+  `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS`, shown and stored as such) only with
+  `{"confirm_may_duplicate": true}`, audited as confirmed. **The api never sends the same key
+  twice and never re-dispatches an unknown outcome**: a recent `sending` one is 409
+  `reply_sending`, an `unconfirmed` one without the flag 409 `reply_unconfirmed`, a sent one 409
+  `reply_already_sent`. A dispatch must start within `SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS`
+  of its request by the process's monotonic clock (checked as the last statement before the
+  provider call), and the provider call is capped (4 x `RESEND_TIMEOUT_SECONDS`), so a `sending`
+  older than the timeout has no dispatch in flight (`Settings` checks the inequality at startup);
+  the database's clock only ends the wait, it never authorizes a dispatch. The provider key is
+  `support-ticket-reply:<reply id>:<attempt>`. A try's outcome is recorded only for its own claim (attempt AND `claim_seq`
   token, moved by every claim): a late answer of an older claim never overwrites a newer one,
   and every UPDATE of the reply row carries that guard (a test fails on any other). The full
   state x event table is in `support/replies.py`.

@@ -9,42 +9,42 @@
   the reply is still allowed) and the audit rows are written and COMMITTED first, the reply
   already `sending`; only then does the email go, and its outcome is recorded after. A rolled-back
   reply, or an audit row that failed, never leaves a message behind.
-- One send at a time, durably, and never a second copy by itself: `sending` is a claim any other
-  request sees. The outcome of a try is `sent` (the provider accepted it), `failed` (a 4xx whose
-  documented error name PROVES it was not accepted: `integrations.email.RESEND_ERRORS`) or still
-  `sending`: not known (a lost answer, a timeout, a 5xx, a 409 idempotency answer, an unparseable
-  or unlisted answer). A refusal of a RETRY of an unknown attempt is itself unknown: the earlier
-  submission may have been accepted. The state machine, state x event -> next (email sent?):
-  see the PR of #775 and the table below.
-    sending, first try ok -> sent | refused -> failed | unknown -> sending
-    failed,  resend       -> sending, NEW attempt (new key), email   (certain: not sent before)
-    sending, resend < SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS since the claim -> 409, no email
-    sending, resend, older, inside SUPPORT_REPLY_DEDUP_WINDOW_SECONDS of the attempt's FIRST
-             submission -> same attempt, SAME key, email (the provider sends a key once);
-             ok -> sent | refused or unknown -> sending (still unknown)
-    sending, resend, past the window -> unconfirmed (terminal), 409, no email
-    unconfirmed, resend without confirm_may_duplicate -> 409, no email
-    unconfirmed, resend with it -> sending, NEW attempt (new key), email, audited as confirmed
-    sent, resend -> 409, no email
+- One dispatch per attempt, ever: THE API NEVER SENDS THE SAME KEY TWICE. Every try is a new
+  attempt with a new provider key (`support-ticket-reply:<reply id>:<attempt>`), claimed
+  (committed, `sending`) BEFORE its single provider call. Its outcome is `sent` (the provider
+  accepted it), `failed` (a 4xx whose documented error name PROVES it was not accepted:
+  `integrations.email.RESEND_ERRORS`) or still `sending`: not known (a lost answer, a timeout, a
+  5xx, a 409 idempotency answer, an unparseable or unlisted answer). There is no automatic retry
+  of an unknown outcome: it is never re-dispatched.
+  State x event -> next state (email sent?):
+    (new reply)  first send ok                   -> sent        (yes, key :1)
+    (new reply)  first send refused (documented) -> failed      (no, certain)
+    (new reply)  unknown outcome                 -> sending     (maybe)
+    (new reply)  dispatch could not start within the limit -> sending (no, nothing left)
+    sending      resend, claim younger than SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS
+                                                 -> 409 reply_sending (no)
+    sending      resend, claim older             -> unconfirmed (stored now), then as below
+    unconfirmed  resend without confirm_may_duplicate -> 409 reply_unconfirmed (no)
+    unconfirmed  resend with confirm_may_duplicate    -> sending, NEW attempt, new key (yes: may
+                                                  duplicate; audited as confirmed)
+    failed       resend                          -> sending, NEW attempt, new key (yes: safe,
+                                                  the last was refused for certain)
+    sent         resend                          -> 409 reply_already_sent (no)
   Every resend runs under the reply's row lock with the status read again under it, and commits
   its claim and audit row before any email.
-- A same-key retry must be RECEIVED while the provider still knows the key, not merely decided on
-  in time. Two checks ask the same question, `_no_time_for_a_retry`: is the time the key has left
-  (attempt_submitted_at + SUPPORT_REPLY_DEDUP_WINDOW_SECONDS - now, by the database's clock AT THAT
-  CALL) less than the adapter's whole send budget (`send_budget_seconds`, read from the sender)
-  plus SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS? The first, in `resend`, before the claim. The second
-  is the one that counts: in `_deliver`, immediately before the provider call, after every await
-  (the claim's commit, the locks, the audit row). If there is no time, nothing is sent: the reply
-  becomes `unconfirmed` (terminal) and answers 409 `reply_unconfirmed`. The adapter makes one
-  request per send and no internal retry, and caps the whole send at its budget.
-- A claim is (attempt, token): every claim, the first send, a retry of the same attempt and a new
-  attempt, moves `claim_seq` by one. A try's outcome is recorded only while its own claim is still
-  the current one (a compare-and-set on both); once a newer claim exists, a late answer of an older
-  one, whatever it says (a refusal and a delivery alike), is dropped and logged, and nothing it
-  says changes the newer claim's state. So a delayed first refusal cannot unlock a new key while a
-  same-attempt retry is in flight. Every UPDATE of the row (`claim_attempt`, `mark_unconfirmed`,
-  `finish_attempt`) carries that guard: `tests/test_support_reply_claim_guard.py` fails on any
-  other.
+- Why a `sending` older than the timeout has no dispatch in flight (so confirming it cannot race
+  it): a dispatch must START within SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS of the request that
+  claimed it, by the PROCESS's monotonic clock, read from before the claim's first statement to
+  the line before the provider call with no await between that check and the call (`_deliver`);
+  later, nothing is sent. The provider call itself is capped by the adapter (4 x
+  RESEND_TIMEOUT_SECONDS, enforced). Settings checks at startup that the sending timeout is more
+  than start limit + that cap + SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS. The database's clock only
+  ends the wait (`claimed_at`, taken at the claim's statement); it never authorizes a dispatch.
+- A claim is (attempt, token): every claim moves `claim_seq` by one, and a try's outcome is
+  recorded only while its own claim is still the current one (a compare-and-set on both): a late
+  answer of an older claim is dropped and logged and never touches a newer claim's state. Every
+  UPDATE of the row (`claim_attempt`, `mark_unconfirmed`, `finish_attempt`) carries that guard:
+  `tests/test_support_reply_claim_guard.py` fails on any other.
 - The ticket's row is locked first (as a status change does), so replies to one ticket and a
   status change run one after the other. Then the staff member's budget is locked (an advisory
   transaction lock keyed by the staff id), so the limits are counted and the reply inserted one
@@ -65,7 +65,9 @@ Never logged: the body, the address. Logs carry the ids and the email status.
 """
 
 import logging
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
@@ -130,8 +132,7 @@ class ReplyConfig:
     max_per_ticket: int
     daily_limit_per_staff: int
     sending_timeout: timedelta  # how long an unknown outcome waits before a resend
-    dedup_window: timedelta  # how long we trust the provider to keep an idempotency key
-    dispatch_margin: timedelta  # kept on top of a send's own budget before the window's end
+    dispatch_start_limit: timedelta  # a dispatch must start this soon after its request began
     sender: SenderIdentity  # the email's footer
 
     @classmethod
@@ -141,8 +142,9 @@ class ReplyConfig:
             max_per_ticket=settings.support_reply_max_per_ticket,
             daily_limit_per_staff=settings.support_reply_daily_limit_per_staff,
             sending_timeout=timedelta(seconds=settings.support_reply_sending_timeout_seconds),
-            dedup_window=timedelta(seconds=settings.support_reply_dedup_window_seconds),
-            dispatch_margin=timedelta(seconds=settings.support_reply_dispatch_margin_seconds),
+            dispatch_start_limit=timedelta(
+                seconds=settings.support_reply_dispatch_start_limit_seconds
+            ),
             sender=SenderIdentity.from_settings(settings),
         )
 
@@ -162,7 +164,7 @@ class _Delivery(StrEnum):
     SENT = "sent"
     REFUSED = "refused"  # the provider answered no, for certain
     UNKNOWN = "unknown"  # no answer, or a server error: it may have gone out
-    NO_TIME = "no_time"  # a same-key retry was NOT sent: the provider's key is about to expire
+    NOT_STARTED = "not_started"  # the dispatch could not start in time: NOTHING was sent
 
 
 @dataclass(frozen=True)
@@ -173,9 +175,16 @@ class _Recipient:
 
 
 class SupportReplyService:
-    def __init__(self, session: AsyncSession, config: ReplyConfig) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        config: ReplyConfig,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._session = session
         self._config = config
+        self._monotonic = monotonic  # the process's clock, the only one that authorizes a dispatch
         self._tickets = SupportTicketRepository(session)
         self._replies = SupportReplyRepository(session)
         self._users = UserService(session)
@@ -190,6 +199,7 @@ class SupportReplyService:
         email: EmailSender,
     ) -> Replied:
         """Stores the reply, audited, commits, then sends it; see the module doc."""
+        started = self._monotonic()  # before the claim's first statement: see `_deliver`
         ticket = await self._tickets.get_for_update(ticket_id)
         if ticket is None:
             raise TicketNotFoundError
@@ -253,7 +263,13 @@ class SupportReplyService:
         # Only now, with the reply committed and claimed (`sending`), does the email go.
         ticket_id = ticket.id
         await self._send_and_record(
-            reply_id, topic, data.body, recipient, claim=Claim(attempt=1, seq=1), email=email
+            reply_id,
+            topic,
+            data.body,
+            recipient,
+            claim=Claim(attempt=1, seq=1),
+            email=email,
+            started=started,
         )
         out = await self._sent_out(ticket_id, reply_id)
         logger.info(
@@ -276,9 +292,13 @@ class SupportReplyService:
         data: SupportReplyResendIn | None,
         email: EmailSender,
     ) -> SupportReplySentOut:
-        """Tries the email of a reply again, once per call, by the table in the module doc: the
-        status read under the reply's row lock decides, and the claim and its audit row are
-        committed BEFORE the email goes."""
+        """Sends the reply's email again as a NEW attempt (a new provider key), once per call, by
+        the table in the module doc: from `failed` (the last try was refused for certain), or from
+        `unconfirmed` (an unknown outcome that has outlived its dispatch) with the staff member's
+        explicit confirmation. The status read under the reply's row lock decides, and the claim
+        and its audit row are committed BEFORE the email goes. An unknown outcome is never
+        re-dispatched under its old key."""
+        started = self._monotonic()  # before the claim's first statement: see `_deliver`
         confirm = data is not None and data.confirm_may_duplicate
         reply = await self._replies.get_for_update(reply_id)
         if reply is None or reply.ticket_id != ticket_id:
@@ -291,26 +311,22 @@ class SupportReplyService:
         if status is ReplyEmailStatus.SENT:
             await self._session.rollback()
             raise ReplyAlreadySentError
-        if status is ReplyEmailStatus.SENDING and await self._no_time_for_a_retry(reply.id, email):
-            # Too late for a same-key retry (the window is over, or its end is nearer than one
-            # send can take): a retry could send again. The reply is final. (The same question
-            # is asked again, fresh, right before the provider call: see `_deliver`.)
+        if status is ReplyEmailStatus.SENDING:
+            stale = await self._replies.stale_sending([reply.id], self._config.sending_timeout)
+            if reply.id not in stale:
+                await self._session.rollback()
+                raise ReplySendingError
+            # An unknown outcome older than any dispatch of it can be: not confirmed.
             if not await self._replies.mark_unconfirmed(reply.id, seen):
                 await self._session.rollback()
                 raise ReplySendingError  # the claim moved under us: someone else is sending
             status = ReplyEmailStatus.UNCONFIRMED
-        retry_of_unknown = False
         confirmed_duplicate = False
         if status is ReplyEmailStatus.UNCONFIRMED:
             if not confirm:
                 await self._session.commit()  # keeps the transition
                 raise ReplyUnconfirmedError
             confirmed_duplicate = True  # a new attempt, on the staff member's explicit word
-        elif status is ReplyEmailStatus.SENDING:
-            if not await self._replies.sending_is_stale(reply.id, self._config.sending_timeout):
-                await self._session.rollback()
-                raise ReplySendingError
-            retry_of_unknown = True  # the same attempt again: the same provider key
         ticket = await self._tickets.get(ticket_id)
         if ticket is None:  # pragma: no cover - a reply always has its ticket
             await self._session.rollback()
@@ -321,15 +337,13 @@ class SupportReplyService:
             await self._session.rollback()
             raise
         body, topic = reply.body, ticket.topic
-        # A refusal is a new message (a new attempt); an unknown outcome is the same one again.
-        claim = await self._replies.claim_attempt(reply.id, seen, new_attempt=not retry_of_unknown)
+        claim = await self._replies.claim_attempt(reply.id, seen)
         if claim is None:
             await self._session.rollback()
             raise ReplySendingError  # the claim moved under us: someone else is sending
-        attempt = claim.attempt
         after: dict[str, str | int | bool | None] = {
             "reply_id": str(reply.id),
-            "attempt": attempt,
+            "attempt": claim.attempt,
             "email_status": ReplyEmailStatus.SENDING.value,
         }
         if confirmed_duplicate:
@@ -347,13 +361,7 @@ class SupportReplyService:
             raise ForbiddenError from None
         await self._session.commit()
         await self._send_and_record(
-            reply_id,
-            topic,
-            body,
-            recipient,
-            claim=claim,
-            email=email,
-            retry_of_unknown=retry_of_unknown,
+            reply_id, topic, body, recipient, claim=claim, email=email, started=started
         )
         out = await self._sent_out(ticket_id, reply_id)
         logger.info(
@@ -362,7 +370,7 @@ class SupportReplyService:
                 "ticket_id": str(ticket_id),
                 "reply_id": str(reply_id),
                 "staff_id": str(staff.id),
-                "attempt": attempt,
+                "attempt": claim.attempt,
                 "email_status": out.email_status.value,
             },
         )
@@ -440,27 +448,16 @@ class SupportReplyService:
         *,
         claim: Claim,
         email: EmailSender,
-        retry_of_unknown: bool = False,
+        started: float,
     ) -> None:
-        """One try of the email, whose claim is already committed, and its outcome recorded:
-        `sent`, `failed` (refused for certain) or left `sending` (not known). A refusal of a
-        RETRY of an attempt whose earlier submission has an unknown outcome proves nothing about
-        that earlier one: it stays `sending`. The outcome is recorded only while `claim` is still
-        the current claim (a compare-and-set): when a newer claim exists, whatever this try's
-        answer says (a refusal included: it says nothing about a retry in flight) is dropped."""
+        """The one dispatch of the claimed try, and its outcome recorded: `sent`, `failed`
+        (refused for certain) or left `sending` (not known, or not started in time). Recorded
+        only while `claim` is still the current claim (a compare-and-set): a late answer of an
+        older claim is dropped."""
         delivery = await self._deliver(
-            reply_id, topic, body, recipient, claim.attempt, email, same_key_retry=retry_of_unknown
+            reply_id, topic, body, recipient, claim.attempt, email, started
         )
-        if delivery is _Delivery.NO_TIME:
-            # Nothing was sent. The same-key retry cannot be made safely any more: final.
-            marked = await self._replies.mark_unconfirmed(reply_id, claim)
-            await self._session.commit()
-            logger.info(
-                "support_reply_retry_dropped_at_deadline",
-                extra={"reply_id": str(reply_id), "attempt": claim.attempt, "marked": marked},
-            )
-            raise ReplyUnconfirmedError if marked else ReplySendingError
-        if delivery is _Delivery.UNKNOWN or (delivery is _Delivery.REFUSED and retry_of_unknown):
+        if delivery in (_Delivery.UNKNOWN, _Delivery.NOT_STARTED):
             return
         outcome = ReplyEmailStatus.SENT if delivery is _Delivery.SENT else ReplyEmailStatus.FAILED
         if not await self._replies.finish_attempt(reply_id, claim, outcome):
@@ -475,16 +472,6 @@ class SupportReplyService:
             )
         await self._session.commit()
 
-    async def _no_time_for_a_retry(self, reply_id: uuid.UUID, email: EmailSender) -> bool:
-        """Whether a same-key retry can no longer be made safely: the time the provider's key has
-        left, read from the database's clock NOW, is less than one send's whole budget (the
-        adapter's own cap, read from it) plus the margin. A retry must be RECEIVED while the
-        provider still knows the key, not merely be decided on in time. A reply that is gone
-        counts as no time."""
-        left = await self._replies.dedup_time_left(reply_id, self._config.dedup_window)
-        needed = timedelta(seconds=email.send_budget_seconds) + self._config.dispatch_margin
-        return left is None or left < needed
-
     async def _deliver(
         self,
         reply_id: uuid.UUID,
@@ -493,16 +480,14 @@ class SupportReplyService:
         recipient: _Recipient,
         attempt: int,
         email: EmailSender,
-        *,
-        same_key_retry: bool = False,
+        started: float,
     ) -> _Delivery:
-        """One try of the email. A failure is logged with the ids only.
+        """The provider call of a claimed try. A failure is logged with the ids only.
 
-        A same-key retry is dispatched only if, by the database's clock NOW (after every await
-        since the decision: the claim's commit, the locks, the audit row), the provider's key
-        still has the send budget plus the margin left; otherwise nothing is sent (NO_TIME)."""
-        if same_key_retry and await self._no_time_for_a_retry(reply_id, email):
-            return _Delivery.NO_TIME
+        The dispatch must START within the start limit of `started`, the process's monotonic time
+        from before the claim's first statement: the check is the last statement before the call,
+        with no await between them. Later, nothing is sent (NOT_STARTED): a `sending` older than
+        the timeout then has no dispatch in flight, which is what makes confirming it safe."""
         content = ticket_reply_email(
             recipient.locale,
             topic,
@@ -510,6 +495,12 @@ class SupportReplyService:
             sender=self._config.sender,
             about_account=recipient.about_account,
         )
+        if self._monotonic() - started > self._config.dispatch_start_limit.total_seconds():
+            logger.warning(
+                "support_reply_dispatch_not_started",
+                extra={"reply_id": str(reply_id), "attempt": attempt},
+            )
+            return _Delivery.NOT_STARTED
         try:
             await email.send(
                 recipient.email,
@@ -545,9 +536,9 @@ class SupportReplyService:
     async def _outs(self, replies: list[SupportTicketReply]) -> list[SupportReplyOut]:
         """The replies as the panel shows them: the author's first name and current role."""
         authors = {reply.staff_user_id for reply in replies}
-        # A `sending` past the provider's retention is shown as what it is: not confirmed.
-        expired = await self._replies.expired_unknowns(
-            {reply.id for reply in replies}, self._config.dedup_window
+        # A `sending` older than the sending timeout is shown as what it is: not confirmed.
+        expired = await self._replies.stale_sending(
+            {reply.id for reply in replies}, self._config.sending_timeout
         )
         names = await self._users.first_names(authors)
         roles: dict[uuid.UUID, UserRole] = {}

@@ -42,6 +42,10 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
     "profile_photo_copy_timeout_seconds": None,
 }
 
+# The email adapter's budget for one send: httpx applies its timeout to connect, write, read and
+# pool separately, so one send can take this many timeouts (and the adapter caps the whole of it).
+RESEND_HTTP_PHASES: Final = 4
+
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
 
@@ -771,21 +775,19 @@ class Settings(BaseSettings):
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
     support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
-    # Seconds a reply may stay `sending` (an email whose outcome is not known) before staff may
-    # try it again, with the same provider key: the provider sends that key once, for 24 hours.
-    # More than the provider's timeout (RESEND_TIMEOUT_SECONDS) and a request's whole send.
+    # An email whose outcome is not known is NEVER sent again by the api: its reply stays
+    # `sending`, and once it has been so for this many seconds it counts as `unconfirmed`: the
+    # only way to send it again is a staff member's explicit confirmation (a new attempt, a new
+    # provider key). The api's coarse clock: it never authorizes a dispatch, only ends the wait.
     support_reply_sending_timeout_seconds: int = Field(default=300, gt=0)
-    # Seconds the provider keeps an idempotency key (Resend: 24 hours). A try whose outcome is
-    # unknown is retried only inside it, counted from the attempt's first submission; after it a
-    # same-key retry would send again, so the reply becomes `unconfirmed` instead.
-    # The window is counted from OUR claim, which is never later than the provider first seeing the
-    # key, so it ends no later than the provider's 24 hours; the default sits an hour below that
-    # on purpose (clock skew, the claim-to-dispatch gap), and `le` is the hard cap: a longer window
-    # would retry under a key the provider forgot.
-    support_reply_dedup_window_seconds: int = Field(default=82_800, gt=0, le=86_400)
-    # A same-key retry is sent only while the window still has, at the moment of the provider
-    # call, the email adapter's whole send budget plus this margin left: the retry must be
-    # RECEIVED before the provider forgets the key, not merely decided on in time.
+    # A dispatch must START within this many seconds of the request that claimed it, measured with
+    # the process's monotonic clock from before the claim's first statement to the line before the
+    # provider call; later, nothing is sent (the reply then becomes `unconfirmed` by itself). With
+    # the send's own cap (4 x RESEND_TIMEOUT_SECONDS) it bounds the life of a dispatch, so a
+    # `sending` older than the timeout above has none in flight: see the check below.
+    support_reply_dispatch_start_limit_seconds: int = Field(default=30, gt=0)
+    # Safety time kept between the longest life of a dispatch and the moment a `sending` reply may
+    # count as `unconfirmed`.
     support_reply_dispatch_margin_seconds: int = Field(default=60, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
@@ -863,6 +865,25 @@ class Settings(BaseSettings):
     # Status reads one pro may make per window (#524): each one is a Stripe read.
     payouts_status_limit: int = Field(default=30, gt=0)
     payouts_status_window_seconds: int = Field(default=600, gt=0)
+
+    @model_validator(mode="after")
+    def _a_sending_reply_outlives_its_dispatch(self) -> Self:
+        """The invariant that makes a `sending` reply older than the timeout safe to resend: no
+        dispatch of it can still be in flight. A dispatch starts within the start limit and the
+        provider call is capped at the send budget, so
+        timeout > start limit + send budget + margin is checked here, at startup (#797)."""
+        longest_dispatch = (
+            self.support_reply_dispatch_start_limit_seconds
+            + RESEND_HTTP_PHASES * self.resend_timeout_seconds
+            + self.support_reply_dispatch_margin_seconds
+        )
+        if self.support_reply_sending_timeout_seconds <= longest_dispatch:
+            raise ValueError(
+                "SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS must be more than "
+                "SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS + 4 x RESEND_TIMEOUT_SECONDS + "
+                f"SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS ({longest_dispatch:g} seconds)"
+            )
+        return self
 
     @field_validator("database_url")
     @classmethod

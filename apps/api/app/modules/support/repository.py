@@ -284,39 +284,23 @@ class SupportReplyRepository:
             )
         )
 
-    async def sending_is_stale(self, reply_id: uuid.UUID, waited: timedelta) -> bool:
-        """Whether the reply has been `sending` longer than `waited`, by the database's clock
-        (its claim set updated_at)."""
-        statement = select(SupportTicketReply.updated_at < func.now() - waited).where(
-            SupportTicketReply.id == reply_id
-        )
-        return bool(await self._session.scalar(statement))
-
-    async def expired_unknowns(
-        self, reply_ids: Collection[uuid.UUID], window: timedelta
+    async def stale_sending(
+        self, reply_ids: Collection[uuid.UUID], waited: timedelta
     ) -> set[uuid.UUID]:
-        """The replies still `sending` whose current attempt was first submitted more than
-        `window` ago, by the database's clock: past the provider's idempotency retention, a retry
-        under the same key would send again."""
+        """The replies that have been `sending` for more than `waited`, by the database's clock
+        AT THIS CALL (clock_timestamp, not the transaction's start: a long transaction must never
+        make a reply look younger than it is... nor older: both claim and read use the statement's
+        own time). Past the sending timeout a reply has no dispatch in flight (the start limit
+        and the send's cap are shorter: checked at startup), so it counts as `unconfirmed`. A
+        coarse clock: it only ends the wait, it never authorizes a dispatch."""
         if not reply_ids:
             return set()
         statement = select(SupportTicketReply.id).where(
             SupportTicketReply.id.in_(reply_ids),
             SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
-            SupportTicketReply.attempt_submitted_at < func.now() - window,
+            SupportTicketReply.claimed_at < func.clock_timestamp() - waited,
         )
         return set((await self._session.scalars(statement)).all())
-
-    async def dedup_time_left(self, reply_id: uuid.UUID, window: timedelta) -> timedelta | None:
-        """How long the provider will still keep the idempotency key of the reply's CURRENT
-        attempt, by the database's clock AT THIS CALL: `attempt_submitted_at + window - now()`.
-        Negative once it is past; None when there is no such reply. Always read fresh, right before
-        the decision that depends on it: it is the one clock read that gates a same-key retry."""
-        statement = select(SupportTicketReply.attempt_submitted_at + window - func.now()).where(
-            SupportTicketReply.id == reply_id
-        )
-        left = await self._session.scalar(statement)
-        return left if isinstance(left, timedelta) else None
 
     async def mark_unconfirmed(self, reply_id: uuid.UUID, seen: Claim) -> bool:
         """sending -> unconfirmed (terminal), only while `seen`, the claim the caller read under
@@ -334,22 +318,12 @@ class SupportReplyRepository:
         )
         return bool(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
 
-    async def claim_attempt(
-        self, reply_id: uuid.UUID, seen: Claim, *, new_attempt: bool
-    ) -> Claim | None:
-        """Claims a try of the reply's email: status `sending`, a new claim token, and the attempt
-        number that keys it to the provider (one more after a refusal, the same one again when the
-        outcome of the last is not known). Only while `seen`, the claim the caller read under the
-        row's lock, is still the current one; None when it is not. The caller commits BEFORE the
-        email goes."""
-        values: dict[str, object] = {
-            "email_status": ReplyEmailStatus.SENDING,
-            "claim_seq": SupportTicketReply.claim_seq + 1,
-        }
-        if new_attempt:
-            values["send_attempts"] = SupportTicketReply.send_attempts + 1
-            # The first submission of THIS attempt; a retry of it never moves it.
-            values["attempt_submitted_at"] = func.now()
+    async def claim_attempt(self, reply_id: uuid.UUID, seen: Claim) -> Claim | None:
+        """Claims a NEW try of the reply's email: status `sending`, the next attempt number (the
+        provider's key: every try is a new message, dispatched once) and a new claim token, with
+        the claim's time taken at this statement. Only while `seen`, the claim the caller read
+        under the row's lock, is still the current one; None when it is not. The caller commits
+        BEFORE the email goes."""
         statement = (
             update(SupportTicketReply)
             .where(
@@ -357,7 +331,13 @@ class SupportReplyRepository:
                 SupportTicketReply.send_attempts == seen.attempt,
                 SupportTicketReply.claim_seq == seen.seq,
             )
-            .values(**values, updated_at=func.now())
+            .values(
+                email_status=ReplyEmailStatus.SENDING,
+                send_attempts=SupportTicketReply.send_attempts + 1,
+                claim_seq=SupportTicketReply.claim_seq + 1,
+                claimed_at=func.clock_timestamp(),
+                updated_at=func.now(),
+            )
             .returning(SupportTicketReply.send_attempts, SupportTicketReply.claim_seq)
             .execution_options(synchronize_session=False)
         )

@@ -12,7 +12,7 @@ from typing import Final, Protocol
 import httpx
 from starlette.requests import Request
 
-from app.config import Settings
+from app.config import RESEND_HTTP_PHASES, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -96,13 +96,6 @@ def is_certain_refusal(response: httpx.Response) -> bool:
 
 
 class EmailSender(Protocol):
-    @property
-    def send_budget_seconds(self) -> float:
-        """The most wall-clock time one `send` can take before it gives up, an enforced cap (the
-        adapter's total HTTP time, retries included: it makes none). A caller that must know a
-        send is over by a deadline reads it from here, never from a constant."""
-        ...
-
     async def send(
         self,
         to: str,
@@ -119,11 +112,6 @@ class EmailSender(Protocol):
         goes to that address instead of the sender's (#775): an address the server chose, never
         one a user typed."""
         ...
-
-
-# httpx applies `timeout` to each of connect, write, read and pool separately: the worst case of
-# an unbounded trickle is more than one `timeout`, so the whole send is capped on top of it.
-HTTP_PHASES: Final = 4
 
 
 class ResendEmailSender:
@@ -143,8 +131,9 @@ class ResendEmailSender:
     @property
     def send_budget_seconds(self) -> float:
         """The cap on one `send`: every HTTP phase's timeout in turn. There is no internal retry
-        (one request per call), so this is the whole time a call can take; it is enforced."""
-        return HTTP_PHASES * self._timeout
+        (one request per call), so this is the whole time a call can take; it is enforced, and
+        `Settings` checks at startup that a reply's `sending` timeout outlives it."""
+        return RESEND_HTTP_PHASES * self._timeout
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ResendEmailSender":

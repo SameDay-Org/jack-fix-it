@@ -486,19 +486,17 @@ timeout, an unreachable provider, a server error, a 409 idempotency answer (anot
 the key, or it was used with another payload: the message may have gone out), or anything the api
 does not recognise. Only a documented 4xx that proves the message was not accepted (a validation
 error, a bad key, a quota, a rate limit: `RESEND_ERRORS` in `app/integrations/email.py`) makes it
-`failed`, and a refusal of a retry proves nothing about the first try. Resend refuses a `sending`
-reply until it has waited that long (keep it above `RESEND_TIMEOUT_SECONDS`), then tries it again
-under the same provider key, which Resend keeps for 24 hours and sends once.
-`SUPPORT_REPLY_DEDUP_WINDOW_SECONDS` (82800, 23 hours, and never more than 86400: the api refuses a
-larger value) is how long the api trusts that retention, counted from the attempt's first
-submission; the default sits an hour under the provider's 24 on purpose. A same-key retry is also
-sent only if, at the moment of the provider call, the window still has one send's whole time budget
-(the email adapter's own cap, four times `RESEND_TIMEOUT_SECONDS`) plus
-`SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS` (60) left: it must be received before the provider forgets
-the key, not merely decided on in time. If it is not, nothing is sent and the reply is
-`unconfirmed`. After the window a same-key retry would send again, so the reply becomes `unconfirmed` (it may
-have been delivered, nothing can tell) and staff must confirm (`confirm_may_duplicate`) to send it
-again as a new attempt, which can reach the writer twice.
+`failed`, and staff may send a `failed` reply again at once (a new attempt, a new provider key).
+The api **never sends a `sending` reply again by itself**: there is no automatic retry. Once a
+reply has been `sending` for this many seconds it counts as `unconfirmed` (it may have been
+delivered; nothing can tell), and the only way to send it again is a staff member's explicit
+confirmation (`confirm_may_duplicate`), a new attempt with a new key that can reach the writer
+twice. Two more settings make "older than the timeout" safe: a dispatch must start within
+`SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS` (30) of its request, by the api process's own clock,
+or nothing is sent (the reply then becomes `unconfirmed` by itself), and the email call itself is
+capped at four times `RESEND_TIMEOUT_SECONDS`; `SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS` (60) is the
+safety time on top, and the api refuses to start unless the sending timeout is more than the start
+limit, that cap and the margin together (with the defaults 30 + 20 + 60 = 110 s against 300 s).
 
 `CLIENT_IP_HEADER` must be `x-real-ip` on Railway. Railway's edge replaces any `X-Forwarded-For`
 a client sends, but the number of its entries is not fixed, an entry after the first can come from

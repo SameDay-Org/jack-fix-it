@@ -226,9 +226,9 @@ class SupportReplyOut(_Out):
     email_status: ReplyEmailStatus = Field(
         description="sent: the email was accepted by the provider; failed: the provider refused "
         "it, try again (POST .../resend); sending: a try is in flight or its outcome is not "
-        "known (resend is refused for a few minutes, then tries it again under the same key); "
-        "unconfirmed: its outcome stayed unknown past the provider's retention, so it may have "
-        "been delivered (a new send needs confirm_may_duplicate)."
+        "known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown "
+        "for those minutes, so it may have been delivered (a new send needs "
+        "confirm_may_duplicate)."
     )
 
 
