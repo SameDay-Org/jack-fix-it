@@ -18,8 +18,9 @@ const classesOf = (markup: string): string[] =>
 
 describe("the panel's page width (PAGE_WIDTH)", () => {
   it("is centred, as wide as the area beside the sidebar up to 1680 px, its margins growing", () => {
+    // 420 spacing steps: 1680 px, and bigger with the page on a wide screen.
     expect(PAGE_WIDTH.split(" ")).toEqual(
-      expect.arrayContaining(["mx-auto", "w-full", "max-w-[1680px]"]),
+      expect.arrayContaining(["mx-auto", "w-full", "max-w-420"]),
     );
     // 16 px on a phone and 32 px from 768 px, as the panel's margins always were; then wider.
     expect(PAGE_WIDTH.split(" ")).toEqual(

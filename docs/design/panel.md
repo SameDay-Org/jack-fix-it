@@ -60,7 +60,8 @@ exactly a 16 px line of text.
 ### The page's width, and a wide screen
 
 Every page sits in one box the layout draws around it (`PAGE_WIDTH`, `components/panel/detail.tsx`):
-centred in the area beside the sidebar, as wide as that area up to 1680 px, with a gutter of
+centred in the area beside the sidebar, as wide as that area up to 1680 px (`max-w-420`, which
+grows with the page on a wide screen, below), with a gutter of
 16 px on a phone, 32 px from 768 px, 48 px from 1280 px and 64 px from 1536 px. A page never caps
 its own root (`max-w-3xl` … `max-w-7xl`); a paragraph keeps `max-w-prose` inside it.
 
