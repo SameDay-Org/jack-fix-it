@@ -47,6 +47,8 @@ jest.mock("expo-router", () => ({
   useLocalSearchParams: jest.fn(() => ({})),
   // The router is idle: a card opens on its first tap (a test that taps twice says otherwise).
   unstable_useIsNavigating: jest.fn(() => false),
+  // The screen's capture block (#487): run by hand where a test focuses the screen.
+  useFocusEffect: jest.fn(),
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
@@ -189,14 +191,14 @@ describe("PaymentCardSheet", () => {
     await act(() => settle());
 
     expect(cachedWallet(client)).toEqual(["pm_visa", "pm_master*", "pm_amex"]);
-    expect(announce).toHaveBeenCalledWith("Mastercard ending 4444 is now your default");
+    expect(announce).toHaveBeenCalledWith("Default card updated");
     expect(toast()).toBeNull();
   });
 
   it.each([
     [
       new ApiError(500, "internal_error"),
-      "We couldn't make Mastercard ending 4444 your default. Try again in a moment.",
+      "We couldn't make that card your default. Try again in a moment.",
     ],
     [
       new ApiError(503, "payments_unavailable"),
@@ -252,12 +254,85 @@ describe("PaymentCardSheet", () => {
     await waitFor(() => expect(cachedWallet(client)).toEqual(["pm_visa*", "pm_amex"]));
   });
 
+  // A card's brand, last four or expiry, or an amount.
+  const CARD_DATA = /visa|mastercard|american express|amex|\d{4}|\d{2}[ /]\d{2}|\$/i;
+
+  it.each(["pm_visa", "pm_master", "pm_amex"])(
+    "the Delete question for %s carries no card data: Android draws it outside the capture block (#487)",
+    async (id) => {
+      await openCard(id);
+
+      await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
+
+      // Everything the native dialog shows: its title, its message and its buttons.
+      const shown = alert.mock.calls.flatMap(([title, message, choices]) => [
+        title,
+        message ?? "",
+        ...((choices ?? []) as AlertButton[]).map((choice) => choice.text ?? ""),
+      ]);
+      expect(shown.length).toBeGreaterThan(2);
+      for (const text of shown) expect(text).not.toMatch(CARD_DATA);
+    },
+  );
+
+  // The answer can land once the protected sheet and wallet are gone; TalkBack may display what
+  // it speaks, and the toast host is app-wide (#487).
+  const changeLeftBehind = async (action: "setDefault" | "delete", answer: Promise<unknown>) => {
+    if (action === "setDefault") post.mockReturnValue(answer);
+    else remove.mockReturnValue(answer);
+    const { view } = await openCard("pm_master");
+    if (action === "setDefault") {
+      await fireEvent.press(screen.getByRole("button", { name: "Set as default" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    } else {
+      await confirmDelete();
+      await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    }
+    await view.unmount();
+    announce.mockClear();
+  };
+
+  it.each(["setDefault", "delete"] as const)(
+    "%s: a success that lands after the sheet left is announced with no card data (#487)",
+    async (action) => {
+      const answer = deferred<unknown>();
+      await changeLeftBehind(action, answer.promise);
+
+      await act(async () =>
+        answer.resolve(action === "setDefault" ? serverSetsDefault("pm_master") : undefined),
+      );
+      await act(() => settle());
+
+      expect(announce.mock.calls.flat()).toEqual([
+        action === "setDefault" ? "Default card updated" : "Card deleted",
+      ]);
+    },
+  );
+
+  it.each(["setDefault", "delete"] as const)(
+    "%s: a failure that lands after the sheet left says no card data (#487)",
+    async (action) => {
+      const answer = deferred<unknown>();
+      await changeLeftBehind(action, answer.promise);
+
+      await act(async () => answer.reject(new ApiError(500, "internal_error")));
+      await act(() => settle());
+
+      expect(toast()?.message).toBe(
+        action === "setDefault"
+          ? "We couldn't make that card your default. Try again in a moment."
+          : "We couldn't delete that card. Try again in a moment.",
+      );
+      expect(announce.mock.calls.flat().join(" ")).not.toMatch(/mastercard|4444/i);
+    },
+  );
+
   it("Delete asks first, and Cancel deletes nothing", async () => {
     const { client } = await openCard("pm_master");
 
     await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
 
-    expect(alert.mock.calls[0][0]).toBe("Delete Mastercard ending 4444?");
+    expect(alert.mock.calls[0][0]).toBe("Delete this card?");
     expect(alert.mock.calls[0][1]).toBe("It leaves your wallet for good.");
     expect(buttons().map((button) => [button.text, button.style])).toEqual([
       ["Cancel", "cancel"],
@@ -304,7 +379,7 @@ describe("PaymentCardSheet", () => {
     await act(() => settle());
 
     expect(cachedWallet(client)).toEqual(["pm_visa*", "pm_amex"]);
-    expect(announce).toHaveBeenCalledWith("Mastercard ending 4444 deleted");
+    expect(announce).toHaveBeenCalledWith("Card deleted");
   });
 
   it("deleting the default says another card takes over, and names none", async () => {
@@ -327,10 +402,7 @@ describe("PaymentCardSheet", () => {
   });
 
   it.each([
-    [
-      new ApiError(500, "internal_error"),
-      "We couldn't delete Mastercard ending 4444. Try again in a moment.",
-    ],
+    [new ApiError(500, "internal_error"), "We couldn't delete that card. Try again in a moment."],
     [
       new ApiError(503, "payments_unavailable"),
       "Cards can't be changed right now. Try again in a moment.",
@@ -378,7 +450,7 @@ describe("PaymentCardSheet", () => {
 
     expect(cachedWallet(client)).toEqual(["pm_visa*", "pm_amex"]);
     expect(toast()).toBeNull();
-    expect(announce).toHaveBeenCalledWith("Mastercard ending 4444 deleted");
+    expect(announce).toHaveBeenCalledWith("Card deleted");
   });
 
   it("a refusal does not draw over a wallet the server listed meanwhile", async () => {
@@ -438,7 +510,7 @@ describe("PaymentCardSheet", () => {
     );
     expect(screen.getByRole("button", { name: "Usar por defecto" })).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Eliminar tarjeta" }));
-    expect(alert.mock.calls[0][0]).toBe("¿Eliminar Mastercard terminada en 4444?");
+    expect(alert.mock.calls[0][0]).toBe("¿Eliminar esta tarjeta?");
   });
 });
 
@@ -700,14 +772,8 @@ describe("an open sheet follows the wallet until it acts", () => {
     // Deleting it now says the default moves on, as Visa's did.
     await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
     expect(alert.mock.calls.map(([title, body]) => [title, body])).toEqual([
-      [
-        "Delete Visa ending 4242?",
-        "It leaves your wallet for good. Another card becomes your default.",
-      ],
-      [
-        "Delete American Express ending 0005?",
-        "It leaves your wallet for good. Another card becomes your default.",
-      ],
+      ["Delete this card?", "It leaves your wallet for good. Another card becomes your default."],
+      ["Delete this card?", "It leaves your wallet for good. Another card becomes your default."],
     ]);
   });
 
@@ -926,12 +992,9 @@ describe("an open sheet follows the wallet until it acts", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Delete card" }));
 
     expect(alert.mock.calls.map(([title, body]) => [title, body])).toEqual([
+      ["Delete this card?", "It leaves your wallet for good. Another card becomes your default."],
       [
-        "Delete Visa ending 4242?",
-        "It leaves your wallet for good. Another card becomes your default.",
-      ],
-      [
-        "Delete Mastercard ending 4444?",
+        "Delete this card?",
         "It leaves your wallet for good. If it's your default, another card becomes your default.",
       ],
     ]);

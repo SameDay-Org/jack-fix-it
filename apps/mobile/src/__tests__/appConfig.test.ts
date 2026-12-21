@@ -141,3 +141,17 @@ describe("app config (#600: the app is John Got It)", () => {
     }
   });
 });
+
+describe("Android permissions of the capture block (#487)", () => {
+  it.each(["development", "preview", "production"] as const)(
+    "%s: no media permission, and the capture module keeps the one it needs to start",
+    (variant) => {
+      const blocked = configFor(variant).android?.blockedPermissions ?? [];
+      // The module's screenshot listener is unused: the listing carries no media permission.
+      expect(blocked).toContain("android.permission.READ_MEDIA_IMAGES");
+      // Android 14+: the module registers its capture callback when created; blocked, the app
+      // fails at start (found on a device build, see the PR's evidence).
+      expect(blocked).not.toContain("android.permission.DETECT_SCREEN_CAPTURE");
+    },
+  );
+});
