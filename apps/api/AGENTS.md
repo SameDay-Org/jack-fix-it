@@ -180,8 +180,9 @@ routes come with the next pieces, which extend this section.
   the caller's own marker) and the page with `unread_total` over all of their chats: two
   statements whatever the number of chats. A create takes a `subject` (trimmed, 1 to 80
   characters) and answers 409 `support_chat_active` while one is requested or open; it is
-  limited to `SUPPORT_CHAT_CREATE_LIMIT` per `SUPPORT_CHAT_CREATE_WINDOW_SECONDS` per pro, a
-  refused attempt included.
+  limited to `SUPPORT_CHAT_CREATE_LIMIT` per `SUPPORT_CHAT_CREATE_WINDOW_SECONDS` per pro. The
+  count is every attempt whose body was parsed, a refused one included (a subject's 422, the
+  409); a body the JSON parser refuses (a 422 before the route runs) spends no slot.
 - **A create and the account deletion.** The create reads the pro's account under a share lock
   (`UserService.get_current_shared`) before the insert and refuses one no longer an active pro.
   The deletion takes the same row first (FOR UPDATE), so a chat either commits before the
