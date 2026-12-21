@@ -7014,7 +7014,7 @@
           "support"
         ],
         "summary": "Reply to a support ticket by email (staff)",
-        "description": "Stores the reply and sends it by email to the person who wrote the ticket: a visitor's\naddress, or an app user's account email, from the support sender with Reply-To the support\nmailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.\nIf the email provider fails the reply is still stored: 201 with `email_status` failed, and\nPOST .../resend tries again. Each reply is recorded in the audit log, without its text.",
+        "description": "Stores the reply and sends it by email to the person who wrote the ticket: a visitor's\naddress, or an app user's account email, from the support sender with Reply-To the support\nmailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.\nThe reply is committed (`sending`) before the email goes. If the provider refuses it the\nreply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if\nthe answer is lost it stays `sending`. Each reply is recorded in the audit log, without its\ntext.",
         "operationId": "staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post",
         "security": [
           {
@@ -7152,7 +7152,7 @@
           "support"
         ],
         "summary": "Send a reply whose email was not delivered again (staff)",
-        "description": "Tries the email of a `failed` reply once per call and flips it to `sent` when the\nprovider accepts it. A try that fails answers the reply as it is, still `failed`. Recorded\nin the audit log.",
+        "description": "Tries the email of a reply again, once per call: only a `failed` one (the provider refused\nit), or a `sending` one that waited SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS (the same try again,\nunder the same provider key). The claim and its audit row are committed before the email goes;\nthe outcome is recorded after, `sent` or `failed`.",
         "operationId": "staff_resend_reply_v1_admin_support_tickets__ticket_id__replies__reply_id__resend_post",
         "security": [
           {
@@ -7233,7 +7233,7 @@
             }
           },
           "409": {
-            "description": "reply_already_sent: the reply was delivered already; no_recipient: the writer deleted their account.",
+            "description": "reply_already_sent: the reply was delivered already; reply_sending: its email is in flight or its outcome is not known yet (retry after SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); no_recipient: the writer deleted their account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19117,6 +19117,7 @@
       "ReplyEmailStatus": {
         "type": "string",
         "enum": [
+          "sending",
           "sent",
           "failed"
         ],
@@ -22396,7 +22397,7 @@
           },
           "email_status": {
             "$ref": "#/components/schemas/ReplyEmailStatus",
-            "description": "sent: the email was accepted by the provider; failed: stored but not delivered, try again (POST .../resend)."
+            "description": "sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes, then tries it again under the same key)."
           }
         },
         "additionalProperties": false,
@@ -22446,7 +22447,7 @@
           },
           "email_status": {
             "$ref": "#/components/schemas/ReplyEmailStatus",
-            "description": "sent: the email was accepted by the provider; failed: stored but not delivered, try again (POST .../resend)."
+            "description": "sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes, then tries it again under the same key)."
           },
           "ticket_status": {
             "$ref": "#/components/schemas/TicketStatus",

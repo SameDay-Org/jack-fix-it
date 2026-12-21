@@ -55,7 +55,7 @@ def upgrade() -> None:
             "body ~ '[^[:space:]]'", name=op.f("ck_support_ticket_replies_body_not_blank")
         ),
         sa.CheckConstraint(
-            "email_status IN ('sent', 'failed')",
+            "email_status IN ('sending', 'sent', 'failed')",
             name=op.f("ck_support_ticket_replies_email_status"),
         ),
         sa.CheckConstraint(

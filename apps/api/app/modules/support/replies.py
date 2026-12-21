@@ -4,26 +4,34 @@
   sent to the person who wrote it: a visitor's `contact_email`, an app user's account email. The
   address is never stored on the reply. A writer who deleted their account (#97) has none: 409
   `no_recipient`, nothing stored or sent.
-- The order is the point: the reply, the ticket's move to in_progress (an open ticket only: a
-  closed one stays closed, and the reply is still allowed) and the audit rows are written and
-  COMMITTED first; only then does the email go, so a rolled-back reply never leaves a message
-  behind. The reply is stored `failed` and flipped to `sent` once the provider accepted the
-  message. A provider that refuses or does not answer loses nothing: the reply stands, answered
-  201 with `email_status: failed`, and POST .../resend tries again (a delivered one is 409).
+- The order is the point, for the first send and for a resend alike: the reply (or the resend's
+  claim), the ticket's move to in_progress (an open ticket only: a closed one stays closed, and
+  the reply is still allowed) and the audit rows are written and COMMITTED first, the reply
+  already `sending`; only then does the email go, and its outcome is recorded after. A rolled-back
+  reply, or an audit row that failed, never leaves a message behind.
+- One send at a time, durably: `sending` is a claim any other request sees. The outcome is
+  `sent` (the provider accepted it), `failed` (the provider REFUSED it, a 4xx: for certain not
+  sent) or, when the answer was lost (timeout, unreachable, 5xx), still `sending`: not known.
+  Resend works only from `failed` (a new attempt, a new provider key), with the reply's row locked
+  and its status read again under the lock; `sent` is 409 `reply_already_sent`, a `sending` one is
+  409 `reply_sending` until it has waited SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS, after which a
+  resend tries it again with the SAME provider key, so the provider (which keeps a key for 24
+  hours) sends it once even if the first try had gone through.
 - The ticket's row is locked first (as a status change does), so replies to one ticket and a
-  status change run one after the other, and the limits are counted inside the lock: at most
-  SUPPORT_REPLY_MAX_PER_TICKET replies per ticket, and SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF per
-  staff member per rolling day (429, each with its own code). The daily count is not locked
-  across tickets: two tickets answered in the same instant may pass the limit by one.
+  status change run one after the other. Then the staff member's budget is locked (an advisory
+  transaction lock keyed by the staff id), so the limits are counted and the reply inserted one
+  staff member's send at a time, across tickets: at most SUPPORT_REPLY_MAX_PER_TICKET replies per
+  ticket and SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF per staff member per rolling day, exactly (429,
+  each with its own code).
 - An Idempotency-Key (a UUID, per staff member) makes a retried send answer the first reply (200,
-  not 201) and send nothing; the same key from another text or another ticket is a 409. A resend
-  holds the reply's lock through the send, so two clicks send once.
+  not 201) and send nothing; the same key from another text or another ticket is a 409.
 - The email: From the configured sender, Reply-To the SUPPORT_REPLY_TO mailbox (a setting, never
   a typed value), the subject and the topic line fixed words by topic and language, the staff text
-  in the body, escaped by the layout. No id, no staff email. Each try is a new key to the provider
-  (`support-ticket-reply:<reply id>:<try>`): the same try is never sent twice.
-- Audit: one row per reply and one per resend, with the ticket, the reply and the outcome, never
-  the text; a reply that moves the ticket writes the status change's row too.
+  in the body, escaped by the layout. No id, no staff email. The provider key is
+  `support-ticket-reply:<reply id>:<attempt>`: stable per reply and attempt.
+- Audit: one row per reply and one per resend (written with its claim, before the email), with the
+  ticket, the reply and the attempt, never the text; a reply that moves the ticket writes the
+  status change's row too.
 
 Never logged: the body, the address. Logs carry the ids and the email status.
 """
@@ -32,6 +40,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import StrEnum
 from typing import Final
 
 from sqlalchemy.exc import IntegrityError
@@ -42,7 +51,7 @@ from app.db import violated_constraint
 from app.email_layout import DEFAULT_LOCALE, SenderIdentity
 from app.errors import ForbiddenError
 from app.idempotency import body_fingerprint, same_body
-from app.integrations.email import EmailSender, EmailUnavailableError
+from app.integrations.email import EmailRefusedError, EmailSender, EmailUnavailableError
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import (
     ActorNotStaffError,
@@ -56,6 +65,7 @@ from app.modules.support.errors import (
     ReplyAlreadySentError,
     ReplyIdempotencyKeyReusedError,
     ReplyNotFoundError,
+    ReplySendingError,
     StaffReplyLimitError,
     TicketNotFoundError,
     TicketReplyLimitError,
@@ -85,6 +95,7 @@ class ReplyConfig:
     reply_to: str  # the support mailbox a person's answer reaches
     max_per_ticket: int
     daily_limit_per_staff: int
+    sending_timeout: timedelta  # how long an unknown outcome waits before a resend
     sender: SenderIdentity  # the email's footer
 
     @classmethod
@@ -93,6 +104,7 @@ class ReplyConfig:
             reply_to=settings.support_reply_to,
             max_per_ticket=settings.support_reply_max_per_ticket,
             daily_limit_per_staff=settings.support_reply_daily_limit_per_staff,
+            sending_timeout=timedelta(seconds=settings.support_reply_sending_timeout_seconds),
             sender=SenderIdentity.from_settings(settings),
         )
 
@@ -104,6 +116,14 @@ class Replied:
 
     reply: SupportReplySentOut
     created: bool
+
+
+class _Delivery(StrEnum):
+    """How a try of the email ended, as far as this service can tell."""
+
+    SENT = "sent"
+    REFUSED = "refused"  # the provider answered no, for certain
+    UNKNOWN = "unknown"  # no answer, or a server error: it may have gone out
 
 
 @dataclass(frozen=True)
@@ -148,7 +168,7 @@ class SupportReplyService:
                     ticket_id=ticket.id,
                     staff_user_id=staff.id,
                     body=data.body,
-                    email_status=ReplyEmailStatus.FAILED,
+                    email_status=ReplyEmailStatus.SENDING,
                     send_attempts=1,
                     idempotency_key=idempotency_key,
                     idempotency_fingerprint=None if idempotency_key is None else fingerprint,
@@ -190,33 +210,28 @@ class SupportReplyService:
             raise ForbiddenError from None
         reply_id, topic = reply.id, ticket.topic
         await self._session.commit()
-        # Only now, with the reply committed, does the email go.
-        delivered = await self._deliver(
-            reply_id, topic, data.body, recipient, attempt=1, email=email
-        )
-        if delivered:
-            await self._replies.mark_sent(reply_id)
-            await self._session.commit()
+        # Only now, with the reply committed and claimed (`sending`), does the email go.
+        ticket_id = ticket.id
+        await self._send_and_record(reply_id, topic, data.body, recipient, attempt=1, email=email)
+        out = await self._sent_out(ticket_id, reply_id)
         logger.info(
             "support_reply_created",
             extra={
-                "ticket_id": str(ticket.id),
+                "ticket_id": str(ticket_id),
                 "reply_id": str(reply_id),
                 "staff_id": str(staff.id),
                 "topic": topic.value,
-                "email_status": (
-                    ReplyEmailStatus.SENT if delivered else ReplyEmailStatus.FAILED
-                ).value,
+                "email_status": out.email_status.value,
             },
         )
-        return Replied(reply=await self._sent_out(ticket.id, reply_id), created=True)
+        return Replied(reply=out, created=True)
 
     async def resend(
         self, staff: UserAccount, ticket_id: uuid.UUID, reply_id: uuid.UUID, email: EmailSender
     ) -> SupportReplySentOut:
-        """Sends a reply whose email was not delivered again, once per call: 409 for one that
-        was. The reply's lock is held through the send, so two calls send once. A try that
-        fails leaves it failed and answers it so (the audit row says so too)."""
+        """Tries the email of a reply again, once per call (see the module doc): only from
+        `failed`, or from a `sending` that has waited the timeout, the status read under the
+        reply's row lock. The claim and its audit row are committed BEFORE the email goes."""
         reply = await self._replies.get_for_update(reply_id)
         if reply is None or reply.ticket_id != ticket_id:
             await self._session.rollback()
@@ -224,6 +239,12 @@ class SupportReplyService:
         if reply.email_status is ReplyEmailStatus.SENT:
             await self._session.rollback()
             raise ReplyAlreadySentError
+        unknown_outcome = reply.email_status is ReplyEmailStatus.SENDING
+        if unknown_outcome and not await self._replies.sending_is_stale(
+            reply.id, self._config.sending_timeout
+        ):
+            await self._session.rollback()
+            raise ReplySendingError
         ticket = await self._tickets.get(ticket_id)
         if ticket is None:  # pragma: no cover - a reply always has its ticket
             await self._session.rollback()
@@ -233,35 +254,39 @@ class SupportReplyService:
         except NoRecipientError:
             await self._session.rollback()
             raise
-        attempt = await self._replies.next_attempt(reply.id)
-        delivered = await self._deliver(
-            reply.id, ticket.topic, reply.body, recipient, attempt=attempt, email=email
-        )
-        if delivered:
-            await self._replies.mark_sent(reply.id)
-        outcome = ReplyEmailStatus.SENT if delivered else ReplyEmailStatus.FAILED
+        body, topic = reply.body, ticket.topic
+        previous = reply.email_status
+        # A refusal is a new message (a new attempt); an unknown outcome is the same one again.
+        attempt = await self._replies.claim_attempt(reply.id, new_attempt=not unknown_outcome)
         try:
             await self._audit.record_staff_action(
                 staff.id,
                 AuditAction.SUPPORT_TICKET_REPLY_RESEND,
                 AuditEntity(AuditEntityType.SUPPORT_TICKET, ticket.id),
-                {"email_status": ReplyEmailStatus.FAILED.value},
-                {"reply_id": str(reply.id), "email_status": outcome.value},
+                {"email_status": previous.value},
+                {
+                    "reply_id": str(reply.id),
+                    "attempt": attempt,
+                    "email_status": ReplyEmailStatus.SENDING.value,
+                },
             )
         except ActorNotStaffError:
             await self._session.rollback()
             raise ForbiddenError from None
         await self._session.commit()
+        await self._send_and_record(reply_id, topic, body, recipient, attempt=attempt, email=email)
+        out = await self._sent_out(ticket_id, reply_id)
         logger.info(
             "support_reply_resent",
             extra={
-                "ticket_id": str(ticket.id),
+                "ticket_id": str(ticket_id),
                 "reply_id": str(reply_id),
                 "staff_id": str(staff.id),
-                "email_status": outcome.value,
+                "attempt": attempt,
+                "email_status": out.email_status.value,
             },
         )
-        return await self._sent_out(ticket.id, reply_id)
+        return out
 
     async def of_ticket(self, ticket_id: uuid.UUID) -> list[SupportReplyOut]:
         """The ticket's latest DETAIL_REPLIES_MAX replies, oldest first."""
@@ -315,6 +340,9 @@ class SupportReplyService:
         return _Recipient(writer.email, writer.locale, True)
 
     async def _check_limits(self, staff: UserAccount, ticket: SupportTicket) -> None:
+        # One staff member's sends one after the other from here to the commit: the count below
+        # sees every reply the others already committed, so the limit is exact.
+        await self._replies.lock_staff_budget(staff.id)
         if await self._replies.count_for_ticket(ticket.id) >= self._config.max_per_ticket:
             await self._session.rollback()
             raise TicketReplyLimitError
@@ -323,7 +351,7 @@ class SupportReplyService:
             await self._session.rollback()
             raise StaffReplyLimitError
 
-    async def _deliver(
+    async def _send_and_record(
         self,
         reply_id: uuid.UUID,
         topic: TicketTopic,
@@ -332,9 +360,26 @@ class SupportReplyService:
         *,
         attempt: int,
         email: EmailSender,
-    ) -> bool:
-        """One try of the email; whether the provider accepted it. A refusal is logged with the
-        ids only."""
+    ) -> None:
+        """One try of the email, whose claim is already committed, and its outcome recorded:
+        `sent`, `failed` (refused for certain) or left `sending` (not known)."""
+        delivery = await self._deliver(reply_id, topic, body, recipient, attempt, email)
+        if delivery is _Delivery.UNKNOWN:
+            return
+        outcome = ReplyEmailStatus.SENT if delivery is _Delivery.SENT else ReplyEmailStatus.FAILED
+        await self._replies.finish_attempt(reply_id, attempt, outcome)
+        await self._session.commit()
+
+    async def _deliver(
+        self,
+        reply_id: uuid.UUID,
+        topic: TicketTopic,
+        body: str,
+        recipient: _Recipient,
+        attempt: int,
+        email: EmailSender,
+    ) -> _Delivery:
+        """One try of the email. A failure is logged with the ids only."""
         content = ticket_reply_email(
             recipient.locale,
             topic,
@@ -351,13 +396,19 @@ class SupportReplyService:
                 idempotency_key=f"{TICKET_REPLY}:{reply_id}:{attempt}",
                 reply_to=self._config.reply_to,
             )
+        except EmailRefusedError:
+            logger.error(
+                "support_reply_email_refused",
+                extra={"reply_id": str(reply_id), "attempt": attempt},
+            )
+            return _Delivery.REFUSED
         except EmailUnavailableError:
             logger.error(
                 "support_reply_email_unavailable",
                 extra={"reply_id": str(reply_id), "attempt": attempt},
             )
-            return False
-        return True
+            return _Delivery.UNKNOWN
+        return _Delivery.SENT
 
     async def _sent_out(self, ticket_id: uuid.UUID, reply_id: uuid.UUID) -> SupportReplySentOut:
         """The reply as it is stored now, with its ticket's status."""

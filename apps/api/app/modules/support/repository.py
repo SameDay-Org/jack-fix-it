@@ -235,29 +235,55 @@ class SupportReplyRepository:
         )
         return list(reversed((await self._session.scalars(statement)).all()))
 
-    async def mark_sent(self, reply_id: uuid.UUID) -> None:
-        """failed -> sent, once the provider accepted the message."""
+    async def lock_staff_budget(self, staff_id: uuid.UUID) -> None:
+        """Serializes the staff member's reply limit check and insert across tickets (#775): a
+        transaction-scoped advisory lock keyed by the staff id, released at commit or rollback.
+        Taken after the ticket's row lock, always in that order, by the one writer of replies."""
         await self._session.execute(
-            update(SupportTicketReply)
-            .where(
-                SupportTicketReply.id == reply_id,
-                SupportTicketReply.email_status == ReplyEmailStatus.FAILED,
+            select(
+                func.pg_advisory_xact_lock(func.hashtextextended(f"support_reply:{staff_id}", 0))
             )
-            .values(email_status=ReplyEmailStatus.SENT)
-            .execution_options(synchronize_session=False)
         )
 
-    async def next_attempt(self, reply_id: uuid.UUID) -> int:
-        """Counts one more try of sending the reply and returns its number: it keys that try
-        to the provider. The caller holds the row's lock."""
+    async def sending_is_stale(self, reply_id: uuid.UUID, waited: timedelta) -> bool:
+        """Whether the reply has been `sending` longer than `waited`, by the database's clock
+        (its claim set updated_at)."""
+        statement = select(SupportTicketReply.updated_at < func.now() - waited).where(
+            SupportTicketReply.id == reply_id
+        )
+        return bool(await self._session.scalar(statement))
+
+    async def claim_attempt(self, reply_id: uuid.UUID, *, new_attempt: bool) -> int:
+        """Claims a try of the reply's email: status `sending`, and the attempt number that keys
+        it to the provider (one more after a refusal, the same one again when the outcome of the
+        last is not known). The caller holds the row's lock and commits BEFORE the email goes."""
+        values: dict[str, object] = {"email_status": ReplyEmailStatus.SENDING}
+        if new_attempt:
+            values["send_attempts"] = SupportTicketReply.send_attempts + 1
         statement = (
             update(SupportTicketReply)
             .where(SupportTicketReply.id == reply_id)
-            .values(send_attempts=SupportTicketReply.send_attempts + 1)
+            .values(**values, updated_at=func.now())
             .returning(SupportTicketReply.send_attempts)
             .execution_options(synchronize_session=False)
         )
         return int((await self._session.execute(statement)).scalar_one())
+
+    async def finish_attempt(
+        self, reply_id: uuid.UUID, attempt: int, outcome: ReplyEmailStatus
+    ) -> None:
+        """Records how try `attempt` ended: `sent` or `failed`. Only while that very try is the
+        claimed one (`sending`, same attempt), so a late answer never overwrites a newer try."""
+        await self._session.execute(
+            update(SupportTicketReply)
+            .where(
+                SupportTicketReply.id == reply_id,
+                SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
+                SupportTicketReply.send_attempts == attempt,
+            )
+            .values(email_status=outcome)
+            .execution_options(synchronize_session=False)
+        )
 
     async def delete_of_writer(self, user_id: uuid.UUID) -> int:
         """Deletes the replies on every ticket of the user (account deletion, #97); how many."""

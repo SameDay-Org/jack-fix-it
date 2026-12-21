@@ -97,6 +97,14 @@ async def test_a_reply_the_checks_refuse(
     assert violated_constraint(refused.value) == constraint
 
 
+@pytest.mark.parametrize("status", ["sending", "sent", "failed"])
+async def test_the_three_email_statuses_are_accepted(db_session: AsyncSession, status: str) -> None:
+    world = await build_world(db_session)
+    ticket_id = await ticket_id_of(db_session)
+
+    await db_session.execute(INSERT, values(world, ticket_id, email_status=status))
+
+
 async def test_a_reply_of_2000_characters_goes_in_and_attempts_start_at_one(
     db_session: AsyncSession,
 ) -> None:

@@ -406,14 +406,21 @@ them idempotent: they can run twice.
   (`PanelUser`, `{body}` 1 to 2000 characters, plain text) stores the reply and emails it to the
   ticket's writer (a visitor's `contact_email`, an app user's account email; a deleted account is
   409 `no_recipient`). The reply, the ticket's move from open to in_progress (a closed ticket stays
-  closed) and the audit rows are **committed before** the email goes; the reply is stored
-  `failed` and flipped to `sent` once Resend accepted it, so a provider failure loses nothing
-  (201 with `email_status: failed`, then `POST .../replies/{id}/resend`; a sent one is 409).
+  closed) and the audit rows are **committed before** the email goes, the reply already `sending`
+  (a durable claim every other request sees); the outcome is recorded after: `sent`, `failed`
+  (Resend refused it with a 4xx: for certain not sent) or still `sending` (answer lost, timeout,
+  5xx: not known). `POST .../replies/{id}/resend` (claim and audit row committed first, again)
+  works only from `failed` (a new attempt, a new provider key) or from a `sending` older than
+  `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS` (the SAME key, so Resend sends it once); a sent one is
+  409 `reply_already_sent`, a recent `sending` one 409 `reply_sending`. The provider key is
+  `support-ticket-reply:<reply id>:<attempt>`, stable per reply and attempt.
   `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
-  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`.
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
+  exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
+  commit, so one staff member's sends count and insert one at a time across tickets).
   An `Idempotency-Key` (per staff member) makes a retry answer the first reply (200) and send
   nothing. The body and the address are never logged or audited. Account deletion deletes the
   replies on the user's tickets (`support.erasure`); no foreign key cascades.

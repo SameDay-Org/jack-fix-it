@@ -66,6 +66,13 @@ class ReplyAlreadySentError(ConflictError):
     message = "This reply was already delivered."
 
 
+class ReplySendingError(ConflictError):
+    """A try of this reply's email is in flight, or its outcome is not known yet (#775)."""
+
+    code = "reply_sending"
+    message = "This reply's email is being sent. Try again in a few minutes."
+
+
 class ReplyIdempotencyKeyReusedError(ConflictError):
     """The staff member's Idempotency-Key already wrote a reply from another text or on another
     ticket (#775). Keys are per staff member."""

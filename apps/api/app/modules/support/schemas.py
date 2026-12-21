@@ -211,8 +211,9 @@ class SupportReplyOut(_Out):
     staff_role: UserRole = Field(description="Their role now: agent or admin.")
     created_at: datetime
     email_status: ReplyEmailStatus = Field(
-        description="sent: the email was accepted by the provider; failed: stored but not "
-        "delivered, try again (POST .../resend)."
+        description="sent: the email was accepted by the provider; failed: the provider refused "
+        "it, try again (POST .../resend); sending: a try is in flight or its outcome is not "
+        "known (resend is refused for a few minutes, then tries it again under the same key)."
     )
 
 

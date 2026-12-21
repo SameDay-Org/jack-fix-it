@@ -7,7 +7,12 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-from app.integrations.email import RESEND_EMAILS_URL, EmailUnavailableError, ResendEmailSender
+from app.integrations.email import (
+    RESEND_EMAILS_URL,
+    EmailRefusedError,
+    EmailUnavailableError,
+    ResendEmailSender,
+)
 from app.observability import JsonFormatter
 from tests.conftest import TEST_EMAIL_SETTINGS, make_settings
 
@@ -95,6 +100,20 @@ async def test_timeout_and_5xx_raise_typed_error(handler: Handler) -> None:
     # Nothing of the message rides on the exception either.
     assert str(error.value) == ""
     assert error.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    ("handler", "refused"),
+    [(handler, name in {"401", "422"}) for name, handler in FAILURES],
+    ids=[name for name, _ in FAILURES],
+)
+async def test_only_a_4xx_is_a_certain_refusal(handler: Handler, refused: bool) -> None:
+    """A 4xx answer means the message was not accepted (EmailRefusedError); a timeout, an
+    unreachable provider or a 5xx may follow work the provider did: not certain (#775)."""
+    with pytest.raises(EmailUnavailableError) as error:
+        await send(handler)
+
+    assert isinstance(error.value, EmailRefusedError) is refused
 
 
 @pytest.mark.parametrize(

@@ -768,6 +768,10 @@ class Settings(BaseSettings):
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
     support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
+    # Seconds a reply may stay `sending` (an email whose outcome is not known) before staff may
+    # try it again, with the same provider key: the provider sends that key once, for 24 hours.
+    # More than the provider's timeout (RESEND_TIMEOUT_SECONDS) and a request's whole send.
+    support_reply_sending_timeout_seconds: int = Field(default=300, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)

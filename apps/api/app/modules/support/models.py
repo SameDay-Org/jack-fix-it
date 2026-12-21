@@ -157,8 +157,9 @@ class SupportTicket(IdTimestampsMixin, Base):
 class ReplyEmailStatus(StrEnum):
     """Whether the reply's email reached the provider (#775)."""
 
+    SENDING = "sending"  # a try is claimed: in flight, or its outcome is not known
     SENT = "sent"
-    FAILED = "failed"  # stored, not delivered: staff may try again
+    FAILED = "failed"  # the provider refused it, for certain: staff may try again
 
 
 class SupportTicketReply(IdTimestampsMixin, Base):
@@ -166,11 +167,13 @@ class SupportTicketReply(IdTimestampsMixin, Base):
 
     `body` is the staff member's own text, plain, as written: PII, never logged, never in an
     audit row. The writer's address is not stored here: the ticket knows it (a visitor's
-    contact_email, an app user's account). `email_status` is `sent` once the provider accepted
-    the message, `failed` until then; `send_attempts` counts the tries and keys each one to
-    the provider, so a retry after a refusal is a new message and a retry of one lost on the
-    way is not a second one. The idempotency key and fingerprint make a retried send answer the
-    first reply instead of writing a second.
+    contact_email, an app user's account). `email_status` is `sending` from the moment a try is
+    claimed (committed BEFORE the email goes), `sent` once the provider accepted the message,
+    `failed` when it refused it for certain; a try whose outcome is not known stays `sending`.
+    `send_attempts` counts the tries and keys each one to the provider: a retry after a refusal
+    is a new message (new attempt), a retry of a try whose outcome is not known reuses its
+    attempt, so the provider sends it once. The idempotency key and fingerprint make a retried
+    send answer the first reply instead of writing a second.
     """
 
     __tablename__ = "support_ticket_replies"

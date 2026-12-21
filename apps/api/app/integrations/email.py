@@ -19,7 +19,13 @@ RESEND_EMAILS_URL: Final = "https://api.resend.com/emails"
 
 
 class EmailUnavailableError(Exception):
-    """Resend could not be reached, timed out, or refused the message."""
+    """Resend could not be reached, timed out, or refused the message. Whether it did NOT send
+    is unknown here (a lost answer may follow an accepted message); EmailRefusedError is the
+    one that is certain."""
+
+
+class EmailRefusedError(EmailUnavailableError):
+    """Resend answered with a client error (4xx): the message was not accepted, for certain."""
 
 
 class EmailSender(Protocol):
@@ -95,6 +101,9 @@ class ResendEmailSender:
             raise EmailUnavailableError from None
         if not response.is_success:
             logger.error("email_rejected", extra={"status_code": response.status_code})
+            # A 4xx is a refusal; a 5xx may follow work the provider did: not certain.
+            if 400 <= response.status_code < 500:
+                raise EmailRefusedError
             raise EmailUnavailableError
 
 

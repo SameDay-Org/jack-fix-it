@@ -1680,8 +1680,10 @@ export interface paths {
          * @description Stores the reply and sends it by email to the person who wrote the ticket: a visitor's
          *     address, or an app user's account email, from the support sender with Reply-To the support
          *     mailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.
-         *     If the email provider fails the reply is still stored: 201 with `email_status` failed, and
-         *     POST .../resend tries again. Each reply is recorded in the audit log, without its text.
+         *     The reply is committed (`sending`) before the email goes. If the provider refuses it the
+         *     reply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if
+         *     the answer is lost it stays `sending`. Each reply is recorded in the audit log, without its
+         *     text.
          */
         post: operations["staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post"];
         delete?: never;
@@ -1701,9 +1703,10 @@ export interface paths {
         put?: never;
         /**
          * Send a reply whose email was not delivered again (staff)
-         * @description Tries the email of a `failed` reply once per call and flips it to `sent` when the
-         *     provider accepts it. A try that fails answers the reply as it is, still `failed`. Recorded
-         *     in the audit log.
+         * @description Tries the email of a reply again, once per call: only a `failed` one (the provider refused
+         *     it), or a `sending` one that waited SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS (the same try again,
+         *     under the same provider key). The claim and its audit row are committed before the email goes;
+         *     the outcome is recorded after, `sent` or `failed`.
          */
         post: operations["staff_resend_reply_v1_admin_support_tickets__ticket_id__replies__reply_id__resend_post"];
         delete?: never;
@@ -6421,7 +6424,7 @@ export interface components {
          * @description Whether the reply's email reached the provider (#775).
          * @enum {string}
          */
-        ReplyEmailStatus: "sent" | "failed";
+        ReplyEmailStatus: "sending" | "sent" | "failed";
         /**
          * RequestCancellationOut
          * @description A request its customer cancelled before accepting a quote: free, since nothing was
@@ -7829,7 +7832,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** @description sent: the email was accepted by the provider; failed: stored but not delivered, try again (POST .../resend). */
+            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes, then tries it again under the same key). */
             email_status: components["schemas"]["ReplyEmailStatus"];
         };
         /**
@@ -7859,7 +7862,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** @description sent: the email was accepted by the provider; failed: stored but not delivered, try again (POST .../resend). */
+            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes, then tries it again under the same key). */
             email_status: components["schemas"]["ReplyEmailStatus"];
             /** @description The ticket's status after the reply: an open ticket moves to in_progress, a closed one stays closed. */
             ticket_status: components["schemas"]["TicketStatus"];
@@ -13630,7 +13633,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description reply_already_sent: the reply was delivered already; no_recipient: the writer deleted their account. */
+            /** @description reply_already_sent: the reply was delivered already; reply_sending: its email is in flight or its outcome is not known yet (retry after SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); no_recipient: the writer deleted their account. */
             409: {
                 headers: {
                     [name: string]: unknown;

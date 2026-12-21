@@ -368,6 +368,7 @@ _REPLY_ERRORS: dict[int | str, dict[str, Any]] = {
         "idempotency_key_reused: the Idempotency-Key already wrote a reply from another text "
         "or on another ticket."
     ),
+    # (reply_sending is a resend's: its email is in flight or its outcome is not known.)
     status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
         "validation_error: a body empty, blank or longer than "
         f"{MESSAGE_MAX_LENGTH} characters, another field, an Idempotency-Key or a ticket_id "
@@ -419,8 +420,10 @@ async def staff_reply_to_ticket(
     """Stores the reply and sends it by email to the person who wrote the ticket: a visitor's
     address, or an app user's account email, from the support sender with Reply-To the support
     mailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.
-    If the email provider fails the reply is still stored: 201 with `email_status` failed, and
-    POST .../resend tries again. Each reply is recorded in the audit log, without its text."""
+    The reply is committed (`sending`) before the email goes. If the provider refuses it the
+    reply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if
+    the answer is lost it stays `sending`. Each reply is recorded in the audit log, without its
+    text."""
     replied = await replies.reply(user, ticket_id, data, idempotency_key, email)
     if not replied.created:
         response.status_code = status.HTTP_200_OK
@@ -437,8 +440,10 @@ async def staff_reply_to_ticket(
             "ticket_not_found or reply_not_found: no such reply on this ticket."
         ),
         status.HTTP_409_CONFLICT: _error(
-            "reply_already_sent: the reply was delivered already; no_recipient: the writer "
-            "deleted their account."
+            "reply_already_sent: the reply was delivered already; reply_sending: its email is in "
+            "flight or its outcome is not known yet (retry after "
+            "SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); no_recipient: the writer deleted their "
+            "account."
         ),
     },
 )
@@ -449,7 +454,8 @@ async def staff_resend_reply(
     replies: Replies,
     email: Annotated[EmailSender, Depends(get_email_sender)],
 ) -> SupportReplySentOut:
-    """Tries the email of a `failed` reply once per call and flips it to `sent` when the
-    provider accepts it. A try that fails answers the reply as it is, still `failed`. Recorded
-    in the audit log."""
+    """Tries the email of a reply again, once per call: only a `failed` one (the provider refused
+    it), or a `sending` one that waited SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS (the same try again,
+    under the same provider key). The claim and its audit row are committed before the email goes;
+    the outcome is recorded after, `sent` or `failed`."""
     return await replies.resend(user, ticket_id, reply_id, email)

@@ -18,7 +18,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.integrations.email import EmailUnavailableError, get_email_sender
+from app.integrations.email import EmailRefusedError, EmailUnavailableError, get_email_sender
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.auth.models import RefreshToken
@@ -31,6 +31,7 @@ from app.modules.support.models import (
     TicketStatus,
     TicketTopic,
 )
+from app.modules.support.repository import SupportReplyRepository
 from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import ERASED_TEXT, UserRole
@@ -435,7 +436,7 @@ async def test_provider_failure_stores_failed_and_resend_flips_to_sent(
 ) -> None:
     ticket = await visitor_ticket(db_session)
     ticket_id = ticket.id
-    sender.error = EmailUnavailableError()
+    sender.error = EmailRefusedError()  # a refusal (4xx): certain not to have been sent
 
     first = await reply(db_client, world.agent, ticket_id)
 
@@ -464,6 +465,71 @@ async def test_provider_failure_stores_failed_and_resend_flips_to_sent(
     actions = [row.action for row in await audit_of(db_session, ticket_id)]
     assert actions.count("support_ticket.reply") == 1
     assert actions.count("support_ticket.reply_resend") == 2
+
+
+async def test_a_lost_answer_leaves_the_reply_sending_and_resend_waits_then_reuses_the_key(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """The provider may have accepted a message whose answer was lost: that is not `failed`.
+    Resend is refused (409 `reply_sending`) until the claim is older than the timeout, and then
+    sends under the SAME provider key, so the provider sends the message once."""
+    ticket = await visitor_ticket(db_session)
+    ticket_id = ticket.id
+    sender.error = EmailUnavailableError()  # not a 4xx: no certainty either way
+
+    first = await reply(db_client, world.agent, ticket_id)
+
+    assert (first.status_code, first.json()["email_status"]) == (201, "sending")
+    reply_id = first.json()["id"]
+    resend_path = f"{reply_path(ticket_id)}/{reply_id}/resend"
+    sender.error = None
+    too_soon = await db_client.post(resend_path, headers=world.agent.headers)
+    assert (too_soon.status_code, too_soon.json()["error"]["code"]) == (409, "reply_sending")
+    assert sender.sent == []
+
+    await db_session.execute(
+        update(SupportTicketReply)
+        .where(SupportTicketReply.id == uuid.UUID(reply_id))
+        .values(updated_at=datetime.now(UTC) - timedelta(hours=1))
+    )
+    later = await db_client.post(resend_path, headers=world.agent.headers)
+
+    assert (later.status_code, later.json()["email_status"]) == (200, "sent")
+    [message] = sender.sent
+    assert message.key == f"support-ticket-reply:{reply_id}:1"  # the same attempt: deduplicated
+    [stored] = await replies_of(db_session, ticket_id)
+    assert (stored.email_status, stored.send_attempts) == (ReplyEmailStatus.SENT, 1)
+
+
+async def test_a_late_answer_never_overwrites_a_newer_try(
+    db_session: AsyncSession, world: JobWorld
+) -> None:
+    """An outcome is recorded only for the try that is claimed now: the first try's late answer
+    (attempt 1) changes nothing once a second try (attempt 2) was claimed, and nothing changes a
+    reply that is not `sending`."""
+    ticket = await visitor_ticket(db_session)
+    repository = SupportReplyRepository(db_session)
+    stored = await repository.add(
+        SupportTicketReply(
+            ticket_id=ticket.id,
+            staff_user_id=world.agent.id,
+            body=REPLY,
+            email_status=ReplyEmailStatus.FAILED,
+        )
+    )
+    reply_id = stored.id
+    assert await repository.claim_attempt(reply_id, new_attempt=True) == 2
+
+    await repository.finish_attempt(reply_id, 1, ReplyEmailStatus.SENT)  # the first try, late
+    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.SENDING
+
+    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.FAILED)
+    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.FAILED
+    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.SENT)  # no longer sending
+    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.FAILED
 
 
 async def test_resend_of_sent_reply_409(
@@ -653,7 +719,7 @@ async def test_reply_body_and_address_never_logged(
     caplog.set_level(logging.DEBUG)
     ticket = await visitor_ticket(db_session)
     ticket_id = ticket.id
-    sender.error = EmailUnavailableError()
+    sender.error = EmailRefusedError()
 
     failed = await reply(db_client, world.agent, ticket_id)
     sender.error = None
@@ -936,3 +1002,229 @@ async def test_one_key_racing_on_two_tickets_writes_one_reply(
             .where(SupportTicketReply.staff_user_id == staff.id)
         )
     assert total == 1
+
+
+async def committed_ticket(committed: Committed) -> SupportTicket:
+    async with committed.sessions() as session:
+        ticket = SupportTicket(
+            user_id=None,
+            role=TicketRole.VISITOR,
+            topic=TicketTopic.ACCOUNT,
+            message=WRITER_MESSAGE,
+            contact_name=VISITOR_NAME,
+            contact_email=VISITOR_EMAIL,
+        )
+        session.add(ticket)
+        await session.commit()
+    return ticket
+
+
+async def failed_reply(
+    committed: Committed, staff: Party, ticket: SupportTicket, sender: FakeSender
+) -> uuid.UUID:
+    """A stored reply whose email was refused (status failed, attempt 1); the sender is reset."""
+    sender.error = EmailRefusedError()
+    first = await committed.client.post(
+        reply_path(ticket.id), json={"body": REPLY}, headers=staff.headers
+    )
+    assert (first.status_code, first.json()["email_status"]) == (201, "failed")
+    sender.error = None
+    return uuid.UUID(first.json()["id"])
+
+
+async def test_a_resend_while_the_first_send_is_in_flight_sends_nothing(
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    sender: FakeSender,
+) -> None:
+    """#797 B1: the first send's claim (`sending`) is durable before its email goes, so a resend
+    that finds the reply meanwhile is refused instead of sending the same reply a second time."""
+    staff, ticket = committed_world
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def hold_the_first() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            await release.wait()
+
+    sender.on_send = hold_the_first
+    first = asyncio.create_task(
+        committed.client.post(reply_path(ticket.id), json={"body": REPLY}, headers=staff.headers)
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 10)
+        async with committed.sessions() as session:
+            [stored] = await replies_of(session, ticket.id)
+            assert stored.email_status is ReplyEmailStatus.SENDING
+            reply_id = stored.id
+        second = await asyncio.wait_for(
+            committed.client.post(
+                f"{reply_path(ticket.id)}/{reply_id}/resend", headers=staff.headers
+            ),
+            10,
+        )
+    finally:
+        release.set()
+    original = await first
+
+    assert (second.status_code, second.json()["error"]["code"]) == (409, "reply_sending")
+    assert (original.status_code, original.json()["email_status"]) == (201, "sent")
+    assert [message.key for message in sender.sent] == [f"support-ticket-reply:{reply_id}:1"]
+
+
+async def test_two_resends_racing_send_once(
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    sender: FakeSender,
+) -> None:
+    staff, ticket = committed_world
+    reply_id = await failed_reply(committed, staff, ticket, sender)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def hold() -> None:
+        entered.set()
+        await release.wait()
+
+    sender.on_send = hold
+    path = f"{reply_path(ticket.id)}/{reply_id}/resend"
+    first = asyncio.create_task(committed.client.post(path, headers=staff.headers))
+    try:
+        await asyncio.wait_for(entered.wait(), 10)
+        second = await asyncio.wait_for(committed.client.post(path, headers=staff.headers), 10)
+    finally:
+        release.set()
+    original = await first
+
+    assert (second.status_code, second.json()["error"]["code"]) == (409, "reply_sending")
+    assert (original.status_code, original.json()["email_status"]) == (200, "sent")
+    assert [message.key for message in sender.sent] == [f"support-ticket-reply:{reply_id}:2"]
+
+
+async def test_the_resend_claim_is_committed_before_its_email_goes(
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    sender: FakeSender,
+) -> None:
+    """#797 B3: at the moment of the second email, another connection already sees the reply
+    `sending` and its attempt 2."""
+    staff, ticket = committed_world
+    reply_id = await failed_reply(committed, staff, ticket, sender)
+    seen: list[tuple[ReplyEmailStatus, int]] = []
+
+    async def durable_state() -> None:
+        async with committed.sessions() as session:
+            [stored] = await replies_of(session, ticket.id)
+            seen.append((stored.email_status, stored.send_attempts))
+
+    sender.on_send = durable_state
+    answer = await committed.client.post(
+        f"{reply_path(ticket.id)}/{reply_id}/resend", headers=staff.headers
+    )
+
+    assert (answer.status_code, answer.json()["email_status"]) == (200, "sent")
+    assert seen == [(ReplyEmailStatus.SENDING, 2)]
+
+
+async def test_a_resend_whose_audit_fails_sends_nothing_and_changes_nothing(
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    sender: FakeSender,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    staff, ticket = committed_world
+    reply_id = await failed_reply(committed, staff, ticket, sender)
+    sender.sent.clear()
+
+    async def audit_fails(self: AuditService, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("an audit write that fails")
+
+    monkeypatch.setattr(AuditService, "record_staff_action", audit_fails)
+    answer = await committed.client.post(
+        f"{reply_path(ticket.id)}/{reply_id}/resend", headers=staff.headers
+    )
+
+    assert answer.status_code == 500
+    assert sender.sent == []
+    async with committed.sessions() as session:
+        [stored] = await replies_of(session, ticket.id)
+        assert (stored.email_status, stored.send_attempts) == (ReplyEmailStatus.FAILED, 1)
+
+
+async def test_a_reply_whose_audit_fails_stores_and_sends_nothing(
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    sender: FakeSender,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    staff, ticket = committed_world
+
+    async def audit_fails(self: AuditService, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("an audit write that fails")
+
+    monkeypatch.setattr(AuditService, "record_staff_action", audit_fails)
+    answer = await committed.client.post(
+        reply_path(ticket.id), json={"body": REPLY}, headers=staff.headers
+    )
+
+    assert answer.status_code == 500
+    assert sender.sent == []
+    async with committed.sessions() as session:
+        assert await replies_of(session, ticket.id) == []
+
+
+async def test_the_staff_limit_is_exact_across_tickets_under_concurrency(
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    sender: FakeSender,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#797 B2: PER_DAY - 1 replies exist; three sends to three tickets at once. Each pauses
+    right after it counted, long enough for the others to count too: without the staff lock all
+    three see one free slot and all insert."""
+    staff, first = committed_world
+    tickets = [first, await committed_ticket(committed), await committed_ticket(committed)]
+    earlier = await committed_ticket(committed)  # the day's earlier replies, off the three
+    async with committed.sessions() as session:
+        session.add_all(
+            SupportTicketReply(
+                ticket_id=earlier.id,
+                staff_user_id=staff.id,
+                body=REPLY,
+                email_status=ReplyEmailStatus.SENT,
+            )
+            for _ in range(PER_DAY - 1)
+        )
+        await session.commit()
+    counted = SupportReplyRepository.count_by_staff_since
+
+    async def counts_then_dawdles(self: SupportReplyRepository, *args: Any) -> int:
+        result = await counted(self, *args)
+        await asyncio.sleep(0.5)  # the others get to count before this one inserts
+        return result
+
+    monkeypatch.setattr(SupportReplyRepository, "count_by_staff_since", counts_then_dawdles)
+
+    answers = await asyncio.gather(
+        *(
+            committed.client.post(
+                reply_path(ticket.id), json={"body": REPLY}, headers=staff.headers
+            )
+            for ticket in tickets
+        )
+    )
+
+    assert sorted(r.status_code for r in answers) == [201, 429, 429]
+    assert {r.json()["error"]["code"] for r in answers if r.status_code == 429} == {
+        "staff_reply_limit"
+    }
+    assert len(sender.sent) == 1
+    async with committed.sessions() as session:
+        total = await session.scalar(
+            select(func.count())
+            .select_from(SupportTicketReply)
+            .where(SupportTicketReply.staff_user_id == staff.id)
+        )
+    assert total == PER_DAY
