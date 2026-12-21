@@ -511,11 +511,13 @@ The trust model (`app/client_ip.py`):
 
 Verify on staging after setting it, and again after Railway changes its edge. Each real source
 address must get its own limit: from two networks (a phone on mobile data, and this machine) send
-a harmless public route that writes nothing and has a small limit, the waitlist with an invalid
-category (5 an hour, `422` while allowed, `429` once limited). From one network send it 6 times,
-each time with a different spoofed `X-Real-IP` and `X-Forwarded-For`: the 6th must be `429`
-(forgery does not help). Then one call from the other network must be `422`, not `429` (the
-limit is per visitor, not one shared edge address). `railway logs --http` (the api service) shows
+a harmless public route that writes nothing and has a small limit: `POST /v1/waitlist` with an
+unknown `category_id` (`422 invalid_category` while allowed, `429` once the per-address limit
+`WAITLIST_JOIN_LIMIT`, 5 by default, is spent). Give every call its own email: the contact has
+a limit of its own. From one network send it N + 1 times, each time with a different spoofed
+`X-Real-IP` and `X-Forwarded-For`: the last must be `429` (forgery does not help). Then one call
+from the other network must be `422`, not `429` (the limit is per visitor, not one shared edge
+address). `railway logs --http` (the api service) shows
 the `srcIp` of every request: compare it with the address each network really has.
 
 The web server calls the API over the private network; browsers and the mobile app use the
