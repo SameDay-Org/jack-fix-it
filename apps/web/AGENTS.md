@@ -56,7 +56,9 @@ apply.
     from `toast-store`), `Kbd`, `Count`, `LiveRows`. A list of records follows the queue ("A
     work list" in the document) on the kit's `work-list.tsx` (`ListTabs`, `ListFact`, the classes
     a page and its loading view share) and `WorkBar`: tabs, a toolbar that stays while it leaves
-    the list most of the screen, rows that become cards. Every `loading.tsx` is its page's own frame (the same column, the
+    the list most of the screen, rows that become cards. A record's page follows the request card
+    ("A record's page") on the kit's `detail.tsx` (`Section`, `KeyFact`, `BackLink`, `Nothing`, the
+    boxes a page and its loading view share). Every `loading.tsx` is its page's own frame (the same column, the
     page's heading, sentence and controls' room, rows in the page's shape at each width), with
     one `sr-only` `role="status"` sentence; the page's test compares the two
     (`loading-test-helpers.ts`).
