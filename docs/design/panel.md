@@ -62,7 +62,8 @@ exactly a 16 px line of text.
 Every page sits in one box the layout draws around it (`PAGE_WIDTH`, `components/panel/detail.tsx`):
 centred in the area beside the sidebar, as wide as that area up to 1680 px (`max-w-420`, which
 grows with the page on a wide screen, below), with a gutter of
-16 px on a phone, 32 px from 768 px, 48 px from 1280 px and 64 px from 1536 px. A page never caps
+16 px on a phone, 32 px from 768 px, 48 px from 1440 px and 64 px from 1920 px (both a step bigger
+with the page, below). A page never caps
 its own root (`max-w-3xl` … `max-w-7xl`); a paragraph keeps `max-w-prose` inside it.
 
 From 1440 px everything in that box is one step bigger (×1.0625), and again from 1920 px
@@ -71,8 +72,9 @@ screens"), so text, paddings, row heights, controls and icons grow together, and
 with them. The sidebar and the top bar are outside the box and keep their size, so a sticky part
 that stays under the top bar keeps `top-[3.5rem]`, not a spacing step. A column fixed in a
 frame is a spacing step too (`w-144`, `--spacing(50)` in a grid), never a `rem`, or its text
-would outgrow it. Not from 1280 px: the area beside the sidebar is no wider there than at 1279 px,
-and a bigger step would take the room the columns need. Under 1440 px none of this applies.
+would outgrow it. Not from 1280 px: there a page already fills the area beside the sidebar, no wider than at 1279 px,
+and a bigger step or a wider gutter would take the room its columns need. Under 1440 px none of
+this applies.
 
 ## Color
 

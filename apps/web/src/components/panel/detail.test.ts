@@ -22,9 +22,10 @@ describe("the panel's page width (PAGE_WIDTH)", () => {
     expect(PAGE_WIDTH.split(" ")).toEqual(
       expect.arrayContaining(["mx-auto", "w-full", "max-w-420"]),
     );
-    // 16 px on a phone and 32 px from 768 px, as the panel's margins always were; then wider.
+    // 16 px on a phone and 32 px from 768 px, as the panel's margins always were; then wider from
+    // 1440 px and 1920 px, the steps where the page itself grows (theme/panel.css).
     expect(PAGE_WIDTH.split(" ")).toEqual(
-      expect.arrayContaining(["px-4", "md:px-8", "xl:px-12", "2xl:px-16"]),
+      expect.arrayContaining(["px-4", "md:px-8", "min-[90rem]:px-12", "min-[120rem]:px-16"]),
     );
   });
 

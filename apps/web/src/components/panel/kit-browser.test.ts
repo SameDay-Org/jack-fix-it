@@ -271,10 +271,10 @@ describe("WorkBar", () => {
         "sticky",
         "top-[3.5rem]",
         "md:-mx-8",
-        "xl:-mx-12",
-        "xl:px-12",
-        "2xl:-mx-16",
-        "2xl:px-16",
+        "min-[90rem]:-mx-12",
+        "min-[90rem]:px-12",
+        "min-[120rem]:-mx-16",
+        "min-[120rem]:px-16",
       ]),
     );
     expect(watched.map(({ target }) => target)).toEqual([bar]);

@@ -18,7 +18,8 @@ import { cn } from "@/lib/utils";
  * from 1920 px (theme/panel.css, "Wide screens"). A page never sets its own width: a paragraph
  * that must stay readable keeps `max-w-prose` inside the page.
  */
-export const PAGE_WIDTH = "mx-auto w-full max-w-420 px-4 md:px-8 xl:px-12 2xl:px-16";
+export const PAGE_WIDTH =
+  "mx-auto w-full max-w-420 px-4 md:px-8 min-[90rem]:px-12 min-[120rem]:px-16";
 
 /** The page's column: the back link, the header, the key facts, then the columns. */
 export const PAGE = "flex flex-col gap-6";
