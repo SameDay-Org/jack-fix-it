@@ -524,7 +524,7 @@ describe("sign-out barrier", () => {
 
     expect(callsTo(fetchMock, REFRESH)).toHaveLength(0);
     expect(callsTo(fetchMock, ME)).toHaveLength(0);
-    expect(secureStoreMock.setItemAsync).not.toHaveBeenCalled();
+    expect(tokenCalls(secureStoreMock.setItemAsync)).toEqual([]); // only the logout's intent (#768)
     expect(storedRefreshToken()).toBeNull();
     expect(sessionStore.getState()).toEqual(SIGNED_OUT);
     expect(revokedTokens()).toEqual([{ refresh_token: "refresh-1" }]);
@@ -583,7 +583,7 @@ describe("sign-out barrier", () => {
     const restoring = restoreSession(); // before the delete has even run
     await settle();
     await restoring;
-    expect(secureStoreMock.getItemAsync).toHaveBeenCalledTimes(1); // the sign-out's own take
+    expect(tokenCalls(secureStoreMock.getItemAsync)).toHaveLength(1); // the sign-out's own take
     expect(callsTo(fetchMock, REFRESH)).toHaveLength(0);
     logoutAnswer.resolve(jsonResponse(204));
     await signingOut;
