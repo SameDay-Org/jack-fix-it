@@ -6,6 +6,7 @@ import {
   beforeSignOut,
   login,
   logout,
+  onSignOut,
   restoreSession,
   sessionGeneration,
   sessionStore,
@@ -549,5 +550,103 @@ describe("a sign-in over a lost logout's token (#768, #798 review)", () => {
         expect(storedSignOutIntent()).toBeNull();
       },
     );
+  });
+});
+
+// With the sign-in barrier (#773) merged: a sign-in's server session is revoked once whatever
+// fails, only a sign-in's store failure revokes, and the screen rule uses the applied session.
+describe("a sign-in with the sign-in barrier (#768, #773)", () => {
+  /** A signed in from its stored token, on the two-account server. */
+  async function signedInAsA(): Promise<TwoAccountServer> {
+    seedRefreshToken("refresh-1");
+    const server = serveTwoAccounts();
+    await restoreSession();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+    return server;
+  }
+
+  const revoked = (): unknown[] => callsTo(fetchMock, LOGOUT).map(callBody);
+
+  it("abandoned because A's data cannot be forgotten: B's session is revoked once", async () => {
+    await signedInAsA();
+    const stop = onSignOut(() => {
+      throw new Error("cleanup failure");
+    });
+    try {
+      await expect(
+        login({ email: ACCOUNT_B.email, password: "correct horse battery" }),
+      ).rejects.toThrow("cleanup failure");
+    } finally {
+      stop();
+    }
+
+    expect(revoked()).toEqual([{ refresh_token: "refresh-b" }]);
+    expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+    expect(storedRefreshToken()).toBeNull();
+    expect(storedSignOutIntent()).toBeNull();
+  });
+
+  it("whose token write fails: B's session is revoked once", async () => {
+    await welcomeOverLostLogout();
+    serveTwoAccounts();
+    const setItem = secureStoreMock.setItemAsync.getMockImplementation();
+    secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+      if (key === REFRESH_TOKEN_KEY && value === "refresh-b") throw new Error("keychain busy");
+      await setItem?.(key, value);
+    });
+    try {
+      await expect(
+        login({ email: ACCOUNT_B.email, password: "correct horse battery" }),
+      ).rejects.toThrow("keychain busy");
+    } finally {
+      if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
+    }
+
+    expect(revoked()).toEqual([{ refresh_token: "refresh-b" }]);
+  });
+
+  it("only a sign-in's store failure revokes: a refresh whose new token cannot be stored does not", async () => {
+    seedRefreshToken("refresh-1");
+    serveTwoAccounts();
+    const setItem = secureStoreMock.setItemAsync.getMockImplementation();
+    secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+      if (key === REFRESH_TOKEN_KEY) throw new Error("keychain busy");
+      await setItem?.(key, value);
+    });
+    try {
+      await restoreSession();
+    } finally {
+      if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
+    }
+
+    expect(paths()).toEqual([REFRESH]);
+    expect(sessionStore.getState().status).toBe("signedOut");
+    expect(storedRefreshToken()).toBe("refresh-1");
+  });
+
+  it("a sign-in while a start ends a lost logout is shown, and that logout's session is revoked", async () => {
+    seedRefreshToken("refresh-1");
+    seedSignOutIntent("gen-a");
+    const server = serveTwoAccounts();
+    const served = fetchMock.getMockImplementation();
+    const refresh = deferred<void>();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (new URL(url).pathname === REFRESH) await refresh.promise;
+      return served ? served(url, init) : jsonResponse(204);
+    });
+
+    const start = restoreSession();
+    await settle();
+    expect(callsTo(fetchMock, REFRESH)).toHaveLength(1); // the finish's refresh, held
+    await login({ email: ACCOUNT_B.email, password: "correct horse battery" });
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+    refresh.resolve();
+    await start;
+
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+    expect(seen.some(({ user: id }) => id === user.id)).toBe(false);
+    expect(server.liveSessions(user)).toBe(0); // the refresh landed after B and was revoked
+    expect(storedRefreshToken()).toBe("refresh-b");
+    expect(storedSignOutIntent()).toBeNull();
   });
 });
