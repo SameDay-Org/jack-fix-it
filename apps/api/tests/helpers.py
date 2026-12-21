@@ -36,6 +36,18 @@ _CLOCK: Final = re.compile(
 )
 # A uuid as str(uuid.UUID) writes it.
 _UUID: Final = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+# The random ids that tests' texts carry, each as a whole token (no letter, digit or underscore
+# glued to it): a uuid (row ids, tip ids), its 32 hex digits (request ids, ARQ job ids, Sentry
+# event and trace ids), a Sentry span id (16 hex digits), and a Stripe id of the prefixes the
+# fakes use, which add random hex to it (pi_probe273a2<hex>, tr_probe68<n><hex>, #815).
+_RANDOM_ID: Final = re.compile(
+    r"(?<![0-9A-Za-z_])(?:"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"|[0-9a-f]{32}"
+    r"|[0-9a-f]{16}"
+    r"|(?:acct|ch|cus|cuss|ek|evt|pi|pm|re|req|seti|tr)_[0-9A-Za-z_]+"
+    r")(?![0-9A-Za-z_])"
+)
 
 
 def json_fields(value: object) -> list[str]:
@@ -70,13 +82,21 @@ def log_fields(records: list[logging.LogRecord]) -> list[str]:
     )
 
 
+def without_random_ids(text: str) -> str:
+    """`text` with each random id (_RANDOM_ID) replaced by `<id>`: what is left is what the code
+    chose to write, beside the ids."""
+    return _RANDOM_ID.sub("<id>", text)
+
+
 def mentions_number(text: str, number: int | str) -> bool:
-    """Whether `text` (a log line, a response body) carries `number` as a number of its own: signed
-    or with a fraction (98765, -98765, 98765.5), never a digit run inside a uuid, a hex id, a
-    longer number or a timestamp's fraction, which random ids and clocks produce by chance. A
-    string is a number written with its leading zeros, as a ZIP is ("00001")."""
-    pattern = rf"(?<![\w.-])-?{re.escape(str(number))}(?:\.\d+)?(?![\w-])(?!\.\d)"
-    return re.search(pattern, text) is not None
+    """Whether `text` (a log line, a response body) carries `number`: its digits with no digit on
+    either side (amount=1250, amount=1250USD, /amount-1250, USD1250, -1250, 1250.5), once the random
+    ids are taken out. A uuid, a request id or a fake Stripe id that spells the number by chance is
+    no leak (#815); a longer number (12500, 11250) is another number, and so is a microsecond
+    fraction that holds it (.987650). A string is a number written with its leading zeros, as a
+    ZIP is ("00001")."""
+    needle = re.escape(str(number))
+    return re.search(rf"(?<!\d){needle}(?!\d)", without_random_ids(text)) is not None
 
 
 # Timed runs per measurement: a busy test machine can stall one run; backtracking would make

@@ -72,8 +72,9 @@ __all__ = ["Clock"]
 
 TIP = 1_250
 CUSTOMER = "cus_probe273a2"
-# Stripe objects the fakes hold; none may reach a log, nor the amount (TIP), which is matched
-# as a number of its own: a random tip_id or request id spells 1250 now and then (#815).
+# Stripe objects the fakes hold; none may reach a log, nor the amount (TIP). The amount is matched
+# with mentions_number: a random tip_id or request id spells 1250 now and then, so the random ids
+# are taken out of the text first, and no digit may touch the amount (#815).
 LEAKS = (ACCOUNT, TIP_CHARGE, CUSTOMER, "tr_probe68", "pi_probe273a2")
 
 
@@ -208,7 +209,8 @@ def test_the_leak_check_reads_the_amount_never_digits_in_an_id(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """#815: a tip_id whose hex spells the amount, as a whole group or inside one, and a request
-    id that does, are no leak; the amount as a value, or a Stripe id, is."""
+    id that does, are no leak; the amount as a value, beside letters or a hyphen (what the old
+    substring check caught: the Gatekeeper's probes on PR #827), or a Stripe id, is."""
     spelled = uuid.UUID("12501250-1250-4250-8250-125012501250")
     record = logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
     record.tip_id = str(spelled)
@@ -218,7 +220,17 @@ def test_the_leak_check_reads_the_amount_never_digits_in_an_id(
     assert str(TIP) in logged_text(caplog.records)  # the old check failed here
     assert_no_leak(caplog)
 
-    for field, value in (("detail", f"amount={TIP}"), ("amount_cents", TIP), ("to", ACCOUNT)):
+    leaks: list[tuple[str, object]] = [
+        ("detail", f"amount={TIP}"),
+        ("amount_cents", TIP),
+        ("to", ACCOUNT),
+        ("detail", f"amount={TIP}USD"),
+        ("detail", f"USD{TIP}"),
+        ("detail", f"amount-{TIP}"),
+        ("detail", f"amount={TIP}-cents"),
+        ("detail", f"https://example.invalid/amount-{TIP}"),
+    ]
+    for field, value in leaks:
         caplog.records.clear()
         leaking = logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
         leaking.tip_id = str(spelled)

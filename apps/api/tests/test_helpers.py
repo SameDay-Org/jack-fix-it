@@ -204,6 +204,7 @@ async def test_async_best_of_three_fails_when_every_run_is_slow() -> None:
         "value -98765 refused",
         "98765.5",
         "the cap is 98765.",
+        "0.98765",  # no digit touches it
     ],
 )
 def test_a_logged_number_is_found(text: str) -> None:
@@ -213,17 +214,48 @@ def test_a_logged_number_is_found(text: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "5f398765-1a2b-4c3d-8e9f-0a1b2c3d4e5f",  # inside a uuid's group
-        "a1b2c3d4-98765c3d-8e9f-0a1b2c3d4e5f",  # across a uuid's groups
-        "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",  # inside a request id (a uuid's hex)
-        "a1b2c3d4-9876-4c3d-8e9f-98765b2c3d4e",  # a uuid group starting with it
-        "pi_fake0abc_secret_98765abc",  # a hex secret
-        "2026-11-06T12:34:56.987650+00:00",  # a timestamp's fraction
-        "1987650",  # a longer number
-        "0.98765",  # another number's fraction
+        # What the old substring checks caught (the Gatekeeper's probes on PR #827, #815).
+        "amount=1250USD",
+        "USD1250",
+        "amount-1250",
+        "amount=1250-cents",
+        "https://example.invalid/amount-1250",
+        "xamount1250y",  # inside a longer token that is no id
+        # The amount written as a value.
+        "amount=1250",
+        '{"amount_cents":1250}',
+        "https://example.invalid/pay?amount=1250",
+        "/pay/1250",
+        "amount:1250",
+        "amount=-1250",
+        "amount=1250.0",
+        # Beside a random id, outside it.
+        "id=12501250-1250-4250-8250-125012501250 amount=1250",
+        "tip:12501250-1250-4250-8250-125012501250:1250",
+        "request 12501250125042508250125012501250 amount=1250",
+        "pi_probe273a2c1250ab amount=1250",
     ],
 )
-def test_digits_inside_ids_and_clocks_are_not_a_number(text: str) -> None:
+def test_the_amount_beside_letters_hyphens_or_ids_is_found(text: str) -> None:
+    assert mentions_number(text, 1250)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "5f398765-1a2b-4c3d-8e9f-0a1b2c3d4e5f",  # inside a uuid's group
+        "a1b2c3d4-9876-4c3d-8e9f-98765b2c3d4e",  # a uuid group starting with it
+        "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",  # inside a request id (a uuid's hex)
+        '{"span_id": "0a1b98765c3d4e5f"}',  # inside a Sentry span id
+        "pi_fake0abc_secret_98765abc",  # inside a fake Stripe id
+        "tr_probe68198765ab",
+        "evt_test_4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",
+        "2026-11-06T12:34:56.987650+00:00",  # a timestamp's fraction
+        "1987650",  # longer numbers
+        "987651",
+    ],
+)
+def test_digits_inside_ids_and_longer_numbers_are_not_the_number(text: str) -> None:
     assert not mentions_number(text, 98765)
 
 
@@ -234,6 +266,21 @@ def test_a_uuid_group_that_is_the_number_is_not_the_number() -> None:
     assert not mentions_number(spelled, 1250)
     assert not mentions_number(f'{{"tip_id": "{spelled}"}}', 1250)
     assert mentions_number(f'{{"tip_id": "{spelled}", "detail": "amount=1250"}}', 1250)
+    assert not mentions_number("12500 11250", 1250)  # longer numbers
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a1b2c3d4-1250",  # not a whole uuid
+        "x1250abcdabcdabcdabcdabcdabcdabcd",  # 32 hex glued to a letter
+        "1250abcdabcdabcdabcdabcdabcdabcda",  # 33 hex
+        "zip_1250",  # not a Stripe prefix
+        "xpi_1250",  # a Stripe prefix inside a word
+    ],
+)
+def test_only_whole_random_id_shapes_are_taken_out(text: str) -> None:
+    assert mentions_number(text, 1250)
 
 
 @pytest.mark.parametrize(
@@ -242,6 +289,9 @@ def test_a_uuid_group_that_is_the_number_is_not_the_number() -> None:
         ('{"zip": "00001"}', True),
         ("geo_reverse:00001:1", True),
         ("zip 00001.", True),
+        ("zip_00001", True),  # the Gatekeeper's probes on PR #827
+        ("postal=00001-US", True),
+        ("ZIP00001", True),
         ("1", False),  # the same value without its zeros is another text
         ("a1b2c3d4-0000-4c3d-8e9f-00001b2c3d4e", False),  # inside a uuid
         ("100001", False),  # inside a longer number

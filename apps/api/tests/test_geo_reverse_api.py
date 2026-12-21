@@ -61,10 +61,23 @@ PII = (KEY, "maps.googleapis.com", "26.12", "80.13", "Test Street", "Testville",
 
 
 def pii_in(text: str) -> list[str]:
-    """The PII that `text` holds. The ZIP is digits: it counts as a number of its own, never as
-    digits inside a user id that spells it (#815)."""
+    """The PII that `text` holds. The ZIP is digits: it counts wherever no digit touches it
+    (zip_00001, postal=00001-US), never inside a user id that spells it (#815)."""
     found = [secret for secret in PII if secret != ACTIVE_ZIP and secret in text]
     return found + ([ACTIVE_ZIP] if mentions_number(text, ACTIVE_ZIP) else [])
+
+
+@pytest.mark.parametrize(
+    ("text", "zip_found"),
+    [
+        ("zip_00001", True),  # the Gatekeeper's probes on PR #827
+        ("postal=00001-US", True),
+        ("ZIP00001", True),
+        (f"geo_reverse:{uuid.UUID('a00001bc-0000-4000-8000-0000000000aa')}:1", False),
+    ],
+)
+def test_the_zip_check_reads_the_zip_never_digits_in_an_id(text: str, zip_found: bool) -> None:
+    assert (ACTIVE_ZIP in pii_in(text)) is zip_found
 
 
 VALIDATION_ERROR = {"error": {"code": "validation_error", "message": "The request is invalid."}}
