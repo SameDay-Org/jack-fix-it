@@ -258,8 +258,8 @@ async function signIn<P extends SignInPath>(
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
-  // A store that cannot take the new session (its write, or a leftover sign-out intent's delete,
-  // failed, #768) keeps none of it: the server session is revoked too.
+  // A store that cannot take the new session (its token's or its generation's write failed, #768)
+  // keeps none of it: the server session is revoked too.
   const applied = await applyAuth(auth, nextGeneration(), { signIn: true, onboarding }).catch(
     async (error: unknown) => {
       await revokeRemote(auth.refresh_token);

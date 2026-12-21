@@ -70,6 +70,14 @@ export function seedSignOutIntent(generation: string, intent: string = generatio
 }
 
 export const storedSignOutIntent = (): string | null => stored.get(SIGN_OUT_INTENT_KEY) ?? null;
+
+/** What the device holds now, for `restoreSecureStore` to put back (a process that died here). */
+export const snapshotSecureStore = (): ReadonlyMap<string, string> => new Map(stored);
+
+export function restoreSecureStore(snapshot: ReadonlyMap<string, string>): void {
+  stored.clear();
+  for (const [key, value] of snapshot) stored.set(key, value);
+}
 export const storedSessionGeneration = (): string | null =>
   stored.get(SESSION_GENERATION_KEY) ?? null;
 

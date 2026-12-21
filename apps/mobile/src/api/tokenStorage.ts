@@ -51,10 +51,12 @@ export const refreshTokenStorage = {
 
   /**
    * Writes when `stillWanted()` holds as the write runs; resolves to whether it wrote. A
-   * `newSession` (a sign-in, not a refresh) starts clean (#768): an earlier session's sign-out
-   * intent is deleted first, and when that fails nothing is written (it rejects), so a new token is
-   * never stored under a leftover intent. The session's generation follows its token, best effort:
-   * a token stored under the previous generation has no intent naming it.
+   * `newSession` (a sign-in, not a refresh) also stores its own generation, and that write commits
+   * it (#768). An earlier session's sign-out intent names the stored generation, so it ends what is
+   * stored until then: the earlier token while the new one is not written, the new one once it is.
+   * After the commit, the intent names no stored session and goes, best effort. So a write that
+   * fails or is cut off at any step never leaves the earlier token without its intent. A failed
+   * commit rejects and takes the new token off the device, best effort.
    */
   write: (
     token: string,
@@ -63,15 +65,15 @@ export const refreshTokenStorage = {
   ): Promise<boolean> =>
     serialized(async () => {
       if (!stillWanted()) return false;
-      if (newSession) await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY);
       await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
-      if (newSession) {
-        await SecureStore.setItemAsync(
-          SESSION_GENERATION_KEY,
-          newGeneration(),
-          WRITE_OPTIONS,
-        ).catch(() => undefined);
+      if (!newSession) return true;
+      try {
+        await SecureStore.setItemAsync(SESSION_GENERATION_KEY, newGeneration(), WRITE_OPTIONS);
+      } catch (error) {
+        await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY).catch(() => undefined);
+        throw error;
       }
+      await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined);
       return true;
     }),
 
@@ -117,9 +119,9 @@ export const signOutIntentStorage = {
     }).catch(() => false),
 
   /**
-   * "pending" when the intent names the stored session. One that names another generation (a
-   * later sign-in could not delete it) is no intent: it goes now, best effort. "unreadable" when
-   * the store cannot be read: the caller must not take it for no intent.
+   * "pending" when the intent names the stored session. One that names another generation is no
+   * intent: a later sign-in committed and could not delete it. It goes now, best effort.
+   * "unreadable" when the store cannot be read: the caller must not take it for no intent.
    */
   read: (): Promise<SignOutIntent> =>
     serialized(async () => {

@@ -98,7 +98,10 @@ options={sheetOptions([0.5, 0.95])} />`, or `"fitToContents"`), rendering `Sheet
   delete and never signs in from that entry. A logout records a sign-out intent on the device at
   the press (#768: the stored session's generation, no token copy), cleared with the token; a
   start that finds one finishes that logout (its `beforeSignOut` tasks, the delete, the revoke)
-  before anything is shown, and until then only that logout refreshes the session. Cancelled
+  before anything is shown, and until then only that logout refreshes the session. A sign-in
+  writes its token, then its generation (the commit), then deletes an old intent. Keep that
+  order: a sign-in that fails or is cut off before the commit leaves the stored token under the
+  intent, so it never brings back the account that logged out. Cancelled
   callers send nothing, even after a shared refresh. Never log a token. ESLint rejects `fetch` and `expo-secure-store` outside `src/api`.
 - Media (D6.2, #130): `useMediaUpload({ purpose })` (`src/features/media`) picks from the
   camera (photos only, after `requestCameraPermissionsAsync`; refused shows
