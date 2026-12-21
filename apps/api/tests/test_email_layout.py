@@ -35,7 +35,13 @@ from app.modules.receipts.email_copy import (
     tip_receipt_email,
 )
 from app.modules.staff.email_copy import STAFF_INVITE, staff_invite_email
-from app.modules.support.email_copy import TICKET_RECEIVED_COPY, ticket_received_email
+from app.modules.support.email_copy import (
+    TICKET_RECEIVED_COPY,
+    TICKET_REPLY_COPY,
+    ticket_received_email,
+    ticket_reply_email,
+)
+from app.modules.support.models import TicketTopic
 from tests.test_receipt_emails import FORBIDDEN
 
 SNAPSHOTS: Final = Path(__file__).parent / "email_snapshots"
@@ -85,12 +91,18 @@ def every_email(locale: str, sender: SenderIdentity = FULL) -> dict[str, EmailCo
             receipt_facts(locale, sender, lines=((COPY[locale].tip, 1_500),), total_cents=1_500)
         ),
         "support_ticket_received": ticket_received_email(locale, sender=sender),
+        "support_ticket_reply": ticket_reply_email(
+            locale, TicketTopic.PAYMENT, "Hello,\nwe checked.", sender=sender, about_account=True
+        ),
+        "support_ticket_reply_visitor": ticket_reply_email(
+            locale, TicketTopic.OTHER, "Hello,\nwe checked.", sender=sender, about_account=False
+        ),
         "staff_invite": staff_invite_email(locale, INVITE_URL, 259_200, sender=sender),
     }
 
 
 # The emails to an address that may have no account (#643): their footer names none.
-WITHOUT_ACCOUNT: Final = frozenset({"support_ticket_received"})
+WITHOUT_ACCOUNT: Final = frozenset({"support_ticket_received", "support_ticket_reply_visitor"})
 
 
 # --- One layout, both languages, a plain text part -------------------------------------------
@@ -311,6 +323,8 @@ def test_the_layout_and_reset_copy_promise_nothing_the_legal_rule_forbids(langua
     strings += [getattr(reset, field.name) for field in fields(reset)]
     received = TICKET_RECEIVED_COPY[language]
     strings += [getattr(received, field.name) for field in fields(received)]
+    reply = TICKET_REPLY_COPY[language]
+    strings += [reply.subject, reply.about, reply.answer, reply.reason, *reply.topics.values()]
     invite = STAFF_INVITE[language]
     strings += [getattr(invite, field.name) for field in fields(invite)]
     for email in every_email(language).values():

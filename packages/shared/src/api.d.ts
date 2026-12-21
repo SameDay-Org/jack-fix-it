@@ -1666,6 +1666,57 @@ export interface paths {
         patch: operations["staff_set_ticket_status_v1_admin_support_tickets__ticket_id__patch"];
         trace?: never;
     };
+    "/v1/admin/support/tickets/{ticket_id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply to a support ticket by email (staff)
+         * @description Stores the reply and sends it by email to the person who wrote the ticket: a visitor's
+         *     address, or an app user's account email, from the support sender with Reply-To the support
+         *     mailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.
+         *     The reply is committed (`sending`) before the email goes. If the provider refuses it the
+         *     reply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if
+         *     the answer is lost it stays `sending`. Each reply is recorded in the audit log, without its
+         *     text.
+         */
+        post: operations["staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/tickets/{ticket_id}/replies/{reply_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a reply whose email was not delivered again (staff)
+         * @description Sends the email of a reply again as a NEW attempt (a new provider key), once per call: only a
+         *     `failed` one (the provider refused it for certain), or an `unconfirmed` one (its outcome stayed
+         *     unknown past SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS, so it may have been delivered) with
+         *     `{"confirm_may_duplicate": true}`, audited as confirmed. A `sending` one younger than that
+         *     answers 409 `reply_sending`; the api never sends an unknown outcome again by itself. The claim
+         *     and its audit row are committed before the email goes; the outcome is recorded after.
+         */
+        post: operations["staff_resend_reply_v1_admin_support_tickets__ticket_id__replies__reply_id__resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/support/chats": {
         parameters: {
             query?: never;
@@ -6615,6 +6666,12 @@ export interface components {
             last_name?: string | null;
         };
         /**
+         * ReplyEmailStatus
+         * @description Whether the reply's email reached the provider (#775).
+         * @enum {string}
+         */
+        ReplyEmailStatus: "sending" | "sent" | "failed" | "unconfirmed";
+        /**
          * RequestCancellationOut
          * @description A request its customer cancelled before accepting a quote: free, since nothing was
          *     paid, so there is no fee and no refund. Every cancel of the request answers the same.
@@ -7860,6 +7917,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Reply Count
+             * @description How many replies staff sent on the ticket (#775): the panel shows it as answered when above zero.
+             */
+            reply_count: number;
         };
         /** StaffSupportTicketOut */
         StaffSupportTicketOut: {
@@ -7908,6 +7970,11 @@ export interface components {
              */
             created_at: string;
             /**
+             * Reply Count
+             * @description How many replies staff sent on the ticket (#775): the panel shows it as answered when above zero.
+             */
+            reply_count: number;
+            /**
              * Message
              * @description The writer's text, as typed: it may hold contact details.
              */
@@ -7935,6 +8002,16 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Replies
+             * @description The replies staff sent, oldest first; at most 100, the newest kept (#775).
+             */
+            replies: components["schemas"]["SupportReplyOut"][];
+            /**
+             * Last Reply At
+             * @description When the latest reply was written; null without one (#775).
+             */
+            last_reply_at: string | null;
         };
         /** StaffSupportTicketPage */
         StaffSupportTicketPage: {
@@ -8043,6 +8120,85 @@ export interface components {
          * @enum {string}
          */
         SupportChatStatus: "requested" | "open" | "closed";
+        /** SupportReplyIn */
+        SupportReplyIn: {
+            /**
+             * Body
+             * @description The reply, plain text, trimmed: it goes by email to the person who wrote the ticket, as written. Never HTML.
+             */
+            body: string;
+        };
+        /** SupportReplyOut */
+        SupportReplyOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Body
+             * @description The reply as written, plain text.
+             */
+            body: string;
+            /**
+             * Staff First Name
+             * @description The staff member's first name alone; null when they have none or it shows a contact detail.
+             */
+            staff_first_name: string | null;
+            /** @description Their role now: agent or admin. */
+            staff_role: components["schemas"]["UserRole"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown for those minutes, so it may have been delivered (a new send needs confirm_may_duplicate). */
+            email_status: components["schemas"]["ReplyEmailStatus"];
+        };
+        /**
+         * SupportReplyResendIn
+         * @description The body of a resend, optional: none means `confirm_may_duplicate` is false.
+         */
+        SupportReplyResendIn: {
+            /**
+             * Confirm May Duplicate
+             * @description True to send, as a NEW attempt, a reply whose delivery is `unconfirmed` (it may already have reached the writer, so a second copy is possible). Ignored for every other status: only the explicit choice sends such a reply.
+             * @default false
+             */
+            confirm_may_duplicate: boolean;
+        };
+        /**
+         * SupportReplySentOut
+         * @description What sending or sending again answers: the reply and its ticket's status.
+         */
+        SupportReplySentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Body
+             * @description The reply as written, plain text.
+             */
+            body: string;
+            /**
+             * Staff First Name
+             * @description The staff member's first name alone; null when they have none or it shows a contact detail.
+             */
+            staff_first_name: string | null;
+            /** @description Their role now: agent or admin. */
+            staff_role: components["schemas"]["UserRole"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown for those minutes, so it may have been delivered (a new send needs confirm_may_duplicate). */
+            email_status: components["schemas"]["ReplyEmailStatus"];
+            /** @description The ticket's status after the reply: an open ticket moves to in_progress, a closed one stays closed. */
+            ticket_status: components["schemas"]["TicketStatus"];
+        };
         /** SupportTicketCreatedOut */
         SupportTicketCreatedOut: {
             /**
@@ -13660,6 +13816,179 @@ export interface operations {
             };
             /** @description validation_error: an unknown status, a field other than status, or a ticket_id that is not a UUID. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A UUID the panel makes once per reply and sends again with every retry of it. A retry answers 200 with the reply the first call wrote and sends no second email; the same key with another text or ticket answers 409 idempotency_key_reused. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportReplyIn"];
+            };
+        };
+        responses: {
+            /** @description A retry: this Idempotency-Key already wrote this reply. It is returned as it is now; nothing is stored or sent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportReplySentOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportReplySentOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only agents and admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_not_found: no support ticket with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description no_recipient: the writer deleted their account, there is no address to answer; idempotency_key_reused: the Idempotency-Key already wrote a reply from another text or on another ticket. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a body empty, blank or longer than 2000 characters, another field, an Idempotency-Key or a ticket_id that is not a UUID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_resend_reply_v1_admin_support_tickets__ticket_id__replies__reply_id__resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+                reply_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SupportReplyResendIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportReplySentOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only agents and admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_not_found or reply_not_found: no such reply on this ticket. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description reply_already_sent: the reply was delivered already; reply_sending: its email is in flight or its outcome is not known yet (retry after SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); reply_unconfirmed: its delivery could not be confirmed past the provider's retention and it may have been delivered (send again only with confirm_may_duplicate); no_recipient: the writer deleted their account. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a body empty, blank or longer than 2000 characters, another field, an Idempotency-Key or a ticket_id that is not a UUID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

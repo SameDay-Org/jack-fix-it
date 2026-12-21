@@ -481,6 +481,25 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `APP_STORE_URL`                 | optional, https: the app's App Store page for the request flow's "sent" screen; set it and `PLAY_STORE_URL` once the app is in the stores (unset: the screen links to `/app`)                                                                                                                                       | no     | #86             |
 | `PLAY_STORE_URL`                | optional, https: the app's Google Play page, as `APP_STORE_URL`                                                                                                                                                                                                                                                     | no     | #86             |
 | `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
+| `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100) cap the replies, each one a real email on the shared Resend account                                      | no     | #775            |
+
+`SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS` (api, 300 by default, #775): a staff reply is stored
+`sending` before its email goes, and stays so whenever the outcome is not known: a lost answer, a
+timeout, an unreachable provider, a server error, a 409 idempotency answer (another request holds
+the key, or it was used with another payload: the message may have gone out), or anything the api
+does not recognise. Only a documented 4xx that proves the message was not accepted (a validation
+error, a bad key, a quota, a rate limit: `RESEND_ERRORS` in `app/integrations/email.py`) makes it
+`failed`, and staff may send a `failed` reply again at once (a new attempt, a new provider key).
+The api **never sends a `sending` reply again by itself**: there is no automatic retry. Once a
+reply has been `sending` for this many seconds it counts as `unconfirmed` (it may have been
+delivered; nothing can tell), and the only way to send it again is a staff member's explicit
+confirmation (`confirm_may_duplicate`), a new attempt with a new key that can reach the writer
+twice. Two more settings make "older than the timeout" safe: a dispatch must start within
+`SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS` (30) of its request, by the api process's own clock,
+or nothing is sent (the reply then becomes `unconfirmed` by itself), and the email call itself is
+capped at four times `RESEND_TIMEOUT_SECONDS`; `SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS` (60) is the
+safety time on top, and the api refuses to start unless the sending timeout is more than the start
+limit, that cap and the margin together (with the defaults 30 + 20 + 60 = 110 s against 300 s).
 
 `CLIENT_IP_HEADER` must be `x-real-ip` on Railway. Railway's edge replaces any `X-Forwarded-For`
 a client sends, but the number of its entries is not fixed, an entry after the first can come from

@@ -35,6 +35,7 @@ export function item(extra: Partial<TicketItem> = {}): TicketItem {
     job_request_code: null,
     status: "open",
     created_at: "2026-11-07T14:30:00Z",
+    reply_count: 0,
     ...extra,
   };
 }
@@ -49,6 +50,8 @@ export function ticket(extra: Partial<Ticket> = {}): Ticket {
     contact_name: null,
     contact_email: null,
     updated_at: "2026-11-07T14:30:00Z",
+    replies: [],
+    last_reply_at: null,
     ...extra,
   };
 }

@@ -7008,6 +7008,270 @@
         }
       }
     },
+    "/v1/admin/support/tickets/{ticket_id}/replies": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Reply to a support ticket by email (staff)",
+        "description": "Stores the reply and sends it by email to the person who wrote the ticket: a visitor's\naddress, or an app user's account email, from the support sender with Reply-To the support\nmailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.\nThe reply is committed (`sending`) before the email goes. If the provider refuses it the\nreply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if\nthe answer is lost it stays `sending`. Each reply is recorded in the audit log, without its\ntext.",
+        "operationId": "staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ticket Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A UUID the panel makes once per reply and sends again with every retry of it. A retry answers 200 with the reply the first call wrote and sends no second email; the same key with another text or ticket answers 409 idempotency_key_reused.",
+              "title": "Idempotency-Key"
+            },
+            "description": "A UUID the panel makes once per reply and sends again with every retry of it. A retry answers 200 with the reply the first call wrote and sends no second email; the same key with another text or ticket answers 409 idempotency_key_reused."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportReplyIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportReplySentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a body empty, blank or longer than 2000 characters, another field, an Idempotency-Key or a ticket_id that is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A retry: this Idempotency-Key already wrote this reply. It is returned as it is now; nothing is stored or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportReplySentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only agents and admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ticket_not_found: no support ticket with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "no_recipient: the writer deleted their account, there is no address to answer; idempotency_key_reused: the Idempotency-Key already wrote a reply from another text or on another ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/support/tickets/{ticket_id}/replies/{reply_id}/resend": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Send a reply whose email was not delivered again (staff)",
+        "description": "Sends the email of a reply again as a NEW attempt (a new provider key), once per call: only a\n`failed` one (the provider refused it for certain), or an `unconfirmed` one (its outcome stayed\nunknown past SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS, so it may have been delivered) with\n`{\"confirm_may_duplicate\": true}`, audited as confirmed. A `sending` one younger than that\nanswers 409 `reply_sending`; the api never sends an unknown outcome again by itself. The claim\nand its audit row are committed before the email goes; the outcome is recorded after.",
+        "operationId": "staff_resend_reply_v1_admin_support_tickets__ticket_id__replies__reply_id__resend_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ticket Id"
+            }
+          },
+          {
+            "name": "reply_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Reply Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SupportReplyResendIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportReplySentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a body empty, blank or longer than 2000 characters, another field, an Idempotency-Key or a ticket_id that is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only agents and admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ticket_not_found or reply_not_found: no such reply on this ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "reply_already_sent: the reply was delivered already; reply_sending: its email is in flight or its outcome is not known yet (retry after SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); reply_unconfirmed: its delivery could not be confirmed past the provider's retention and it may have been delivered (send again only with confirm_may_duplicate); no_recipient: the writer deleted their account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/support/chats": {
       "get": {
         "tags": [
@@ -19665,6 +19929,17 @@
         ],
         "title": "RegisterRequest"
       },
+      "ReplyEmailStatus": {
+        "type": "string",
+        "enum": [
+          "sending",
+          "sent",
+          "failed",
+          "unconfirmed"
+        ],
+        "title": "ReplyEmailStatus",
+        "description": "Whether the reply's email reached the provider (#775)."
+      },
       "RequestCancellationOut": {
         "properties": {
           "request_id": {
@@ -22574,6 +22849,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "reply_count": {
+            "type": "integer",
+            "title": "Reply Count",
+            "description": "How many replies staff sent on the ticket (#775): the panel shows it as answered when above zero."
           }
         },
         "additionalProperties": false,
@@ -22588,7 +22868,8 @@
           "job_request_id",
           "job_request_code",
           "status",
-          "created_at"
+          "created_at",
+          "reply_count"
         ],
         "title": "StaffSupportTicketItem"
       },
@@ -22682,6 +22963,11 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "reply_count": {
+            "type": "integer",
+            "title": "Reply Count",
+            "description": "How many replies staff sent on the ticket (#775): the panel shows it as answered when above zero."
+          },
           "message": {
             "type": "string",
             "title": "Message",
@@ -22749,6 +23035,27 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/SupportReplyOut"
+            },
+            "type": "array",
+            "title": "Replies",
+            "description": "The replies staff sent, oldest first; at most 100, the newest kept (#775)."
+          },
+          "last_reply_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reply At",
+            "description": "When the latest reply was written; null without one (#775)."
           }
         },
         "additionalProperties": false,
@@ -22764,13 +23071,16 @@
           "job_request_code",
           "status",
           "created_at",
+          "reply_count",
           "message",
           "closed_at",
           "app_version",
           "platform",
           "contact_name",
           "contact_email",
-          "updated_at"
+          "updated_at",
+          "replies",
+          "last_reply_at"
         ],
         "title": "StaffSupportTicketOut"
       },
@@ -22994,6 +23304,144 @@
           "closed"
         ],
         "title": "SupportChatStatus"
+      },
+      "SupportReplyIn": {
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "pattern": "^[^\\x00]*$",
+            "title": "Body",
+            "description": "The reply, plain text, trimmed: it goes by email to the person who wrote the ticket, as written. Never HTML."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "title": "SupportReplyIn"
+      },
+      "SupportReplyOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body",
+            "description": "The reply as written, plain text."
+          },
+          "staff_first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff First Name",
+            "description": "The staff member's first name alone; null when they have none or it shows a contact detail."
+          },
+          "staff_role": {
+            "$ref": "#/components/schemas/UserRole",
+            "description": "Their role now: agent or admin."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "email_status": {
+            "$ref": "#/components/schemas/ReplyEmailStatus",
+            "description": "sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown for those minutes, so it may have been delivered (a new send needs confirm_may_duplicate)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "body",
+          "staff_first_name",
+          "staff_role",
+          "created_at",
+          "email_status"
+        ],
+        "title": "SupportReplyOut"
+      },
+      "SupportReplyResendIn": {
+        "properties": {
+          "confirm_may_duplicate": {
+            "type": "boolean",
+            "title": "Confirm May Duplicate",
+            "description": "True to send, as a NEW attempt, a reply whose delivery is `unconfirmed` (it may already have reached the writer, so a second copy is possible). Ignored for every other status: only the explicit choice sends such a reply.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SupportReplyResendIn",
+        "description": "The body of a resend, optional: none means `confirm_may_duplicate` is false."
+      },
+      "SupportReplySentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body",
+            "description": "The reply as written, plain text."
+          },
+          "staff_first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff First Name",
+            "description": "The staff member's first name alone; null when they have none or it shows a contact detail."
+          },
+          "staff_role": {
+            "$ref": "#/components/schemas/UserRole",
+            "description": "Their role now: agent or admin."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "email_status": {
+            "$ref": "#/components/schemas/ReplyEmailStatus",
+            "description": "sent: the email was accepted by the provider; failed: the provider refused it, try again (POST .../resend); sending: a try is in flight or its outcome is not known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown for those minutes, so it may have been delivered (a new send needs confirm_may_duplicate)."
+          },
+          "ticket_status": {
+            "$ref": "#/components/schemas/TicketStatus",
+            "description": "The ticket's status after the reply: an open ticket moves to in_progress, a closed one stays closed."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "body",
+          "staff_first_name",
+          "staff_role",
+          "created_at",
+          "email_status",
+          "ticket_status"
+        ],
+        "title": "SupportReplySentOut",
+        "description": "What sending or sending again answers: the reply and its ticket's status."
       },
       "SupportTicketCreatedOut": {
         "properties": {
