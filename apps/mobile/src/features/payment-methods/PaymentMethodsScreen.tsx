@@ -5,6 +5,7 @@ import { ScrollView, Text, View } from "react-native";
 
 import { Button, Notice, Screen, Skeleton, TextSkeleton } from "@/components/ui";
 import { BackButton } from "@/features/auth/components/BackButton";
+import { useCaptureProtection } from "@/features/payments/useCaptureProtection";
 
 import { useAddCard, usePaymentMethods, useWalletBusy } from "./api";
 import { walletFailure, type SavedCard } from "./cards";
@@ -19,6 +20,8 @@ import { POCKET, STRIP, WalletPocket } from "./WalletPocket";
  */
 export function PaymentMethodsScreen() {
   const { t } = useTranslation();
+  // A money screen: out of screenshots, recordings and Recents while in front (#487).
+  useCaptureProtection("payment-methods");
   const wallet = usePaymentMethods();
   const cards = wallet.data;
   const busy = useWalletBusy();
