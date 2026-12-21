@@ -18,8 +18,9 @@ address in the header; it is the proxy's job to overwrite it. A caller outside t
 caller, and a service on railway.internal only for as long as its addresses stay outside the list:
 Railway publishes no range for them, so check it on staging, docs/railway.md) keeps its socket
 address and its header is ignored. The list must be the edge's range: `*`, 0.0.0.0/0 and ::/0 are
-refused at startup in staging and production. X-Forwarded-For is not used here: its entry count
-and order are unsupported and not guaranteed by Railway.
+refused at startup in staging, in production and on any Railway deployment (config.py).
+X-Forwarded-For is not used here: its entry count and order are unsupported and not guaranteed
+by Railway.
 """
 
 import ipaddress

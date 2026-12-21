@@ -2,6 +2,7 @@
 
 import ipaddress
 import logging
+import os
 import re
 from functools import lru_cache
 from typing import Annotated, Final, Literal, Self
@@ -47,6 +48,25 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
 # x-jfi-* header carries a caller's own value, never an edge's.
 _UVICORN_CLIENT_HEADER = "x-forwarded-for"
 _FORBIDDEN_CLIENT_HEADER_PREFIX = "x-jfi-"
+
+
+# Variables Railway sets itself on every service of a deployment (docs.railway.com/reference/
+# variables, "Railway-provided variables"). Any one of them, non-empty, means this process runs on
+# Railway whatever APP_ENV says: an absent APP_ENV selects `development`, and a guard that only
+# looked at APP_ENV would then fail open exactly where it matters. CI and a developer's machine
+# set none of them.
+RAILWAY_MARKERS: Final = (
+    "RAILWAY_ENVIRONMENT_NAME",
+    "RAILWAY_ENVIRONMENT_ID",
+    "RAILWAY_PROJECT_ID",
+    "RAILWAY_SERVICE_ID",
+    "RAILWAY_DEPLOYMENT_ID",
+)
+
+
+def running_on_railway() -> bool:
+    """Whether the process environment says this is a Railway deployment (read at call time)."""
+    return any(os.environ.get(name, "").strip() for name in RAILWAY_MARKERS)
 
 
 def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
@@ -887,13 +907,18 @@ class Settings(BaseSettings):
     def _client_ip_header_needs_a_proxy_list(self) -> Self:
         """With CLIENT_IP_HEADER, FORWARDED_ALLOW_IPS names the one thing that may set it. A list
         that trusts everyone (`*`, 0.0.0.0/0, ::/0) lets any direct caller name its own address:
-        never limited, and able to fill a victim's bucket. Refused where it is public (#762)."""
-        if self.client_ip_header is None or self.app_env not in ("staging", "production"):
+        never limited, and able to fill a victim's bucket. Refused where it is public (#762):
+        in staging and production, AND on any Railway deployment whatever APP_ENV says (an absent
+        APP_ENV is `development`; a value outside the known set is already a startup error, since
+        the field is a Literal). Local use stays allowed: no Railway variables, development/test."""
+        if self.client_ip_header is None:
             return self
-        if _trusts_every_peer(self.forwarded_allow_ips):
+        public = self.app_env in ("staging", "production") or running_on_railway()
+        if public and _trusts_every_peer(self.forwarded_allow_ips):
             raise ValueError(
                 "FORWARDED_ALLOW_IPS must list the proxy's addresses, not every address, "
-                f"when CLIENT_IP_HEADER is set and APP_ENV is {self.app_env}"
+                "when CLIENT_IP_HEADER is set and the deployment is staging, production or "
+                f"on Railway (APP_ENV is {self.app_env})"
             )
         return self
 

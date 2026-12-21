@@ -425,7 +425,7 @@ them idempotent: they can run twice.
   `CLIENT_IP_HEADER` (`x-real-ip` on Railway, whose edge rebuilds `X-Forwarded-For`) uvicorn's own
   reading is off (`serve.build_config`) and `ClientIpHeaderMiddleware` (`app/client_ip.py`) takes
   the header's last value for peers in `FORWARDED_ALLOW_IPS` only (a deployment assumption, not
-  proof of the edge: with the header set, staging and production refuse a list that trusts every
+  proof of the edge: with the header set, staging, production and any Railway deployment (whatever APP_ENV says) refuse a list that trusts every
   address); any other peer, a missing header or a value that is no address keeps the socket's, and
   the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
   a route: use `client_ip`. The trust model: `docs/railway.md`.

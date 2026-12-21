@@ -505,7 +505,7 @@ must be sent: if it is refused, every visitor shares one address.
 The api's per-IP limits (sign-in, registration, refresh, the public forms the web forwards) key
 on the caller's address. For the mobile app, which calls the api's public domain directly, that
 address must be the visitor's own, not Railway's edge. Railway's edge rebuilds `X-Forwarded-For`
-(its entry count and order are not stable), so on Railway the api reads `X-Real-IP` instead, the
+(its entry count and order are unsupported and not guaranteed), so on Railway the api reads `X-Real-IP` instead, the
 same header and the same reason as the web's `CLIENT_IP_HEADER` above. Set `CLIENT_IP_HEADER=x-real-ip`
 on the api service, with `FORWARDED_ALLOW_IPS` the edge's range (`100.64.0.0/10`).
 
@@ -527,9 +527,17 @@ The trust model (`app/client_ip.py`):
 - The header's last value counts; a value that is not an address, or a missing header, leaves the
   socket address. IPv6 and IPv4-mapped forms are one address (`::ffff:1.2.3.4` is `1.2.3.4`).
 - A caller that really connects from inside `FORWARDED_ALLOW_IPS` can name any address in the
-  header. Keep the list to the edge's range: with the header set, the api refuses to start in
-  staging or production when the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`), because a direct
-  caller would then never be limited and could fill a visitor's bucket. Locally it is allowed.
+  header. Keep the list to the edge's range: with the header set, the api refuses to start when
+  the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`), because a direct caller would then never be
+  limited and could fill a visitor's bucket. That applies in staging and production **and on any
+  Railway deployment whatever `APP_ENV` says**: Railway sets `RAILWAY_ENVIRONMENT_NAME`,
+  `RAILWAY_ENVIRONMENT_ID`, `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE_ID` and `RAILWAY_DEPLOYMENT_ID`
+  on every deployment ("Railway-provided variables", docs.railway.com/reference/variables; the
+  page does not say "runtime" in so many words, so this is the one thing to confirm on staging),
+  and any one of them non-empty counts. `APP_ENV` is one of `development`, `test`, `staging`,
+  `production`: a misspelling is a startup error (never `development`), but an absent one IS
+  `development`, so set it explicitly on every Railway service. Only a machine with none of the
+  Railway variables and `APP_ENV` development or test may trust everyone.
 - It fails to one shared bucket, quietly, in two ways, so the api logs a WARNING for each (at most
   once per `CLIENT_IP_WARN_INTERVAL_SECONDS`, 60 by default, never with an address, never for a
   health check): `client_ip_header_missing_from_trusted_peer` (the header is missing or is not an
@@ -553,12 +561,20 @@ from the other network must be `422`, not `429` (the limit is per visitor, not o
 address). `railway logs --http` (the api service) shows
 the `srcIp` of every request: compare it with the address each network really has.
 
-One more check, for the private network: from inside the project (for example a shell on the web
-service, or `railway ssh`), `curl -4` and `curl -6` to `api.railway.internal` (the api's port)
-`/v1/waitlist` N + 1 times with the same spoofed `X-Real-IP` header and a fresh email on each call:
-the last must be `429`. Spoofed headers from an internal caller must not choose a bucket; if the
-calls are never limited, the internal addresses are inside `FORWARDED_ALLOW_IPS` and the list
-must be narrowed before the header is switched on.
+One more check, for the private network, which classifies the internal callers (deployment
+validation pending: nothing here is proven until it has been run on staging). From inside the
+project (for example a shell on the web service, or `railway ssh`), `curl -4` and `curl -6` to
+`api.railway.internal` (the api's port) `/v1/waitlist` N + 1 times, with a **different** spoofed
+`X-Real-IP` value on every call and a fresh email on every call. Read the result like this:
+
+- A `429` by the (N + 1)th call: the header is **ignored**. All the calls shared the socket
+  peer's bucket, so internal callers are outside `FORWARDED_ALLOW_IPS`. Good: this is what we want.
+- No `429` at all: each call landed in its own bucket because the header was **trusted**, so the
+  internal caller is inside `FORWARDED_ALLOW_IPS` and can choose its own bucket. Do not switch
+  the header on; narrow the list first.
+
+The same spoofed value on every call would not tell these apart (the last call is `429` either
+way), which is why the value must vary.
 
 The web server calls the API over the private network; browsers and the mobile app use the
 api's public domain. `SITE_URL` is read when the site is built: it gives the showcase page
