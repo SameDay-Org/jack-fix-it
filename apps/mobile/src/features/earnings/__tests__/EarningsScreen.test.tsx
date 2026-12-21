@@ -2,6 +2,7 @@ import "@/i18n";
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { router } from "expo-router";
+import { allowScreenCaptureAsync, preventScreenCaptureAsync } from "expo-screen-capture";
 import { RefreshControl, type RefreshControlProps } from "react-native";
 
 import { ApiError, apiGet, NetworkError, useSession } from "@/api";
@@ -309,5 +310,21 @@ describe("EarningsScreen", () => {
     await screen.findByTestId(`earning-${jobId(1)}`);
     await waitFor(() => expect(mockApiGet).toHaveBeenCalledWith("/v1/pros/me", expect.anything()));
     expect(screen.queryByTestId("earnings-payouts")).toBeNull();
+  });
+});
+
+describe("screen capture (#487)", () => {
+  it("is blocked while Earnings is in front, released on blur, and blocked again on focus", async () => {
+    jest.mocked(preventScreenCaptureAsync).mockClear();
+    jest.mocked(allowScreenCaptureAsync).mockClear();
+    await renderWithQuery(<EarningsScreen />);
+    expect(preventScreenCaptureAsync).toHaveBeenCalledWith("earnings");
+    expect(allowScreenCaptureAsync).not.toHaveBeenCalled();
+
+    await act(async () => navigation.setFocused(false));
+    expect(allowScreenCaptureAsync).toHaveBeenCalledWith("earnings");
+
+    await act(async () => navigation.setFocused(true));
+    expect(preventScreenCaptureAsync).toHaveBeenCalledTimes(2);
   });
 });

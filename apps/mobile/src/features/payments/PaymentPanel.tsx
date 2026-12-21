@@ -17,6 +17,7 @@ import {
   usePaymentSummary,
   type PaymentSummary,
 } from "./paymentStore";
+import { useCaptureProtection } from "./useCaptureProtection";
 import { useJobConfirmation } from "./useJobConfirmation";
 import { jobQueryOptions, type CustomerJob } from "./useRequestJob";
 import { usePayQuote, type PayFailure } from "./usePayQuote";
@@ -100,6 +101,10 @@ export function PaymentPanel({ requestId, quoteId, amountCents, pro, testID }: P
   const summary = usePaymentSummary(quoteId);
   const unpaid = phase === "unpaid" || phase === "loading";
   const autoPayPending = useAutoPayPending(quoteId);
+  // Pay, the amount due and the sheet's launcher: out of screenshots, recordings and Recents while
+  // the request screen is in front and a payment is due or confirming (#487). Once booked the
+  // panel is a "Paid" badge, and the quote list around it stays capturable.
+  useCaptureProtection("payment-panel", phase !== "booked");
 
   // Once the request screen is in front again, whichever comes last: the focus, or the hand-off.
   useFocusEffect(

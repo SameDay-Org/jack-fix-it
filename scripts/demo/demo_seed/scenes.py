@@ -57,11 +57,14 @@ _DAY_LAST_HOUR: Final = 18
 _MORNING_HOUR: Final = 10
 # The BDC's work, each piece after its request was made: the agent's first note this long
 # before the second; the admin's overdue follow-up set this long ago, due this long after; the
-# one due today never due sooner than this (in the day's last minutes).
+# one due today never due sooner than this, nor after the day's last minute (#786).
 _NOTE_BEFORE: Final = timedelta(minutes=40)
 _OVERDUE_SET: Final = timedelta(hours=4)
 _OVERDUE_LEAD: Final = timedelta(hours=2)
 _TODAY_MIN_LEAD: Final = timedelta(minutes=5)
+_TODAY_LAST_MINUTE: Final = timedelta(minutes=1)
+# Closer to now than this, the API may already see the follow-up as past by the time it is made.
+_TODAY_SAFE_LEAD: Final = timedelta(seconds=30)
 # The requests the queue's "New" tab opens with.
 _FRESH_CATEGORY: Final = cast.MARIA_CATEGORIES[0]
 
@@ -487,8 +490,24 @@ async def _bdc_work(world: World, admin: Actor, agent: Actor, scenes: _QueueScen
     await followups.mark(datetime.now(UTC) - _OVERDUE_SET)
     await followups.flush()
     now = datetime.now(UTC)
-    due = max(await _later_today(world, now), now + _TODAY_MIN_LEAD)
+    due = followup_due_today(now, await _business_midnight(world, now))
     await flows.schedule_followup(world, admin, waiting, due, cast.FOLLOWUP_TODAY)
+
+
+def followup_due_today(now: datetime, midnight: datetime) -> datetime:
+    """When the admin's "due later today" follow-up falls due, given the business midnight that
+    ends `now`'s day: three hours from now, or twenty minutes before the midnight when the day
+    is nearly over; never sooner than _TODAY_MIN_LEAD after now, and never past the midnight's
+    last minute, or the follow-ups page (what is due by tonight) would leave it out (#786).
+    The API takes a follow-up only ahead of its clock, so from the first instant after 23:58:30
+    (the last 90 seconds: the clamped due time, a minute before the midnight, is then less than
+    _TODAY_SAFE_LEAD ahead) there is no such moment: it falls due _TODAY_MIN_LEAD after now,
+    tomorrow, and the page lists the overdue follow-up alone."""
+    wanted = min(now + _TODAY_LEAD, midnight - _BEFORE_MIDNIGHT)
+    due = min(max(wanted, now + _TODAY_MIN_LEAD), midnight - _TODAY_LAST_MINUTE)
+    if due < now + _TODAY_SAFE_LEAD:
+        return now + _TODAY_MIN_LEAD
+    return due
 
 
 async def fresh_request(
@@ -545,14 +564,23 @@ async def _later_today(world: World, now: datetime) -> datetime:
     before its midnight when the day is nearly over (in its last minutes that is a visit
     already due: still today's). The quote that proposes it is dated two days back, so the
     start itself need not be ahead of the clock."""
+    return min(now + _TODAY_LEAD, await _business_midnight(world, now) - _BEFORE_MIDNIGHT)
+
+
+async def _business_midnight(world: World, now: datetime) -> datetime:
+    """The midnight that ends `now`'s day in the business time zone (Postgres's own zones: a
+    daylight-saving day is 23 or 25 hours long)."""
     statement = text(
-        "SELECT timezone(:zone, date_trunc('day', timezone(:zone, now())) + interval '1 day')"
+        "SELECT timezone(:zone, date_trunc('day', timezone(:zone, CAST(:now AS timestamptz)))"
+        " + interval '1 day')"
     )
     async with world.session() as session:
         midnight: datetime = (
-            await session.execute(statement, {"zone": world.settings.business_time_zone})
+            await session.execute(
+                statement, {"zone": world.settings.business_time_zone, "now": now}
+            )
         ).scalar_one()
-    return min(now + _TODAY_LEAD, midnight - _BEFORE_MIDNIGHT)
+    return midnight
 
 
 async def _tickets(

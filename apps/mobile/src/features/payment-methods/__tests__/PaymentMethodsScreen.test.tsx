@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
-import { router, unstable_useIsNavigating } from "expo-router";
+import { router, unstable_useIsNavigating, useFocusEffect } from "expo-router";
+import { allowScreenCaptureAsync, preventScreenCaptureAsync } from "expo-screen-capture";
 import { StyleSheet } from "react-native";
 
 import { ApiError, apiGet, apiPost, NetworkError } from "@/api";
@@ -47,6 +48,8 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true), replace: jest.fn() },
   // The router is idle: a card opens on its first tap (a test that taps twice says otherwise).
   unstable_useIsNavigating: jest.fn(() => false),
+  // The screen's capture block (#487): run by hand where a test focuses the screen.
+  useFocusEffect: jest.fn(),
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
@@ -889,5 +892,20 @@ describe("Add a card", () => {
 
     expect(jest.mocked(apiGet).mock.calls.map(([path]) => path)).toEqual([WALLET_PATH]);
     expect(jest.mocked(apiGet).mock.calls[0][1]).toMatchObject({ auth: true });
+  });
+});
+
+describe("screen capture (#487)", () => {
+  it("is blocked while the wallet is in front, and released on blur", async () => {
+    await open();
+    const [effect] = jest.mocked(useFocusEffect).mock.calls.at(-1) as [() => (() => void) | void];
+    jest.mocked(preventScreenCaptureAsync).mockClear();
+    jest.mocked(allowScreenCaptureAsync).mockClear();
+
+    const blur = effect(); // the screen comes into focus
+    expect(preventScreenCaptureAsync).toHaveBeenCalledWith("payment-methods");
+    expect(allowScreenCaptureAsync).not.toHaveBeenCalled();
+    blur?.(); // and leaves it
+    expect(allowScreenCaptureAsync).toHaveBeenCalledWith("payment-methods");
   });
 });
