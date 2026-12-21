@@ -2,11 +2,13 @@
 them (ADR 0003); the ops services do."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, true, update
+from sqlalchemy import ColumnElement, Subquery, and_, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board, board_statement, read_board
 from app.modules.ops.models import RequestFollowup, RequestNote
 from app.modules.users.types import UserAccount, UserRole
 
@@ -20,6 +22,30 @@ def followups_visible_to(viewer: UserAccount) -> ColumnElement[bool]:
     if viewer.role is UserRole.ADMIN:
         return true()
     return RequestFollowup.assigned_to == viewer.id
+
+
+@dataclass(frozen=True)
+class DueFollowup:
+    """A follow-up due, as the home board names it (#777): its request by code, when it
+    is due. Never its note."""
+
+    id: uuid.UUID
+    request_id: uuid.UUID
+    public_code: str
+    due_at: datetime
+    created_at: datetime
+
+
+def _open_due(
+    assigned_to: uuid.UUID, due_before: datetime | ColumnElement[datetime]
+) -> tuple[ColumnElement[bool], ...]:
+    """The staff member's follow-ups not done that are due before `due_before`: the badge's
+    count and the home board's card read the same rows."""
+    return (
+        RequestFollowup.assigned_to == assigned_to,
+        RequestFollowup.done_at.is_(None),
+        RequestFollowup.due_at < due_before,
+    )
 
 
 class NoteRepository:
@@ -86,12 +112,39 @@ class FollowupRepository:
 
     async def count_open_due(self, assigned_to: uuid.UUID, due_before: datetime) -> int:
         """How many of the staff member's follow-ups not done are due before `due_before`."""
-        statement = select(func.count()).where(
-            RequestFollowup.assigned_to == assigned_to,
-            RequestFollowup.done_at.is_(None),
-            RequestFollowup.due_at < due_before,
-        )
+        statement = select(func.count()).where(*_open_due(assigned_to, due_before))
         return int(await self._session.scalar(statement) or 0)
+
+    async def due_board(
+        self,
+        assigned_to: uuid.UUID,
+        due_before: ColumnElement[datetime],
+        codes: Subquery,
+        limit: int,
+    ) -> Board[DueFollowup]:
+        """The rows count_open_due counts, the most overdue first, each with its request's
+        code (`codes`: request_id, public_code), for the home board (#777). One
+        statement."""
+        statement = board_statement(
+            select(
+                RequestFollowup.id,
+                RequestFollowup.request_id,
+                codes.c.public_code,
+                RequestFollowup.due_at,
+                RequestFollowup.created_at,
+            )
+            .join(codes, codes.c.request_id == RequestFollowup.request_id)
+            .where(*_open_due(assigned_to, due_before)),
+            RequestFollowup.id,
+            RequestFollowup.due_at,
+            oldest_first=True,
+            limit=limit,
+        )
+        return await read_board(
+            self._session,
+            statement,
+            lambda row: DueFollowup(row[0], row[1], row[2], row[3], row[4]),
+        )
 
     async def open_due(
         self,

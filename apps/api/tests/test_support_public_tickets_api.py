@@ -1,7 +1,7 @@
 """The public support form (#643): POST /v1/support/public-tickets, no sign-in. A visitor's ticket
 has no user and keeps a contact; staff read it in the ticket's detail; a confirmation goes to
 the email; a filled honeypot writes nothing; per-address and per-email limits that fail closed,
-and an hourly cap on confirmation emails across all visitors (#714)."""
+and an hourly and a daily cap on confirmation emails across all visitors (#714, #753)."""
 
 import asyncio
 import logging

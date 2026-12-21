@@ -13,9 +13,11 @@ from app.modules.auth.permissions import AdminUser
 from app.modules.staff.schemas import (
     AgentCreatedOut,
     AgentIn,
+    AgentStatusChangeIn,
     InviteAcceptIn,
     InviteResentOut,
     TeamListOut,
+    TeamMemberOut,
 )
 from app.modules.staff.service import StaffConfig, StaffInviteService
 from app.web_service import limit_per_caller_ip
@@ -95,6 +97,52 @@ async def resend_invite(
     """Replaces the agent's pending or expired invite with a new one: the old link stops
     working, and the new one is emailed."""
     return await invites.resend(admin, user_id, sender)
+
+
+_STATUS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_ADMIN_ACCESS,
+    status.HTTP_404_NOT_FOUND: _error("not_found: no agent with this id (an admin is not one)."),
+    status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+        "validation_error: a reason that is empty or longer than 500 characters, or any other "
+        "field."
+    ),
+}
+
+
+@router.post(
+    "/{user_id}/deactivate",
+    response_model=TeamMemberOut,
+    summary="Deactivate an agent",
+    responses={
+        **_STATUS_RESPONSES,
+        status.HTTP_409_CONFLICT: _error("agent_already_inactive: the account is suspended."),
+    },
+)
+async def deactivate_agent(
+    user_id: uuid.UUID, admin: AdminUser, invites: Invites, data: AgentStatusChangeIn | None = None
+) -> TeamMemberOut:
+    """Suspends the agent: every session of theirs ends at once (access and refresh tokens),
+    they cannot sign in, and an open invite link stops working. Audited with the optional
+    reason. The agent can be activated again."""
+    return await invites.deactivate(admin, user_id, data.reason if data else None)
+
+
+@router.post(
+    "/{user_id}/reactivate",
+    response_model=TeamMemberOut,
+    summary="Reactivate an agent",
+    responses={
+        **_STATUS_RESPONSES,
+        status.HTTP_409_CONFLICT: _error("agent_already_active: the account is active."),
+    },
+)
+async def reactivate_agent(
+    user_id: uuid.UUID, admin: AdminUser, invites: Invites, data: AgentStatusChangeIn | None = None
+) -> TeamMemberOut:
+    """Makes a suspended agent active again, audited with the optional reason. No session is
+    restored: the agent signs in again. An agent who never accepted an invite needs a new one
+    (POST /v1/admin/agents/{id}/invite)."""
+    return await invites.reactivate(admin, user_id, data.reason if data else None)
 
 
 @router.get(

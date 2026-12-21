@@ -1713,6 +1713,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/agents/{user_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate an agent
+         * @description Suspends the agent: every session of theirs ends at once (access and refresh tokens),
+         *     they cannot sign in, and an open invite link stops working. Audited with the optional
+         *     reason. The agent can be activated again.
+         */
+        post: operations["deactivate_agent_v1_admin_agents__user_id__deactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{user_id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reactivate an agent
+         * @description Makes a suspended agent active again, audited with the optional reason. No session is
+         *     restored: the agent signs in again. An agent who never accepted an invite needs a new one
+         *     (POST /v1/admin/agents/{id}/invite).
+         */
+        post: operations["reactivate_agent_v1_admin_agents__user_id__reactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff-invites/accept": {
         parameters: {
             query?: never;
@@ -2458,6 +2502,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What needs the team now (staff)
+         * @description The panel's home board in one read: per work area how many rows wait, since when and
+         *     the few to show, plus the reader's own numbers. A row is named by safe facts (`label`),
+         *     never by a contact or by text someone typed. A card that cannot be read answers
+         *     `available` false and the rest still answer. Read-only.
+         */
+        get: operations["staff_home_v1_admin_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/me/rating": {
         parameters: {
             query?: never;
@@ -2693,6 +2760,25 @@ export interface components {
             /** Zip Code */
             zip_code: string;
         };
+        /** AdminHomeOut */
+        AdminHomeOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Version
+             * @description Opaque. The same while nothing changed; another once a card's availability, count, bounds or rows change. Made of counts, ids and times only.
+             */
+            version: string;
+            /**
+             * Cards
+             * @description The cards the reader may see, in a fixed order. A card left out is one the reader has no access to.
+             */
+            cards: components["schemas"]["HomeCard"][];
+            me: components["schemas"]["HomeMe"];
+        };
         /** AgentCreatedOut */
         AgentCreatedOut: {
             /**
@@ -2744,6 +2830,17 @@ export interface components {
              * @enum {string}
              */
             locale: "en" | "es";
+        };
+        /**
+         * AgentStatusChangeIn
+         * @description The body of a deactivation or a reactivation (#722); the whole body is optional.
+         */
+        AgentStatusChangeIn: {
+            /**
+             * Reason
+             * @description Why, in the staff's own words, up to 500 characters: kept in the audit log only, never shown to the agent.
+             */
+            reason?: string | null;
         };
         /** AmountMetric */
         AmountMetric: {
@@ -4129,6 +4226,125 @@ export interface components {
             group: components["schemas"]["PreferenceGroup"];
             /** Channels */
             channels: components["schemas"]["ChannelPreference"][];
+        };
+        /**
+         * HomeBadge
+         * @enum {string}
+         */
+        HomeBadge: "new" | "urgent";
+        /** HomeCard */
+        HomeCard: {
+            key: components["schemas"]["HomeCardKey"];
+            /**
+             * Available
+             * @description False when the card has no data yet (requests_stalled, chats_waiting) or its source failed on this read: count is 0 and items is empty, which says nothing about what waits.
+             */
+            available: boolean;
+            /**
+             * Count
+             * @description Every row that waits, exact, whatever items shows.
+             */
+            count: number;
+            /**
+             * Oldest At
+             * @description Since when the longest-waiting row waits: its created_at; on followups_due the earliest due_at. Null with none.
+             */
+            oldest_at: string | null;
+            /**
+             * Newest At
+             * @description The same time of the latest row (on followups_due the latest due_at).
+             */
+            newest_at: string | null;
+            /**
+             * Target Seconds
+             * @description How long a row may wait before it is urgent; null on a card with no target.
+             */
+            target_seconds: number | null;
+            /**
+             * Items
+             * @description At most five. requests_waiting and disputes_open: the one waiting longest first. followups_due: the most overdue first. The others: the newest first.
+             */
+            items: components["schemas"]["HomeItem"][];
+        };
+        /**
+         * HomeCardKey
+         * @enum {string}
+         */
+        HomeCardKey: "requests_waiting" | "requests_stalled" | "followups_due" | "pros_pending" | "documents_review" | "disputes_open" | "support_open" | "chats_waiting";
+        /** HomeItem */
+        HomeItem: {
+            /**
+             * Id
+             * Format: uuid
+             * @description The row's own id: the request, the follow-up, the pro profile, the document, the dispute or the ticket.
+             */
+            id: string;
+            label: components["schemas"]["HomeItemLabel"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Due At
+             * @description followups_due: when the follow-up is due. Null on every other card.
+             */
+            due_at: string | null;
+            /**
+             * Href Path
+             * @description The panel page that opens the item: /admin/requests/{id} (a follow-up opens its request), /admin/pros/{id} (a document opens its pro), /admin/disputes/{id}, /admin/support/{id}.
+             */
+            href_path: string;
+            /** @description urgent once the item has waited longer than its card's target_seconds, new until then; null on a card with no target. */
+            badge: components["schemas"]["HomeBadge"] | null;
+        };
+        /**
+         * HomeItemLabel
+         * @description The facts the panel names an item with. Each card fills its own; the rest are null.
+         */
+        HomeItemLabel: {
+            /** @description requests_waiting: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none. */
+            category: components["schemas"]["CategorySummary"] | null;
+            /**
+             * City
+             * @description requests_waiting: the official city of the address's ZIP, never the one the customer typed; null outside the served areas.
+             */
+            city: string | null;
+            /**
+             * Request Code
+             * @description followups_due and disputes_open: the request's public code, e.g. JF-000124.
+             */
+            request_code: string | null;
+            /** @description support_open: what the ticket is about. */
+            topic: components["schemas"]["TicketTopic"] | null;
+            /**
+             * First Name
+             * @description pros_pending and documents_review: the pro's first name alone; null when it is missing or shows a contact detail.
+             */
+            first_name: string | null;
+            /** @description documents_review: which document waits. */
+            document_type: components["schemas"]["ProDocumentType"] | null;
+        };
+        /**
+         * HomeMe
+         * @description The reader's own numbers. Null: that number could not be read this time.
+         */
+        HomeMe: {
+            /**
+             * Claimed Open
+             * @description Requests the reader holds that are received, reviewing, finding a pro or quote ready.
+             */
+            claimed_open: number | null;
+            /**
+             * Followups Due
+             * @description The followups_due card's count.
+             */
+            followups_due: number | null;
+            /**
+             * Resolved Today
+             * @description What the reader closed since midnight in BUSINESS_TIME_ZONE: follow-ups done, disputes resolved, pros approved or rejected, tickets closed.
+             */
+            resolved_today: number | null;
         };
         /** IntegerQuestion */
         IntegerQuestion: {
@@ -13552,6 +13768,148 @@ export interface operations {
             };
         };
     };
+    deactivate_agent_v1_admin_agents__user_id__deactivate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentStatusChangeIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent with this id (an admin is not one). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description agent_already_inactive: the account is suspended. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a reason that is empty or longer than 500 characters, or any other field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reactivate_agent_v1_admin_agents__user_id__reactivate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentStatusChangeIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent with this id (an admin is not one). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description agent_already_active: the account is active. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a reason that is empty or longer than 500 characters, or any other field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     accept_invite_v1_staff_invites_accept_post: {
         parameters: {
             query?: never;
@@ -14563,7 +14921,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description request_held: another agent holds the request (they, or an admin, act on it). */
+            /** @description assignee_invite_not_accepted: the assignee is an invited agent who has not accepted the invite yet; request_held: another agent holds the request. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15850,6 +16208,53 @@ export interface operations {
             };
             /** @description rate_limited: more than METRICS_READ_LIMIT reads in the window; Retry-After says when to try again. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_home_v1_admin_home_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminHomeOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only agents and admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

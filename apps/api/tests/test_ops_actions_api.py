@@ -3,6 +3,7 @@ follow-ups and the follow-ups due. Rolled-back session, the clock fixed; the two
 runs on real commits (the queue tests' racers, whose audit writes are recorded)."""
 
 import asyncio
+import hashlib
 import logging
 import re
 import uuid
@@ -40,6 +41,7 @@ from app.modules.requests.models import RequestOrigin, RequestStatus, ServiceReq
 from app.modules.requests.queue import RequestQueueReader
 from app.modules.reviews.models import Review, ReviewAuthorRole
 from app.modules.service_areas.models import ServiceArea
+from app.modules.staff.models import StaffInvite
 from app.modules.users.models import User
 from app.modules.users.types import UserRole, UserStatus
 from app.rate_limit import get_rate_limiter
@@ -484,6 +486,72 @@ async def test_a_followup_is_due_ahead_and_given_to_staff_only_by_an_admin(
         [str(world.agent.id), str(world.admin.id)]
     )
     assert all("note" not in row.after for row in rows)
+
+
+async def invited_staff(session: AsyncSession, admin_id: uuid.UUID, state: str) -> Party:
+    """An agent made by an invite (#721) with one invite in `state`: pending, expired, revoked,
+    accepted; "none" is one made by the CLI (no invite row)."""
+    party = await staff(session, UserRole.AGENT)
+    if state != "none":
+        now = datetime.now(UTC)
+        expired = state == "expired"
+        session.add(
+            StaffInvite(
+                user_id=party.id,
+                created_by=admin_id,
+                token_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+                created_at=now - timedelta(days=5 if expired else 0),
+                expires_at=now - timedelta(days=2) if expired else now + timedelta(hours=72),
+                accepted_at=now if state == "accepted" else None,
+                revoked_at=now if state == "revoked" else None,
+            )
+        )
+    await session.flush()
+    return party
+
+
+async def test_a_followup_is_not_given_to_an_agent_who_never_accepted_the_invite(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, clock: Clock
+) -> None:
+    """#722: the picker leaves them out, so the write refuses them too (409, nothing written);
+    an agent who accepted, or one made by the CLI, still takes a follow-up."""
+    request = await make_request(db_session, world)
+    request_id = request.id
+    refused = {
+        state: await invited_staff(db_session, world.admin.id, state)
+        for state in ("pending", "expired", "revoked")
+    }
+    allowed = {
+        state: await invited_staff(db_session, world.admin.id, state)
+        for state in ("accepted", "none")
+    }
+    await db_session.commit()
+
+    for state, party in refused.items():
+        answer = await act(
+            db_client,
+            world.admin,
+            request_id,
+            "followups",
+            **followup_body(assigned_to=str(party.id)),
+        )
+        assert (answer.status_code, answer.json()["error"]["code"]) == (
+            409,
+            "assignee_invite_not_accepted",
+        ), state
+    rows = (await db_session.scalars(select(RequestFollowup.assigned_to))).all()
+    assert not set(rows) & {party.id for party in refused.values()}
+    assert await audits(db_session, request_id, AuditAction.REQUEST_FOLLOWUP_SCHEDULE) == []
+    for state, party in allowed.items():
+        answer = await act(
+            db_client,
+            world.admin,
+            request_id,
+            "followups",
+            **followup_body(assigned_to=str(party.id)),
+        )
+        assert answer.status_code == 201, (state, answer.text)
+        assert answer.json()["assigned_to"]["id"] == str(party.id)
 
 
 async def test_a_followup_is_done_once_by_its_assignee_or_an_admin(

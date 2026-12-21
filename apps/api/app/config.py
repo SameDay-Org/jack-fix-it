@@ -77,6 +77,9 @@ _STORAGE_SETTINGS: tuple[str, ...] = (
     "s3_secret_access_key",
 )
 MIB = 1024 * 1024
+# The longest target of the panel's home board (#777): 30 days, in each setting's unit.
+HOME_TARGET_MAX_MINUTES = 30 * 24 * 60
+HOME_TARGET_MAX_HOURS = 30 * 24
 # Twilio Verify settings that deployed environments must set (D4.3, #26).
 _TWILIO_REQUIRED_IN = _JWT_SECRET_REQUIRED_IN
 _TWILIO_SETTINGS: tuple[str, ...] = (
@@ -808,6 +811,15 @@ class Settings(BaseSettings):
     business_time_zone: str = Field(
         default="America/New_York", pattern=r"^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$"
     )
+    # The panel's home board (#777): how long an item may wait before its card marks it
+    # urgent: a request nobody claimed (minutes), an open dispute, a support ticket not
+    # closed and a pro waiting for the team's decision (hours). The response carries them.
+    # At most 30 days each (43,200 minutes, 720 hours): the API does not start with more. A
+    # value past what a time span holds would otherwise start and fail every read of the home.
+    home_queue_target_minutes: int = Field(default=15, gt=0, le=HOME_TARGET_MAX_MINUTES)
+    home_dispute_target_hours: int = Field(default=24, gt=0, le=HOME_TARGET_MAX_HOURS)
+    home_ticket_target_hours: int = Field(default=24, gt=0, le=HOME_TARGET_MAX_HOURS)
+    home_pro_pending_target_hours: int = Field(default=48, gt=0, le=HOME_TARGET_MAX_HOURS)
     # A pro's earnings (#70): reads one pro may make per window.
     earnings_read_limit: int = Field(default=60, gt=0)
     earnings_read_window_seconds: int = Field(default=60, gt=0)

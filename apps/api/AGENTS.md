@@ -135,6 +135,16 @@ rules apply.
   commit. A new writer of these rows keeps that order; `tests/test_dispatch_locks.py` runs
   the real photo write against both offers.
 
+## Home board (#777)
+
+`GET /v1/admin/home` (`app/modules/adminhome`, staff only, `NoStoreRoute`) is the panel's
+home: each card is one statement in the module that owns its table (`app/board.py`), read
+through that module's service, and a request stays within 12 statements (a test counts
+them). A new card is a `Board` read in its module plus a source in `AdminHomeService`, never
+a join from `adminhome`. Rows carry safe facts (`label`), never a sentence, a contact or
+text someone typed; a source that fails answers `available: false` alone; the urgent
+targets are the `HOME_*` settings (1 to 30 days each: outside that the API does not start).
+
 ## Live support chat (#732)
 
 A pro talks live with the BDC from the app (`app/modules/support_chat`; a module of its own,
@@ -309,6 +319,27 @@ them idempotent: they can run twice.
   writer of an invite: the agent's users row (`get_for_update`), then its invite rows. The invite
   email is the one email with a link (`email_layout.Link`); Resend click tracking must stay off.
   Admins are still made only by `scripts/create_staff_user.py`.
+- **Staff deactivation (#722).** `POST /v1/admin/agents/{id}/deactivate` and `/reactivate`
+  (`AdminUser`, body optional: `{reason}` up to 500 characters, kept in `audit_log.reason`
+  only): the target must be an agent (an admin, a customer or an unknown id is 404). One
+  transaction: the admin is checked active, the agent's users row is locked FOR NO KEY UPDATE
+  (`UserService.get_for_status_change`, not `get_for_update`: a token refresh in flight holds
+  its family's lock and inserts a row that references the user, so under FOR UPDATE it
+  deadlocks with the revocation), then for a deactivation the status goes active to suspended,
+  every session is revoked
+  (`revoke_all_sessions`: the access token fails at the next request, the refresh token at
+  once, a login is 403 `account_suspended`) and the open invite is revoked (the link is a 400
+  `invalid_invite`), audited `staff.deactivate`; already suspended is 409
+  `agent_already_inactive`. A reactivation sets suspended to active, restores no session, audited
+  `staff.reactivate`; already active is 409 `agent_already_active`. The answer is the agent's
+  `TeamMemberOut`. An invited agent who never accepted (`StaffInviteRepository.never_accepted`:
+  has an invite row and none accepted) is not a team member yet: the password reset serves them
+  as an unknown email (`forgot` sends nothing and stores no code; a code that exists is refused
+  at the reset), and `GET /v1/admin/staff` (the assignee pickers) leaves them out; the
+  follow-up's `assigned_to`, the one write that names another agent by id, is refused for them
+  too (409 `assignee_invite_not_accepted`, nothing written). A
+  reactivated agent who never accepted gets a new link from the invite re-send, which accepts a
+  revoked latest invite for that reason.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the

@@ -83,6 +83,10 @@ class AuditAction(StrEnum):
     STAFF_INVITE = "staff.invite"
     STAFF_INVITE_RESEND = "staff.invite_resend"
     STAFF_INVITE_ACCEPT = "staff.invite_accept"
+    # An admin deactivated a BDC agent (status suspended, every session ended, the open invite
+    # revoked) or reactivated them (status active, no session restored) (#722).
+    STAFF_DEACTIVATE = "staff.deactivate"
+    STAFF_REACTIVATE = "staff.reactivate"
 
 
 class AuditEntityType(StrEnum):
@@ -110,6 +114,17 @@ class Operator:
 
     user_id: uuid.UUID
     reason: str | None = None
+
+
+@dataclass(frozen=True)
+class AuditMatch:
+    """Which rows a count takes (AuditService.count_since): those of `action`; with
+    `after_key`, only the ones whose audited `after` holds one of `after_values` under
+    it (a status the action led to)."""
+
+    action: AuditAction
+    after_key: str | None = None
+    after_values: tuple[str, ...] = ()
 
 
 class OperatorNotAdminError(Exception):

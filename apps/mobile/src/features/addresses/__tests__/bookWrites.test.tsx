@@ -17,6 +17,7 @@ import {
   useMakeDefaultAddress,
   useSavedAddresses,
   useUpdateAddress,
+  type SaveAddressVariables,
   type SavedAddress,
   type SavedBook,
 } from "../api";
@@ -296,6 +297,16 @@ describe("two writes in flight", () => {
 });
 
 describe("a write belongs to the session it was asked in", () => {
+  it("a save names its session: one without a generation does not compile (#773)", () => {
+    // The guard is the compiler's (tsc runs over the tests), as for an add and an edit.
+    const body = null as unknown as SaveAddressVariables["body"];
+    // @ts-expect-error a save is pinned to the session of the tap; it has no default (#773)
+    const unpinned: SaveAddressVariables = { body };
+    const pinned: SaveAddressVariables = { body, generation: 1 };
+
+    expect([unpinned, pinned]).toHaveLength(2);
+  });
+
   /** A sign-out, then another account: the cache is cleared and holds the new account's book. */
   const nextSession = (client: QueryClient, book: SavedAddress[]) => {
     mockGeneration = 2;

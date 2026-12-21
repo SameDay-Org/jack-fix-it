@@ -29,3 +29,17 @@ class AgentInactiveError(ConflictError):
 
     code = "agent_inactive"
     message = "This agent's account is not active."
+
+
+class AgentAlreadyInactiveError(ConflictError):
+    """A deactivation of an agent whose account is already suspended."""
+
+    code = "agent_already_inactive"
+    message = "This agent's account is already deactivated."
+
+
+class AgentAlreadyActiveError(ConflictError):
+    """A reactivation of an agent whose account is active."""
+
+    code = "agent_already_active"
+    message = "This agent's account is already active."

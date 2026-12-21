@@ -9,7 +9,11 @@ vi.mock("next/link", () => ({
   default: (props: AnchorHTMLAttributes<HTMLAnchorElement>) => createElement("a", props),
 }));
 
+import { Badge, BADGE_TONE, type BadgeTone } from "./badge";
+import { Button, BUTTON_BOX, buttonClass } from "./button";
 import { EmptyState } from "./empty-state";
+import { ErrorState } from "./error-state";
+import { Input, Label, Select, Textarea } from "./field";
 import { Kbd } from "./kbd";
 import { ListRow, ROW_DENSITY } from "./list-row";
 import { PageHeader } from "./page-header";
@@ -132,6 +136,21 @@ describe("ListRow", () => {
   it("cuts a long title with an ellipsis instead of widening the list", () => {
     const markup = html(createElement(ListRow, { title: "N".repeat(80), meta: "x".repeat(120) }));
     expect(markup.match(/class="truncate /g)).toHaveLength(2);
+  });
+
+  it("with wrap, lets a long title and a long line run on instead of cutting them", () => {
+    const markup = html(
+      createElement(ListRow, {
+        title: "N".repeat(80),
+        meta: "x".repeat(120),
+        href: "/admin/requests/1",
+        wrap: true,
+      }),
+    );
+    expect(markup).not.toContain("truncate");
+    expect(markup.match(/class="break-words /g)).toHaveLength(2);
+    // Still one link over the whole row.
+    expect(markup).toMatch(/<a href="\/admin\/requests\/1" class="[^"]*\bafter:inset-0\b/);
   });
 
   it.each(["comfortable", "compact"] as const)("has a %s density", (density) => {
@@ -307,5 +326,121 @@ describe("Kbd", () => {
       /^<kbd class="[^"]*\bbg-panel-raised\b[^"]*">g<\/kbd>$/,
     );
     expect(html(createElement(Kbd, { tone: "nav" }, "?"))).toMatch(/\bbg-panel-nav-raised\b/);
+  });
+});
+
+describe("Badge", () => {
+  const TONES: BadgeTone[] = ["neutral", "info", "success", "warning", "danger", "urgent"];
+
+  it("is a pill of caption type around its words, quiet unless told otherwise", () => {
+    const markup = html(createElement(Badge, null, "Cancelled"));
+    expect(markup).toMatch(/^<span class="[^"]*">Cancelled<\/span>$/);
+    expect(classesOf(markup)).toEqual(
+      expect.arrayContaining(["rounded-pill", "text-xs", "font-semibold", "min-h-6"]),
+    );
+    expect(classesOf(markup)).toEqual(expect.arrayContaining(BADGE_TONE.neutral.split(" ")));
+  });
+
+  it.each(TONES)("has a %s tone", (tone) => {
+    const classes = classesOf(html(createElement(Badge, { tone }, "x")));
+    expect(classes).toEqual(expect.arrayContaining(BADGE_TONE[tone].split(" ")));
+  });
+
+  it("keeps ink on every tint and on amber: only the red fill takes white", () => {
+    for (const tone of ["success", "warning", "urgent", "neutral"] as const) {
+      expect(BADGE_TONE[tone].split(" ")).toContain("text-panel-ink");
+    }
+    expect(BADGE_TONE.danger.split(" ")).toEqual(["bg-panel-danger", "text-panel-raised"]);
+    expect(BADGE_TONE.info.split(" ")).toEqual(["bg-panel-info-soft", "text-panel-info"]);
+  });
+});
+
+describe("Button", () => {
+  it("is a secondary button unless told it is the screen's one action", () => {
+    const secondary = classesOf(html(createElement(Button, { type: "button" }, "Clear")));
+    expect(secondary).toEqual(expect.arrayContaining(["bg-panel-raised", "border-panel-control"]));
+    const primary = classesOf(html(createElement(Button, { variant: "primary" }, "Apply")));
+    // Ink on lime, never white on lime (docs/design/panel.md, "Pairs we do not use").
+    expect(primary).toEqual(expect.arrayContaining(["bg-panel-brand", "text-panel-ink"]));
+    expect(primary).not.toContain("text-panel-raised");
+  });
+
+  it("is 48 px tall on a phone and 40 px from 1024 px, with a control's radius", () => {
+    for (const variant of ["primary", "secondary"] as const) {
+      const classes = buttonClass({ variant }).split(" ");
+      expect(classes).toEqual(expect.arrayContaining(["min-h-12", "lg:min-h-10", "rounded-sm"]));
+      expect(classes).toEqual(expect.arrayContaining(BUTTON_BOX.split(" ")));
+      expect(classes).toContain("focus-visible:outline-panel-brand-ink");
+    }
+  });
+
+  it("gives a link the same box, and passes a button its own attributes", () => {
+    expect(buttonClass().split(" ")).toEqual(expect.arrayContaining(BUTTON_BOX.split(" ")));
+    const markup = html(
+      createElement(Button, { type: "submit", "aria-disabled": true, className: "w-full" }, "Go"),
+    );
+    expect(markup).toMatch(
+      /^<button class="[^"]*\bw-full\b[^"]*" type="submit" aria-disabled="true">/,
+    );
+  });
+});
+
+describe("the fields", () => {
+  it("share one box: a control's edge and radius, 48 px on a phone, 40 px from 1024 px", () => {
+    const input = classesOf(html(createElement(Input, { name: "zip" })));
+    const select = classesOf(html(createElement(Select, { name: "status" })));
+    for (const classes of [input, select]) {
+      expect(classes).toEqual(
+        expect.arrayContaining(["h-12", "lg:h-10", "rounded-sm", "border-panel-control"]),
+      );
+    }
+  });
+
+  it("are set at 16 px under 1024 px, so a phone does not zoom in on focus", () => {
+    for (const markup of [
+      html(createElement(Input, { name: "x" })),
+      html(createElement(Select, { name: "x" })),
+      html(createElement(Textarea, { name: "x" })),
+    ]) {
+      const classes = classesOf(markup);
+      expect(classes).toEqual(expect.arrayContaining(["text-base", "lg:text-sm"]));
+      expect(classes).toContain("focus-visible:ring-panel-brand-ink");
+    }
+  });
+
+  it("keep their own attributes, in order, and a text area grows with its rows", () => {
+    expect(html(createElement(Input, { name: "zip", defaultValue: "33301" }))).toMatch(
+      /^<input class="[^"]*" name="zip" value="33301"\/>$/,
+    );
+    const area = html(createElement(Textarea, { name: "body", rows: 4 }));
+    expect(classesOf(area)).not.toContain("h-12");
+    expect(area).toContain('rows="4"');
+    expect(html(createElement(Label, { htmlFor: "zip" }, "ZIP"))).toMatch(
+      /^<label class="[^"]*\btext-panel-ink\b[^"]*" for="zip">ZIP<\/label>$/,
+    );
+  });
+});
+
+describe("ErrorState", () => {
+  it("says what could not be read as an alert, with one way on", () => {
+    const markup = html(
+      createElement(ErrorState, {
+        title: "We couldn't load the queue.",
+        action: createElement("a", { href: "/admin/queue" }, "Try again"),
+      }),
+    );
+    expect(markup).toMatch(/^<div role="alert"/);
+    expect(markup).toContain("We couldn&#x27;t load the queue.</p>");
+    expect(markup).toContain('<a href="/admin/queue">Try again</a>');
+  });
+
+  it("is calm: the icon carries the state, the words stay ink, the box is an empty state's", () => {
+    const markup = html(createElement(ErrorState, { title: "x" }));
+    const icon = /<svg[^>]*>/.exec(markup)?.[0] ?? "";
+    expect(icon).toContain('aria-hidden="true"');
+    expect(icon).toMatch(/class="[^"]*\btext-panel-danger\b/);
+    expect(markup).toMatch(/<p class="[^"]*\btext-panel-ink\b[^"]*">x<\/p>/);
+    expect(classesOf(markup)).toEqual(classesOf(html(createElement(EmptyState, { title: "x" }))));
+    expect(markup).not.toContain("<a ");
   });
 });

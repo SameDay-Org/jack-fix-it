@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import Select, Subquery, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.support.models import SupportTicket, TicketStatus
+from app.board import Board, board_statement, read_board
+from app.modules.support.models import SupportTicket, TicketStatus, TicketTopic
 
 # Where a page starts: strictly before this (created_at, id).
 Before = tuple[datetime, uuid.UUID]
@@ -28,11 +29,38 @@ class KeyedTicket:
     fresh: bool
 
 
+@dataclass(frozen=True)
+class OpenTicket:
+    """A ticket the team still has to settle, as the home board names it (#777): by its
+    topic. Never its message, its writer or a visitor's contact."""
+
+    id: uuid.UUID
+    created_at: datetime
+    topic: TicketTopic
+
+
 class SupportTicketRepository:
     """Queries only: support_tickets."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def open_board(self, limit: int) -> Board[OpenTicket]:
+        """The tickets open or in progress (`page`'s rows for those two statuses), the
+        newest first, for the home board (#777). The statuses are named, so the staff
+        list's index (status, created_at, id) serves it. One statement."""
+        statement = board_statement(
+            select(SupportTicket.id, SupportTicket.created_at, SupportTicket.topic).where(
+                SupportTicket.status.in_((TicketStatus.OPEN, TicketStatus.IN_PROGRESS))
+            ),
+            SupportTicket.id,
+            SupportTicket.created_at,
+            oldest_first=False,
+            limit=limit,
+        )
+        return await read_board(
+            self._session, statement, lambda row: OpenTicket(row[0], row[1], row[2])
+        )
 
     @staticmethod
     def open_job_ids() -> Select[uuid.UUID | None]:

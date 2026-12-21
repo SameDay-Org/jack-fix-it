@@ -680,7 +680,9 @@
           "unassigned": "Nadie"
         },
         "apply": "Aplicar",
-        "clear": "Limpiar"
+        "clear": "Limpiar",
+        "toggle": "Filtros",
+        "applied": "Aplicados: {{count}}"
       },
       "columns": {
         "request": "Solicitud",
@@ -730,6 +732,7 @@
       "noMore": "No hay más solicitudes.",
       "more": "Más solicitudes",
       "first": "Volver al inicio",
+      "loading": "Cargando la cola…",
       "loadError": "No pudimos cargar la cola. Vuelve a intentarlo en un momento.",
       "retry": "Reintentar"
     },
