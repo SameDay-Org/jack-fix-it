@@ -1,110 +1,108 @@
-import {
-  Skeleton,
-  SkeletonControl,
-  SkeletonLine,
-  SkeletonWords,
-} from "@/components/panel/skeleton";
+import { BADGE } from "@/components/panel/badge";
+import { ROW_DENSITY } from "@/components/panel/list-row";
 import { PageHeader } from "@/components/panel/page-header";
+import { SkeletonControl, SkeletonLine, SkeletonWords } from "@/components/panel/skeleton";
+import {
+  BAR,
+  FACT,
+  FACT_STATUS,
+  HEAD,
+  LIST,
+  ROW,
+  ROWS,
+  TAB,
+  TABS,
+  WORK,
+} from "@/components/panel/work-list";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { requireStaff } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
 import { DISPUTE_FILTERS } from "./disputes";
+import { FACT_MONEY, FACTS } from "./frame";
 
-const ROWS = 6;
-/** The table's columns, each with a block about as wide as what the page writes in it. */
-const COLUMNS = [
-  ["request", "w-[4.5rem]"],
-  ["reason", "w-20"],
-  ["parties", "w-44"],
-  ["money", "w-36"],
-  ["age", "w-44"],
-  ["status", "w-14"],
-] as const;
-/** The box of a filter's tab: its own classes, without the colors. */
-const PILL = "inline-flex h-9 items-center rounded-pill px-4 text-sm font-semibold";
-const SURFACE = "rounded-md bg-panel-raised ring-1 ring-panel-line ring-inset";
+const SHOWN = 6;
+/** A `ListRow`'s own box (`components/panel/list-row.tsx`), as `SkeletonRow` repeats it. */
+const LIST_ROW = "flex items-center gap-3 border-b border-panel-line px-4 last:border-b-0";
 /** Two amounts as the page writes them, for their width alone. */
 const AMOUNTS = "$000.00 / $000.00";
 
 /**
- * The list's frame while the API answers, in the page's own layout: its heading and sentence,
- * the filters (each block holds its tab's words, so it is as wide as the tab), then the list as
- * the page draws it: one table from 1024 px, with the page's own column names unseen in its
- * head, and a card per dispute under that. What a dispute's own words do to its row (a long
- * reason, two long names) is only known when it arrives.
+ * The disputes list's frame while the API answers, in the page's own layout: its heading and
+ * sentence, the two tabs in the bar (each block holds its tab's words, so it is as wide as the
+ * tab), then the header and rows of the table from 1024 px, a card per dispute under that.
+ * Which tab is open and what each dispute says (a long reason, two long names) are only known
+ * when they arrive.
  */
 export default async function DisputesLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   return (
-    <div className="flex max-w-6xl flex-col gap-6" aria-busy="true">
+    <div aria-busy="true" className="flex max-w-6xl flex-col gap-6">
       <PageHeader title={t("admin.disputes.title")} description={t("admin.disputes.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.disputes.loading")}
       </p>
-      <div aria-hidden data-part="control" className="flex flex-wrap gap-2">
-        {DISPUTE_FILTERS.map((value) => (
-          <SkeletonControl key={value} className={PILL}>
-            {t(`admin.disputes.filter.${value}`)}
-          </SkeletonControl>
-        ))}
-      </div>
-      <div
-        aria-hidden
-        data-skeleton="table"
-        className={`hidden overflow-hidden lg:block ${SURFACE}`}
-      >
-        <table className="w-full text-left text-sm">
-          <thead className="bg-panel-sunken text-xs font-semibold uppercase">
-            <tr>
-              {COLUMNS.map(([column]) => (
-                <th
-                  key={column}
-                  scope="col"
-                  className={column === "money" ? "px-4 py-3 text-right" : "px-4 py-3"}
-                >
-                  <span className="invisible">{t(`admin.disputes.columns.${column}`)}</span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-panel-line">
-            {Array.from({ length: ROWS }, (_, index) => (
-              <tr key={index} data-skeleton="table-row" className="align-middle">
-                {COLUMNS.map(([column, width]) => (
-                  <td key={column} className="px-4 py-3">
-                    {column === "age" || column === "status" ? (
-                      <Skeleton className={`h-6 rounded-pill ${width}`} />
-                    ) : (
-                      <SkeletonLine className={column === "money" ? `ml-auto ${width}` : width} />
-                    )}
-                  </td>
-                ))}
-              </tr>
+      <div data-part="work" className={WORK}>
+        <div aria-hidden data-part="bar" className={BAR}>
+          <div data-part="tabs" className={TABS}>
+            {DISPUTE_FILTERS.map((value) => (
+              <SkeletonControl key={value} className={cn(TAB, "border-transparent")}>
+                {t(`admin.disputes.filter.${value}`)}
+              </SkeletonControl>
             ))}
-          </tbody>
-        </table>
-      </div>
-      <ul aria-hidden className="flex flex-col gap-3 lg:hidden">
-        {Array.from({ length: ROWS }, (_, index) => (
-          <li key={index}>
-            <div data-skeleton="row" className={`flex flex-col gap-3 px-4 py-4 ${SURFACE}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <SkeletonLine size="base" className="w-20" />
-                <Skeleton className="h-6 w-14 rounded-pill" />
-              </div>
-              <SkeletonLine className="w-20" />
-              <SkeletonLine className="w-44" />
-              {/* The card names its amounts, as the table's head does: the name is the page's. */}
-              <SkeletonWords className="text-sm tabular-nums">
-                {t("admin.disputes.columns.money")}: {AMOUNTS}
+          </div>
+        </div>
+        <div data-part="list" className={LIST}>
+          <div aria-hidden data-part="head" className={HEAD}>
+            <span className="min-w-0 flex-1">
+              <SkeletonWords>
+                {`${t("admin.disputes.columns.request")} · ${t("admin.disputes.columns.parties")}`}
               </SkeletonWords>
-              <Skeleton className="h-[1.625rem] w-44 rounded-pill" />
+            </span>
+            <div className={FACTS}>
+              <SkeletonWords>{t("admin.disputes.columns.status")}</SkeletonWords>
+              <SkeletonWords>{t("admin.disputes.columns.age")}</SkeletonWords>
+              <SkeletonWords className="lg:ml-auto">
+                {t("admin.disputes.columns.money")}
+              </SkeletonWords>
             </div>
-          </li>
-        ))}
-      </ul>
+          </div>
+          <ul aria-hidden className={ROWS}>
+            {Array.from({ length: SHOWN }, (_, row) => (
+              <li key={row} className={cn(LIST_ROW, ROW_DENSITY.comfortable, ROW)}>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <SkeletonLine className="w-44" />
+                  <SkeletonLine size="xs" className="w-24" />
+                </div>
+                <div className="shrink-0">
+                  <div data-part="facts" className={FACTS}>
+                    {/* Each fact holds words it will say, unseen, so it sits on its line as the
+                        real one does: open, a wait in hours, two amounts. */}
+                    <div className={FACT_STATUS}>
+                      <SkeletonControl className={BADGE}>
+                        {t("admin.disputes.status.open")}
+                      </SkeletonControl>
+                    </div>
+                    <div className={FACT}>
+                      <SkeletonControl className={cn(BADGE, "whitespace-nowrap tabular-nums")}>
+                        {t("admin.disputes.age.hours", { count: 0 })}
+                      </SkeletonControl>
+                    </div>
+                    <div className={cn(FACT, FACT_MONEY)}>
+                      <SkeletonWords className="shrink-0 text-xs lg:hidden">
+                        {t("admin.disputes.columns.money")}
+                      </SkeletonWords>
+                      <SkeletonWords className="tabular-nums lg:ml-auto">{AMOUNTS}</SkeletonWords>
+                    </div>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
     </div>
   );
 }

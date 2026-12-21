@@ -1,6 +1,8 @@
 """Settings, read only from environment variables (plus apps/api/.env for local development)."""
 
+import ipaddress
 import logging
+import os
 import re
 from functools import lru_cache
 from typing import Annotated, Final, Literal, Self
@@ -41,6 +43,59 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
     "profile_photo_copy_batch_size": None,
     "profile_photo_copy_timeout_seconds": None,
 }
+
+# The email adapter's budget for one send: httpx applies its timeout to connect, write, read and
+# pool separately, so one send can take this many timeouts (and the adapter caps the whole of it).
+RESEND_HTTP_PHASES: Final = 4
+
+# CLIENT_IP_HEADER (#762): X-Forwarded-For is uvicorn's own reading (leave the setting unset); an
+# x-jfi-* header carries a caller's own value, never an edge's.
+_UVICORN_CLIENT_HEADER = "x-forwarded-for"
+_FORBIDDEN_CLIENT_HEADER_PREFIX = "x-jfi-"
+
+
+# Variables Railway sets itself on every service of a deployment (docs.railway.com/reference/
+# variables, "Railway-provided variables"). Any one of them, non-empty, means this process runs on
+# Railway whatever APP_ENV says: an absent APP_ENV selects `development`, and a guard that only
+# looked at APP_ENV would then fail open exactly where it matters. CI and a developer's machine
+# set none of them.
+RAILWAY_MARKERS: Final = (
+    "RAILWAY_ENVIRONMENT_NAME",
+    "RAILWAY_ENVIRONMENT_ID",
+    "RAILWAY_PROJECT_ID",
+    "RAILWAY_SERVICE_ID",
+    "RAILWAY_DEPLOYMENT_ID",
+)
+
+
+def running_on_railway() -> bool:
+    """Whether the process environment says this is a Railway deployment (read at call time)."""
+    return any(os.environ.get(name, "").strip() for name in RAILWAY_MARKERS)
+
+
+def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
+    """Whether FORWARDED_ALLOW_IPS trusts every address of a family: `*`, a network of prefix
+    length 0, or networks that together cover one (0.0.0.0/1 with 128.0.0.0/1, ::/1 with 8000::/1,
+    #817): the networks of each family are collapsed first, so a union is a /0 as well. A list
+    that covers less than a whole family (a /1 alone, say) is the operator's to judge: the edge's
+    own range may well be public, so nothing here refuses a routable network."""
+    v4: list[ipaddress.IPv4Network] = []
+    v6: list[ipaddress.IPv6Network] = []
+    for entry in (part.strip() for part in forwarded_allow_ips.split(",")):
+        if entry == "*":
+            return True
+        try:
+            network = ipaddress.ip_network(entry)
+        except ValueError:
+            continue
+        if isinstance(network, ipaddress.IPv4Network):
+            v4.append(network)
+        else:
+            v6.append(network)
+    return any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(v4)) or any(
+        network.prefixlen == 0 for network in ipaddress.collapse_addresses(v6)
+    )
+
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
@@ -239,6 +294,13 @@ class Settings(BaseSettings):
     web_service_key: SecretStr | None = None
     # Proxies whose X-Forwarded-For uvicorn trusts for the client IP (CSV, or "*").
     forwarded_allow_ips: str = "127.0.0.1"
+    # The one header a trusted proxy (FORWARDED_ALLOW_IPS) overwrites with the client's address
+    # (#762): x-real-ip on Railway, whose edge rebuilds X-Forwarded-For. Unset: uvicorn reads
+    # X-Forwarded-For as before. See app/client_ip.py for the trust boundary.
+    client_ip_header: str | None = None
+    # Seconds between two WARNING lines of one kind about that header's use (#762): the header
+    # missing from a trusted proxy, or sent by a peer that is not one.
+    client_ip_warn_interval_seconds: int = Field(default=60, gt=0)
     # Object storage, S3-compatible (R2 or Railway Buckets), reached only through presigned URLs.
     # Required in staging and production; without it, upload endpoints answer a generic 500.
     s3_endpoint_url: str | None = None
@@ -755,6 +817,13 @@ class Settings(BaseSettings):
     support_ticket_create_window_seconds: int = Field(default=3_600, gt=0)
     # How long a ticket create's Idempotency-Key answers its retries with the ticket (#380).
     support_ticket_idempotency_window_seconds: int = Field(default=86_400, gt=0)
+    # Live support chat (#733): chats one pro may start per window; a refused create (an
+    # invalid subject, a 409 while one is active) counts.
+    support_chat_create_limit: int = Field(default=5, gt=0)
+    support_chat_create_window_seconds: int = Field(default=3_600, gt=0)
+    # Live support chat (#734): messages one user may send in one chat per window.
+    support_chat_message_rate_limit: int = Field(default=20, gt=0)
+    support_chat_message_rate_window_seconds: int = Field(default=60, gt=0)
     # The public support form (#643): tickets per visitor address, and per email, per window.
     # Both fail closed (#714): when Redis cannot count, the form answers 503 and stores nothing.
     support_public_ticket_limit: int = Field(default=5, gt=0)
@@ -765,6 +834,26 @@ class Settings(BaseSettings):
     # stored and no confirmation is sent. Raise both when the plan is upgraded.
     support_public_confirmation_hourly_cap: int = Field(default=10, gt=0)
     support_public_confirmation_daily_cap: int = Field(default=30, gt=0)
+    # Staff replies to a ticket by email (#775): the support mailbox a person's answer reaches
+    # (the email's Reply-To), the most replies one ticket takes, and the most one staff member
+    # sends per rolling day. Each reply is a real email on the free Resend plan's account.
+    support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
+    support_reply_max_per_ticket: int = Field(default=20, gt=0)
+    support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
+    # An email whose outcome is not known is NEVER sent again by the api: its reply stays
+    # `sending`, and once it has been so for this many seconds it counts as `unconfirmed`: the
+    # only way to send it again is a staff member's explicit confirmation (a new attempt, a new
+    # provider key). The api's coarse clock: it never authorizes a dispatch, only ends the wait.
+    support_reply_sending_timeout_seconds: int = Field(default=300, gt=0)
+    # A dispatch must START within this many seconds of the request that claimed it, measured with
+    # the process's monotonic clock from before the claim's first statement to the line before the
+    # provider call; later, nothing is sent (the reply then becomes `unconfirmed` by itself). With
+    # the send's own cap (4 x RESEND_TIMEOUT_SECONDS) it bounds the life of a dispatch, so a
+    # `sending` older than the timeout above has none in flight: see the check below.
+    support_reply_dispatch_start_limit_seconds: int = Field(default=30, gt=0)
+    # Safety time kept between the longest life of a dispatch and the moment a `sending` reply may
+    # count as `unconfirmed`.
+    support_reply_dispatch_margin_seconds: int = Field(default=60, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)
@@ -841,6 +930,58 @@ class Settings(BaseSettings):
     # Status reads one pro may make per window (#524): each one is a Stripe read.
     payouts_status_limit: int = Field(default=30, gt=0)
     payouts_status_window_seconds: int = Field(default=600, gt=0)
+
+    @model_validator(mode="after")
+    def _a_sending_reply_outlives_its_dispatch(self) -> Self:
+        """The invariant that makes a `sending` reply older than the timeout safe to resend: no
+        dispatch of it can still be in flight. A dispatch starts within the start limit and the
+        provider call is capped at the send budget, so
+        timeout > start limit + send budget + margin is checked here, at startup (#797)."""
+        longest_dispatch = (
+            self.support_reply_dispatch_start_limit_seconds
+            + RESEND_HTTP_PHASES * self.resend_timeout_seconds
+            + self.support_reply_dispatch_margin_seconds
+        )
+        if self.support_reply_sending_timeout_seconds <= longest_dispatch:
+            raise ValueError(
+                "SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS must be more than "
+                "SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS + 4 x RESEND_TIMEOUT_SECONDS + "
+                f"SUPPORT_REPLY_DISPATCH_MARGIN_SECONDS ({longest_dispatch:g} seconds)"
+            )
+        return self
+
+    @field_validator("client_ip_header", mode="before")
+    @classmethod
+    def _client_ip_header_name(cls, value: object) -> object:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        name = value.strip().lower()
+        if name == _UVICORN_CLIENT_HEADER:
+            raise ValueError("leave CLIENT_IP_HEADER unset to read X-Forwarded-For")
+        if name.startswith(_FORBIDDEN_CLIENT_HEADER_PREFIX) or not re.fullmatch(
+            r"[a-z0-9-]+", name
+        ):
+            raise ValueError("CLIENT_IP_HEADER must be one plain header name (not an x-jfi-* one)")
+        return name
+
+    @model_validator(mode="after")
+    def _client_ip_header_needs_a_proxy_list(self) -> Self:
+        """With CLIENT_IP_HEADER, FORWARDED_ALLOW_IPS names the one thing that may set it. A list
+        that trusts everyone (`*`, 0.0.0.0/0, ::/0) lets any direct caller name its own address:
+        never limited, and able to fill a victim's bucket. Refused where it is public (#762):
+        in staging and production, AND on any Railway deployment whatever APP_ENV says (an absent
+        APP_ENV is `development`; a value outside the known set is already a startup error, since
+        the field is a Literal). Local use stays allowed: no Railway variables, development/test."""
+        if self.client_ip_header is None:
+            return self
+        public = self.app_env in ("staging", "production") or running_on_railway()
+        if public and _trusts_every_peer(self.forwarded_allow_ips):
+            raise ValueError(
+                "FORWARDED_ALLOW_IPS must list the proxy's addresses, not every address, "
+                "when CLIENT_IP_HEADER is set and the deployment is staging, production or "
+                f"on Railway (APP_ENV is {self.app_env})"
+            )
+        return self
 
     @field_validator("database_url")
     @classmethod

@@ -3,14 +3,30 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import Select, Subquery, func, select, tuple_, update
+from sqlalchemy import Select, Subquery, delete, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.board import Board, board_statement, read_board
-from app.modules.support.models import SupportTicket, TicketStatus, TicketTopic
+from app.modules.support.models import (
+    ReplyEmailStatus,
+    SupportTicket,
+    SupportTicketReply,
+    TicketStatus,
+    TicketTopic,
+)
 
 # Where a page starts: strictly before this (created_at, id).
 Before = tuple[datetime, uuid.UUID]
+
+
+@dataclass(frozen=True)
+class Claim:
+    """One claim of a reply's email: the attempt it sends (the provider's key) and the token that
+    names THIS claim, since a retry of the same attempt is a new claim with the same attempt.
+    The outcome of a try is recorded only for its own claim."""
+
+    attempt: int
+    seq: int
 
 
 @dataclass(frozen=True)
@@ -174,3 +190,192 @@ class SupportTicketRepository:
             )
         statement = statement.order_by(SupportTicket.created_at.desc(), SupportTicket.id.desc())
         return list((await self._session.scalars(statement.limit(limit))).all())
+
+
+class SupportReplyRepository:
+    """Queries only: support_ticket_replies (#775)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, reply: SupportTicketReply) -> SupportTicketReply:
+        """Inserts the reply and reads back what Postgres set (id, timestamps)."""
+        self._session.add(reply)
+        await self._session.flush()
+        await self._session.refresh(reply)
+        return reply
+
+    async def get(self, reply_id: uuid.UUID) -> SupportTicketReply | None:
+        """The reply as last committed or flushed (read again, never from the identity map)."""
+        statement = (
+            select(SupportTicketReply)
+            .where(SupportTicketReply.id == reply_id)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def by_idempotency_key(
+        self, staff_id: uuid.UUID, key: uuid.UUID
+    ) -> SupportTicketReply | None:
+        """The staff member's reply made with `key`. populate_existing: read again after a
+        racing send committed it."""
+        statement = (
+            select(SupportTicketReply)
+            .where(
+                SupportTicketReply.staff_user_id == staff_id,
+                SupportTicketReply.idempotency_key == key,
+            )
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def get_for_update(self, reply_id: uuid.UUID) -> SupportTicketReply | None:
+        """The reply as last committed, its row locked until the caller's transaction ends:
+        two staff sending one reply again run one after the other."""
+        statement = (
+            select(SupportTicketReply)
+            .where(SupportTicketReply.id == reply_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def count_for_ticket(self, ticket_id: uuid.UUID) -> int:
+        statement = select(func.count()).where(SupportTicketReply.ticket_id == ticket_id)
+        return int(await self._session.scalar(statement) or 0)
+
+    async def count_by_staff_since(self, staff_id: uuid.UUID, window: timedelta) -> int:
+        """The staff member's replies within the last `window`, by the database's clock."""
+        statement = select(func.count()).where(
+            SupportTicketReply.staff_user_id == staff_id,
+            SupportTicketReply.created_at > func.now() - window,
+        )
+        return int(await self._session.scalar(statement) or 0)
+
+    async def counts_for_tickets(self, ticket_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Each ticket's reply count, in one statement; a ticket with none is not in it."""
+        if not ticket_ids:
+            return {}
+        statement = (
+            select(SupportTicketReply.ticket_id, func.count())
+            .where(SupportTicketReply.ticket_id.in_(ticket_ids))
+            .group_by(SupportTicketReply.ticket_id)
+        )
+        return {row[0]: int(row[1]) for row in await self._session.execute(statement)}
+
+    async def newest_for_ticket(self, ticket_id: uuid.UUID, limit: int) -> list[SupportTicketReply]:
+        """The ticket's latest `limit` replies, oldest first."""
+        statement = (
+            select(SupportTicketReply)
+            .where(SupportTicketReply.ticket_id == ticket_id)
+            .order_by(SupportTicketReply.created_at.desc(), SupportTicketReply.id.desc())
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return list(reversed((await self._session.scalars(statement)).all()))
+
+    async def lock_staff_budget(self, staff_id: uuid.UUID) -> None:
+        """Serializes the staff member's reply limit check and insert across tickets (#775): a
+        transaction-scoped advisory lock keyed by the staff id, released at commit or rollback.
+        Taken after the ticket's row lock, always in that order, by the one writer of replies."""
+        await self._session.execute(
+            select(
+                func.pg_advisory_xact_lock(func.hashtextextended(f"support_reply:{staff_id}", 0))
+            )
+        )
+
+    async def stale_sending(
+        self, reply_ids: Collection[uuid.UUID], waited: timedelta
+    ) -> set[uuid.UUID]:
+        """The replies that have been `sending` for more than `waited`, by the database's clock
+        AT THIS CALL (clock_timestamp, not the transaction's start: a long transaction must never
+        make a reply look younger than it is... nor older: both claim and read use the statement's
+        own time). Past the sending timeout a reply has no dispatch in flight (the start limit
+        and the send's cap are shorter: checked at startup), so it counts as `unconfirmed`. A
+        coarse clock: it only ends the wait, it never authorizes a dispatch."""
+        if not reply_ids:
+            return set()
+        statement = select(SupportTicketReply.id).where(
+            SupportTicketReply.id.in_(reply_ids),
+            SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
+            SupportTicketReply.claimed_at < func.clock_timestamp() - waited,
+        )
+        return set((await self._session.scalars(statement)).all())
+
+    async def mark_unconfirmed(self, reply_id: uuid.UUID, seen: Claim) -> bool:
+        """sending -> unconfirmed (terminal), only while `seen`, the claim the caller read under
+        the row's lock, is still the current one. Whether it was."""
+        result = await self._session.execute(
+            update(SupportTicketReply)
+            .where(
+                SupportTicketReply.id == reply_id,
+                SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
+                SupportTicketReply.send_attempts == seen.attempt,
+                SupportTicketReply.claim_seq == seen.seq,
+            )
+            .values(email_status=ReplyEmailStatus.UNCONFIRMED)
+            .execution_options(synchronize_session=False)
+        )
+        return bool(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
+
+    async def claim_attempt(self, reply_id: uuid.UUID, seen: Claim) -> Claim | None:
+        """Claims a NEW try of the reply's email: status `sending`, the next attempt number (the
+        provider's key: every try is a new message, dispatched once) and a new claim token, with
+        the claim's time taken at this statement. Only while `seen`, the claim the caller read
+        under the row's lock, is still the current one; None when it is not. The caller commits
+        BEFORE the email goes."""
+        statement = (
+            update(SupportTicketReply)
+            .where(
+                SupportTicketReply.id == reply_id,
+                SupportTicketReply.send_attempts == seen.attempt,
+                SupportTicketReply.claim_seq == seen.seq,
+            )
+            .values(
+                email_status=ReplyEmailStatus.SENDING,
+                send_attempts=SupportTicketReply.send_attempts + 1,
+                claim_seq=SupportTicketReply.claim_seq + 1,
+                claimed_at=func.clock_timestamp(),
+                updated_at=func.now(),
+            )
+            .returning(SupportTicketReply.send_attempts, SupportTicketReply.claim_seq)
+            .execution_options(synchronize_session=False)
+        )
+        row = (await self._session.execute(statement)).one_or_none()
+        return None if row is None else Claim(attempt=int(row[0]), seq=int(row[1]))
+
+    async def finish_attempt(
+        self, reply_id: uuid.UUID, claim: Claim, outcome: ReplyEmailStatus
+    ) -> bool:
+        """Records how the try of `claim` ended: `sent` or `failed`. A compare-and-set on the exact
+        claim (attempt AND token): once a newer claim exists (a retry of the same attempt, a new
+        attempt) a late answer of this one is dropped and changes nothing; False then. `failed`
+        only while it is still `sending`; `sent` also over the `unconfirmed` that this very claim
+        was moved to while its answer was on the way (a delivery is a fact)."""
+        allowed = (
+            [ReplyEmailStatus.SENDING]
+            if outcome is ReplyEmailStatus.FAILED
+            else [ReplyEmailStatus.SENDING, ReplyEmailStatus.UNCONFIRMED]
+        )
+        result = await self._session.execute(
+            update(SupportTicketReply)
+            .where(
+                SupportTicketReply.id == reply_id,
+                SupportTicketReply.email_status.in_(allowed),
+                SupportTicketReply.send_attempts == claim.attempt,
+                SupportTicketReply.claim_seq == claim.seq,
+            )
+            .values(email_status=outcome)
+            .execution_options(synchronize_session=False)
+        )
+        return bool(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
+
+    async def delete_of_writer(self, user_id: uuid.UUID) -> int:
+        """Deletes the replies on every ticket of the user (account deletion, #97); how many."""
+        tickets = select(SupportTicket.id).where(SupportTicket.user_id == user_id)
+        result = await self._session.execute(
+            delete(SupportTicketReply)
+            .where(SupportTicketReply.ticket_id.in_(tickets))
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of a write

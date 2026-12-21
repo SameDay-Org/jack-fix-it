@@ -148,9 +148,9 @@ targets are the `HOME_*` settings (1 to 30 days each: outside that the API does 
 ## Live support chat (#732)
 
 A pro talks live with the BDC from the app (`app/modules/support_chat`; a module of its own,
-not `support`, whose tickets are another aggregate). Today the module holds the tables and
-their part of the account deletion; the routes come with the next pieces, which extend this
-section.
+not `support`, whose tickets are another aggregate). Today the module holds the tables, their
+part of the account deletion, the pro's list and create (#733) and the pro's thread, send and
+read position (#734); the panel's routes come with the next pieces, which extend this section.
 
 - **Tables.** `support_chats` (one conversation, named by its `subject`),
   `support_chat_messages` (append-only; `from_staff` tells the team's messages from the pro's)
@@ -165,11 +165,50 @@ section.
   (`ACTIVE_CHAT_INDEX`, over `requested` and `open`) refuses a second one. A create catches the
   violation by name (`app.db.violated_constraint`), so two creates racing give one chat.
 - **Order.** The service takes a message's `created_at` from the database clock under the
-  chat's row lock (`FOR UPDATE`) and writes `support_chats.last_message_at` in the same
+  chat's row lock (FOR NO KEY UPDATE) and writes `support_chats.last_message_at` in the same
   transaction, so a chat's messages commit in `(created_at, id)` order. The `after` cursor and
   the read markers rely on it.
 - **PII.** A subject and a body are stored as typed and never redacted: only the pro and the
   team read them. They are never logged; logs and the audit log carry ids and counts.
+- **Whose chat.** `support_chats.pro_user_id` alone says whose a chat is: every statement of the
+  pro's routes names the caller there, and the team reaches a chat by role. A
+  `support_chat_reads` or `support_chat_messages` row never proves access (the tables accept
+  any user as a reader or a sender).
+- **The pro's routes (#733).** `GET /v1/support/chats` and `POST /v1/support/chats`, `ProUser`
+  only (customers, agents and admins get 403), `NoStoreRoute`. The list is the caller's chats,
+  newest first with a cursor, each with `unread_count` (the team's messages, `from_staff`, after
+  the caller's own marker) and the page with `unread_total` over all of their chats: two
+  statements whatever the number of chats. A create takes a `subject` (trimmed, 1 to 80
+  characters) and answers 409 `support_chat_active` while one is requested or open; it is
+  limited to `SUPPORT_CHAT_CREATE_LIMIT` per `SUPPORT_CHAT_CREATE_WINDOW_SECONDS` per pro. The
+  count is every attempt whose body was parsed, a refused one included (a subject's 422, the
+  409); a body the JSON parser refuses (a 422 before the route runs) spends no slot.
+- **A create and the account deletion.** The create reads the pro's account under a share lock
+  (`UserService.get_current_shared`) before the insert and refuses one no longer an active pro.
+  The deletion takes the same row first (FOR UPDATE), so a chat either commits before the
+  erasure runs, which erases and closes it, or is never written. Keep that order (the account,
+  then the chat) in every writer of a chat.
+- **The pro's thread (#734).** `GET /v1/support/chats/{id}/messages` answers the chat (as in
+  the list) and its messages newest first, each `me` or `team` (never who on the team), with
+  `next_cursor` (older), `newest_cursor` and `more_after` (the poll: `after` returns only what
+  was stored strictly after a position, the oldest page-size first, as the job chat's #73
+  part 2), and `unread_count`. `after` with `cursor` (an empty one too), an empty `after` or a
+  tampered value is a 422. It never writes; a requested chat answers its status and no items.
+  Another pro's chat is the same 404 as an unknown id: one statement finds the chat by id and
+  owner (`SupportChatRepository.get_of_pro`).
+- **A send (#734).** `POST /v1/support/chats/{id}/messages {body}` (trimmed, 1 to 2000
+  characters) only while the chat is open: 409 `support_chat_not_accepted` while requested,
+  409 `support_chat_closed` once closed. Lock order: the pro's users row FOR KEY SHARE
+  (`UserService.get_current_key_shared`), then the chat FOR NO KEY UPDATE, the account
+  deletion's order (the user FOR UPDATE, then the chats in its erasure); a send that waited
+  for a deletion reads a deleted account and answers 403. The team's writes (piece 5) take the
+  chat's row the same way, so a close and a send run one after the other. Limited to
+  `SUPPORT_CHAT_MESSAGE_RATE_LIMIT` per `SUPPORT_CHAT_MESSAGE_RATE_WINDOW_SECONDS` per user per
+  chat, counted as the create's limit is (a parsed attempt counts, refused or not; a body the
+  JSON parser refuses does not).
+- **The read position (#734).** `POST /v1/support/chats/{id}/read {up_to}` moves the caller's
+  own marker forward only (one upsert), in every status; a message of another chat is a 422
+  `invalid_message`. Logs carry ids and a body's length, never a body or a cursor.
 - **Account deletion** (`support_chat/erasure.py`, run by `accounts.eraser` for every role).
   The rows stay. The subject of each of the pro's chats and the body of every message in them,
   the team's too, become `ERASED_TEXT` (privacy-v2 7.2: an answer repeats the pro's name or
@@ -420,6 +459,19 @@ them idempotent: they can run twice.
   forwarded address behind a valid key, else the socket's, never a 401.
   `POST /v1/web/requests` checks the key and caps the body (`Content-Length`,
   `WEB_REQUEST_MAX_BODY_BYTES`) before FastAPI reads it (`WebServiceBodyRoute`).
+- **The client address behind Railway (#762).** `rate_limit.client_ip` reads `scope["client"]`.
+  Unset, uvicorn fills it from `X-Forwarded-For` for the peers in `FORWARDED_ALLOW_IPS`. With
+  `CLIENT_IP_HEADER` (`x-real-ip` on Railway, whose edge rebuilds `X-Forwarded-For`) uvicorn's own
+  reading is off (`serve.build_config`) and `ClientIpHeaderMiddleware` (`app/client_ip.py`) takes
+  the header's last value for peers in `FORWARDED_ALLOW_IPS` only (a deployment assumption, not
+  proof of the edge: with the header set, staging, production and any Railway deployment (whatever APP_ENV says) refuse a list that trusts every
+  address); any other peer, a missing header or a value that is no address keeps the socket's, and
+  the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
+  a route: use `client_ip`. The trust model: `docs/railway.md`. The "trusts every address" guard
+  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817); it never
+  refuses a routable network, since the edge's range may be public. `client_ip` and the web
+  service's forwarded visitor (`web_service.visitor_ip`) are bucket KEYS (`rate_limit.bucket_ip`):
+  an IPv6 client is its /64, an IPv4 one its address; never store them as the client's address.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
@@ -433,6 +485,41 @@ them idempotent: they can run twice.
   (ticket id and the window, `hour` or `day`); a count that cannot be taken sends no email
   either. The defaults fit the free Resend plan (100 emails a day, shared with the password
   reset codes); raise both with the plan.
+- **Staff replies to a ticket (#775, `support/replies.py`).** `POST /v1/admin/support/tickets/{id}/replies`
+  (`PanelUser`, `{body}` 1 to 2000 characters, plain text) stores the reply and emails it to the
+  ticket's writer (a visitor's `contact_email`, an app user's account email; a deleted account is
+  409 `no_recipient`). The reply, the ticket's move from open to in_progress (a closed ticket stays
+  closed) and the audit rows are **committed before** the email goes, the reply already `sending`
+  (a durable claim every other request sees); the outcome is recorded after: `sent`, `failed`
+  (a DOCUMENTED Resend 4xx that proves the message was not accepted: the table
+  `RESEND_ERRORS` in `integrations/email.py`, one row per documented (status, name)) or still
+  `sending` (not known: a lost answer, a timeout, a 5xx, **a 409 idempotency answer**, an
+  unparseable or unlisted answer; and a refusal of a RETRY, which says nothing about the first
+  submission). `POST .../replies/{id}/resend` (claim and audit row committed first, again) sends a NEW attempt
+  (a new provider key): from `failed`, or from `unconfirmed` (a `sending` older than
+  `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS`, shown and stored as such) only with
+  `{"confirm_may_duplicate": true}`, audited as confirmed. **The api never sends the same key
+  twice and never re-dispatches an unknown outcome**: a recent `sending` one is 409
+  `reply_sending`, an `unconfirmed` one without the flag 409 `reply_unconfirmed`, a sent one 409
+  `reply_already_sent`. A dispatch must start within `SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS`
+  of its request by the process's monotonic clock (checked as the last statement before the
+  provider call), and the provider call is capped (4 x `RESEND_TIMEOUT_SECONDS`), so a `sending`
+  older than the timeout has no dispatch in flight (`Settings` checks the inequality at startup);
+  the database's clock only ends the wait, it never authorizes a dispatch. The provider key is
+  `support-ticket-reply:<reply id>:<attempt>`. A try's outcome is recorded only for its own claim (attempt AND `claim_seq`
+  token, moved by every claim): a late answer of an older claim never overwrites a newer one,
+  and every UPDATE of the reply row carries that guard (a test fails on any other). The full
+  state x event table is in `support/replies.py`.
+  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
+  subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
+  app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
+  `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
+  exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
+  commit, so one staff member's sends count and insert one at a time across tickets).
+  An `Idempotency-Key` (per staff member) makes a retry answer the first reply (200) and send
+  nothing. The body and the address are never logged or audited. Account deletion deletes the
+  replies on the user's tickets (`support.erasure`); no foreign key cascades.
 
 ## Stripe webhooks (#40, #280)
 

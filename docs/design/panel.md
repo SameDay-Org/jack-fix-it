@@ -518,25 +518,52 @@ the page did, so they fade in; the rows themselves stay server components.
 ## A work list
 
 The queue is the pattern (`app/admin/(panel)/queue/`); the other lists follow it (#781, #782).
+The shared boxes are the kit's
+(`components/panel/work-list.tsx`: `ListTabs`, `ListFact`, and the classes a page and its
+loading view share), and its bar is `WorkBar` (`components/panel/work-bar.tsx`).
 
 - **Tabs** are chips in the list's own order, each with its count as a plain tabular figure
-  (a count of zero is a fact here, so it shows). The open one is filled with ink. They wrap;
-  none hides behind a scroll.
+  (a count of zero is a fact here, so it shows; a count the API does not give is left out). The
+  open one is filled with ink. They wrap; none hides behind a scroll. Where the tabs are a
+  list's only filter, they are its toolbar.
 - **The filters are a toolbar** that stays under the top bar while the list scrolls. From
   1024 px it is one line of fields with the primary button at its end. On a phone it is one
   button that opens the fields and says how many filters are applied; the fields are hidden,
   never taken away, so what was typed stays.
+- **The toolbar stays put only while it leaves the list most of the screen**: at most 40% of
+  the screen's height (`STICK_SHARE`). Taller (the fields open on a short screen, tabs wrapping,
+  the page zoomed in), it is an ordinary block that scrolls away with the page and covers
+  nothing. If that happens where it was stuck, it is brought back into view under the top bar.
 - **A row says its facts in one order**: who and what, status, time (a deadline, an age), who
   holds it. From 1024 px the facts are columns of a fixed width under a header that names them
   for the eye; under that each request is a card with the same facts, each with its name
   beside it. The names are in every row for a screen reader at any width.
 - **The whole row is the link** (`ListRow`), one Tab stop per record, and nothing else in the
   row takes the focus. A row that takes the focus is scrolled clear of the bars that stay at
-  the top (a scroll margin on its link), so going up the list never lands under them.
+  the top, so going up the list never lands under them (WCAG 2.4.11): the page's scroll padding
+  is the top bar's height, and the toolbar measures itself and gives its height to the rows'
+  scroll margin (`--work-bar`, zero while it scrolls away).
 - **Long values wrap** (`wrap`): a name of 80 characters makes its row taller, never wider.
 - **Nothing to show** is an `EmptyState` with the action that helps (clear the filters, back
   to the start); **nothing read** is an `ErrorState` with a retry, and the tabs and the
   filters stay.
+
+## A record's page
+
+The request card is the pattern (`app/admin/(panel)/requests/[requestId]/`); the pro and dispute
+pages follow it (#781). The frame is the kit's (`components/panel/detail.tsx`).
+
+- **A back link** to the record's list (`BackLink`), 48 px tall to a finger.
+- **A header** (`PageHeader`): the record's name as the page's one `h1`, its badges under it.
+- **Key facts** on one surface, a name over each value, as many across as fit (`KEY_FACTS`).
+- **The actions in one place**: from 1280 px two columns (`COLUMNS`), the work on the left and
+  what is read beside it on the right; under that, one column in the markup's order, which is
+  the order the work asks for. The request card puts its actions first (`ACTIONS`, then
+  `PARTS`, with `ASIDE` beside them); a pro's decision comes after the documents it reads. A
+  money or destructive action keeps its own confirmation.
+- **Each part is a `Section`**: its heading names it for a screen reader, then its content on
+  one raised surface (`PANEL`, or `ROW`s on a `SURFACE`). Nothing is boxed inside a box; an empty
+  part is one muted sentence (`Nothing`).
 
 ## What we do not do
 

@@ -974,6 +974,7 @@
       "noOlder": "No hay profesionales anteriores.",
       "newest": "Volver a los más recientes",
       "loadError": "No pudimos cargar los profesionales. Vuelve a intentarlo en un momento.",
+      "loading": "Cargando los profesionales…",
       "retry": "Reintentar",
       "detail": {
         "back": "Todos los profesionales",
@@ -1041,7 +1042,8 @@
         },
         "deleted": "Esta cuenta fue eliminada. No hay nada que revisar.",
         "legalNameHint": "Nombre de la cuenta. Compáralo con el documento de identificación.",
-        "legalNameMissing": "La cuenta no tiene nombre completo para comparar con el documento de identificación."
+        "legalNameMissing": "La cuenta no tiene nombre completo para comparar con el documento de identificación.",
+        "loading": "Cargando el profesional…"
       }
     },
     "kpis": {

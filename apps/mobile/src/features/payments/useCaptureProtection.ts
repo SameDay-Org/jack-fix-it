@@ -5,7 +5,7 @@ import {
   enableAppSwitcherProtectionAsync,
   preventScreenCaptureAsync,
 } from "expo-screen-capture";
-import { useCallback } from "react";
+import { useCallback, useId } from "react";
 import { Platform } from "react-native";
 
 import { reportFailure } from "@/features/notifications/report";
@@ -77,20 +77,23 @@ function releaseSwitcher(key: string): void {
  *   switcher, Control Center, a call), and comes off when it is active again.
  *
  * Released on blur and on unmount (a sign-out unmounts the signed-in screens), so the next screen
- * is never blocked by this one. Each screen holds its own `key`, and capture comes back only once
- * every key is released: a protected sheet over a protected screen stays protected whichever of
- * the two moves first. With `active` false (a panel with no payment due) nothing is held.
+ * is never blocked by this one. Each mounted screen holds its own key, `<key>#<instance>`, and
+ * capture comes back only once every key is released: a protected sheet over a protected screen
+ * stays protected whichever of the two moves first, and so do two stacked instances of one screen
+ * (#801), whichever order the router focuses and blurs them in. With `active` false (a panel with
+ * no payment due) nothing is held.
  */
 export function useCaptureProtection(key: string, active = true): void {
+  const held = `${key}#${useId()}`;
   useFocusEffect(
     useCallback(() => {
       if (!active) return;
-      void prevent(key);
-      holdSwitcher(key);
+      void prevent(held);
+      holdSwitcher(held);
       return () => {
-        void allow(key);
-        releaseSwitcher(key);
+        void allow(held);
+        releaseSwitcher(held);
       };
-    }, [active, key]),
+    }, [active, held]),
   );
 }

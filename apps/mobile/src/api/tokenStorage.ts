@@ -16,6 +16,13 @@ const PUSH_TOKEN_KEY = "jackfixit.notifications.pushToken";
 // The saved language of the account signed in on this device (#378), for the next launch to start
 // in. Not a secret, and an account's: it is removed once nobody is signed in.
 const LANGUAGE_HINT_KEY = "jackfixit.session.languageHint";
+// Which sign-in the stored refresh token comes from (#768): an id written with each new sign-in's
+// token, so a sign-out intent names the session it ends and no other. Not a secret, and it names
+// no account.
+const SESSION_GENERATION_KEY = "jackfixit.session.generation";
+// A logout asked for on this device that has not ended its session yet (#768): the generation of
+// that session, so the next start ends it. No token copy.
+const SIGN_OUT_INTENT_KEY = "jackfixit.session.signOutIntent";
 const WRITE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
@@ -31,6 +38,17 @@ function serialized<T>(operation: () => Promise<T>): Promise<T> {
   return next;
 }
 
+// The sign-ins this process stored, counted as each one's write ends (#768, #798 review). A sign-out
+// intent notes the count when the logout is asked: a sign-in counted before the intent's turn in the
+// queue (its write was queued first) has taken the device, and the stored session is not the one
+// the logout was asked in. Counted at the end of the write, not at its commit: until then the
+// sign-in is not on screen, so a logout asked meanwhile is the previous session's.
+let storedSignIns = 0;
+
+/** A session generation: unique per sign-in on this device. An id, not a secret. */
+const newGeneration = (): string =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 /** What `take` removed: the token for a best-effort server revoke, and whether the delete worked. */
 export type TakenToken = { token: string | null; deleted: boolean };
 
@@ -38,11 +56,32 @@ export type TakenToken = { token: string | null; deleted: boolean };
 export const refreshTokenStorage = {
   read: (): Promise<string | null> => serialized(() => SecureStore.getItemAsync(REFRESH_TOKEN_KEY)),
 
-  /** Writes when `stillWanted()` holds as the write runs; resolves to whether it wrote. */
-  write: (token: string, stillWanted: () => boolean = () => true): Promise<boolean> =>
+  /**
+   * Writes when `stillWanted()` holds as the write runs; resolves to whether it wrote. A
+   * `newSession` (a sign-in, not a refresh) also stores its own generation, and that write commits
+   * it (#768). An earlier session's sign-out intent names the stored generation, so it ends what is
+   * stored until then: the earlier token while the new one is not written, the new one once it is.
+   * After the commit, the intent names no stored session and goes, best effort. So a write that
+   * fails or is cut off at any step never leaves the earlier token without its intent. A failed
+   * commit rejects and takes the new token off the device, best effort.
+   */
+  write: (
+    token: string,
+    stillWanted: () => boolean = () => true,
+    newSession = false,
+  ): Promise<boolean> =>
     serialized(async () => {
       if (!stillWanted()) return false;
       await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
+      if (!newSession) return true;
+      try {
+        await SecureStore.setItemAsync(SESSION_GENERATION_KEY, newGeneration(), WRITE_OPTIONS);
+      } catch (error) {
+        await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY).catch(() => undefined);
+        throw error;
+      }
+      await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined);
+      storedSignIns += 1;
       return true;
     }),
 
@@ -61,6 +100,62 @@ export const refreshTokenStorage = {
       );
       return { token, deleted };
     }),
+};
+
+/** What a start finds of a logout asked for earlier (#768). */
+export type SignOutIntent = "pending" | "none" | "unreadable";
+
+/**
+ * A logout asked for on this device, kept until the stored session is gone (#768), so a logout
+ * the app is killed in the middle of is finished by the next start. One entry: the generation of
+ * the session it ends. Nothing here is logged, and nothing throws.
+ */
+export const signOutIntentStorage = {
+  /**
+   * Records that the session on the device is signing out, bound to that session: call it when the
+   * logout is asked. An intent only ever ends the session it was created for: when a sign-in's write,
+   * queued ahead of it, stores a new session before its turn, nothing is recorded (the earlier
+   * session's token is already replaced). A session stored before generations existed gets one now.
+   * Resolves to whether it was recorded.
+   */
+  record: (): Promise<boolean> => {
+    const askedAfter = storedSignIns;
+    return serialized(async () => {
+      if (storedSignIns !== askedAfter) return false;
+      let current = await SecureStore.getItemAsync(SESSION_GENERATION_KEY);
+      if (current === null) {
+        current = newGeneration();
+        await SecureStore.setItemAsync(SESSION_GENERATION_KEY, current, WRITE_OPTIONS);
+      }
+      await SecureStore.setItemAsync(SIGN_OUT_INTENT_KEY, current, WRITE_OPTIONS);
+      return true;
+    }).catch(() => false);
+  },
+
+  /**
+   * "pending" when the intent names the stored session. One that names another generation is no
+   * intent: a later sign-in committed and could not delete it. It goes now, best effort.
+   * "unreadable" when the store cannot be read: the caller must not take it for no intent.
+   */
+  read: (): Promise<SignOutIntent> =>
+    serialized(async () => {
+      let intent: string | null;
+      let current: string | null;
+      try {
+        intent = await SecureStore.getItemAsync(SIGN_OUT_INTENT_KEY);
+        if (intent === null) return "none";
+        current = await SecureStore.getItemAsync(SESSION_GENERATION_KEY);
+      } catch {
+        return "unreadable";
+      }
+      if (intent === current) return "pending";
+      await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined);
+      return "none";
+    }),
+
+  /** Deletes the intent; a failure leaves it for the next start, which finds no session to end. */
+  clear: (): Promise<void> =>
+    serialized(() => SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined)),
 };
 
 /**
