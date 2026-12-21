@@ -20,6 +20,7 @@ from app.modules.support.schemas import (
     StaffSupportTicketOut,
     StaffSupportTicketPage,
     SupportReplyIn,
+    SupportReplyResendIn,
     SupportReplySentOut,
     SupportTicketCreatedOut,
     SupportTicketIn,
@@ -442,7 +443,9 @@ async def staff_reply_to_ticket(
         status.HTTP_409_CONFLICT: _error(
             "reply_already_sent: the reply was delivered already; reply_sending: its email is in "
             "flight or its outcome is not known yet (retry after "
-            "SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); no_recipient: the writer deleted their "
+            "SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); reply_unconfirmed: its delivery could not "
+            "be confirmed past the provider's retention and it may have been delivered (send "
+            "again only with confirm_may_duplicate); no_recipient: the writer deleted their "
             "account."
         ),
     },
@@ -453,9 +456,12 @@ async def staff_resend_reply(
     user: PanelUser,
     replies: Replies,
     email: Annotated[EmailSender, Depends(get_email_sender)],
+    data: SupportReplyResendIn | None = None,
 ) -> SupportReplySentOut:
     """Tries the email of a reply again, once per call: only a `failed` one (the provider refused
     it), or a `sending` one that waited SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS (the same try again,
-    under the same provider key). The claim and its audit row are committed before the email goes;
-    the outcome is recorded after, `sent` or `failed`."""
-    return await replies.resend(user, ticket_id, reply_id, email)
+    under the same provider key, and only inside the provider's idempotency window). Past it the
+    reply is `unconfirmed` (it may have been delivered): a new send, a new attempt under a new
+    key, needs `{"confirm_may_duplicate": true}` and is audited as confirmed. The claim and its
+    audit row are committed before the email goes; the outcome is recorded after."""
+    return await replies.resend(user, ticket_id, reply_id, data, email)

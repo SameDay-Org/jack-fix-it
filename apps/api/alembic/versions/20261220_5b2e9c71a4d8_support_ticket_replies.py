@@ -33,6 +33,14 @@ def upgrade() -> None:
         sa.Column("body", sa.Text(), nullable=False),
         sa.Column("email_status", sa.String(length=32), nullable=False),
         sa.Column("send_attempts", sa.SmallInteger(), server_default="1", nullable=False),
+        # When the current attempt was FIRST submitted to the provider (set with each new
+        # attempt, never by a retry of it): the provider keeps an idempotency key 24 hours.
+        sa.Column(
+            "attempt_submitted_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("idempotency_key", sa.Uuid(), nullable=True),
         sa.Column("idempotency_fingerprint", sa.String(length=64), nullable=True),
         sa.Column(
@@ -55,7 +63,7 @@ def upgrade() -> None:
             "body ~ '[^[:space:]]'", name=op.f("ck_support_ticket_replies_body_not_blank")
         ),
         sa.CheckConstraint(
-            "email_status IN ('sending', 'sent', 'failed')",
+            "email_status IN ('sending', 'sent', 'failed', 'unconfirmed')",
             name=op.f("ck_support_ticket_replies_email_status"),
         ),
         sa.CheckConstraint(

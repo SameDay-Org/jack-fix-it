@@ -11,6 +11,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    func,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -160,6 +161,9 @@ class ReplyEmailStatus(StrEnum):
     SENDING = "sending"  # a try is claimed: in flight, or its outcome is not known
     SENT = "sent"
     FAILED = "failed"  # the provider refused it, for certain: staff may try again
+    # An outcome that stayed unknown past the provider's idempotency retention: it may have been
+    # delivered, and nothing can find out. Terminal: only an explicit, confirmed new send leaves it.
+    UNCONFIRMED = "unconfirmed"
 
 
 class SupportTicketReply(IdTimestampsMixin, Base):
@@ -169,7 +173,9 @@ class SupportTicketReply(IdTimestampsMixin, Base):
     audit row. The writer's address is not stored here: the ticket knows it (a visitor's
     contact_email, an app user's account). `email_status` is `sending` from the moment a try is
     claimed (committed BEFORE the email goes), `sent` once the provider accepted the message,
-    `failed` when it refused it for certain; a try whose outcome is not known stays `sending`.
+    `failed` when it refused it for certain; a try whose outcome is not known stays `sending`,
+    and becomes `unconfirmed` once the provider's idempotency window has passed since the
+    attempt was first submitted (`attempt_submitted_at`).
     `send_attempts` counts the tries and keys each one to the provider: a retry after a refusal
     is a new message (new attempt), a retry of a try whose outcome is not known reuses its
     attempt, so the provider sends it once. The idempotency key and fingerprint make a retried
@@ -203,5 +209,10 @@ class SupportTicketReply(IdTimestampsMixin, Base):
         str_enum(ReplyEmailStatus, "email_status")
     )
     send_attempts: Mapped[int] = mapped_column(SmallInteger, server_default="1")
+    # The current attempt's FIRST submission to the provider: it bounds the retries that the
+    # provider's idempotency key still makes safe. A retry of the attempt does not move it.
+    attempt_submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     idempotency_key: Mapped[uuid.UUID | None]
     idempotency_fingerprint: Mapped[str | None] = mapped_column(String(64))

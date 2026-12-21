@@ -9,6 +9,7 @@ import pytest
 
 from app.integrations.email import (
     RESEND_EMAILS_URL,
+    RESEND_ERRORS,
     EmailRefusedError,
     EmailUnavailableError,
     ResendEmailSender,
@@ -102,18 +103,101 @@ async def test_timeout_and_5xx_raise_typed_error(handler: Handler) -> None:
     assert error.value.__cause__ is None
 
 
-@pytest.mark.parametrize(
-    ("handler", "refused"),
-    [(handler, name in {"401", "422"}) for name, handler in FAILURES],
-    ids=[name for name, _ in FAILURES],
-)
-async def test_only_a_4xx_is_a_certain_refusal(handler: Handler, refused: bool) -> None:
-    """A 4xx answer means the message was not accepted (EmailRefusedError); a timeout, an
-    unreachable provider or a 5xx may follow work the provider did: not certain (#775)."""
-    with pytest.raises(EmailUnavailableError) as error:
-        await send(handler)
+# Resend's documented error responses (https://resend.com/docs/api-reference/errors and the
+# idempotency-keys page, read 2026-12-21): (status, name, whether it PROVES the message of this
+# request was not accepted). Written out here on purpose, not derived from RESEND_ERRORS.
+DOCUMENTED_ERRORS: list[tuple[int, str, bool]] = [
+    (400, "invalid_idempotency_key", True),
+    (400, "validation_error", True),
+    (401, "missing_api_key", True),
+    (401, "restricted_api_key", True),
+    (401, "validation_error", True),
+    (403, "email_above_quota", False),
+    (403, "invalid_permission", True),
+    (403, "restricted_api_key", True),
+    (403, "suspended_api_key", True),
+    (403, "validation_error", True),
+    (404, "not_found", True),
+    (405, "method_not_allowed", True),
+    (409, "concurrent_idempotent_requests", False),  # another request with the key is running
+    (409, "invalid_idempotent_request", False),  # the key was used, with another payload
+    (409, "forge_not_enabled", False),
+    (409, "resource_in_use", False),
+    (409, "resource_locked", False),
+    (422, "forge_unavailable", False),
+    (422, "invalid_attachment", True),
+    (422, "invalid_parameter", True),
+    (422, "missing_required_field", True),
+    (422, "missing_required_parameter", True),
+    (422, "return_path_unavailable", False),
+    (429, "daily_quota_exceeded", True),
+    (429, "daily_search_quota_exceeded", False),
+    (429, "monthly_quota_exceeded", True),
+    (429, "rate_limit_exceeded", True),
+    (429, "run_quota_exceeded", False),
+    (500, "application_error", False),
+    (500, "internal_server_error", False),
+    (503, "dns_lookup_failed", False),
+    (503, "service_unavailable", False),
+]
 
-    assert isinstance(error.value, EmailRefusedError) is refused
+
+async def error_raised(response: httpx.Response) -> EmailUnavailableError:
+    with pytest.raises(EmailUnavailableError) as error:
+        await send(lambda request: response)
+    return error.value
+
+
+@pytest.mark.parametrize(
+    ("status", "name", "refused"),
+    DOCUMENTED_ERRORS,
+    ids=[f"{status}-{name}" for status, name, _ in DOCUMENTED_ERRORS],
+)
+async def test_only_a_documented_4xx_that_proves_non_acceptance_is_a_refusal(
+    status: int, name: str, refused: bool
+) -> None:
+    """#797 B4: a 409 idempotency answer, a 5xx and every name that does not prove the message
+    was not accepted are unknown (a plain EmailUnavailableError), never a certain refusal."""
+    error = await error_raised(httpx.Response(status, json={"name": name, "message": "x"}))
+
+    assert isinstance(error, EmailRefusedError) is refused
+
+
+def test_the_code_table_is_the_documented_one() -> None:
+    assert {(status, name): refused for status, name, refused in DOCUMENTED_ERRORS} == RESEND_ERRORS
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(422, text="not json"),
+        httpx.Response(422, json=["validation_error"]),
+        httpx.Response(422, json={"message": "no name"}),
+        httpx.Response(422, json={"name": 422}),
+        httpx.Response(422, json={"name": "a_name_resend_never_documented"}),
+        httpx.Response(408, json={"name": "validation_error"}),  # a 4xx, but not a send's answer
+        httpx.Response(500, json={"name": "validation_error"}),  # a refusal name, a server status
+        httpx.Response(502, text=""),
+        httpx.Response(409, json={"name": "validation_error"}),
+    ],
+    ids=[
+        "not_json",
+        "json_list",
+        "no_name",
+        "name_not_text",
+        "unlisted_name",
+        "408",
+        "refusal_name_on_5xx",
+        "502",
+        "refusal_name_on_409",
+    ],
+)
+async def test_an_answer_that_cannot_prove_non_acceptance_is_unknown(
+    response: httpx.Response,
+) -> None:
+    error = await error_raised(response)
+
+    assert not isinstance(error, EmailRefusedError)
 
 
 @pytest.mark.parametrize(

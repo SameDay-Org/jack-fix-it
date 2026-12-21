@@ -97,7 +97,7 @@ async def test_a_reply_the_checks_refuse(
     assert violated_constraint(refused.value) == constraint
 
 
-@pytest.mark.parametrize("status", ["sending", "sent", "failed"])
+@pytest.mark.parametrize("status", ["sending", "sent", "failed", "unconfirmed"])
 async def test_the_three_email_statuses_are_accepted(db_session: AsyncSession, status: str) -> None:
     world = await build_world(db_session)
     ticket_id = await ticket_id_of(db_session)
@@ -115,6 +115,10 @@ async def test_a_reply_of_2000_characters_goes_in_and_attempts_start_at_one(
 
     attempts = await db_session.scalar(text("SELECT send_attempts FROM support_ticket_replies"))
     assert attempts == 1
+    # The attempt's first submission is stamped by the database with the row.
+    assert await db_session.scalar(
+        text("SELECT attempt_submitted_at = created_at FROM support_ticket_replies")
+    )
     with pytest.raises(IntegrityError) as refused:
         await db_session.execute(text("UPDATE support_ticket_replies SET send_attempts = 0"))
     assert violated_constraint(refused.value) == "ck_support_ticket_replies_send_attempts_positive"

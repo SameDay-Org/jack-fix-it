@@ -253,6 +253,33 @@ class SupportReplyRepository:
         )
         return bool(await self._session.scalar(statement))
 
+    async def expired_unknowns(
+        self, reply_ids: Collection[uuid.UUID], window: timedelta
+    ) -> set[uuid.UUID]:
+        """The replies still `sending` whose current attempt was first submitted more than
+        `window` ago, by the database's clock: past the provider's idempotency retention, a retry
+        under the same key would send again."""
+        if not reply_ids:
+            return set()
+        statement = select(SupportTicketReply.id).where(
+            SupportTicketReply.id.in_(reply_ids),
+            SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
+            SupportTicketReply.attempt_submitted_at < func.now() - window,
+        )
+        return set((await self._session.scalars(statement)).all())
+
+    async def mark_unconfirmed(self, reply_id: uuid.UUID) -> None:
+        """sending -> unconfirmed (terminal). The caller holds the row's lock."""
+        await self._session.execute(
+            update(SupportTicketReply)
+            .where(
+                SupportTicketReply.id == reply_id,
+                SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
+            )
+            .values(email_status=ReplyEmailStatus.UNCONFIRMED)
+            .execution_options(synchronize_session=False)
+        )
+
     async def claim_attempt(self, reply_id: uuid.UUID, *, new_attempt: bool) -> int:
         """Claims a try of the reply's email: status `sending`, and the attempt number that keys
         it to the provider (one more after a refusal, the same one again when the outcome of the
@@ -260,6 +287,8 @@ class SupportReplyRepository:
         values: dict[str, object] = {"email_status": ReplyEmailStatus.SENDING}
         if new_attempt:
             values["send_attempts"] = SupportTicketReply.send_attempts + 1
+            # The first submission of THIS attempt; a retry of it never moves it.
+            values["attempt_submitted_at"] = func.now()
         statement = (
             update(SupportTicketReply)
             .where(SupportTicketReply.id == reply_id)
@@ -272,13 +301,20 @@ class SupportReplyRepository:
     async def finish_attempt(
         self, reply_id: uuid.UUID, attempt: int, outcome: ReplyEmailStatus
     ) -> None:
-        """Records how try `attempt` ended: `sent` or `failed`. Only while that very try is the
-        claimed one (`sending`, same attempt), so a late answer never overwrites a newer try."""
+        """Records how try `attempt` ended: `sent` or `failed`. Only for that very attempt, so a
+        late answer never overwrites a newer try. `failed` only while it is still `sending`;
+        `sent` also over a `failed` or `unconfirmed` of the same attempt: a delivery is a fact,
+        and a same-key retry that was accepted outranks an earlier answer that said no."""
+        allowed = (
+            [ReplyEmailStatus.SENDING]
+            if outcome is ReplyEmailStatus.FAILED
+            else [ReplyEmailStatus.SENDING, ReplyEmailStatus.FAILED, ReplyEmailStatus.UNCONFIRMED]
+        )
         await self._session.execute(
             update(SupportTicketReply)
             .where(
                 SupportTicketReply.id == reply_id,
-                SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
+                SupportTicketReply.email_status.in_(allowed),
                 SupportTicketReply.send_attempts == attempt,
             )
             .values(email_status=outcome)

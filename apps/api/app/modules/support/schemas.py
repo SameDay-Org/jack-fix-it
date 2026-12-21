@@ -201,6 +201,19 @@ class SupportReplyIn(BaseModel):
     )
 
 
+class SupportReplyResendIn(BaseModel):
+    """The body of a resend, optional: none means `confirm_may_duplicate` is false."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_may_duplicate: bool = Field(
+        default=False,
+        description="True to send, as a NEW attempt, a reply whose delivery is `unconfirmed` "
+        "(it may already have reached the writer, so a second copy is possible). Ignored for "
+        "every other status: only the explicit choice sends such a reply.",
+    )
+
+
 class SupportReplyOut(_Out):
     id: uuid.UUID
     body: str = Field(description="The reply as written, plain text.")
@@ -213,7 +226,9 @@ class SupportReplyOut(_Out):
     email_status: ReplyEmailStatus = Field(
         description="sent: the email was accepted by the provider; failed: the provider refused "
         "it, try again (POST .../resend); sending: a try is in flight or its outcome is not "
-        "known (resend is refused for a few minutes, then tries it again under the same key)."
+        "known (resend is refused for a few minutes, then tries it again under the same key); "
+        "unconfirmed: its outcome stayed unknown past the provider's retention, so it may have "
+        "been delivered (a new send needs confirm_may_duplicate)."
     )
 
 

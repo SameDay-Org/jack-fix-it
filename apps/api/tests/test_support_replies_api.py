@@ -14,11 +14,16 @@ from typing import Any, Final
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.integrations.email import EmailRefusedError, EmailUnavailableError, get_email_sender
+from app.integrations.email import (
+    EmailRefusedError,
+    EmailUnavailableError,
+    ResendEmailSender,
+    get_email_sender,
+)
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.auth.models import RefreshToken
@@ -528,8 +533,15 @@ async def test_a_late_answer_never_overwrites_a_newer_try(
 
     await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.FAILED)
     assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.FAILED
-    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.SENT)  # no longer sending
+    # `failed` is only ever recorded over `sending`; nothing of another attempt changes it ...
+    await repository.finish_attempt(reply_id, 1, ReplyEmailStatus.SENT)
     assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.FAILED
+    # ... but a delivery of THIS attempt is a fact (a same-key retry accepted after an earlier
+    # answer said no) and outranks the failure.
+    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.SENT)
+    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.SENT
+    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.FAILED)  # never undoes it
+    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.SENT
 
 
 async def test_resend_of_sent_reply_409(
@@ -1200,21 +1212,50 @@ async def test_the_staff_limit_is_exact_across_tickets_under_concurrency(
         await session.commit()
     counted = SupportReplyRepository.count_by_staff_since
 
-    async def counts_then_dawdles(self: SupportReplyRepository, *args: Any) -> int:
+    first_counted, release = asyncio.Event(), asyncio.Event()
+    counts = 0
+
+    async def first_count_waits(self: SupportReplyRepository, *args: Any) -> int:
+        nonlocal counts
         result = await counted(self, *args)
-        await asyncio.sleep(0.5)  # the others get to count before this one inserts
+        counts += 1
+        if counts == 1:  # the one that holds the staff lock: it waits for the others to queue
+            first_counted.set()
+            await release.wait()
         return result
 
-    monkeypatch.setattr(SupportReplyRepository, "count_by_staff_since", counts_then_dawdles)
+    monkeypatch.setattr(SupportReplyRepository, "count_by_staff_since", first_count_waits)
 
-    answers = await asyncio.gather(
-        *(
+    async def waiting_for_the_lock() -> int:
+        async with committed.sessions() as session:
+            return int(
+                await session.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+                    )
+                )
+                or 0
+            )
+
+    requests = [
+        asyncio.create_task(
             committed.client.post(
                 reply_path(ticket.id), json={"body": REPLY}, headers=staff.headers
             )
-            for ticket in tickets
         )
-    )
+        for ticket in tickets
+    ]
+    try:
+        await asyncio.wait_for(first_counted.wait(), 10)
+        # Deterministic: the other two are queued on the staff lock (without it they would not
+        # wait: they would count too, and this never reaches two) before the first goes on.
+        async with asyncio.timeout(10):
+            # ASYNC110: the database's lock table is polled; it has no event to wait on.
+            while await waiting_for_the_lock() < 2:  # noqa: ASYNC110
+                await asyncio.sleep(0.05)
+    finally:
+        release.set()
+    answers = await asyncio.gather(*requests)
 
     assert sorted(r.status_code for r in answers) == [201, 429, 429]
     assert {r.json()["error"]["code"] for r in answers if r.status_code == 429} == {
@@ -1228,3 +1269,303 @@ async def test_the_staff_limit_is_exact_across_tickets_under_concurrency(
             .where(SupportTicketReply.staff_user_id == staff.id)
         )
     assert total == PER_DAY
+
+
+# ---- Round 2 (#797 B4, B5): an outcome that is not known is never turned into a new send ----
+
+
+async def age_attempt(
+    session: AsyncSession,
+    reply_id: uuid.UUID,
+    *,
+    since_submitted: timedelta,
+    since_claim: timedelta,
+) -> None:
+    """Moves the attempt's first submission and its last claim into the past."""
+    await session.execute(
+        update(SupportTicketReply)
+        .where(SupportTicketReply.id == reply_id)
+        .values(
+            attempt_submitted_at=func.now() - since_submitted,
+            updated_at=func.now() - since_claim,
+        )
+    )
+
+
+def provider_that_loses_the_first_answer(app: FastAPI, then: Any) -> list[str]:
+    """The real adapter on a mock transport: the first call times out (the answer is lost), every
+    later one is `then(request)`. Returns the provider keys it was asked with, in order."""
+    keys: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers["Idempotency-Key"])
+        if len(keys) == 1:
+            raise httpx.ReadTimeout("the answer was lost", request=request)
+        result: httpx.Response = then(request)
+        return result
+
+    adapter = ResendEmailSender(
+        api_key="fixture",
+        sender="support@example.com",
+        timeout_seconds=1,
+        transport=httpx.MockTransport(respond),
+    )
+    app.dependency_overrides[get_email_sender] = lambda: adapter
+    return keys
+
+
+@pytest.mark.parametrize("name", ["concurrent_idempotent_requests", "invalid_idempotent_request"])
+async def test_a_provider_idempotency_conflict_is_not_a_refusal_and_unlocks_nothing(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    name: str,
+) -> None:
+    """B4: after a lost answer, a retry that gets a 409 idempotency answer learns nothing about
+    the first submission. The reply stays `sending` under the same attempt; no new key."""
+    keys = provider_that_loses_the_first_answer(
+        app, lambda request: httpx.Response(409, json={"name": name, "message": "x"})
+    )
+    ticket = await visitor_ticket(db_session)
+    ticket_id = ticket.id
+    first = await reply(db_client, world.agent, ticket_id)
+    assert (first.status_code, first.json()["email_status"]) == (201, "sending")
+    reply_id = uuid.UUID(first.json()["id"])
+    await age_attempt(
+        db_session, reply_id, since_submitted=timedelta(hours=1), since_claim=timedelta(hours=1)
+    )
+    path = f"{reply_path(ticket_id)}/{reply_id}/resend"
+
+    second = await db_client.post(path, headers=world.agent.headers)
+    third = await db_client.post(path, headers=world.agent.headers)
+
+    assert (second.status_code, second.json()["email_status"]) == (200, "sending")
+    assert (third.status_code, third.json()["error"]["code"]) == (409, "reply_sending")
+    assert [key.rsplit(":", 1)[1] for key in keys] == ["1", "1"]  # never a second attempt
+    [stored] = await replies_of(db_session, ticket_id)
+    assert (stored.email_status, stored.send_attempts) == (ReplyEmailStatus.SENDING, 1)
+
+
+async def test_a_refusal_of_a_retry_does_not_prove_the_first_submission_was_refused(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+) -> None:
+    """Even a clean, documented 4xx on the retry (here a 400 validation_error) says nothing
+    about the lost first submission: still `sending`, same attempt, not `failed`."""
+    keys = provider_that_loses_the_first_answer(
+        app, lambda request: httpx.Response(400, json={"name": "validation_error", "message": "x"})
+    )
+    ticket = await visitor_ticket(db_session)
+    ticket_id = ticket.id
+    first = await reply(db_client, world.agent, ticket_id)
+    reply_id = uuid.UUID(first.json()["id"])
+    await age_attempt(
+        db_session, reply_id, since_submitted=timedelta(hours=1), since_claim=timedelta(hours=1)
+    )
+
+    retry = await db_client.post(
+        f"{reply_path(ticket_id)}/{reply_id}/resend", headers=world.agent.headers
+    )
+
+    assert (retry.status_code, retry.json()["email_status"]) == (200, "sending")
+    assert [key.rsplit(":", 1)[1] for key in keys] == ["1", "1"]
+
+
+async def test_a_first_submission_that_is_refused_for_certain_is_failed(
+    app: FastAPI,
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+) -> None:
+    """The contrast: a documented 4xx on the FIRST submission of an attempt proves nothing was
+    accepted, so a resend may start a new attempt (a new key) at once."""
+    keys: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers["Idempotency-Key"])
+        if len(keys) == 1:
+            return httpx.Response(400, json={"name": "validation_error", "message": "x"})
+        return httpx.Response(200, json={"id": "provider-id"})
+
+    adapter = ResendEmailSender(
+        api_key="fixture",
+        sender="support@example.com",
+        timeout_seconds=1,
+        transport=httpx.MockTransport(respond),
+    )
+    app.dependency_overrides[get_email_sender] = lambda: adapter
+    ticket = await visitor_ticket(db_session)
+    ticket_id = ticket.id
+
+    first = await reply(db_client, world.agent, ticket_id)
+    assert (first.status_code, first.json()["email_status"]) == (201, "failed")
+    again = await db_client.post(
+        f"{reply_path(ticket_id)}/{first.json()['id']}/resend", headers=world.agent.headers
+    )
+
+    assert (again.status_code, again.json()["email_status"]) == (200, "sent")
+    assert [key.rsplit(":", 1)[1] for key in keys] == ["1", "2"]
+
+
+async def unknown_reply(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """A reply whose first email had an unknown outcome (a lost answer): (ticket id, reply id)."""
+    ticket = await visitor_ticket(db_session)
+    ticket_id = ticket.id
+    sender.error = EmailUnavailableError()
+    first = await reply(db_client, world.agent, ticket_id)
+    assert (first.status_code, first.json()["email_status"]) == (201, "sending")
+    sender.error = None
+    return ticket_id, uuid.UUID(first.json()["id"])
+
+
+async def test_a_retry_inside_the_providers_window_reuses_the_key(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """B5, 23 h 59 after the first submission: the provider still keeps the key."""
+    ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
+    await age_attempt(
+        db_session,
+        reply_id,
+        since_submitted=timedelta(hours=23, minutes=59),
+        since_claim=timedelta(hours=23, minutes=59),
+    )
+
+    retry = await db_client.post(
+        f"{reply_path(ticket_id)}/{reply_id}/resend", headers=world.agent.headers
+    )
+
+    assert (retry.status_code, retry.json()["email_status"]) == (200, "sent")
+    assert [message.key for message in sender.sent] == [f"support-ticket-reply:{reply_id}:1"]
+
+
+async def test_past_the_providers_window_the_reply_is_unconfirmed_and_nothing_is_sent(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """B5, 24 h 01 after the first submission: a same-key retry could send a second copy, so
+    nothing is sent; the reply becomes `unconfirmed` (terminal), whatever the claim's age."""
+    ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
+    await age_attempt(
+        db_session,
+        reply_id,
+        since_submitted=timedelta(hours=24, minutes=1),
+        since_claim=timedelta(hours=24, minutes=1),
+    )
+    path = f"{reply_path(ticket_id)}/{reply_id}/resend"
+
+    seen_before = await db_client.get(f"{STAFF}/{ticket_id}", headers=world.agent.headers)
+    retry = await db_client.post(path, headers=world.agent.headers)
+    again = await db_client.post(path, headers=world.agent.headers)
+    flag_off = await db_client.post(
+        path, json={"confirm_may_duplicate": False}, headers=world.agent.headers
+    )
+
+    # Shown as unconfirmed even before anyone tries (derived), then stored as such.
+    assert [r["email_status"] for r in seen_before.json()["replies"]] == ["unconfirmed"]
+    for answer in (retry, again, flag_off):
+        assert (answer.status_code, answer.json()["error"]["code"]) == (409, "reply_unconfirmed")
+    assert sender.sent == []
+    [stored] = await replies_of(db_session, ticket_id)
+    assert (stored.email_status, stored.send_attempts) == (ReplyEmailStatus.UNCONFIRMED, 1)
+
+
+async def test_an_unconfirmed_reply_is_sent_only_on_an_explicit_confirmed_new_attempt(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
+    await age_attempt(
+        db_session, reply_id, since_submitted=timedelta(hours=25), since_claim=timedelta(hours=25)
+    )
+    path = f"{reply_path(ticket_id)}/{reply_id}/resend"
+    assert (await db_client.post(path, headers=world.agent.headers)).status_code == 409
+
+    confirmed = await db_client.post(
+        path, json={"confirm_may_duplicate": True}, headers=world.agent.headers
+    )
+
+    assert (confirmed.status_code, confirmed.json()["email_status"]) == (200, "sent")
+    assert [message.key for message in sender.sent] == [f"support-ticket-reply:{reply_id}:2"]
+    [stored] = await replies_of(db_session, ticket_id)
+    assert (stored.email_status, stored.send_attempts) == (ReplyEmailStatus.SENT, 2)
+    resend_rows = [
+        row
+        for row in await audit_of(db_session, ticket_id)
+        if row.action == "support_ticket.reply_resend"
+    ]
+    assert [row.after["confirmed_may_duplicate"] for row in resend_rows] == [True]
+    assert resend_rows[0].before == {"email_status": "unconfirmed"}
+
+
+async def test_the_confirm_flag_sends_nothing_that_is_not_unconfirmed(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """The flag is no bypass: a recent `sending` and a `sent` reply stay refused with it."""
+    ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
+    path = f"{reply_path(ticket_id)}/{reply_id}/resend"
+    recent = await db_client.post(
+        path, json={"confirm_may_duplicate": True}, headers=world.agent.headers
+    )
+    sent = await reply(db_client, world.agent, ticket_id, key=uuid.uuid4())
+    sent_path = f"{reply_path(ticket_id)}/{sent.json()['id']}/resend"
+    after_sent = await db_client.post(
+        sent_path, json={"confirm_may_duplicate": True}, headers=world.agent.headers
+    )
+    junk = await db_client.post(path, json={"other": 1}, headers=world.agent.headers)
+
+    assert (recent.status_code, recent.json()["error"]["code"]) == (409, "reply_sending")
+    assert (after_sent.status_code, after_sent.json()["error"]["code"]) == (
+        409,
+        "reply_already_sent",
+    )
+    assert junk.status_code == 422
+    assert [message.key for message in sender.sent] == [
+        f"support-ticket-reply:{sent.json()['id']}:1"
+    ]
+
+
+async def test_repeated_uncertain_retries_do_not_extend_the_providers_window(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+) -> None:
+    """Each retry refreshes the claim time (the wait before the next one), never the attempt's
+    first submission, which is what the window counts from."""
+    ticket_id, reply_id = await unknown_reply(db_client, db_session, world, sender)
+    await age_attempt(
+        db_session,
+        reply_id,
+        since_submitted=timedelta(hours=23, minutes=59),
+        since_claim=timedelta(hours=1),
+    )
+    [before] = await replies_of(db_session, ticket_id)
+    submitted, claimed = before.attempt_submitted_at, before.updated_at
+    sender.error = EmailUnavailableError()  # the retry is lost too
+
+    retry = await db_client.post(
+        f"{reply_path(ticket_id)}/{reply_id}/resend", headers=world.agent.headers
+    )
+
+    assert (retry.status_code, retry.json()["email_status"]) == (200, "sending")
+    [after] = await replies_of(db_session, ticket_id)
+    assert after.attempt_submitted_at == submitted
+    assert after.updated_at > claimed

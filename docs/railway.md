@@ -469,11 +469,18 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100) cap the replies, each one a real email on the shared Resend account                                      | no     | #775            |
 
 `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS` (api, 300 by default, #775): a staff reply is stored
-`sending` before its email goes, and stays so when the provider's answer is lost (a timeout, an
-unreachable provider, a server error), because the message may have gone out. Resend refuses it
-until it has waited that long, then tries it again under the same provider key, which Resend
-keeps for 24 hours and sends once. A refusal (a 4xx) is `failed` and may be resent at once. Keep
-it above `RESEND_TIMEOUT_SECONDS`.
+`sending` before its email goes, and stays so whenever the outcome is not known: a lost answer, a
+timeout, an unreachable provider, a server error, a 409 idempotency answer (another request holds
+the key, or it was used with another payload: the message may have gone out), or anything the api
+does not recognise. Only a documented 4xx that proves the message was not accepted (a validation
+error, a bad key, a quota, a rate limit: `RESEND_ERRORS` in `app/integrations/email.py`) makes it
+`failed`, and a refusal of a retry proves nothing about the first try. Resend refuses a `sending`
+reply until it has waited that long (keep it above `RESEND_TIMEOUT_SECONDS`), then tries it again
+under the same provider key, which Resend keeps for 24 hours and sends once.
+`SUPPORT_REPLY_DEDUP_WINDOW_SECONDS` (86400) is that retention, counted from the attempt's first
+submission: after it a same-key retry would send again, so the reply becomes `unconfirmed` (it may
+have been delivered, nothing can tell) and staff must confirm (`confirm_may_duplicate`) to send it
+again as a new attempt, which can reach the writer twice.
 
 `CLIENT_IP_HEADER` must be `x-real-ip` on Railway. Railway's edge replaces any `X-Forwarded-For`
 a client sends, but the number of its entries is not fixed, an entry after the first can come from

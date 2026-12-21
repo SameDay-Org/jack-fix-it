@@ -73,6 +73,16 @@ class ReplySendingError(ConflictError):
     message = "This reply's email is being sent. Try again in a few minutes."
 
 
+class ReplyUnconfirmedError(ConflictError):
+    """The reply's email may have been delivered and nothing can confirm it (#775)."""
+
+    code = "reply_unconfirmed"
+    message = (
+        "This reply's delivery could not be confirmed and it may have reached the writer. "
+        "Send it again only after confirming that a second copy is acceptable."
+    )
+
+
 class ReplyIdempotencyKeyReusedError(ConflictError):
     """The staff member's Idempotency-Key already wrote a reply from another text or on another
     ticket (#775). Keys are per staff member."""
