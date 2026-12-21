@@ -31,7 +31,7 @@ from starlette.requests import Request
 
 from app.config import Settings, get_app_settings
 from app.errors import AppError
-from app.rate_limit import RateLimiter, client_ip, enforce_limit, get_rate_limiter, normalized_ip
+from app.rate_limit import RateLimiter, bucket_ip, client_ip, enforce_limit, get_rate_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +64,13 @@ def key_matches(given: str | None, expected: SecretStr | None) -> bool:
 
 
 def visitor_ip(request: Request) -> str | None:
-    """The one X-JFI-Client-IP value when it is a valid address (normalised: an IPv4-mapped
-    IPv6 address is the IPv4 one); None for none, several, or anything else."""
+    """The one X-JFI-Client-IP value when it is a valid address, as the key a limit counts it by
+    (`bucket_ip`: an IPv4-mapped IPv6 address is the IPv4 one, an IPv6 one is its /64); None for
+    none, several, or anything else."""
     values = request.headers.getlist(VISITOR_IP_HEADER)
     if len(values) != 1:
         return None
-    return normalized_ip(values[0].strip())
+    return bucket_ip(values[0].strip())
 
 
 async def require_web_service(

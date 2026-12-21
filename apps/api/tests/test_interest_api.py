@@ -207,7 +207,9 @@ async def test_only_the_web_service_s_key_is_accepted(
         # The visitor's address, whatever X-Forwarded-For a client sent.
         (web(**{"X-Forwarded-For": SPOOFED}), VISITOR),
         (web(ip=f"::ffff:{VISITOR}"), VISITOR),  # one client, one bucket
-        (web(ip="2001:db8::7"), "2001:db8::7"),
+        # An IPv6 visitor is counted by its /64 (#817): the next address of it is the same bucket.
+        (web(ip="2001:db8::7"), "2001:db8::/64"),
+        (web(ip="2001:db8::ffff:1:2"), "2001:db8::/64"),
         # Not one valid address: the caller's own (here, the test client's).
         (web(ip=None), "127.0.0.1"),
         (web(ip=f"{VISITOR}, {SPOOFED}"), "127.0.0.1"),

@@ -148,3 +148,80 @@ def test_staging_and_production_stay_refused_without_any_railway_variable(
 def test_the_markers_are_exactly_the_documented_railway_system_variables() -> None:
     """docs.railway.com/reference/variables, "Railway-provided variables": these exist."""
     assert set(RAILWAY_MARKERS) == set(DOCUMENTED_MARKERS)
+
+
+# --- #817: a union that covers a whole family is an everyone-allowlist, with or without a /0 ---
+
+COVERING_EVERYTHING = [
+    "0.0.0.0/1,128.0.0.0/1",  # the two halves of IPv4
+    "128.0.0.0/1, 0.0.0.0/1",  # in the other order, with a space
+    "::/1,8000::/1",  # the two halves of IPv6
+    "0.0.0.0/2,64.0.0.0/2,128.0.0.0/1",  # three networks, two sizes
+    "0.0.0.0/2,64.0.0.0/2,128.0.0.0/2,192.0.0.0/2",  # four quarters
+    "0.0.0.0/1,128.0.0.0/2,192.0.0.0/2",  # overlapping in size, adjacent
+    "0.0.0.0/1,0.0.0.0/2,64.0.0.0/2,128.0.0.0/1",  # one inside another
+    "100.64.0.0/10,0.0.0.0/1,128.0.0.0/1",  # the edge's range among them
+    "::1,::/1,8000::/1",  # a host among them
+    "0.0.0.0/1,::/0",  # one family whole, the other not
+    "0.0.0.0/1,128.0.0.0/1,::1",  # IPv4 whole and an IPv6 host
+]
+# Large, but not a whole family: the operator's to judge (the edge's own range may be public).
+NOT_A_WHOLE_FAMILY = [
+    "0.0.0.0/1",
+    "0.0.0.0/1,128.0.0.0/2",  # three quarters
+    "0.0.0.0/1,128.0.0.0/2,192.0.0.0/3",  # all but 224.0.0.0/3
+    "::/1",
+    "0.0.0.0/1,::/1",  # a half of each family is not a whole family
+    EDGE,
+    f"{EDGE},fd12:3456::/32",
+]
+
+
+@pytest.mark.parametrize("allowed", COVERING_EVERYTHING)
+@pytest.mark.parametrize("marker", ["RAILWAY_ENVIRONMENT_NAME", "RAILWAY_SERVICE_ID"])
+def test_a_union_that_covers_a_whole_family_is_refused_on_railway(
+    monkeypatch: pytest.MonkeyPatch, marker: str, allowed: str
+) -> None:
+    """An explicit `development` on Railway: the guard collapses the networks first, whatever
+    APP_ENV says (an absent APP_ENV on Railway is a startup error of its own, #812)."""
+    set_header(monkeypatch, allowed)
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv(marker, "set-by-railway")
+
+    with pytest.raises(ValidationError, match=REFUSED):
+        settings_from_env()
+
+
+@pytest.mark.parametrize("allowed", COVERING_EVERYTHING)
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_a_union_that_covers_a_whole_family_is_refused_in_staging_and_production(
+    monkeypatch: pytest.MonkeyPatch, app_env: str, allowed: str
+) -> None:
+    set_header(monkeypatch, allowed)
+    monkeypatch.setenv("APP_ENV", app_env)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", app_env)
+
+    with pytest.raises(ValidationError, match=REFUSED):
+        settings_from_env()
+
+
+@pytest.mark.parametrize("allowed", NOT_A_WHOLE_FAMILY)
+def test_a_list_that_covers_less_than_a_whole_family_is_accepted_on_railway(
+    monkeypatch: pytest.MonkeyPatch, allowed: str
+) -> None:
+    set_header(monkeypatch, allowed)
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+
+    assert settings_from_env().forwarded_allow_ips == allowed
+
+
+@pytest.mark.parametrize("allowed", COVERING_EVERYTHING)
+def test_a_covering_union_stays_allowed_locally(
+    monkeypatch: pytest.MonkeyPatch, allowed: str
+) -> None:
+    """No Railway variable, development or test: a developer may trust every local peer."""
+    set_header(monkeypatch, allowed)
+    monkeypatch.setenv("APP_ENV", "development")
+
+    assert settings_from_env().forwarded_allow_ips == allowed
