@@ -19,12 +19,14 @@ from app.modules.support.models import (
     CONTACT_EMAIL_MAX_LENGTH,
     CONTACT_NAME_MAX_LENGTH,
     MESSAGE_MAX_LENGTH,
+    ReplyEmailStatus,
     TicketPlatform,
     TicketRole,
     TicketStatus,
     TicketTopic,
 )
 from app.modules.users.schemas import deleted_party
+from app.modules.users.types import UserRole
 
 Message = Annotated[
     str,
@@ -158,6 +160,10 @@ class StaffSupportTicketItem(_Out):
     )
     status: TicketStatus
     created_at: datetime
+    reply_count: int = Field(
+        description="How many replies staff sent on the ticket (#775): the panel shows it as "
+        "answered when above zero."
+    )
 
 
 class StaffSupportTicketPage(_Out):
@@ -178,6 +184,61 @@ class StaffSupportTicketOut(StaffSupportTicketItem):
         description="The address to answer a visitor at; null for an app user's ticket."
     )
     updated_at: datetime
+    replies: list["SupportReplyOut"] = Field(
+        description="The replies staff sent, oldest first; at most 100, the newest kept (#775)."
+    )
+    last_reply_at: datetime | None = Field(
+        description="When the latest reply was written; null without one (#775)."
+    )
+
+
+class SupportReplyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    body: Message = Field(
+        description="The reply, plain text, trimmed: it goes by email to the person who wrote "
+        "the ticket, as written. Never HTML."
+    )
+
+
+class SupportReplyResendIn(BaseModel):
+    """The body of a resend, optional: none means `confirm_may_duplicate` is false."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_may_duplicate: bool = Field(
+        default=False,
+        description="True to send, as a NEW attempt, a reply whose delivery is `unconfirmed` "
+        "(it may already have reached the writer, so a second copy is possible). Ignored for "
+        "every other status: only the explicit choice sends such a reply.",
+    )
+
+
+class SupportReplyOut(_Out):
+    id: uuid.UUID
+    body: str = Field(description="The reply as written, plain text.")
+    staff_first_name: str | None = Field(
+        description="The staff member's first name alone; null when they have none or it shows "
+        "a contact detail."
+    )
+    staff_role: UserRole = Field(description="Their role now: agent or admin.")
+    created_at: datetime
+    email_status: ReplyEmailStatus = Field(
+        description="sent: the email was accepted by the provider; failed: the provider refused "
+        "it, try again (POST .../resend); sending: a try is in flight or its outcome is not "
+        "known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown "
+        "for those minutes, so it may have been delivered (a new send needs "
+        "confirm_may_duplicate)."
+    )
+
+
+class SupportReplySentOut(SupportReplyOut):
+    """What sending or sending again answers: the reply and its ticket's status."""
+
+    ticket_status: TicketStatus = Field(
+        description="The ticket's status after the reply: an open ticket moves to in_progress, "
+        "a closed one stays closed."
+    )
 
 
 class SupportTicketStatusIn(BaseModel):

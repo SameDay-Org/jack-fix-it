@@ -12,6 +12,7 @@ import {
 import { pushTokenStorage, type StoredPushToken } from "@/api/tokenStorage";
 
 import { notificationsConfig } from "./config";
+import { receivesPushes } from "./eligibility";
 import { ensureNotificationChannel, refreshPermission } from "./permission";
 import { reportFailure } from "./report";
 
@@ -445,13 +446,21 @@ async function removeFor(startedIn: number): Promise<void> {
   if (platform) await removeRetired(startedIn, platform, null);
 }
 
-// Armed once the signed-in app is up (`usePushRegistration`) and by every registration; stays
-// armed for every later logout, since the token outlives the session.
+// Armed as the app starts (the root layout, before the restore: a logout the app was killed in is
+// finished there, #768), once the signed-in app is up (`usePushRegistration`) and by every
+// registration; stays armed for every later logout, since the token outlives the session.
 let disarm: (() => void) | null = null;
 
-/** Makes every logout take this device's token off the account first. Idempotent. */
+/**
+ * Makes every logout take this device's token off the account first. Idempotent. Armed for every
+ * session, so the role is checked at the logout: another role's sends nothing, as before the app's
+ * start armed it. A start ending a lost logout has no account on screen to check, and tries.
+ */
 export function armPushTokenRemoval(): void {
-  disarm ??= beforeSignOut(removePushToken, { timeoutMs: notificationsConfig.removalTimeoutMs });
+  disarm ??= beforeSignOut(
+    (account) => (account && !receivesPushes(account.role) ? Promise.resolve() : removePushToken()),
+    { timeoutMs: notificationsConfig.removalTimeoutMs },
+  );
 }
 
 /**

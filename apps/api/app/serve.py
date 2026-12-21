@@ -57,7 +57,10 @@ def build_config(settings: Settings) -> uvicorn.Config:
         port=settings.port,
         log_config=None,  # keep the JSON root handler
         access_log=False,  # RequestIdMiddleware logs requests without query strings
-        # The client IP (rate limits) comes from X-Forwarded-For only behind these proxies.
+        # The client IP (rate limits) comes from X-Forwarded-For only behind these proxies, or,
+        # with CLIENT_IP_HEADER, from that header via ClientIpHeaderMiddleware (#762): uvicorn's
+        # own reading is then off, or it would replace the peer with a rebuilt X-Forwarded-For.
+        proxy_headers=settings.client_ip_header is None,
         forwarded_allow_ips=trusted_proxy_hosts(settings.forwarded_allow_ips),
     )
 

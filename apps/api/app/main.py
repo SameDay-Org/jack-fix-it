@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import v1_router
 from app.body_limit import BodySizeLimitMiddleware
+from app.client_ip import ClientIpHeaderMiddleware
 from app.config import CHAT_ORIGINAL_KEY_EXPECTED_IN, Settings, get_settings
 from app.db import create_engine, create_session_factory
 from app.errors import register_error_handlers
@@ -86,5 +87,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Added last so it is the outermost user middleware and also tags CORS preflights.
     app.add_middleware(RequestIdMiddleware)
+    if settings.client_ip_header is not None:
+        # Outermost of all: the access log and every rate limit read the client it resolves.
+        app.add_middleware(
+            ClientIpHeaderMiddleware,
+            header=settings.client_ip_header,
+            forwarded_allow_ips=settings.forwarded_allow_ips,
+            warn_interval=settings.client_ip_warn_interval_seconds,
+        )
     register_error_handlers(app)
     return app

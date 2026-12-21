@@ -18,6 +18,12 @@ const allow = jest.mocked(allowScreenCaptureAsync);
 const enable = jest.mocked(enableAppSwitcherProtectionAsync);
 const disable = jest.mocked(disableAppSwitcherProtectionAsync);
 
+/** The screen type of the keys a mock was called with: each screen holds `<type>#<instance>`. */
+const types = (fn: jest.Mock) => fn.mock.calls.map(([key]: [string]) => key.split("#")[0]);
+/** Whether every call of the mocks was made with one and the same key. */
+const oneKey = (...fns: jest.Mock[]) =>
+  new Set(fns.flatMap((fn) => fn.mock.calls.map(([key]: [string]) => key))).size === 1;
+
 /** The app switcher calls in the order they were made: "on" for enable, "off" for disable. */
 function switcherCalls(): string[] {
   const on = enable.mock.invocationCallOrder.map((order) => ({ order, call: "on" }));
@@ -36,20 +42,22 @@ beforeEach(() => {
 describe("useCaptureProtection (#487)", () => {
   it("holds its key while focused, releases it on blur, and takes it again on focus", async () => {
     await renderHook(() => useCaptureProtection("wallet"));
-    expect(prevent.mock.calls).toEqual([["wallet"]]);
+    expect(types(prevent)).toEqual(["wallet"]);
     expect(allow).not.toHaveBeenCalled();
 
     await act(async () => navigation.setFocused(false));
-    expect(allow.mock.calls).toEqual([["wallet"]]);
+    expect(types(allow)).toEqual(["wallet"]);
 
     await act(async () => navigation.setFocused(true));
-    expect(prevent.mock.calls).toEqual([["wallet"], ["wallet"]]);
+    expect(types(prevent)).toEqual(["wallet", "wallet"]);
+    expect(oneKey(prevent, allow)).toBe(true);
   });
 
   it("releases its key on unmount", async () => {
     const { unmount } = await renderHook(() => useCaptureProtection("wallet"));
     await unmount();
-    expect(allow.mock.calls).toEqual([["wallet"]]);
+    expect(types(allow)).toEqual(["wallet"]);
+    expect(oneKey(prevent, allow)).toBe(true);
   });
 
   it("holds nothing while inactive; turning it on takes the key, off releases it", async () => {
@@ -60,10 +68,11 @@ describe("useCaptureProtection (#487)", () => {
     expect(prevent).not.toHaveBeenCalled();
 
     await rerender({ active: true });
-    expect(prevent.mock.calls).toEqual([["panel"]]);
+    expect(types(prevent)).toEqual(["panel"]);
 
     await rerender({ active: false });
-    expect(allow.mock.calls).toEqual([["panel"]]);
+    expect(types(allow)).toEqual(["panel"]);
+    expect(oneKey(prevent, allow)).toBe(true);
   });
 
   it("a failing native call is logged by its class and code only, and breaks nothing", async () => {
@@ -143,8 +152,8 @@ describe("the iOS app switcher blur (#487)", () => {
     await act(async () => navigation.setFocused(true));
     await unmount();
 
-    expect(prevent.mock.calls).toEqual([["earnings"], ["earnings"]]);
-    expect(allow.mock.calls).toEqual([["earnings"], ["earnings"]]);
+    expect(types(prevent)).toEqual(["earnings", "earnings"]);
+    expect(types(allow)).toEqual(["earnings", "earnings"]);
     expect(enable).not.toHaveBeenCalled();
     expect(disable).not.toHaveBeenCalled();
   });

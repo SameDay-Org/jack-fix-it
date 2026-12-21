@@ -29,6 +29,9 @@ team from the app's Help page, and the team works the tickets in the panel.
   before and after) in the same transaction, and commits both: a failed audit write changes
   nothing. The same status again changes nothing and writes nothing. `closed_at` is set while
   the ticket is closed.
+- Staff reply to a ticket by email (#775, replies.py): the detail lists the replies and the list
+  carries each ticket's reply count. A visitor's page language is kept on the ticket
+  (`contact_locale`) for the reply.
 - Lists: newest first by (created_at, id), with a cursor.
 
 Never logged: the message, the writer's name or the app version, nor a visitor's name or
@@ -78,6 +81,7 @@ from app.modules.support.models import (
 )
 from app.modules.support.models import TicketStatus as TicketStatus
 from app.modules.support.models import TicketTopic as TicketTopic
+from app.modules.support.replies import ReplyConfig, SupportReplyService
 from app.modules.support.repository import Before, JobRequest, SupportTicketRepository
 from app.modules.support.repository import OpenTicket as OpenTicket
 from app.modules.support.schemas import (
@@ -106,6 +110,7 @@ class SupportConfig:
     list_max_limit: int
     idempotency_window_seconds: int
     sender: SenderIdentity  # the confirmation email's footer (#643, #92)
+    replies: ReplyConfig  # staff replies by email (#775)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "SupportConfig":
@@ -114,6 +119,7 @@ class SupportConfig:
             list_max_limit=settings.request_list_max_limit,
             idempotency_window_seconds=settings.support_ticket_idempotency_window_seconds,
             sender=SenderIdentity.from_settings(settings),
+            replies=ReplyConfig.from_settings(settings),
         )
 
 
@@ -188,6 +194,7 @@ class SupportTicketService:
         self._session = session
         self._config = config
         self._tickets = SupportTicketRepository(session)
+        self._replies = SupportReplyService(session, config.replies)
         self._jobs = JobPartiesReader(session, ProService(session))
         self._users = UserService(session)
         self._audit = AuditService(session)
@@ -300,6 +307,7 @@ class SupportTicketService:
                 message=data.message,
                 contact_name=data.name,
                 contact_email=data.email,
+                contact_locale=data.locale,
             )
         )
         await self._session.commit()
@@ -368,8 +376,12 @@ class SupportTicketService:
         page, more = rows[:size], len(rows) > size
         names = await self._users.first_names(_writers(page))
         requests = await self._job_requests(page)
+        replies = await self._replies.counts_of({ticket.id for ticket in page})
         return StaffSupportTicketPage(
-            items=[_item(ticket, names, _request_of(ticket, requests)) for ticket in page],
+            items=[
+                _item(ticket, names, _request_of(ticket, requests), replies.get(ticket.id, 0))
+                for ticket in page
+            ],
             next_cursor=_encode_cursor(page[-1]) if more and page else None,
         )
 
@@ -424,8 +436,9 @@ class SupportTicketService:
     async def _detail(self, ticket: SupportTicket) -> StaffSupportTicketOut:
         names = await self._users.first_names(_writers([ticket]))
         request = _request_of(ticket, await self._job_requests([ticket]))
+        replies = await self._replies.of_ticket(ticket.id)
         return StaffSupportTicketOut(
-            **_item(ticket, names, request).model_dump(),
+            **_item(ticket, names, request, await self._replies.count_of(ticket.id)).model_dump(),
             message=ticket.message,
             closed_at=ticket.closed_at,
             app_version=ticket.app_version,
@@ -433,6 +446,8 @@ class SupportTicketService:
             contact_name=ticket.contact_name,
             contact_email=ticket.contact_email,
             updated_at=ticket.updated_at,
+            replies=replies,
+            last_reply_at=replies[-1].created_at if replies else None,
         )
 
     async def _job_requests(self, tickets: list[SupportTicket]) -> dict[uuid.UUID, JobRequest]:
@@ -466,7 +481,7 @@ def _request_of(ticket: SupportTicket, requests: dict[uuid.UUID, JobRequest]) ->
 
 
 def _item(
-    ticket: SupportTicket, names: PartyNames, request: JobRequest | None
+    ticket: SupportTicket, names: PartyNames, request: JobRequest | None, reply_count: int
 ) -> StaffSupportTicketItem:
     writer = ticket.user_id
     return StaffSupportTicketItem(
@@ -482,6 +497,7 @@ def _item(
         job_request_code=None if request is None else request.public_code,
         status=ticket.status,
         created_at=ticket.created_at,
+        reply_count=reply_count,
     )
 
 

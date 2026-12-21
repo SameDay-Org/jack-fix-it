@@ -89,13 +89,15 @@ function blurOn(): boolean {
   return lastOn > lastOff;
 }
 
-/** Whether `key` holds the capture block (taken after it was last released). */
+/** Whether the screen `key` holds the capture block (taken after it was last released). */
 function holding(key: string): boolean {
+  // Each screen holds `<type>#<instance>` (#801).
+  const mine = (k: string | undefined) => k?.startsWith(`${key}#`) === true;
   const taken = prevent.mock.calls.flatMap(([k], i) =>
-    k === key ? [prevent.mock.invocationCallOrder[i] ?? 0] : [],
+    mine(k) ? [prevent.mock.invocationCallOrder[i] ?? 0] : [],
   );
   const released = allow.mock.calls.flatMap(([k], i) =>
-    k === key ? [allow.mock.invocationCallOrder[i] ?? 0] : [],
+    mine(k) ? [allow.mock.invocationCallOrder[i] ?? 0] : [],
   );
   return Math.max(0, ...taken) > Math.max(0, ...released);
 }

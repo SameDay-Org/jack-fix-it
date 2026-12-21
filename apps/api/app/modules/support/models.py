@@ -3,7 +3,18 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Final
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IdTimestampsMixin, str_enum
@@ -19,6 +30,10 @@ CONTACT_EMAIL_MAX_LENGTH: Final = 254
 # One ticket per user and Idempotency-Key (#380): the index decides between two creates racing
 # with the same key. Keys are per user, so another user's never collides.
 IDEMPOTENCY_KEY_INDEX: Final = "uq_support_tickets_user_id_idempotency_key"
+# The same for a staff member's replies (#775): one reply per staff member and key.
+REPLY_IDEMPOTENCY_KEY_INDEX: Final = "uq_support_ticket_replies_staff_user_id_idempotency_key"
+# The longest page language a visitor's ticket keeps (#775).
+CONTACT_LOCALE_MAX_LENGTH: Final = 8
 
 
 class TicketTopic(StrEnum):
@@ -136,3 +151,76 @@ class SupportTicket(IdTimestampsMixin, Base):
     # trimmed and lowercased).
     contact_name: Mapped[str | None] = mapped_column(String(CONTACT_NAME_MAX_LENGTH))
     contact_email: Mapped[str | None] = mapped_column(String(CONTACT_EMAIL_MAX_LENGTH))
+    # A visitor's page language, from the public form (#775): the language of a reply by email.
+    # NULL for an app user's ticket (their account has it) and for a visitor's before #775.
+    contact_locale: Mapped[str | None] = mapped_column(String(CONTACT_LOCALE_MAX_LENGTH))
+
+
+class ReplyEmailStatus(StrEnum):
+    """Whether the reply's email reached the provider (#775)."""
+
+    SENDING = "sending"  # a try is claimed: in flight, or its outcome is not known
+    SENT = "sent"
+    FAILED = "failed"  # the provider refused it, for certain: staff may try again
+    # An outcome that stayed unknown past the provider's idempotency retention: it may have been
+    # delivered, and nothing can find out. Terminal: only an explicit, confirmed new send leaves it.
+    UNCONFIRMED = "unconfirmed"
+
+
+class SupportTicketReply(IdTimestampsMixin, Base):
+    """What a staff member answered on a ticket, sent by email to its writer (#775).
+
+    `body` is the staff member's own text, plain, as written: PII, never logged, never in an
+    audit row. The writer's address is not stored here: the ticket knows it (a visitor's
+    contact_email, an app user's account). `email_status` is `sending` from the moment a try is
+    claimed (committed BEFORE the email goes), `sent` once the provider accepted the message,
+    `failed` when it refused it for certain; a try whose outcome is not known stays `sending` and
+    is NEVER sent again by the api: after the sending timeout it counts as `unconfirmed`, and only
+    a staff member's explicit confirmation sends it again (a new attempt, a new key).
+    `claim_seq` is the token of the current claim: an outcome counts only for the claim it came
+    from.
+    `send_attempts` counts the tries and keys each one to the provider: every try is a new message
+    (a new attempt, a new key) dispatched once. The idempotency key and fingerprint make a retried
+    send answer the first reply instead of writing a second.
+    """
+
+    __tablename__ = "support_ticket_replies"
+    __table_args__ = (
+        CheckConstraint(
+            f"char_length(body) BETWEEN 1 AND {MESSAGE_MAX_LENGTH}", name="body_length"
+        ),
+        CheckConstraint("body ~ '[^[:space:]]'", name="body_not_blank"),
+        CheckConstraint("send_attempts >= 1", name="send_attempts_positive"),
+        CheckConstraint("claim_seq >= 1", name="claim_seq_positive"),
+        # A ticket's thread, oldest first; also serves the ticket_id foreign key.
+        Index("ix_support_ticket_replies_ticket_id_created_at", "ticket_id", "created_at", "id"),
+        # A staff member's replies of the last day; also serves the staff_user_id foreign key.
+        Index("ix_support_ticket_replies_staff_user_id_created_at", "staff_user_id", "created_at"),
+        Index(
+            REPLY_IDEMPOTENCY_KEY_INDEX,
+            "staff_user_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )
+
+    ticket_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("support_tickets.id"))
+    staff_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    email_status: Mapped[ReplyEmailStatus] = mapped_column(
+        str_enum(ReplyEmailStatus, "email_status")
+    )
+    send_attempts: Mapped[int] = mapped_column(SmallInteger, server_default="1")
+    # The token of the CURRENT claim: every claim (the first send, a retry of the same attempt, a
+    # new attempt) moves it by one, and a try's outcome is recorded only while its own claim is
+    # still the current one, so a late answer never overwrites what a newer claim did (#797).
+    claim_seq: Mapped[int] = mapped_column(Integer, server_default="1")
+    # When the current claim was made, by the database's clock at the claim's statement (not the
+    # transaction's start): how long a reply has been `sending`. A coarse clock, only used to end
+    # the wait; it never authorizes a dispatch.
+    claimed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    idempotency_key: Mapped[uuid.UUID | None]
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(String(64))

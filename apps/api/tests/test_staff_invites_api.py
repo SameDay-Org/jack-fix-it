@@ -67,7 +67,14 @@ class FakeSender:
     error: Exception | None = None
 
     async def send(
-        self, to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None
+        self,
+        to: str,
+        subject: str,
+        text: str,
+        html: str,
+        *,
+        idempotency_key: str | None = None,
+        reply_to: str | None = None,
     ) -> None:
         if self.error is not None:
             raise self.error

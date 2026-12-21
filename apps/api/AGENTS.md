@@ -459,6 +459,15 @@ them idempotent: they can run twice.
   forwarded address behind a valid key, else the socket's, never a 401.
   `POST /v1/web/requests` checks the key and caps the body (`Content-Length`,
   `WEB_REQUEST_MAX_BODY_BYTES`) before FastAPI reads it (`WebServiceBodyRoute`).
+- **The client address behind Railway (#762).** `rate_limit.client_ip` reads `scope["client"]`.
+  Unset, uvicorn fills it from `X-Forwarded-For` for the peers in `FORWARDED_ALLOW_IPS`. With
+  `CLIENT_IP_HEADER` (`x-real-ip` on Railway, whose edge rebuilds `X-Forwarded-For`) uvicorn's own
+  reading is off (`serve.build_config`) and `ClientIpHeaderMiddleware` (`app/client_ip.py`) takes
+  the header's last value for peers in `FORWARDED_ALLOW_IPS` only (a deployment assumption, not
+  proof of the edge: with the header set, staging, production and any Railway deployment (whatever APP_ENV says) refuse a list that trusts every
+  address); any other peer, a missing header or a value that is no address keeps the socket's, and
+  the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
+  a route: use `client_ip`. The trust model: `docs/railway.md`.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
@@ -472,6 +481,41 @@ them idempotent: they can run twice.
   (ticket id and the window, `hour` or `day`); a count that cannot be taken sends no email
   either. The defaults fit the free Resend plan (100 emails a day, shared with the password
   reset codes); raise both with the plan.
+- **Staff replies to a ticket (#775, `support/replies.py`).** `POST /v1/admin/support/tickets/{id}/replies`
+  (`PanelUser`, `{body}` 1 to 2000 characters, plain text) stores the reply and emails it to the
+  ticket's writer (a visitor's `contact_email`, an app user's account email; a deleted account is
+  409 `no_recipient`). The reply, the ticket's move from open to in_progress (a closed ticket stays
+  closed) and the audit rows are **committed before** the email goes, the reply already `sending`
+  (a durable claim every other request sees); the outcome is recorded after: `sent`, `failed`
+  (a DOCUMENTED Resend 4xx that proves the message was not accepted: the table
+  `RESEND_ERRORS` in `integrations/email.py`, one row per documented (status, name)) or still
+  `sending` (not known: a lost answer, a timeout, a 5xx, **a 409 idempotency answer**, an
+  unparseable or unlisted answer; and a refusal of a RETRY, which says nothing about the first
+  submission). `POST .../replies/{id}/resend` (claim and audit row committed first, again) sends a NEW attempt
+  (a new provider key): from `failed`, or from `unconfirmed` (a `sending` older than
+  `SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS`, shown and stored as such) only with
+  `{"confirm_may_duplicate": true}`, audited as confirmed. **The api never sends the same key
+  twice and never re-dispatches an unknown outcome**: a recent `sending` one is 409
+  `reply_sending`, an `unconfirmed` one without the flag 409 `reply_unconfirmed`, a sent one 409
+  `reply_already_sent`. A dispatch must start within `SUPPORT_REPLY_DISPATCH_START_LIMIT_SECONDS`
+  of its request by the process's monotonic clock (checked as the last statement before the
+  provider call), and the provider call is capped (4 x `RESEND_TIMEOUT_SECONDS`), so a `sending`
+  older than the timeout has no dispatch in flight (`Settings` checks the inequality at startup);
+  the database's clock only ends the wait, it never authorizes a dispatch. The provider key is
+  `support-ticket-reply:<reply id>:<attempt>`. A try's outcome is recorded only for its own claim (attempt AND `claim_seq`
+  token, moved by every claim): a late answer of an older claim never overwrites a newer one,
+  and every UPDATE of the reply row carries that guard (a test fails on any other). The full
+  state x event table is in `support/replies.py`.
+  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
+  subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
+  app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
+  `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
+  exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
+  commit, so one staff member's sends count and insert one at a time across tickets).
+  An `Idempotency-Key` (per staff member) makes a retry answer the first reply (200) and send
+  nothing. The body and the address are never logged or audited. Account deletion deletes the
+  replies on the user's tickets (`support.erasure`); no foreign key cascades.
 
 ## Stripe webhooks (#40, #280)
 

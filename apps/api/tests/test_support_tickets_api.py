@@ -58,8 +58,11 @@ ITEM_KEYS = {
     "job_request_code",
     "status",
     "created_at",
+    "reply_count",
 }
 DETAIL_KEYS = ITEM_KEYS | {
+    "replies",
+    "last_reply_at",
     "message",
     "closed_at",
     "app_version",
@@ -418,6 +421,7 @@ async def test_staff_list_every_ticket_newest_first_without_the_message(
         "job_request_code": await request_code(db_session, job.request_id),
         "status": "open",
         "created_at": oldest["created_at"],
+        "reply_count": 0,
     }
     assert (middle["role"], middle["status"], middle["user_first_name"]) == (
         "pro",
