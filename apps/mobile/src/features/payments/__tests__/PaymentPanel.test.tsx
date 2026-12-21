@@ -1092,3 +1092,55 @@ describe("screen capture (#487)", () => {
     expect(holding("accept-quote")).toBe(false);
   });
 });
+
+describe("the total's announcement, only over the protected screen (#487)", () => {
+  // TalkBack may display what it speaks: the total is said as the sheet opens over the request.
+  const TOTAL = /180\.50|\$/;
+  const said = () => jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.flat();
+
+  it("an answer that lands after the screen left says no amount, and opens no sheet", async () => {
+    const answer = deferred<PaymentSheetOut>();
+    api.payment = () => answer.promise;
+    const view = await openUnpaid();
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1));
+    await view.unmount();
+    jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+
+    await act(async () => answer.resolve(SHEET));
+
+    expect(presentPaymentSheet).not.toHaveBeenCalled();
+    expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
+  });
+
+  it("an answer that lands with another screen in front says no amount", async () => {
+    const answer = deferred<PaymentSheetOut>();
+    api.payment = () => answer.promise;
+    const view = await openUnpaid();
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1));
+    await act(async () => navigation.setFocused(false));
+    jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+
+    await act(async () => answer.resolve(SHEET));
+    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+
+    expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
+    await view.unmount();
+  });
+
+  it("a sheet that does not open says no amount", async () => {
+    jest.mocked(initPaymentSheet).mockResolvedValue({
+      error: { code: PaymentSheetError.Failed, message: "init failed" },
+    } as Awaited<ReturnType<typeof initPaymentSheet>>);
+    const view = await openUnpaid();
+
+    await act(async () => fireEvent.press(payButton()));
+    await waitFor(() => expect(initPaymentSheet).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
+
+    expect(presentPaymentSheet).not.toHaveBeenCalled();
+    expect(said()).not.toEqual(expect.arrayContaining([expect.stringMatching(TOTAL)]));
+    await view.unmount();
+  });
+});

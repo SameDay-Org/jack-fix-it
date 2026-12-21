@@ -21,7 +21,6 @@ import { claimSheet } from "@/features/payments/sheetLock";
 
 import {
   addedCard,
-  shortSpokenCard,
   walletFailure,
   withDefault,
   withoutCard,
@@ -145,9 +144,9 @@ export function useSetDefaultCard() {
         PAYMENT_METHODS_QUERY_KEY,
         (wallet) => wallet && withDefault(wallet, saved.id),
       );
-      AccessibilityInfo.announceForAccessibility(
-        t("paymentMethods.madeDefault", { card: shortSpokenCard(t, saved) }),
-      );
+      // No card data (#487): the answer can land once the protected wallet is gone, and TalkBack
+      // may display what it speaks. The wallet's own labels still name each card.
+      AccessibilityInfo.announceForAccessibility(t("paymentMethods.madeDefault"));
     },
     onError: (error, variables, context) => {
       undoChange(client, context);
@@ -194,9 +193,8 @@ export function useDeleteCard() {
       showChange(client, generation, (wallet) => withoutCard(wallet, card.id)),
     onSuccess: (_answer, { card, generation }) => {
       if (!isCurrentGeneration(generation)) return;
-      AccessibilityInfo.announceForAccessibility(
-        t("paymentMethods.deleted", { card: shortSpokenCard(t, card) }),
-      );
+      // No card data (#487), as for the default above.
+      AccessibilityInfo.announceForAccessibility(t("paymentMethods.deleted"));
     },
     onError: (error, variables, context) => {
       undoChange(client, context);

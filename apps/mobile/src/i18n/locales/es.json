@@ -572,8 +572,8 @@
       "cancel": "Cancelar",
       "confirm": "Eliminar"
     },
-    "madeDefault": "{{card}} ahora es tu tarjeta predeterminada",
-    "deleted": "{{card}} eliminada",
+    "madeDefault": "Tarjeta predeterminada actualizada",
+    "deleted": "Tarjeta eliminada",
     "failed": {
       "setDefault": "No pudimos hacer predeterminada esa tarjeta. Inténtalo de nuevo en un momento.",
       "delete": "No pudimos eliminar esa tarjeta. Inténtalo de nuevo en un momento.",

@@ -572,8 +572,8 @@
       "cancel": "Cancel",
       "confirm": "Delete"
     },
-    "madeDefault": "{{card}} is now your default",
-    "deleted": "{{card}} deleted",
+    "madeDefault": "Default card updated",
+    "deleted": "Card deleted",
     "failed": {
       "setDefault": "We couldn't make that card your default. Try again in a moment.",
       "delete": "We couldn't delete that card. Try again in a moment.",

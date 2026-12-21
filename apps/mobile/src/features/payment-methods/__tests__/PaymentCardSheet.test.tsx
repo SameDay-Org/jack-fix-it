@@ -191,7 +191,7 @@ describe("PaymentCardSheet", () => {
     await act(() => settle());
 
     expect(cachedWallet(client)).toEqual(["pm_visa", "pm_master*", "pm_amex"]);
-    expect(announce).toHaveBeenCalledWith("Mastercard ending 4444 is now your default");
+    expect(announce).toHaveBeenCalledWith("Default card updated");
     expect(toast()).toBeNull();
   });
 
@@ -275,6 +275,58 @@ describe("PaymentCardSheet", () => {
     },
   );
 
+  // The answer can land once the protected sheet and wallet are gone; TalkBack may display what
+  // it speaks, and the toast host is app-wide (#487).
+  const changeLeftBehind = async (action: "setDefault" | "delete", answer: Promise<unknown>) => {
+    if (action === "setDefault") post.mockReturnValue(answer);
+    else remove.mockReturnValue(answer);
+    const { view } = await openCard("pm_master");
+    if (action === "setDefault") {
+      await fireEvent.press(screen.getByRole("button", { name: "Set as default" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    } else {
+      await confirmDelete();
+      await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    }
+    await view.unmount();
+    announce.mockClear();
+  };
+
+  it.each(["setDefault", "delete"] as const)(
+    "%s: a success that lands after the sheet left is announced with no card data (#487)",
+    async (action) => {
+      const answer = deferred<unknown>();
+      await changeLeftBehind(action, answer.promise);
+
+      await act(async () =>
+        answer.resolve(action === "setDefault" ? serverSetsDefault("pm_master") : undefined),
+      );
+      await act(() => settle());
+
+      expect(announce.mock.calls.flat()).toEqual([
+        action === "setDefault" ? "Default card updated" : "Card deleted",
+      ]);
+    },
+  );
+
+  it.each(["setDefault", "delete"] as const)(
+    "%s: a failure that lands after the sheet left says no card data (#487)",
+    async (action) => {
+      const answer = deferred<unknown>();
+      await changeLeftBehind(action, answer.promise);
+
+      await act(async () => answer.reject(new ApiError(500, "internal_error")));
+      await act(() => settle());
+
+      expect(toast()?.message).toBe(
+        action === "setDefault"
+          ? "We couldn't make that card your default. Try again in a moment."
+          : "We couldn't delete that card. Try again in a moment.",
+      );
+      expect(announce.mock.calls.flat().join(" ")).not.toMatch(/mastercard|4444/i);
+    },
+  );
+
   it("Delete asks first, and Cancel deletes nothing", async () => {
     const { client } = await openCard("pm_master");
 
@@ -327,7 +379,7 @@ describe("PaymentCardSheet", () => {
     await act(() => settle());
 
     expect(cachedWallet(client)).toEqual(["pm_visa*", "pm_amex"]);
-    expect(announce).toHaveBeenCalledWith("Mastercard ending 4444 deleted");
+    expect(announce).toHaveBeenCalledWith("Card deleted");
   });
 
   it("deleting the default says another card takes over, and names none", async () => {
@@ -398,7 +450,7 @@ describe("PaymentCardSheet", () => {
 
     expect(cachedWallet(client)).toEqual(["pm_visa*", "pm_amex"]);
     expect(toast()).toBeNull();
-    expect(announce).toHaveBeenCalledWith("Mastercard ending 4444 deleted");
+    expect(announce).toHaveBeenCalledWith("Card deleted");
   });
 
   it("a refusal does not draw over a wallet the server listed meanwhile", async () => {
