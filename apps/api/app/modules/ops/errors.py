@@ -57,6 +57,14 @@ class AssigneeNotStaffError(AppError):
     message = "A follow-up goes to an active agent or admin."
 
 
+class AssigneeInviteNotAcceptedError(ConflictError):
+    """A follow-up given to an invited agent who never accepted the invite: not a team member
+    yet (#722), the same agents the assignee picker leaves out."""
+
+    code = "assignee_invite_not_accepted"
+    message = "That agent has not accepted their invite yet."
+
+
 class FollowupNotFoundError(NotFoundError):
     """No follow-up with this id on this request."""
 
