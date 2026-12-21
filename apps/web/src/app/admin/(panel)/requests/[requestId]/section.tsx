@@ -1,100 +1,36 @@
-import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
-import type { ReactNode } from "react";
-
-import { cn } from "@/lib/utils";
+import { BackLink as KitBackLink } from "@/components/panel/detail";
 
 import { QUEUE_PATH } from "../../queue/queue";
 
-// The boxes the request's card and its loading view share (docs/design/panel.md, "A loading
-// view is its page's frame"), and the one way a part of the card is drawn: a heading, then its
-// content on one raised surface. Nothing is boxed inside a box.
+// The request card's frame is the kit's frame of a record's page (`components/panel/detail.tsx`),
+// shared with the pro and dispute pages (#781); the card's files keep reading it from here.
+export {
+  ACTIONS,
+  ASIDE,
+  BADGES,
+  COLUMNS,
+  FACTS,
+  HEADER,
+  HEADER_TEXT,
+  KEY_FACT,
+  KEY_FACTS,
+  KEY_TERM,
+  KEY_VALUE,
+  Nothing,
+  PAGE,
+  PANEL,
+  PARTS,
+  ROW,
+  Section,
+  SECTION,
+  SECTION_HEAD,
+  SECTION_TITLE,
+  SUBHEAD,
+  SURFACE,
+  TERM,
+} from "@/components/panel/detail";
 
-/** The card's column: the back link, the header, the key facts, then the columns. */
-export const PAGE = "flex max-w-6xl flex-col gap-6";
-/** `PageHeader`'s own boxes, for the loading view that cannot name the request yet. */
-export const HEADER = "flex flex-wrap items-start justify-between gap-x-6 gap-y-3";
-export const HEADER_TEXT = "flex min-w-0 flex-col gap-1";
-/** The badges under the title: the status, urgent, the queue's tab. */
-export const BADGES = "flex flex-wrap items-center gap-2";
-/**
- * From 1280 px the work is on the left (the actions, then the record's parts) and who to call
- * and who holds it stay beside it; under that, one column in the same order as the markup.
- */
-export const COLUMNS =
-  "flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start";
-export const ACTIONS = "xl:col-start-1 xl:row-start-1";
-export const ASIDE = "flex flex-col gap-6 xl:col-start-2 xl:row-span-2 xl:row-start-1";
-export const PARTS = "flex flex-col gap-6 xl:col-start-1 xl:row-start-2";
-
-/** The one raised surface a part's content sits on. */
-export const SURFACE = "rounded-md border border-panel-line bg-panel-raised";
-/** A surface with its own padding, for content that is not a list. */
-export const PANEL = cn(SURFACE, "flex flex-col gap-4 p-4");
-/** One row of a list drawn on a surface: a note, a follow-up, a quote. */
-export const ROW = "border-b border-panel-line px-4 py-3 last:border-b-0";
-
-/**
- * A part's label and value pairs. The label column fits its text up to 40% of the surface,
- * then wraps (#593): an `auto` column let a long intake question take the whole row at 390 px,
- * which squeezed its answer to one letter per line and scrolled the page sideways.
- */
-export const FACTS = "grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm";
-export const TERM = "text-panel-muted";
-/** The key facts under the header: a name over its value, as many across as fit. */
-export const KEY_FACTS = "grid grid-cols-2 gap-x-6 gap-y-4 p-4 sm:grid-cols-3 lg:grid-cols-4";
-export const KEY_FACT = "flex min-w-0 flex-col gap-1";
-export const KEY_TERM = "text-xs text-panel-muted";
-export const KEY_VALUE = "text-sm text-panel-ink";
-/** A heading inside a part (the photos, the job's history). */
-export const SUBHEAD = "text-xs font-semibold tracking-wide text-panel-muted uppercase";
-/** A part's box: its heading and what is under it. */
-export const SECTION = "flex flex-col gap-3";
-export const SECTION_HEAD = "flex flex-col gap-1";
-export const SECTION_TITLE = "text-base font-semibold text-panel-ink";
-
-/** One part of the card: its heading (the part's name for a screen reader) and its content. */
-export function Section({
-  id,
-  title,
-  description,
-  className,
-  children,
-}: {
-  id: string;
-  title: string;
-  /** One sentence. */
-  description?: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section aria-labelledby={id} className={cn(SECTION, className)}>
-      <div className={SECTION_HEAD}>
-        <h2 id={id} className={SECTION_TITLE}>
-          {title}
-        </h2>
-        {description ? <p className="text-sm text-panel-muted">{description}</p> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-const BACK =
-  "relative inline-flex items-center gap-2 self-start text-sm font-semibold text-panel-ink after:absolute after:-inset-x-2 after:-inset-y-3.5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink lg:after:hidden";
-
-/** Back to the queue; its reach is 48 px tall where the pointer may be a finger. */
+/** Back to the queue. */
 export function BackLink({ label }: { label: string }) {
-  return (
-    <Link href={QUEUE_PATH} className={BACK}>
-      <ArrowLeft aria-hidden className="size-4" />
-      {label}
-    </Link>
-  );
-}
-
-/** A part with nothing in it yet: one muted sentence, no box. */
-export function Nothing({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-panel-muted">{children}</p>;
+  return <KitBackLink href={QUEUE_PATH} label={label} />;
 }

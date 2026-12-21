@@ -11,6 +11,7 @@ vi.mock("next/link", () => ({
 
 import { Badge, BADGE_TONE, type BadgeTone } from "./badge";
 import { Button, BUTTON_BOX, buttonClass } from "./button";
+import { BackLink, Nothing, Section } from "./detail";
 import { EmptyState } from "./empty-state";
 import { ErrorState } from "./error-state";
 import { Input, Label, Select, Textarea } from "./field";
@@ -442,5 +443,51 @@ describe("ErrorState", () => {
     expect(markup).toMatch(/<p class="[^"]*\btext-panel-ink\b[^"]*">x<\/p>/);
     expect(classesOf(markup)).toEqual(classesOf(html(createElement(EmptyState, { title: "x" }))));
     expect(markup).not.toContain("<a ");
+  });
+});
+
+describe("a record's page (detail)", () => {
+  it("draws a part as a section named by its own heading, with its one sentence", () => {
+    const markup = html(
+      element(
+        Section,
+        { id: "docs-title", title: "Documents", description: "Opened in a new tab." },
+        "body",
+      ),
+    );
+
+    expect(markup).toMatch(/^<section aria-labelledby="docs-title" class="flex flex-col gap-3">/);
+    expect(markup).toContain(
+      '<h2 id="docs-title" class="text-base font-semibold text-panel-ink">Documents</h2>',
+    );
+    expect(markup).toContain('<p class="text-sm text-panel-muted">Opened in a new tab.</p>');
+    expect(markup).toMatch(/<\/div>body<\/section>$/);
+    expect(html(element(Section, { id: "x", title: "Notes" }, "body"))).not.toContain("<p");
+  });
+
+  it("goes back to the list it is given, 48 px tall to a finger, with a focus ring that shows", () => {
+    const markup = html(createElement(BackLink, { href: "/admin/pros", label: "All pros" }));
+
+    expect(markup).toMatch(/^<a href="\/admin\/pros" class="/);
+    expect(markup).toMatch(/<svg[^>]*aria-hidden="true"/);
+    expect(markup).toMatch(/<\/svg>All pros<\/a>$/);
+    const classes = classesOf(markup);
+    // 20 px of text and 14 px above and below: 48 px to tap, under 1024 px.
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "relative",
+        "after:absolute",
+        "after:-inset-y-3.5",
+        "lg:after:hidden",
+      ]),
+    );
+    expect(classes).toContain("focus-visible:outline-2");
+    expect(classes).not.toContain("outline-none");
+  });
+
+  it("says an empty part in one muted sentence, with no box", () => {
+    expect(html(element(Nothing, {}, "No notes yet."))).toBe(
+      '<p class="text-sm text-panel-muted">No notes yet.</p>',
+    );
   });
 });
