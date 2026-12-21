@@ -389,6 +389,13 @@ them idempotent: they can run twice.
   forwarded address behind a valid key, else the socket's, never a 401.
   `POST /v1/web/requests` checks the key and caps the body (`Content-Length`,
   `WEB_REQUEST_MAX_BODY_BYTES`) before FastAPI reads it (`WebServiceBodyRoute`).
+- **The client address behind Railway (#762).** `rate_limit.client_ip` reads `scope["client"]`.
+  Unset, uvicorn fills it from `X-Forwarded-For` for the peers in `FORWARDED_ALLOW_IPS`. With
+  `CLIENT_IP_HEADER` (`x-real-ip` on Railway, whose edge rebuilds `X-Forwarded-For`) uvicorn's own
+  reading is off (`serve.build_config`) and `ClientIpHeaderMiddleware` (`app/client_ip.py`) takes
+  the header's last value for peers in `FORWARDED_ALLOW_IPS` only; any other peer, a missing header
+  or a value that is no address keeps the socket's. Do not read a client address from a header in
+  a route: use `client_ip`. The trust model: `docs/railway.md`.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),

@@ -66,6 +66,7 @@ environment as **shared variables** referenced from both services, so the two ne
 | `CORS_ORIGINS`                     | empty until a browser calls the API directly                                | no              | D3.1 (#22) |
 | `SENTRY_DSN`                       | per environment                                                             | no              | D3.1 (#22) |
 | `FORWARDED_ALLOW_IPS`              | the addresses Railway's proxy connects from; confirm at first setup         | no              | D4.4 (#28) |
+| `CLIENT_IP_HEADER`                 | `x-real-ip` on Railway, see below; unset: `X-Forwarded-For`                 | no              | #762       |
 | `RATE_LIMIT_TIMEOUT_SECONDS`       | optional; `0.5` by default                                                  | no              | D4.4 (#28) |
 | `JWT_SECRET`                       | required; random, at least 32 characters                                    | yes             | D4.2 (#25) |
 | `RATE_LIMIT_KEY_SECRET`            | required; random, at least 32 characters, one per environment               | yes             | #137       |
@@ -484,6 +485,38 @@ values AND a fresh email no other send uses (for example `delivered+1@resend.dev
 email gets the last send refused even when the address is wrong. The first N must be sent and the
 last refused (`rate_limited`). Then one send from another network, such as a phone on mobile data,
 must be sent: if it is refused, every visitor shares one address.
+
+### The api's client address (#762)
+
+The api's per-IP limits (sign-in, registration, refresh, the public forms the web forwards) key
+on the caller's address. For the mobile app, which calls the api's public domain directly, that
+address must be the visitor's own, not Railway's edge. Railway's edge rebuilds `X-Forwarded-For`
+(its entry count and order are not stable), so on Railway the api reads `X-Real-IP` instead, the
+same header and the same reason as the web's `CLIENT_IP_HEADER` above. Set `CLIENT_IP_HEADER=x-real-ip`
+on the api service, with `FORWARDED_ALLOW_IPS` the edge's range (`100.64.0.0/10`).
+
+The trust model (`app/client_ip.py`):
+
+- The header counts only when the TCP peer is in `FORWARDED_ALLOW_IPS`, that is, the edge.
+  Anyone else connecting, including a service on `railway.internal`, keeps its own socket address
+  and a header it sends is ignored. A forged `X-Real-IP` therefore cannot choose a limit bucket.
+- The edge overwrites `X-Real-IP` with the address it saw, so a visitor cannot choose it either. A
+  Railway employee says so on the forum (link above); it is not a versioned guarantee.
+- The header's last value counts; a value that is not an address, or a missing header, leaves the
+  socket address. IPv6 and IPv4-mapped forms are one address (`::ffff:1.2.3.4` is `1.2.3.4`).
+- A caller that really connects from inside `FORWARDED_ALLOW_IPS` can name any address in the
+  header. Keep the list to the edge's range, never `*`, on a public deployment.
+- Unset, nothing changes: uvicorn reads `X-Forwarded-For` for the peers in `FORWARDED_ALLOW_IPS`.
+  Set, uvicorn's own reading is turned off, so a rebuilt `X-Forwarded-For` is never used.
+
+Verify on staging after setting it, and again after Railway changes its edge. Each real source
+address must get its own limit: from two networks (a phone on mobile data, and this machine) send
+a harmless public route that writes nothing and has a small limit, the waitlist with an invalid
+category (5 an hour, `422` while allowed, `429` once limited). From one network send it 6 times,
+each time with a different spoofed `X-Real-IP` and `X-Forwarded-For`: the 6th must be `429`
+(forgery does not help). Then one call from the other network must be `422`, not `429` (the
+limit is per visitor, not one shared edge address). `railway logs --http` (the api service) shows
+the `srcIp` of every request: compare it with the address each network really has.
 
 The web server calls the API over the private network; browsers and the mobile app use the
 api's public domain. `SITE_URL` is read when the site is built: it gives the showcase page

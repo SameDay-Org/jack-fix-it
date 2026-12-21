@@ -42,6 +42,10 @@ _FALLBACK_INT_SETTINGS: dict[str, int | None] = {
     "profile_photo_copy_timeout_seconds": None,
 }
 
+# CLIENT_IP_HEADER (#762): X-Forwarded-For is uvicorn's own reading (leave the setting unset); an
+# x-jfi-* header carries a caller's own value, never an edge's.
+_UVICORN_CLIENT_HEADER = "x-forwarded-for"
+_FORBIDDEN_CLIENT_HEADER_PREFIX = "x-jfi-"
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
 
@@ -236,6 +240,10 @@ class Settings(BaseSettings):
     web_service_key: SecretStr | None = None
     # Proxies whose X-Forwarded-For uvicorn trusts for the client IP (CSV, or "*").
     forwarded_allow_ips: str = "127.0.0.1"
+    # The one header a trusted proxy (FORWARDED_ALLOW_IPS) overwrites with the client's address
+    # (#762): x-real-ip on Railway, whose edge rebuilds X-Forwarded-For. Unset: uvicorn reads
+    # X-Forwarded-For as before. See app/client_ip.py for the trust boundary.
+    client_ip_header: str | None = None
     # Object storage, S3-compatible (R2 or Railway Buckets), reached only through presigned URLs.
     # Required in staging and production; without it, upload endpoints answer a generic 500.
     s3_endpoint_url: str | None = None
@@ -829,6 +837,20 @@ class Settings(BaseSettings):
     # Status reads one pro may make per window (#524): each one is a Stripe read.
     payouts_status_limit: int = Field(default=30, gt=0)
     payouts_status_window_seconds: int = Field(default=600, gt=0)
+
+    @field_validator("client_ip_header", mode="before")
+    @classmethod
+    def _client_ip_header_name(cls, value: object) -> object:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        name = value.strip().lower()
+        if name == _UVICORN_CLIENT_HEADER:
+            raise ValueError("leave CLIENT_IP_HEADER unset to read X-Forwarded-For")
+        if name.startswith(_FORBIDDEN_CLIENT_HEADER_PREFIX) or not re.fullmatch(
+            r"[a-z0-9-]+", name
+        ):
+            raise ValueError("CLIENT_IP_HEADER must be one plain header name (not an x-jfi-* one)")
+        return name
 
     @field_validator("database_url")
     @classmethod
