@@ -57,7 +57,9 @@ export default async function DisputesLoading() {
         <div data-part="list" className={LIST}>
           <div aria-hidden data-part="head" className={HEAD}>
             <span className="min-w-0 flex-1">
-              <SkeletonWords>{t("admin.disputes.columns.request")}</SkeletonWords>
+              <SkeletonWords>
+                {`${t("admin.disputes.columns.request")} · ${t("admin.disputes.columns.parties")}`}
+              </SkeletonWords>
             </span>
             <div className={FACTS}>
               <SkeletonWords>{t("admin.disputes.columns.status")}</SkeletonWords>
@@ -84,9 +86,6 @@ export default async function DisputesLoading() {
                       </SkeletonControl>
                     </div>
                     <div className={FACT}>
-                      <SkeletonWords className="shrink-0 text-xs lg:hidden">
-                        {t("admin.disputes.columns.age")}
-                      </SkeletonWords>
                       <SkeletonControl className={cn(BADGE, "whitespace-nowrap tabular-nums")}>
                         {t("admin.disputes.age.hours", { count: 0 })}
                       </SkeletonControl>

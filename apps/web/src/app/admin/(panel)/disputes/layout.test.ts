@@ -123,20 +123,31 @@ describe("the disputes list's rows (#781)", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it("names the columns once for the eye from 1024 px, and each fact in its row under that", async () => {
+  it("names the columns once for the eye from 1024 px, the customer first, and each fact in its row under that", async () => {
     api(TWO);
     const html = await page();
 
     const head = /<div aria-hidden="true" data-part="head"[^>]*>[\s\S]*?<\/div>\s*<\/div>/.exec(
       html,
     )?.[0];
-    const { request, status, age, money } = en.admin.disputes.columns;
-    expect(words(head ?? "").trim()).toBe(`${request} ${status} ${age} ${money}`);
+    const { request, parties, status, age, money } = en.admin.disputes.columns;
+    expect(words(head ?? "").trim()).toBe(`${request} · ${parties} ${status} ${age} ${money}`);
     expect(classesAt(html, part("head"))).toEqual(expect.arrayContaining(["hidden", "lg:flex"]));
     const labels = [...(rowsOf(html)[0] ?? "").matchAll(/<span class="([^"]*)">([^<]*)<\/span>/g)]
       .filter(([, classes]) => classes?.split(" ").includes("lg:sr-only"))
       .map(([, , label]) => label);
-    expect(labels).toEqual([age, money]);
+    // The wait says its own name ("Opened 3 h ago"): no "Opened" beside it to say it twice.
+    expect(labels).toEqual([money]);
+    expect(words(rowsOf(html)[0] ?? "")).not.toContain(`${age} ${age}`);
+  });
+
+  it("shows a resolved dispute's date alone, never under the name of its opening", async () => {
+    api([summary({ status: "resolved", resolution: "released", resolved_at: hoursAgo(2) })]);
+    const row = rowsOf(await page({ status: "resolved" }))[0] ?? "";
+
+    expect(row).toContain(">Released to the pro<");
+    expect(row).toMatch(/<time /);
+    expect(words(row)).not.toContain(en.admin.disputes.columns.age);
   });
 
   it("become cards on a phone and rows of one table from 1024 px", async () => {

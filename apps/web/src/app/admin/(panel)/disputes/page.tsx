@@ -7,6 +7,7 @@ import { ListRow } from "@/components/panel/list-row";
 import { PageHeader } from "@/components/panel/page-header";
 import { WorkBar } from "@/components/panel/work-bar";
 import {
+  FACT,
   FACT_STATUS,
   HEAD,
   LIST,
@@ -108,9 +109,13 @@ export default async function DisputesPage({
           <EmptyState title={t(`admin.disputes.empty.${filter}`)} />
         ) : (
           <div data-part="list" className={LIST}>
-            {/* For the eye: each row says its facts' names itself (`ListFact`). */}
+            {/* For the eye: each row says its facts' names itself (`ListFact`). The first
+                column holds the code and the two people, the customer first, as develop's
+                columns named them. */}
             <div aria-hidden data-part="head" className={cn(HEAD, "text-panel-muted")}>
-              <span className="min-w-0 flex-1">{t("admin.disputes.columns.request")}</span>
+              <span className="min-w-0 flex-1">
+                {`${t("admin.disputes.columns.request")} · ${t("admin.disputes.columns.parties")}`}
+              </span>
               <div className={FACTS}>
                 <span>{t("admin.disputes.columns.status")}</span>
                 <span>{t("admin.disputes.columns.age")}</span>
@@ -158,7 +163,9 @@ export default async function DisputesPage({
                           <RefundFailedChip>{t("admin.disputes.refundFailed")}</RefundFailedChip>
                         ) : null}
                       </div>
-                      <ListFact label={t("admin.disputes.columns.age")}>
+                      {/* No name beside it: an open dispute's wait says it ("Opened 30 h ago"),
+                          and a resolved one shows its date alone, as before. */}
+                      <div className={FACT}>
                         {dispute.status === "open" ? (
                           <AgeTimer
                             openedAt={dispute.opened_at}
@@ -174,7 +181,7 @@ export default async function DisputesPage({
                             />
                           </span>
                         )}
-                      </ListFact>
+                      </div>
                       <ListFact label={t("admin.disputes.columns.money")} className={FACT_MONEY}>
                         <span className="text-panel-ink tabular-nums">
                           {money(dispute, t, locale)}

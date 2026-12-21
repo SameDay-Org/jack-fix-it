@@ -284,8 +284,13 @@ describe("disputes loading state", () => {
       const columns = [
         ...head.matchAll(/data-skeleton="words"[^>]*><span class="invisible">([^<]*)</g),
       ];
-      const { request, status, age, money } = text.admin.disputes.columns;
-      expect(columns.map((match) => match[1])).toEqual([request, status, age, money]);
+      const { request, parties, status, age, money } = text.admin.disputes.columns;
+      expect(columns.map((match) => match[1])).toEqual([
+        `${request} · ${parties}`,
+        status,
+        age,
+        money,
+      ]);
       expect(page.match(/<li /g)).toHaveLength(6);
       expect(page).not.toMatch(/<(a|button) /);
       expect(listCalls()).toHaveLength(0);
