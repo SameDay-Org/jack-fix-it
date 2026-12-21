@@ -182,8 +182,10 @@ NOT_A_WHOLE_FAMILY = [
 def test_a_union_that_covers_a_whole_family_is_refused_on_railway(
     monkeypatch: pytest.MonkeyPatch, marker: str, allowed: str
 ) -> None:
-    """APP_ENV absent (development) on Railway: the guard collapses the networks first."""
+    """An explicit `development` on Railway: the guard collapses the networks first, whatever
+    APP_ENV says (an absent APP_ENV on Railway is a startup error of its own, #812)."""
     set_header(monkeypatch, allowed)
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv(marker, "set-by-railway")
 
     with pytest.raises(ValidationError, match=REFUSED):
@@ -208,6 +210,7 @@ def test_a_list_that_covers_less_than_a_whole_family_is_accepted_on_railway(
     monkeypatch: pytest.MonkeyPatch, allowed: str
 ) -> None:
     set_header(monkeypatch, allowed)
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
 
     assert settings_from_env().forwarded_allow_ips == allowed
