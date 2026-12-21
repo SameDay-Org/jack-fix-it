@@ -32,6 +32,7 @@ from app.integrations.stripe_connect import StripeExpressConnect
 from app.integrations.stripe_payments import StripePaymentsClient
 from scripts import resolve_payment_intent as payment_cli
 from scripts import resolve_payout_account as payout_cli
+from scripts import staff_operator
 from tests.audit_helpers import OPERATOR_EMAIL, make_staff
 from tests.conftest import make_settings
 from tests.test_opportunities_api import build_world
@@ -95,7 +96,9 @@ def main() -> None:
     # Outside pytest, its MonkeyPatch only stands in for typed attribute patches.
     patch = pytest.MonkeyPatch()
     cli = payment_cli if domain == "payment" else payout_cli
-    patch.setattr(cli, "get_settings", lambda: settings)  # the fresh test database
+    # Where the scripts read their settings from (scripts.staff_operator.load_settings): the
+    # fresh test database.
+    patch.setattr(staff_operator, "get_settings", lambda: settings)
     client = StripePaymentsClient if domain == "payment" else StripeExpressConnect
     patch.setattr(client, "from_settings", lambda _settings: provider)  # fake Stripe
 

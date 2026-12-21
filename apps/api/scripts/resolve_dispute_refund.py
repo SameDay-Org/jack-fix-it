@@ -37,7 +37,7 @@ from typing import NoReturn, TextIO
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings, get_settings
+from app.config import Settings
 from app.db import create_engine, create_session_factory
 from app.integrations.stripe_errors import StripeRejectedError, StripeUnavailableError
 from app.integrations.stripe_refunds import StripeRefunds, StripeRefundsClient
@@ -50,6 +50,7 @@ from scripts.staff_operator import (
     NOT_AN_ADMIN,
     add_operator_arguments,
     confirm_off_loop,
+    load_settings,
     operator_of,
     report_failure,
     run_to_exit,
@@ -164,7 +165,7 @@ def _confirmed(io: Io) -> bool:
 
 
 async def _main(argv: Sequence[str]) -> int:
-    settings = get_settings()
+    settings = load_settings()
     # JSON logs, and the Stripe SDK's logger (request URLs name Stripe ids) at WARNING.
     configure_logging(settings.log_level)
     stripe = (

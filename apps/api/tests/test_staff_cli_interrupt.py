@@ -23,7 +23,8 @@ from sqlalchemy import pool, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from scripts.staff_operator import run_to_exit
+from app.config import get_settings
+from scripts.staff_operator import SettingsInvalidError, load_settings, run_to_exit
 from tests.conftest import API_DIR, _create_database_if_missing
 from tests.staff_cli_interrupt_child import ACCOUNT, REASON
 from tests.test_resolve_payment_intent import INTENT
@@ -149,3 +150,90 @@ def test_any_other_base_exception_prints_its_class_only() -> None:
         "Error: the run failed (error_class=CancelledError). The change and its audit row are "
         "saved together or not at all: check the payment before running this again.\n"
     )
+
+
+# ---- #824: settings that do not load are not "a run that failed" ----------------------------
+
+
+def test_settings_that_do_not_load_say_so_and_nothing_ran() -> None:
+    async def refused() -> int:
+        raise SettingsInvalidError(("app_env", "database_url"))
+
+    out = io.StringIO()
+    assert run_to_exit(refused, entity="payment", out=out) == 1
+    printed = out.getvalue()
+    assert "the settings did not load, so nothing ran" in printed
+    assert "no database or Stripe call was made and nothing changed" in printed
+    assert "APP_ENV first (on Railway it must be staging or production)" in printed
+    assert "Invalid: app_env, database_url." in printed
+    # Not the message of a run that may have changed something.
+    assert "check the payment before running this again" not in printed
+    assert "error_class" not in printed
+
+
+def test_load_settings_names_the_invalid_settings_and_never_a_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv("APP_ENV", "not-secret-looking-but-invalid")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SettingsInvalidError) as refused:
+            load_settings()
+    finally:
+        get_settings.cache_clear()
+
+    assert refused.value.fields == ("app_env",)
+    assert "not-secret-looking" not in str(refused.value)
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__
+
+
+REPAIR_SCRIPTS = [
+    "scripts.resolve_dispute_refund",
+    "scripts.resolve_payment_intent",
+    "scripts.resolve_payout_account",
+    "scripts.resolve_tip_intent",
+]
+
+
+@pytest.mark.parametrize("module", REPAIR_SCRIPTS)
+def test_a_repair_script_on_railway_without_a_deployed_app_env_says_what_is_wrong(
+    module: str, tmp_path: Path
+) -> None:
+    """The real script, in an empty directory, on a Railway process with APP_ENV=development:
+    it stops before any database or Stripe call, and says so (not 'check the payment')."""
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("RAILWAY_")
+        and name not in ("APP_ENV", "ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY")
+    }
+    environment.update(
+        {
+            "PYTHONPATH": str(API_DIR),
+            "DATABASE_URL": "postgresql://test:test@127.0.0.1:1/test",
+            "REDIS_URL": "redis://127.0.0.1:1/0",
+            "RAILWAY_ENVIRONMENT_NAME": "production",
+            "APP_ENV": "development",
+        }
+    )
+
+    done = subprocess.run(  # noqa: S603 - our own interpreter and a fixed module name
+        [sys.executable, "-m", module],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    output = done.stdout + done.stderr
+    assert done.returncode == 1, output[-2000:]
+    assert "the settings did not load, so nothing ran" in output
+    assert "APP_ENV first" in output
+    assert "before running this again" not in output
+    assert "error_class=ValidationError" not in output
+    assert "Traceback" not in output
