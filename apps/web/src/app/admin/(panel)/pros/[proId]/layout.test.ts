@@ -141,7 +141,12 @@ describe("the pro's page (#781)", () => {
     const html = await page();
 
     expect(classesAt(html, part("columns"))).toEqual(
-      expect.arrayContaining(["flex", "flex-col", "xl:grid", "xl:grid-cols-[minmax(0,1fr)_20rem]"]),
+      expect.arrayContaining([
+        "flex",
+        "flex-col",
+        "xl:grid",
+        "xl:grid-cols-[minmax(0,1fr)_--spacing(80)]",
+      ]),
     );
     const work = between(html, "work", "side");
     const side = html.slice(html.search(part("side")));

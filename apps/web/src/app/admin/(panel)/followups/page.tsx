@@ -87,7 +87,7 @@ export default async function FollowupsPageView({
       : [];
 
   return (
-    <div className="flex max-w-6xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("admin.followups.title")} description={t("admin.followups.subtitle")} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label={t("admin.followups.views.label")} className="flex flex-wrap gap-2">
@@ -174,7 +174,7 @@ export default async function FollowupsPageView({
                 const mine = item.assigned_to.id === user.id;
                 return (
                   <li key={item.id} data-followup={tone}>
-                    <Card className="flex flex-col gap-3 px-4 py-4 lg:grid lg:grid-cols-[8rem_minmax(0,1fr)_14rem_auto] lg:items-center lg:gap-4">
+                    <Card className="flex flex-col gap-3 px-4 py-4 lg:grid lg:grid-cols-[--spacing(32)_minmax(0,1fr)_--spacing(56)_auto] lg:items-center lg:gap-4">
                       <div className="flex flex-col gap-1">
                         <Link
                           href={requestHref(item.request_id)}

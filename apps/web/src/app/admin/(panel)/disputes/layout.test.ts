@@ -221,7 +221,7 @@ describe("the disputes list's toolbar (#781)", () => {
     api(TWO);
     const html = await page({ status: "resolved" });
 
-    expect(html).toMatch(/<div data-part="bar" data-sticks="true" class="sticky top-14 /);
+    expect(html).toMatch(/<div data-part="bar" data-sticks="true" class="sticky top-\[3\.5rem\] /);
     const bar = html.slice(html.search(part("bar")), html.search(part("list")));
     const tabs = bar.match(/<a [^>]*>/g) ?? [];
     expect(tabs).toHaveLength(2);

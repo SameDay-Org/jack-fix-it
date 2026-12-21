@@ -222,7 +222,12 @@ describe("the queue's filter bar", () => {
     expect(bar).toEqual(
       expect.arrayContaining([
         "sticky",
-        "top-14",
+        "top-[3.5rem]",
+        "md:-mx-8",
+        "xl:-mx-12",
+        "xl:px-12",
+        "2xl:-mx-16",
+        "2xl:px-16",
         "z-10",
         "bg-panel-canvas",
         "max-lg:max-h-[calc(100dvh-3.5rem)]",

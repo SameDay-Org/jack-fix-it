@@ -255,3 +255,41 @@ describe("the panel's focus ring", () => {
     expect(outlined).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("the panel on a wide screen", () => {
+  const rule = (width: string): string =>
+    new RegExp(`@media \\(width >= ${width}\\) \\{\\s*\\[data-panel-page\\] \\{([^}]*)\\}`).exec(
+      css,
+    )?.[1] ?? "";
+
+  it("makes a page one step bigger from 1280 px and again from 1536 px", () => {
+    expect(rule("80rem")).toMatch(/--panel-scale: 1\.0625;/);
+    expect(rule("96rem")).toMatch(/--panel-scale: 1\.125;/);
+  });
+
+  it("grows every spacing and type step together, and the page's own text", () => {
+    const steps: Record<string, string> = {
+      "--spacing": "0.25rem",
+      "--text-xs": "0.75rem",
+      "--text-sm": "0.875rem",
+      "--text-base": "1rem",
+      "--text-lg": "1.125rem",
+      "--text-xl": "1.25rem",
+      "--text-2xl": "1.5rem",
+      "--text-3xl": "1.875rem",
+      "--text-4xl": "2.25rem",
+    };
+    for (const [step, base] of Object.entries(steps)) {
+      expect(rule("80rem"), step).toContain(`${step}: calc(${base} * var(--panel-scale));`);
+    }
+    expect(rule("80rem")).toContain("font-size: var(--text-base);");
+  });
+
+  it("leaves every width under 1280 px as it was: the page's box is set nowhere else", () => {
+    const outside = css.replace(
+      /@media \(width >= (80|96)rem\) \{\s*\[data-panel-page\] \{[^}]*\}\s*\}/g,
+      "",
+    );
+    expect(outside).not.toContain("data-panel-page");
+  });
+});

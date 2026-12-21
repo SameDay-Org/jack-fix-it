@@ -59,7 +59,7 @@ export default async function QueueLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   return (
-    <div aria-busy="true" className="flex max-w-6xl flex-col gap-6">
+    <div aria-busy="true" className="flex flex-col gap-6">
       <PageHeader title={t("admin.queue.title")} description={t("admin.queue.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.queue.loading")}

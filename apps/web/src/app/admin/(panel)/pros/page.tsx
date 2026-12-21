@@ -73,7 +73,7 @@ export default async function ProsPage({
   const page = await loadPros(await staffAuth(), status, cursor);
 
   return (
-    <div className="flex max-w-6xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("admin.pros.title")} description={t("admin.pros.subtitle")} />
       <div data-part="work" className={WORK}>
         <WorkBar>

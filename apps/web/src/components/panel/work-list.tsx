@@ -33,7 +33,7 @@ export const WORK = "-mt-3 flex flex-col";
  * `WorkBar`, which measures it and says its height to the block it heads for the rows.
  */
 export const BAR =
-  "sticky top-14 z-10 -mx-4 bg-panel-canvas px-4 py-3 max-lg:max-h-[calc(100dvh-3.5rem)] max-lg:overflow-y-auto md:-mx-8 md:px-8 data-[sticks=false]:static data-[sticks=false]:max-h-none data-[sticks=false]:overflow-visible";
+  "sticky top-[3.5rem] z-10 -mx-4 bg-panel-canvas px-4 py-3 max-lg:max-h-[calc(100dvh-3.5rem)] max-lg:overflow-y-auto md:-mx-8 md:px-8 xl:-mx-12 xl:px-12 2xl:-mx-16 2xl:px-16 data-[sticks=false]:static data-[sticks=false]:max-h-none data-[sticks=false]:overflow-visible";
 
 /**
  * The share of the screen's height the bar may take and still stay put: the list keeps at

@@ -35,5 +35,5 @@ export const FIELD_LABEL = "text-xs font-semibold";
  * a wrapping line of labelled facts on a phone.
  */
 export const FACTS =
-  "flex flex-wrap items-center gap-x-4 gap-y-2 lg:grid lg:w-[32rem] lg:grid-cols-[minmax(0,1.2fr)_8.5rem_5.5rem_minmax(0,1fr)] lg:gap-3 xl:w-[42rem] xl:grid-cols-[minmax(0,1.6fr)_9rem_5.5rem_minmax(0,1fr)] xl:gap-4";
+  "flex flex-wrap items-center gap-x-4 gap-y-2 lg:grid lg:w-[32rem] lg:grid-cols-[minmax(0,1.2fr)_8.5rem_5.5rem_minmax(0,1fr)] lg:gap-3 xl:w-168 xl:grid-cols-[minmax(0,1.6fr)_--spacing(36)_--spacing(22)_minmax(0,1fr)] xl:gap-4";
 export const FACT_AGE = "lg:text-right";

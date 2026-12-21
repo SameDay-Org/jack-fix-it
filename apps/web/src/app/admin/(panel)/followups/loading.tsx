@@ -27,7 +27,7 @@ export default async function FollowupsLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   return (
-    <div className="flex max-w-6xl flex-col gap-6" aria-busy="true">
+    <div className="flex flex-col gap-6" aria-busy="true">
       <PageHeader title={t("admin.followups.title")} description={t("admin.followups.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.followups.loading")}
@@ -60,7 +60,7 @@ export default async function FollowupsLoading() {
           <li key={index}>
             <div
               data-skeleton="row"
-              className="flex flex-col gap-3 rounded-md bg-panel-raised px-4 py-4 ring-1 ring-panel-line ring-inset lg:grid lg:grid-cols-[8rem_minmax(0,1fr)_14rem_auto] lg:items-center lg:gap-4"
+              className="flex flex-col gap-3 rounded-md bg-panel-raised px-4 py-4 ring-1 ring-panel-line ring-inset lg:grid lg:grid-cols-[--spacing(32)_minmax(0,1fr)_--spacing(56)_auto] lg:items-center lg:gap-4"
             >
               <div className="flex flex-col gap-1">
                 <SkeletonLine size="base" className="w-24" />

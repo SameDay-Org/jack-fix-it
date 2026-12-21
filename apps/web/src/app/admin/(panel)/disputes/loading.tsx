@@ -39,7 +39,7 @@ export default async function DisputesLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   return (
-    <div aria-busy="true" className="flex max-w-6xl flex-col gap-6">
+    <div aria-busy="true" className="flex flex-col gap-6">
       <PageHeader title={t("admin.disputes.title")} description={t("admin.disputes.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.disputes.loading")}

@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PAGE_WIDTH } from "@/components/panel/detail";
 import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar, path } = vi.hoisted(() => ({
@@ -103,7 +104,11 @@ describe("the panel shell", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(html.match(/<main /g)).toHaveLength(1);
     expect(html.match(/<header /g)).toHaveLength(1);
-    expect(html).toMatch(/<main id="panel-main" tabindex="-1"[^>]*>page<\/main>/);
+    // The page sits in the one centred width every panel page has, bigger on a wide screen.
+    expect(html).toMatch(
+      /<main id="panel-main" tabindex="-1" class="flex-1 py-6 outline-none md:py-8"><div data-panel-page="true" class="([^"]*)">page<\/div><\/main>/,
+    );
+    expect(/<div data-panel-page="true" class="([^"]*)">page/.exec(html)?.[1]).toBe(PAGE_WIDTH);
     expect(html).toMatch(/<a href="#panel-main"[^>]*>Skip to content<\/a>/);
     expect(html).toMatch(/<nav aria-label="Panel"/);
     // The frame carries the language, the panel's motion scope and the site's font.
@@ -370,6 +375,25 @@ describe("NavBadge", () => {
  * a constant or a function silently does not (the rail cookie's name was once read as
  * `undefined`). The layout runs on the server, so it takes only components from them.
  */
+describe("every panel page's width", () => {
+  // The layout gives every page one centred width (`PAGE_WIDTH`); a page that capped its own
+  // root again would sit narrower than its neighbours, against the sidebar.
+  it("is the layout's alone: no page or kit part caps itself at a fixed column", () => {
+    const capped: string[] = [];
+    for (const root of [
+      new URL("./", import.meta.url),
+      new URL("../../../components/panel/", import.meta.url),
+    ]) {
+      for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+        if (!/\.tsx?$/.test(name) || /\.test\.tsx?$/.test(name)) continue;
+        const source = readFileSync(new URL(name.replaceAll("\\", "/"), root), "utf8");
+        if (/\bmax-w-(3xl|4xl|5xl|6xl|7xl)\b/.test(source)) capped.push(name);
+      }
+    }
+    expect(capped).toEqual([]);
+  });
+});
+
 describe("the layout's imports", () => {
   it("takes only components from client files", () => {
     const here = new URL("./", import.meta.url);

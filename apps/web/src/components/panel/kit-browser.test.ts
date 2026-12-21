@@ -264,7 +264,19 @@ describe("WorkBar", () => {
   it("is the list's sticky bar, and says its height to the block it heads as it changes", async () => {
     await render(element(WorkBar, {}, createElement("nav", null, "tabs")));
     const bar = container.querySelector<HTMLElement>('[data-part="bar"]');
-    expect(bar?.className.split(" ")).toEqual(expect.arrayContaining(["sticky", "top-14"]));
+    // Under the top bar, whose 56 px do not grow on a wide screen (theme/panel.css), and over
+    // the page's whole width, margins included, at every width.
+    expect(bar?.className.split(" ")).toEqual(
+      expect.arrayContaining([
+        "sticky",
+        "top-[3.5rem]",
+        "md:-mx-8",
+        "xl:-mx-12",
+        "xl:px-12",
+        "2xl:-mx-16",
+        "2xl:px-16",
+      ]),
+    );
     expect(watched.map(({ target }) => target)).toEqual([bar]);
 
     await draw(64);

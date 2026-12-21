@@ -205,7 +205,7 @@ describe("the queue's toolbar (#780)", () => {
     const html = await page({ tab: "urgent" });
 
     expect(classesAt(html, part("bar"))).toEqual(
-      expect.arrayContaining(["sticky", "top-14", "z-10", "bg-panel-canvas"]),
+      expect.arrayContaining(["sticky", "top-[3.5rem]", "z-10", "bg-panel-canvas"]),
     );
     const bar = html.slice(html.search(part("bar")), html.search(part("list")));
     const form = /<form[^>]*>/.exec(bar)?.[0] ?? "";
