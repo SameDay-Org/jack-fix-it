@@ -1,13 +1,22 @@
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+
+import { QUEUE_PATH } from "../../queue/queue";
 
 // The boxes the request's card and its loading view share (docs/design/panel.md, "A loading
 // view is its page's frame"), and the one way a part of the card is drawn: a heading, then its
 // content on one raised surface. Nothing is boxed inside a box.
 
-/** The card's column: the header, then two columns from 1280 px. */
+/** The card's column: the back link, the header, the key facts, then the columns. */
 export const PAGE = "flex max-w-6xl flex-col gap-6";
+/** `PageHeader`'s own boxes, for the loading view that cannot name the request yet. */
+export const HEADER = "flex flex-wrap items-start justify-between gap-x-6 gap-y-3";
+export const HEADER_TEXT = "flex min-w-0 flex-col gap-1";
+/** The badges under the title: the status, urgent, the queue's tab. */
+export const BADGES = "flex flex-wrap items-center gap-2";
 /**
  * From 1280 px the work is on the left (the actions, then the record's parts) and who to call
  * and who holds it stay beside it; under that, one column in the same order as the markup.
@@ -15,8 +24,7 @@ export const PAGE = "flex max-w-6xl flex-col gap-6";
 export const COLUMNS =
   "flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start";
 export const ACTIONS = "xl:col-start-1 xl:row-start-1";
-export const ASIDE =
-  "flex flex-col gap-6 xl:sticky xl:top-20 xl:col-start-2 xl:row-span-2 xl:row-start-1";
+export const ASIDE = "flex flex-col gap-6 xl:col-start-2 xl:row-span-2 xl:row-start-1";
 export const PARTS = "flex flex-col gap-6 xl:col-start-1 xl:row-start-2";
 
 /** The one raised surface a part's content sits on. */
@@ -70,6 +78,19 @@ export function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+const BACK =
+  "relative inline-flex items-center gap-2 self-start text-sm font-semibold text-panel-ink after:absolute after:-inset-x-2 after:-inset-y-3.5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink lg:after:hidden";
+
+/** Back to the queue; its reach is 48 px tall where the pointer may be a finger. */
+export function BackLink({ label }: { label: string }) {
+  return (
+    <Link href={QUEUE_PATH} className={BACK}>
+      <ArrowLeft aria-hidden className="size-4" />
+      {label}
+    </Link>
   );
 }
 
