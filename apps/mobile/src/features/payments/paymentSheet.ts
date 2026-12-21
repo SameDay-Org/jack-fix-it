@@ -63,7 +63,13 @@ export type SetupIntentOut = ApiSchema<"SetupIntentOut">;
 /** How a card-saving sheet ended: `saved` (Stripe confirmed the SetupIntent), or as a payment's. */
 export type SetupResult = Exclude<SheetResult, { kind: "paid" }> | { kind: "saved" };
 
-type SheetOptions = { merchantName: string; stillWanted: () => boolean; signal?: AbortSignal };
+type SheetOptions = {
+  merchantName: string;
+  stillWanted: () => boolean;
+  signal?: AbortSignal;
+  /** Runs once the sheet is about to be shown: still wanted, set up, nothing failed (#487). */
+  onPresent?: () => void;
+};
 /**
  * What every sheet of the app is opened with, whatever it is for. No `primaryButtonLabel`: Stripe's
  * sheet speaks the phone's language, not the app's (#771: stripe-react-native has no locale for it,
@@ -86,7 +92,7 @@ type SharedParams = Pick<SetupParams, "merchantDisplayName" | "returnURL" | "app
 async function runSheet(
   publishableKey: string,
   params: (shared: SharedParams) => SetupParams,
-  { merchantName, stillWanted, signal }: SheetOptions,
+  { merchantName, stillWanted, signal, onPresent }: SheetOptions,
 ): Promise<SheetResult> {
   if (!PUBLISHABLE_KEY.test(publishableKey)) return { kind: "failed", reason: "unavailable" };
   const session = await sheetCustomerReady(signal);
@@ -112,6 +118,7 @@ async function runSheet(
     if (init.error) return { kind: "failed", reason: "unavailable" };
     if (!wanted()) return { kind: "superseded" };
 
+    onPresent?.();
     const { error } = await presentPaymentSheet();
     if (!error) return { kind: "paid" };
     if (error.code === PaymentSheetError.Canceled) return { kind: "canceled" };

@@ -8,6 +8,7 @@ import { sessionGeneration } from "@/api";
 import { Button, SheetContent, VerifiedBadge } from "@/components/ui";
 import { requestAutoPay } from "@/features/payments";
 import { continuousCorners } from "@/theme";
+import { useCaptureProtection } from "@/features/payments/useCaptureProtection";
 
 import { useAcceptQuote, type AcceptOutcome } from "./useAcceptQuote";
 import { quotesQueryOptions } from "./useRequestQuotes";
@@ -24,6 +25,9 @@ import { quoteText } from "./quoteText";
  */
 export function AcceptQuoteSheet() {
   const { t } = useTranslation();
+  // The price being accepted, right before the payment sheet: out of screenshots, recordings
+  // and Recents while in front (#487).
+  useCaptureProtection("accept-quote");
   const { id: requestId, quote: quoteId } = useLocalSearchParams<{ id: string; quote: string }>();
   // Read from the list on screen, never fetched here; kept as first shown, so a refetch while the
   // sheet is up cannot change what the customer is confirming.

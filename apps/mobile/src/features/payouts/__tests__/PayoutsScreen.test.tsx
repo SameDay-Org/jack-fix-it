@@ -3,6 +3,7 @@ import "@/i18n";
 import type { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
+import { allowScreenCaptureAsync, preventScreenCaptureAsync } from "expo-screen-capture";
 import {
   dismissAuthSession,
   openAuthSessionAsync,
@@ -922,5 +923,19 @@ describe("PayoutsScreen: what a press came to, once the status moves on", () => 
     await flush();
 
     expect(screen.getByTestId("payouts-failure-unavailable")).toBeTruthy();
+  });
+});
+
+describe("screen capture (#487)", () => {
+  it("is blocked while Payouts is in front, released on blur, and blocked again on focus", async () => {
+    await open(payouts("not_started"));
+    expect(preventScreenCaptureAsync).toHaveBeenCalledWith("payouts");
+    expect(allowScreenCaptureAsync).not.toHaveBeenCalled();
+
+    await act(async () => navigation.setFocused(false));
+    expect(allowScreenCaptureAsync).toHaveBeenCalledWith("payouts");
+
+    await act(async () => navigation.setFocused(true));
+    expect(preventScreenCaptureAsync).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,5 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccessibilityInfo } from "react-native";
@@ -63,7 +64,8 @@ function refreshQuotes(queryClient: QueryClient, requestId: string): void {
  * payment the sheet reports as done so the card can confirm it (`startConfirming`). Every step
  * belongs to the session the tap started in: after a sign-out or another sign-in nothing more is
  * sent or opened, and a late answer changes nothing. The sheet only opens while the card is still
- * mounted. The total is announced as it arrives, before the sheet covers the screen. A 409 that
+ * mounted. The total is announced as the sheet opens, and only while the request screen is in
+ * front (#487): never after the screen left, nor for a sheet that does not open. A 409 that
  * means the quote changed (`payment_not_available`, or a 404: the quote is gone) refreshes the
  * quotes and says so in a toast; canceling the sheet says nothing.
  */
@@ -82,6 +84,18 @@ export function usePayQuote(requestId: string, quoteId: string) {
       leaving.current?.abort();
     };
   }, []);
+
+  // Whether the request screen is in front: the total is said only over the protected screen
+  // (#487), since TalkBack may display what it speaks.
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      return () => {
+        focused.current = false;
+      };
+    }, []),
+  );
 
   const show = useCallback((next: PayState) => {
     if (mounted.current) setState(next);
@@ -140,14 +154,17 @@ export function usePayQuote(requestId: string, quoteId: string) {
         }
         if (!current()) return;
         rememberSummary(quoteId, sheet);
-        AccessibilityInfo.announceForAccessibility(
-          t("payment.summaryAnnouncement", { total: formatMoney(sheet.customer_total_cents) }),
-        );
 
         const result = await openPaymentSheet(sheet, {
           merchantName: t("brand.name"),
           stillWanted: () => mounted.current && current(),
           signal: controller.signal,
+          onPresent: () => {
+            if (!focused.current) return;
+            AccessibilityInfo.announceForAccessibility(
+              t("payment.summaryAnnouncement", { total: formatMoney(sheet.customer_total_cents) }),
+            );
+          },
         });
         // Paid for another account's session: nothing of it is shown to this one.
         if (!current()) return;
