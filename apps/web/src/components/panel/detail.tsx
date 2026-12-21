@@ -12,10 +12,10 @@ import { cn } from "@/lib/utils";
 /**
  * The one width every panel page has, set once by the panel's layout around the page: centred in
  * the area beside the sidebar, as wide as that area up to 1680 px (a spacing step, so the cap
- * grows with the page on a wide screen: 1785 px from 1280 px, 1890 px from 1536 px), its margins
+ * grows with the page on a wide screen: 1785 px from 1440 px, 1890 px from 1920 px), its margins
  * growing with the screen. Under 768 px and at 768 px the margins are the ones the panel always had (16 and 32 px).
- * `data-panel-page` on the same box makes everything in it one step bigger from 1280 px and again
- * from 1536 px (theme/panel.css, "Wide screens"). A page never sets its own width: a paragraph
+ * `data-panel-page` on the same box makes everything in it one step bigger from 1440 px and again
+ * from 1920 px (theme/panel.css, "Wide screens"). A page never sets its own width: a paragraph
  * that must stay readable keeps `max-w-prose` inside the page.
  */
 export const PAGE_WIDTH = "mx-auto w-full max-w-420 px-4 md:px-8 xl:px-12 2xl:px-16";

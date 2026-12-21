@@ -262,9 +262,9 @@ describe("the panel on a wide screen", () => {
       css,
     )?.[1] ?? "";
 
-  it("makes a page one step bigger from 1280 px and again from 1536 px", () => {
-    expect(rule("80rem")).toMatch(/--panel-scale: 1\.0625;/);
-    expect(rule("96rem")).toMatch(/--panel-scale: 1\.125;/);
+  it("makes a page one step bigger from 1440 px and again from 1920 px", () => {
+    expect(rule("90rem")).toMatch(/--panel-scale: 1\.0625;/);
+    expect(rule("120rem")).toMatch(/--panel-scale: 1\.125;/);
   });
 
   it("grows every spacing and type step together, and the page's own text", () => {
@@ -280,14 +280,14 @@ describe("the panel on a wide screen", () => {
       "--text-4xl": "2.25rem",
     };
     for (const [step, base] of Object.entries(steps)) {
-      expect(rule("80rem"), step).toContain(`${step}: calc(${base} * var(--panel-scale));`);
+      expect(rule("90rem"), step).toContain(`${step}: calc(${base} * var(--panel-scale));`);
     }
-    expect(rule("80rem")).toContain("font-size: var(--text-base);");
+    expect(rule("90rem")).toContain("font-size: var(--text-base);");
   });
 
-  it("leaves every width under 1280 px as it was: the page's box is set nowhere else", () => {
+  it("leaves every width under 1440 px as it was: the page's box is set nowhere else", () => {
     const outside = css.replace(
-      /@media \(width >= (80|96)rem\) \{\s*\[data-panel-page\] \{[^}]*\}\s*\}/g,
+      /@media \(width >= (90|120)rem\) \{\s*\[data-panel-page\] \{[^}]*\}\s*\}/g,
       "",
     );
     expect(outside).not.toContain("data-panel-page");
