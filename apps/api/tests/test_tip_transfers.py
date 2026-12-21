@@ -515,11 +515,13 @@ async def test_a_tip_charge_stripe_does_not_show_as_this_tips_and_paid_is_never_
     elif change == "disputed":
         payments.disputed_charges.add(intent)
     elif isinstance(change, dict):
-        status = change.pop("status", None)
+        # Read, never popped: the parametrized dict is shared by every run of this case.
+        status = change.get("status")
         if status is not None:
             payments.tip_statuses[intent] = str(status)
+        facts = {key: value for key, value in change.items() if key != "status"}
         payments.tip_facts[intent] = TipIntentFacts(
-            **{**payments.tip_facts[intent].__dict__, **change}
+            **{**payments.tip_facts[intent].__dict__, **facts}
         )
 
     outcome = await service(db_session, payments, stripe, clock).release(tip_id)
