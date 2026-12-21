@@ -16,7 +16,7 @@ import pytest
 import sentry_sdk
 from fastapi import FastAPI
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ForbiddenError
@@ -234,13 +234,20 @@ async def test_cursor_pages_back_through_ties_without_gaps(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
     chat = await open_chat(db_session, world)
+    # No index for the rest of this test's transaction: the order comes from the ORDER BY
+    # alone, not from the last key of the index on (chat_id, created_at, id).
+    for planner_setting in ("enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan"):
+        await db_session.execute(text(f"SET LOCAL {planner_setting} = off"))
     at = chat.created_at + timedelta(minutes=1)
     oldest = await say_at(db_session, chat, world.agent, at - timedelta(seconds=1), team=True)
-    # Four at one instant: the id orders them.
+    # Four at one instant, stored out of id order: the id orders them.
+    first, second, third, fourth = ordered_ids(4)
     tied = [
         await say_at(db_session, chat, sender, at, team=sender is world.agent, message_id=id_)
         for sender, id_ in zip(
-            (world.agent, world.pro, world.agent, world.pro), ordered_ids(4)[::-1], strict=True
+            (world.agent, world.pro, world.agent, world.pro),
+            (second, fourth, first, third),
+            strict=True,
         )
     ]
     newest = await say_at(db_session, chat, world.agent, at + timedelta(seconds=1), team=True)
@@ -775,6 +782,26 @@ async def test_a_send_locks_the_account_then_the_chat(
     assert "pro_user_id" in statements[locked[0]]
     stronger = ("FOR UPDATE", "FOR SHARE", "FOR NO KEY UPDATE")
     assert not [s for s in statements if "FROM users" in s and s.rstrip().endswith(stronger)]
+
+
+async def test_the_account_lock_reads_the_row_as_last_committed(
+    db_session: AsyncSession, world: JobWorld
+) -> None:
+    """The account may already sit in the session, loaded before the lock: the locked read
+    still answers the row as last committed, never that earlier copy."""
+    # Held here: the session keeps an object only while something references it.
+    held = await db_session.get(User, world.pro.id)
+    assert held is not None
+    assert held.status is UserStatus.ACTIVE
+    # Behind the session's back: the copy it holds stays active.
+    await db_session.execute(
+        text("UPDATE users SET status = 'suspended' WHERE id = :id"), {"id": world.pro.id}
+    )
+
+    locked = await UserService(db_session).get_current_key_shared(world.pro.id)
+
+    assert locked is not None
+    assert (locked.status, held.status) == (UserStatus.SUSPENDED, UserStatus.SUSPENDED)
 
 
 # --- The rate limit --------------------------------------------------------------------------
