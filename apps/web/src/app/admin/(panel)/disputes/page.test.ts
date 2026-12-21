@@ -96,22 +96,17 @@ describe("disputes page", () => {
     ]);
   });
 
-  it("keeps the API's order, the longest waiting on top, in the table and in the cards", async () => {
+  it("keeps the API's order, the longest waiting on top, in its one list", async () => {
     api(() => Response.json({ disputes: THREE }));
     const page = await render();
-    const table = page.slice(page.indexOf("<table"), page.indexOf("</table>"));
-    const cards = page.slice(page.indexOf("</table>"));
-    for (const part of [table, cards]) {
-      const codes = [...part.matchAll(/>(JFX-[A-Z0-9]+)</g)].map(([, code]) => code);
-      expect(codes).toEqual(["JFX-OLD1", "JFX-MID2", "JFX-NEW3"]);
-    }
+    const codes = [...page.matchAll(/>(JFX-[A-Z0-9]+)</g)].map(([, code]) => code);
+    expect(codes).toEqual(["JFX-OLD1", "JFX-MID2", "JFX-NEW3"]);
   });
 
   it("colors the wait: quiet, amber after 24 h, red after 48 h, said in words too", async () => {
     api(() => Response.json({ disputes: THREE }));
     const page = await render();
-    const table = page.slice(page.indexOf("<table"), page.indexOf("</table>"));
-    const timers = [...table.matchAll(/data-tone="(\w+)"[^>]*>([^<]+)</g)].map(([, tone, text]) => [
+    const timers = [...page.matchAll(/data-tone="(\w+)"[^>]*>([^<]+)</g)].map(([, tone, text]) => [
       tone,
       text,
     ]);
@@ -120,8 +115,8 @@ describe("disputes page", () => {
       ["warn", "Opened 30 h ago · waiting long"],
       ["calm", "Opened 3 h ago"],
     ]);
-    expect(table).toMatch(/data-tone="late"[^>]*class="[^"]*bg-danger/);
-    expect(table).toMatch(/data-tone="warn"[^>]*class="[^"]*bg-warning/);
+    expect(page).toMatch(/data-tone="late"[^>]*class="[^"]*bg-panel-danger/);
+    expect(page).toMatch(/data-tone="warn"[^>]*class="[^"]*bg-panel-warning/);
   });
 
   it("takes its amber and red limits from the settings", async () => {
@@ -131,23 +126,22 @@ describe("disputes page", () => {
     expect(await render()).toContain('data-tone="warn"');
   });
 
-  it("is a table with headers on a wide screen and cards on a phone", async () => {
+  it("is a table's header on a wide screen and one row per dispute, a card on a phone", async () => {
     api(() => Response.json({ disputes: THREE }));
     const page = await render();
-    expect(page).toMatch(/<div class="hidden [^"]*lg:block"><table/);
-    expect(page.match(/<th scope="col"/g)).toHaveLength(6);
-    expect(page.match(/<th scope="row"/g)).toHaveLength(3);
-    expect(page).toMatch(/<ul class="[^"]*lg:hidden"/);
+    expect(page).toMatch(/<div aria-hidden="true" data-part="head" class="hidden [^"]*lg:flex/);
+    expect(page.match(/<li data-density=/g)).toHaveLength(3);
+    expect(page).toMatch(/<li [^>]*class="[^"]*max-lg:rounded-md/);
     expect(
       page.match(/href="\/admin\/disputes\/11111111-1111-4111-8111-111111111111"/g),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 
   it("shows the reason, the first names and the money from cents", async () => {
     api(() => Response.json({ disputes: [summary({ reason_code: "no_show" })] }));
     const page = await render();
     expect(page).toContain("Pro didn't show up");
-    expect(page).toContain('Jamie<span class="text-gray-500"> · </span>Dan');
+    expect(page).toContain('Jamie<span class="text-panel-muted"> · </span>Dan');
     expect(page).toContain("$132.50 / $100.00");
   });
 
@@ -197,7 +191,7 @@ describe("disputes page", () => {
     expect(page).toContain("Nov 18, 2026");
   });
 
-  it("marks a dispute whose refund Stripe failed, in the table and in its card", async () => {
+  it("marks a dispute whose refund Stripe failed, in its row", async () => {
     api(() =>
       Response.json({
         disputes: [THREE[0], summary({ ...THREE[1], refund_failed: true }), THREE[2]],
@@ -205,10 +199,9 @@ describe("disputes page", () => {
     );
     const page = await render();
     const chips = [...page.matchAll(/<span class="([^"]*)" data-refund="failed">([^<]*)</g)];
-    expect(chips.map(([, , text]) => text)).toEqual(["Refund failed", "Refund failed"]);
-    expect(chips[0]?.[1]).toContain("bg-danger");
-    const table = page.slice(page.indexOf("<table"), page.indexOf("</table>"));
-    const row = table.slice(table.indexOf("JFX-MID2"), table.indexOf("JFX-NEW3"));
+    expect(chips.map(([, , text]) => text)).toEqual(["Refund failed"]);
+    expect(chips[0]?.[1]).toContain("bg-panel-danger");
+    const row = page.slice(page.indexOf("JFX-MID2"), page.indexOf("JFX-NEW3"));
     expect(row).toContain("Refund failed");
   });
 
@@ -280,16 +273,25 @@ describe("disputes loading state", () => {
       expect(page).toContain(`>${text.admin.disputes.subtitle}</p>`);
       expect(page).toContain(`<p role="status" class="sr-only">${text.admin.disputes.loading}</p>`);
       // Each filter's place holds its own words, unseen: it is as wide as the tab.
+      const bar = page.slice(page.indexOf('data-part="bar"'), page.indexOf('data-part="list"'));
       const filters = [
-        ...page.matchAll(/data-skeleton="control"[^>]*><span class="invisible">([^<]*)</g),
+        ...bar.matchAll(/data-skeleton="control"[^>]*><span class="invisible">([^<]*)</g),
       ];
       const { open, resolved } = text.admin.disputes.filter;
       expect(filters.map((match) => match[1])).toEqual([open, resolved]);
       // The table's head holds the page's column names, unseen: it wraps where the page's will.
-      const columns = [...page.matchAll(/<th scope="col"[^>]*><span class="invisible">([^<]*)</g)];
-      expect(columns.map((match) => match[1])).toEqual(Object.values(text.admin.disputes.columns));
-      expect(page.match(/data-skeleton="table-row"/g)).toHaveLength(6);
-      expect(page.match(/data-skeleton="row"/g)).toHaveLength(6);
+      const head = page.slice(page.indexOf('data-part="head"'), page.indexOf("<ul"));
+      const columns = [
+        ...head.matchAll(/data-skeleton="words"[^>]*><span class="invisible">([^<]*)</g),
+      ];
+      const { request, parties, status, age, money } = text.admin.disputes.columns;
+      expect(columns.map((match) => match[1])).toEqual([
+        `${request} · ${parties}`,
+        status,
+        age,
+        money,
+      ]);
+      expect(page.match(/<li /g)).toHaveLength(6);
       expect(page).not.toMatch(/<(a|button) /);
       expect(listCalls()).toHaveLength(0);
       // Only the sheen moves, and the panel's one Reduce Motion rule stops it (theme/panel.css).
@@ -301,24 +303,14 @@ describe("disputes loading state", () => {
     api(() => Response.json({ disputes: THREE }));
     const loading = decoded(renderToStaticMarkup(await DisputesLoading()));
     const page = await render();
+    const part = (name: string): RegExp => new RegExp(`<[a-z]+ [^>]*data-part="${name}"[^>]*>`);
 
     expect(classesAt(loading, /^<div[^>]*>/)).toEqual(classesAt(page, /^<div[^>]*>/));
-    expect(classesAt(loading, /<div aria-hidden="true" data-part="control"[^>]*>/)).toEqual(
-      classesAt(page, /<nav[^>]*>/),
-    );
-    const table = layout(classesAt(page, /<div[^>]*>(?=<table)/));
-    expect(table).toEqual(expect.arrayContaining(["hidden", "lg:block"]));
-    expect(
-      layout(classesAt(loading, /<div aria-hidden="true" data-skeleton="table"[^>]*>/)),
-    ).toEqual(table);
-    expect(classesAt(loading, /<th scope="col"[^>]*>/)).toEqual(
-      classesAt(page, /<th scope="col"[^>]*>/),
-    );
-    const cards = classesAt(page, /<ul[^>]*lg:hidden[^>]*>/);
-    expect(cards).toContain("lg:hidden");
-    expect(classesAt(loading, /<ul[^>]*lg:hidden[^>]*>/)).toEqual(cards);
-    expect(layout(classesAt(loading, /<div data-skeleton="row"[^>]*>/))).toEqual(
-      layout(classesAt(page, /(?<=<ul[^>]*lg:hidden[^>]*><li>)<div[^>]*>/)),
-    );
+    for (const name of ["work", "bar", "tabs", "list", "facts"]) {
+      expect(classesAt(loading, part(name)), name).toEqual(classesAt(page, part(name)));
+    }
+    expect(layout(classesAt(loading, part("head")))).toEqual(layout(classesAt(page, part("head"))));
+    expect(classesAt(loading, /<ul[^>]*>/)).toEqual(classesAt(page, /<ul[^>]*>/));
+    expect(layout(classesAt(loading, /<li[^>]*>/))).toEqual(layout(classesAt(page, /<li[^>]*>/)));
   });
 });
