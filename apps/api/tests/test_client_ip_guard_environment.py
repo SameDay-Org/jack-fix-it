@@ -51,11 +51,12 @@ def set_header(monkeypatch: pytest.MonkeyPatch, allowed: str) -> None:
 def test_an_absent_app_env_on_railway_with_an_everyone_allowlist_is_refused(
     monkeypatch: pytest.MonkeyPatch, marker: str
 ) -> None:
-    """APP_ENV absent selects `development`: the guard must still fire on a Railway process."""
+    """APP_ENV absent selects `development`: on a Railway process that is refused at once (#812,
+    tests/test_app_env_on_railway.py), before the allowlist is looked at."""
     set_header(monkeypatch, ALL)
     monkeypatch.setenv(marker, "set-by-railway")
 
-    with pytest.raises(ValidationError, match=REFUSED):
+    with pytest.raises(ValidationError, match="APP_ENV must be set on a Railway deployment"):
         settings_from_env()
 
 
@@ -107,6 +108,7 @@ def test_the_edge_range_is_accepted_on_railway(
     monkeypatch: pytest.MonkeyPatch, marker: str
 ) -> None:
     set_header(monkeypatch, EDGE)
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv(marker, "set-by-railway")
 
     assert settings_from_env().forwarded_allow_ips == EDGE
@@ -117,6 +119,7 @@ def test_without_the_header_nothing_changes_on_railway(
     monkeypatch: pytest.MonkeyPatch, marker: str
 ) -> None:
     monkeypatch.setenv("FORWARDED_ALLOW_IPS", ALL)
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv(marker, "set-by-railway")
 
     assert settings_from_env().client_ip_header is None

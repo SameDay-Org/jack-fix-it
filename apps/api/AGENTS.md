@@ -472,6 +472,12 @@ them idempotent: they can run twice.
   refuses a routable network, since the edge's range may be public. `client_ip` and the web
   service's forwarded visitor (`web_service.visitor_ip`) are bucket KEYS (`rate_limit.bucket_ip`):
   an IPv6 client is its /64, an IPv4 one its address; never store them as the client's address.
+  **APP_ENV on Railway (#812):** `Settings` refuses to start when any Railway variable
+  (`config.RAILWAY_MARKERS`) is set and APP_ENV is absent (`model_fields_set`, so the env or a
+  `.env` both count): an absent one is `development` and would skip every staging/production
+  check. It covers the api, the worker, alembic and the scripts (they all build `Settings`);
+  nothing else was changed, and a machine with no Railway variable keeps the `development`
+  default.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),

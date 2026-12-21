@@ -940,6 +940,22 @@ class Settings(BaseSettings):
     payouts_status_window_seconds: int = Field(default=600, gt=0)
 
     @model_validator(mode="after")
+    def _app_env_is_set_on_railway(self) -> Self:
+        """A Railway deployment must NAME its environment (#812). An absent APP_ENV is
+        `development`, which skips every "required in staging and production" check (the JWT
+        secret, storage, Twilio, Stripe, the client-IP allowlist...), so a service that lost the
+        variable would start quietly with development defaults. A misspelled value is already an
+        error (the field is a Literal). Runs for every process that builds Settings: the api, the
+        worker, alembic and the scripts. A machine with none of Railway's variables (a developer's,
+        CI) keeps the `development` default. First of the validators, so this is the error shown."""
+        if running_on_railway() and "app_env" not in self.model_fields_set:
+            raise ValueError(
+                "APP_ENV must be set on a Railway deployment (staging or production): "
+                "without it the process runs as development and skips the checks they require"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _a_sending_reply_outlives_its_dispatch(self) -> Self:
         """The invariant that makes a `sending` reply older than the timeout safe to resend: no
         dispatch of it can still be in flight. A dispatch starts within the start limit and the
