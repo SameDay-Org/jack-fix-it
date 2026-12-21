@@ -11122,6 +11122,63 @@
         }
       }
     },
+    "/v1/admin/home": {
+      "get": {
+        "tags": [
+          "admin-home"
+        ],
+        "summary": "What needs the team now (staff)",
+        "description": "The panel's home board in one read: per work area how many rows wait, since when and\nthe few to show, plus the reader's own numbers. A row is named by safe facts (`label`),\nnever by a contact or by text someone typed. A card that cannot be read answers\n`available` false and the rest still answer. Read-only.",
+        "operationId": "staff_home_v1_admin_home_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminHomeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only agents and admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/users/me/rating": {
       "get": {
         "tags": [
@@ -11936,6 +11993,39 @@
           "zip_code"
         ],
         "title": "AddressOut"
+      },
+      "AdminHomeOut": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Opaque. The same while nothing changed; another once a card's availability, count, bounds or rows change. Made of counts, ids and times only."
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "description": "The cards the reader may see, in a fixed order. A card left out is one the reader has no access to."
+          },
+          "me": {
+            "$ref": "#/components/schemas/HomeMe"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "version",
+          "cards",
+          "me"
+        ],
+        "title": "AdminHomeOut"
       },
       "AgentCreatedOut": {
         "properties": {
@@ -14867,6 +14957,291 @@
           "channels"
         ],
         "title": "GroupPreferences"
+      },
+      "HomeBadge": {
+        "type": "string",
+        "enum": [
+          "new",
+          "urgent"
+        ],
+        "title": "HomeBadge"
+      },
+      "HomeCard": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/HomeCardKey"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "False when the card has no data yet (requests_stalled, chats_waiting) or its source failed on this read: count is 0 and items is empty, which says nothing about what waits."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Every row that waits, exact, whatever items shows."
+          },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest At",
+            "description": "Since when the longest-waiting row waits: its created_at; on followups_due the earliest due_at. Null with none."
+          },
+          "newest_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest At",
+            "description": "The same time of the latest row (on followups_due the latest due_at)."
+          },
+          "target_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Seconds",
+            "description": "How long a row may wait before it is urgent; null on a card with no target."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomeItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "At most five. requests_waiting and disputes_open: the one waiting longest first. followups_due: the most overdue first. The others: the newest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "available",
+          "count",
+          "oldest_at",
+          "newest_at",
+          "target_seconds",
+          "items"
+        ],
+        "title": "HomeCard"
+      },
+      "HomeCardKey": {
+        "type": "string",
+        "enum": [
+          "requests_waiting",
+          "requests_stalled",
+          "followups_due",
+          "pros_pending",
+          "documents_review",
+          "disputes_open",
+          "support_open",
+          "chats_waiting"
+        ],
+        "title": "HomeCardKey"
+      },
+      "HomeItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "The row's own id: the request, the follow-up, the pro profile, the document, the dispute or the ticket."
+          },
+          "label": {
+            "$ref": "#/components/schemas/HomeItemLabel"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At",
+            "description": "followups_due: when the follow-up is due. Null on every other card."
+          },
+          "href_path": {
+            "type": "string",
+            "title": "Href Path",
+            "description": "The panel page that opens the item: /admin/requests/{id} (a follow-up opens its request), /admin/pros/{id} (a document opens its pro), /admin/disputes/{id}, /admin/support/{id}."
+          },
+          "badge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HomeBadge"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "urgent once the item has waited longer than its card's target_seconds, new until then; null on a card with no target."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "created_at",
+          "due_at",
+          "href_path",
+          "badge"
+        ],
+        "title": "HomeItem"
+      },
+      "HomeItemLabel": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CategorySummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "requests_waiting: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none."
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City",
+            "description": "requests_waiting: the official city of the address's ZIP, never the one the customer typed; null outside the served areas."
+          },
+          "request_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Code",
+            "description": "followups_due and disputes_open: the request's public code, e.g. JF-000124."
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TicketTopic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "support_open: what the ticket is about."
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name",
+            "description": "pros_pending and documents_review: the pro's first name alone; null when it is missing or shows a contact detail."
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProDocumentType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "documents_review: which document waits."
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "city",
+          "request_code",
+          "topic",
+          "first_name",
+          "document_type"
+        ],
+        "title": "HomeItemLabel",
+        "description": "The facts the panel names an item with. Each card fills its own; the rest are null."
+      },
+      "HomeMe": {
+        "properties": {
+          "claimed_open": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claimed Open",
+            "description": "Requests the reader holds that are received, reviewing, finding a pro or quote ready."
+          },
+          "followups_due": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followups Due",
+            "description": "The followups_due card's count."
+          },
+          "resolved_today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Today",
+            "description": "What the reader closed since midnight in BUSINESS_TIME_ZONE: follow-ups done, disputes resolved, pros approved or rejected, tickets closed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "claimed_open",
+          "followups_due",
+          "resolved_today"
+        ],
+        "title": "HomeMe",
+        "description": "The reader's own numbers. Null: that number could not be read this time."
       },
       "IntegerQuestion": {
         "properties": {

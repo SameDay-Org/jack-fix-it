@@ -1,10 +1,12 @@
 import uuid
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import Select, Subquery, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board, board_statement, read_board
 from app.modules.disputes.models import (
     RELEASES,
     Dispute,
@@ -15,9 +17,38 @@ from app.modules.disputes.models import (
 from app.modules.media.safe_status import MediaSafeStatus
 
 
+@dataclass(frozen=True)
+class OpenDispute:
+    """An open dispute, as the home board names it (#777): by its request's code. Never
+    its description."""
+
+    id: uuid.UUID
+    created_at: datetime
+    public_code: str
+
+
 class DisputeRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def open_board(self, jobs: Subquery, codes: Subquery, limit: int) -> Board[OpenDispute]:
+        """The open disputes (`listed`'s rows for that status), the longest waiting first,
+        each with its request's code: `jobs` maps a job to its request (`job_id`,
+        `request_id`: the jobs module's), `codes` a request to its code (`request_id`,
+        `public_code`: the requests module's). For the home board (#777). One statement."""
+        statement = board_statement(
+            select(Dispute.id, Dispute.created_at, codes.c.public_code)
+            .join(jobs, jobs.c.job_id == Dispute.job_id)
+            .join(codes, codes.c.request_id == jobs.c.request_id)
+            .where(Dispute.status == DisputeStatus.OPEN),
+            Dispute.id,
+            Dispute.created_at,
+            oldest_first=True,
+            limit=limit,
+        )
+        return await read_board(
+            self._session, statement, lambda row: OpenDispute(row[0], row[1], row[2])
+        )
 
     async def of_job(self, job_id: uuid.UUID) -> Dispute | None:
         """The job's dispute as last committed (a row read earlier in the session is

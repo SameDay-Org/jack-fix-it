@@ -208,9 +208,11 @@ export function useMakeDefaultAddress() {
 
 /**
  * An address to save under its label, and the session generation of the operation it belongs to
- * (`generation`, see `RequestOptions`): every request of the save is that session's.
+ * (`generation`, see `RequestOptions`): every request of the save is that session's. Required, as
+ * for an add or an edit (#773): the caller pins it at the tap, so a save can never fall back to
+ * whichever session is current when it runs.
  */
-export type SaveAddressVariables = { body: PostBody<"/v1/addresses">; generation?: number };
+export type SaveAddressVariables = { body: PostBody<"/v1/addresses">; generation: number };
 
 /**
  * Saves an address to the customer's book under its label (POST /v1/addresses). An address that
@@ -220,10 +222,7 @@ export type SaveAddressVariables = { body: PostBody<"/v1/addresses">; generation
  * all belong to the session the save started in: after a sign-out or another sign-in none of the
  * later ones is sent.
  */
-async function saveLabeledAddress({
-  body,
-  generation = sessionGeneration(),
-}: SaveAddressVariables): Promise<void> {
+async function saveLabeledAddress({ body, generation }: SaveAddressVariables): Promise<void> {
   try {
     await apiPost("/v1/addresses", body, { auth: true, generation });
     return;

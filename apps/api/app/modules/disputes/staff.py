@@ -16,6 +16,7 @@ from collections.abc import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.board import Board
 from app.errors import ForbiddenError, NotFoundError
 from app.integrations.storage import StorageProvider
 from app.modules.audit.service import AuditService
@@ -28,13 +29,19 @@ from app.modules.audit.types import (
 from app.modules.disputes.models import Dispute, DisputeStatus
 from app.modules.disputes.photos import DisputePhotoSigner
 from app.modules.disputes.repository import DisputePhotoRepository, DisputeRepository
+from app.modules.disputes.repository import OpenDispute as OpenDispute
 from app.modules.disputes.staff_schemas import (
     StaffDisputeList,
     StaffDisputeOut,
     StaffDisputeSummary,
     StaffJobEventOut,
 )
-from app.modules.jobs.service import JobDisputeFacts, JobDisputes, JobStaffReader
+from app.modules.jobs.service import (
+    JobDisputeFacts,
+    JobDisputes,
+    JobPartiesReader,
+    JobStaffReader,
+)
 from app.modules.payments.refunds import STRIPE_REFUND_FAILED, PaymentFacts, RefundLedger
 from app.modules.payments.transfer_reader import TransferReader
 from app.modules.pros.service import ProService
@@ -43,6 +50,16 @@ from app.modules.users.service import UserService
 from app.modules.users.types import PartyNames, UserAccount
 
 logger = logging.getLogger(__name__)
+
+
+async def open_disputes_board(session: AsyncSession, limit: int) -> Board[OpenDispute]:
+    """The open disputes, the longest waiting first, each named by its request's code, for
+    the panel's home board (#777): the list's rows for that status, without a party's
+    name, the money or a word either side wrote. The caller checks that the reader is
+    staff. One statement."""
+    return await DisputeRepository(session).open_board(
+        JobPartiesReader.request_ids(), CustomerRequestReader.codes(), limit
+    )
 
 
 class DisputeStaffReader:
