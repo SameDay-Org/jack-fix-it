@@ -161,8 +161,11 @@ describe("the queue's rows (#780)", () => {
       ]),
     );
     expect(classesAt(html, /<ul[^>]*>/)).toEqual(expect.arrayContaining(["gap-2", "lg:gap-0"]));
-    // A focused row is scrolled clear of the two bars that stay at the top (56 + 84 px).
-    expect(classesAt(html, /<ul[^>]*>/)).toContain("[&_a]:scroll-mt-40");
+    // A focused row is scrolled clear of the filters' bar at the height the bar says it has
+    // now (its padding above the link too); the page's scroll padding clears the top bar.
+    expect(classesAt(html, /<ul[^>]*>/)).toContain(
+      "[&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+1rem)]",
+    );
     expect(classesAt(html, part("list"))).toEqual(
       expect.arrayContaining(["lg:rounded-md", "lg:border", "lg:bg-panel-raised"]),
     );
