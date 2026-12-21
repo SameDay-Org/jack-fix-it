@@ -14,6 +14,7 @@ export {
   HEADER_TEXT,
   KEY_FACT,
   KEY_FACTS,
+  KeyFact,
   KEY_TERM,
   KEY_VALUE,
   Nothing,

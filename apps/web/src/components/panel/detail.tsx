@@ -93,6 +93,26 @@ export function BackLink({ href, label }: { href: string; label: string }) {
   );
 }
 
+/** One key fact: its name over its value, inside the facts' `<dl>` (`KEY_FACTS`). */
+export function KeyFact({
+  term,
+  className,
+  valueClassName,
+  children,
+}: {
+  term: string;
+  className?: string;
+  valueClassName?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn(KEY_FACT, className)}>
+      <dt className={KEY_TERM}>{term}</dt>
+      <dd className={cn(KEY_VALUE, valueClassName)}>{children}</dd>
+    </div>
+  );
+}
+
 /** A part with nothing in it yet: one muted sentence, no box. */
 export function Nothing({ children }: { children: ReactNode }) {
   return <p className="text-sm text-panel-muted">{children}</p>;

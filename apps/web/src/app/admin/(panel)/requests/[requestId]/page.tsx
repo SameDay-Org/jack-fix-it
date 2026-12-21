@@ -3,7 +3,6 @@ import type { TFunction } from "i18next";
 import { ExternalLink, Mail, MessageSquare, Phone, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { ReactNode } from "react";
 
 import { Badge } from "@/components/panel/badge";
 import { buttonClass } from "@/components/panel/button";
@@ -51,10 +50,8 @@ import {
   BADGES,
   COLUMNS,
   FACTS,
-  KEY_FACT,
   KEY_FACTS,
-  KEY_TERM,
-  KEY_VALUE,
+  KeyFact,
   Nothing,
   PAGE,
   PANEL,
@@ -546,26 +543,6 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
           </Section>
         </div>
       </div>
-    </div>
-  );
-}
-
-/** One of the key facts under the header: its name over its value. */
-function KeyFact({
-  term,
-  className,
-  valueClassName,
-  children,
-}: {
-  term: string;
-  className?: string;
-  valueClassName?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={cn(KEY_FACT, className)}>
-      <dt className={KEY_TERM}>{term}</dt>
-      <dd className={cn(KEY_VALUE, valueClassName)}>{children}</dd>
     </div>
   );
 }

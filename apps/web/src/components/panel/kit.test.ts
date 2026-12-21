@@ -11,7 +11,7 @@ vi.mock("next/link", () => ({
 
 import { Badge, BADGE_TONE, type BadgeTone } from "./badge";
 import { Button, BUTTON_BOX, buttonClass } from "./button";
-import { BackLink, Nothing, Section } from "./detail";
+import { BackLink, KeyFact, Nothing, Section } from "./detail";
 import { EmptyState } from "./empty-state";
 import { ErrorState } from "./error-state";
 import { Input, Label, Select, Textarea } from "./field";
@@ -483,6 +483,24 @@ describe("a record's page (detail)", () => {
     );
     expect(classes).toContain("focus-visible:outline-2");
     expect(classes).not.toContain("outline-none");
+  });
+
+  it("names a key fact over its value, in the facts' list", () => {
+    expect(html(element(KeyFact, { term: "Payouts" }, "Set up"))).toBe(
+      '<div class="flex min-w-0 flex-col gap-1"><dt class="text-xs text-panel-muted">Payouts</dt><dd class="text-sm text-panel-ink">Set up</dd></div>',
+    );
+  });
+
+  it("gives the page's heading an id that takes the focus after an action, and shows its ring", () => {
+    const markup = html(createElement(PageHeader, { title: "Sam Lee", titleId: "pro-name" }));
+    const plain = html(createElement(PageHeader, { title: "Pros" }));
+
+    expect(markup).toMatch(
+      /<h1 id="pro-name" tabindex="-1" class="[^"]*focus-visible:outline-2[^"]*">Sam Lee<\/h1>/,
+    );
+    expect(markup).not.toContain("outline-none");
+    expect(plain).toMatch(/<h1 class="/);
+    expect(plain).not.toContain("tabindex");
   });
 
   it("says an empty part in one muted sentence, with no box", () => {
