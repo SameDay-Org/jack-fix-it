@@ -55,7 +55,9 @@ export default async function ProsLoading() {
         <div data-part="list" className={LIST}>
           <div aria-hidden data-part="head" className={HEAD}>
             <span className="min-w-0 flex-1">
-              <SkeletonWords>{t("admin.pros.columns.pro")}</SkeletonWords>
+              <SkeletonWords>
+                {`${t("admin.pros.columns.pro")} · ${t("admin.pros.columns.categories")}`}
+              </SkeletonWords>
             </span>
             <div className={FACTS}>
               <SkeletonWords>{t("admin.pros.columns.documents")}</SkeletonWords>

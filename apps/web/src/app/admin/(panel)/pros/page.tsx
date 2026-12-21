@@ -116,7 +116,11 @@ export default async function ProsPage({
             <div data-part="list" className={LIST}>
               {/* For the eye: each row says its facts' names itself (`ListFact`). */}
               <div aria-hidden data-part="head" className={cn(HEAD, "text-panel-muted")}>
-                <span className="min-w-0 flex-1">{t("admin.pros.columns.pro")}</span>
+                {/* The first column holds the name and, under it, the categories, as develop's
+                    columns named them. */}
+                <span className="min-w-0 flex-1">
+                  {`${t("admin.pros.columns.pro")} · ${t("admin.pros.columns.categories")}`}
+                </span>
                 <div className={FACTS}>
                   <span>{t("admin.pros.columns.documents")}</span>
                   <span className={FACT_COUNT}>{t("admin.pros.columns.zips")}</span>
@@ -141,7 +145,12 @@ export default async function ProsPage({
                           {pro.payouts_enabled ? null : (
                             <>
                               {" "}
-                              <Badge className="align-middle">{t("admin.pros.noPayouts")}</Badge>
+                              {/* Set on the line's top, its 24 px kept inside the 20 px line by
+                                  its margins: the row is as tall as a row without it, as its
+                                  loading view is. */}
+                              <Badge className="-my-0.5 align-top">
+                                {t("admin.pros.noPayouts")}
+                              </Badge>
                             </>
                           )}
                         </>

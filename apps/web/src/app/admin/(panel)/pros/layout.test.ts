@@ -123,6 +123,17 @@ describe("the pros list's rows (#781)", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
+  it("keep a pro's payouts badge inside the name's line, so the row is not taller than its frame", async () => {
+    api(TWO);
+    const row = rowsOf(await page())[0] ?? "";
+
+    // 24 px of badge in a 20 px line: set on the line's top, less 2 px above and below.
+    const badge = new RegExp(`<span class="([^"]*)">${en.admin.pros.noPayouts}</span>`).exec(row);
+    expect(badge?.[1]?.split(" ")).toEqual(
+      expect.arrayContaining(["min-h-6", "-my-0.5", "align-top"]),
+    );
+  });
+
   it("names the columns once for the eye from 1024 px, and each fact in its row under that", async () => {
     api(TWO);
     const html = await page();
@@ -130,7 +141,7 @@ describe("the pros list's rows (#781)", () => {
     const head = /<div aria-hidden="true" data-part="head"[^>]*>[\s\S]*?<\/div>\s*<\/div>/.exec(
       html,
     )?.[0];
-    expect(words(head ?? "").trim()).toBe("Pro Documents ZIPs Waiting since");
+    expect(words(head ?? "").trim()).toBe("Pro · Categories Documents ZIPs Waiting since");
     expect(classesAt(html, part("head"))).toEqual(expect.arrayContaining(["hidden", "lg:flex"]));
     const labels = [...(rowsOf(html)[0] ?? "").matchAll(/<span class="([^"]*)">([^<]*)<\/span>/g)]
       .filter(([, classes]) => classes?.split(" ").includes("lg:sr-only"))
@@ -217,8 +228,9 @@ describe("the pros list's states (#781)", () => {
     api([]);
     const html = await page();
 
-    expect(html).toMatch(/<p class="[^"]*\bfont-semibold\b[^"]*">[^<]+<\/p>/);
-    expect(html).toContain(en.admin.pros.empty.pending);
+    expect(html).toMatch(
+      new RegExp(`<p class="[^"]*\\bfont-semibold\\b[^"]*">${en.admin.pros.empty.pending}</p>`),
+    );
     expect(html).not.toContain('role="alert"');
     expect(html).not.toMatch(/data-part="(list|head|paging)"/);
     expect(html).toMatch(part("tabs"));
@@ -282,7 +294,9 @@ describe("the pros list's loading view (#781)", () => {
     for (const status of ["pending", "approved", "rejected"] as const) {
       expect(tabs).toContain(`>${text.admin.pros.status[status]}<`);
     }
-    for (const name of ["pro", "documents", "zips", "submitted"] as const) {
+    const { pro, categories } = text.admin.pros.columns;
+    expect(html).toContain(`>${pro} · ${categories}</span>`);
+    for (const name of ["documents", "zips", "submitted"] as const) {
       expect(html).toContain(`>${text.admin.pros.columns[name]}</span>`);
     }
     expect(html).not.toMatch(/<(a|button|input|select)\b/);
