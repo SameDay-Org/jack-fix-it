@@ -548,6 +548,22 @@ loading view share), and its bar is `WorkBar` (`components/panel/work-bar.tsx`).
   to the start); **nothing read** is an `ErrorState` with a retry, and the tabs and the
   filters stay.
 
+## A record's page
+
+The request card is the pattern (`app/admin/(panel)/requests/[requestId]/`); the pro and dispute
+pages follow it (#781). The frame is the kit's (`components/panel/detail.tsx`).
+
+- **A back link** to the record's list (`BackLink`), 48 px tall to a finger.
+- **A header** (`PageHeader`): the record's name as the page's one `h1`, its badges under it.
+- **Key facts** on one surface, a name over each value, as many across as fit (`KEY_FACTS`).
+- **The actions in one place**, first in the reading order: from 1280 px the work is on the left
+  (the actions, then the record's parts) and what is read beside it on the right (`COLUMNS`,
+  `ACTIONS`, `PARTS`, `ASIDE`); under that, one column in the markup's order. A money or
+  destructive action keeps its own confirmation.
+- **Each part is a `Section`**: its heading names it for a screen reader, then its content on
+  one raised surface (`PANEL`, or `ROW`s on a `SURFACE`). Nothing is boxed inside a box; an empty
+  part is one muted sentence (`Nothing`).
+
 ## What we do not do
 
 - No gradient on a card, a button or a background. (The one gradient in the panel is the
