@@ -30,7 +30,7 @@ import {
   tokenCalls,
   user,
 } from "../../../api/__tests__/helpers";
-import { sessionStore } from "../../../api/session";
+import { getAccessToken, sessionStore } from "../../../api/session";
 import AppLayout, { unstable_settings as appSettings } from "../../../app/(app)/_layout";
 import { METRICS } from "../../auth/__tests__/helpers";
 import { prepareMedia, type PreparedMedia } from "../../media/compress";
@@ -241,8 +241,14 @@ describe("the request flow's media across an account change", () => {
     await pickThroughSheet();
     await waitFor(() => expect(prepareMedia).toHaveBeenCalledTimes(1));
 
-    // B's sign-in has its answer and a new session generation, but still writes the refresh token:
-    // the session in memory is A's for that long, so only the item's own generation stops it.
+    // B's sign-in has its answer but still writes the refresh token: the session is A's for that
+    // long, since the generation moves with B's account (#773), and no token is handed out
+    // meanwhile. The upload asks for a token as its first network step, as the real one does.
+    const handedOut: string[] = [];
+    jest.mocked(uploadMedia).mockImplementationOnce(async () => {
+      handedOut.push(await getAccessToken());
+      return upload.promise;
+    });
     const stored = deferred<void>();
     secureStoreMock.setItemAsync.mockImplementationOnce(() => stored.promise);
     let signedIn!: Promise<void>;
@@ -256,7 +262,6 @@ describe("the request flow's media across an account change", () => {
     try {
       await act(async () => compressed.resolve(PREPARED));
       await flushMicrotasks();
-      expect(uploadMedia).not.toHaveBeenCalled();
     } finally {
       // Released on a failure too: the next test's sign-out queues behind this write.
       await act(async () => {
@@ -264,8 +269,11 @@ describe("the request flow's media across an account change", () => {
         await signedIn;
       });
     }
+    await flushMicrotasks();
     expect(sessionStore.getState().user?.id).toBe(ACCOUNT_B.id);
-    expect(uploadMedia).not.toHaveBeenCalled();
+    // Nothing of A's photo could leave the device: no token, A's or B's, was handed to its upload.
+    expect(handedOut).toEqual([]);
+    expect(uploads).toEqual([]);
   });
 
   it("the picker's answer to A, arriving after B signed in, adds nothing", async () => {
