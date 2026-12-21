@@ -7,6 +7,7 @@ import {
   login,
   logout,
   onSignOut,
+  refreshSession,
   restoreSession,
   sessionGeneration,
   sessionStore,
@@ -896,6 +897,57 @@ describe("a logout asked while a sign-in is being stored (#768, #798 review B2)"
       held.end();
       cleanup.resolve();
       await signingB.catch(() => undefined);
+      await leavingA.catch(() => undefined);
+    }
+  });
+
+  it("a refresh of A stored ahead of the intent keeps it, and a restart still ends A's logout", async () => {
+    seedRefreshToken("refresh-1");
+    seedSessionGeneration("gen-a");
+    const server = serveTwoAccounts();
+    await restoreSession();
+    stopTask();
+    const cleanup = deferred<void>();
+    stopTask = beforeSignOut(() => cleanup.promise, { timeoutMs: 3_000 });
+    const setItem = secureStoreMock.setItemAsync.getMockImplementation();
+    const reached = deferred<void>();
+    const released = deferred<void>();
+    secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+      if (key === REFRESH_TOKEN_KEY) {
+        reached.resolve();
+        await released.promise;
+      }
+      await setItem?.(key, value);
+    });
+    const refreshing = refreshSession();
+    await reached.promise; // A's rotated token waits in the store's queue
+    const leavingA = logout();
+    try {
+      released.resolve();
+      await refreshing;
+      await settle();
+      expect(ownerOf(storedRefreshToken())).toBe("A");
+      expect(storedSignOutIntent()).toBe("gen-a");
+      // The process dies with A's cleanup waiting.
+      const kept = snapshotSecureStore();
+      server.down = true;
+      cleanup.resolve();
+      await leavingA.catch(() => undefined);
+      restoreSecureStore(kept);
+      server.down = false;
+
+      newStart();
+      await restoreSession();
+
+      expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+      expect(seen.some(({ user: id }) => id === user.id)).toBe(false);
+      expect(server.liveSessions(user)).toBe(0);
+      expect(storedSignOutIntent()).toBeNull();
+    } finally {
+      released.resolve();
+      if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
+      cleanup.resolve();
+      await refreshing.catch(() => undefined);
       await leavingA.catch(() => undefined);
     }
   });
