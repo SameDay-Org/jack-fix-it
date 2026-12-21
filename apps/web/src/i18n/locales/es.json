@@ -740,6 +740,7 @@
       "back": "Cola de operaciones",
       "notFound": "Esta solicitud no existe.",
       "loadError": "No pudimos cargar esta solicitud. Vuelve a intentarlo en un momento.",
+      "loading": "Cargando la solicitud…",
       "category": "Categoría",
       "created": "Creada",
       "firstContact": "Primer contacto",

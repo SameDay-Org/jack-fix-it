@@ -740,6 +740,7 @@
       "back": "Operations queue",
       "notFound": "This request doesn't exist.",
       "loadError": "We couldn't load this request. Try again in a moment.",
+      "loading": "Loading the request…",
       "category": "Category",
       "created": "Created",
       "firstContact": "First contact",
