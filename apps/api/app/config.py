@@ -778,7 +778,8 @@ class Settings(BaseSettings):
     # Seconds the provider keeps an idempotency key (Resend: 24 hours). A try whose outcome is
     # unknown is retried only inside it, counted from the attempt's first submission; after it a
     # same-key retry would send again, so the reply becomes `unconfirmed` instead.
-    support_reply_dedup_window_seconds: int = Field(default=86_400, gt=0)
+    # `le`: Resend keeps a key 24 hours, so a longer window would retry under a forgotten key.
+    support_reply_dedup_window_seconds: int = Field(default=86_400, gt=0, le=86_400)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)

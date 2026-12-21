@@ -29,6 +29,7 @@ NAMES = {
     "ck_support_ticket_replies_body_not_blank",
     "ck_support_ticket_replies_email_status",
     "ck_support_ticket_replies_send_attempts_positive",
+    "ck_support_ticket_replies_claim_seq_positive",
     "ix_support_ticket_replies_ticket_id_created_at",
     "ix_support_ticket_replies_staff_user_id_created_at",
     "uq_support_ticket_replies_staff_user_id_idempotency_key",
@@ -119,9 +120,21 @@ async def test_a_reply_of_2000_characters_goes_in_and_attempts_start_at_one(
     assert await db_session.scalar(
         text("SELECT attempt_submitted_at = created_at FROM support_ticket_replies")
     )
+    # The claim token starts at one too (the first send is claim 1).
+    assert await db_session.scalar(text("SELECT claim_seq FROM support_ticket_replies")) == 1
     with pytest.raises(IntegrityError) as refused:
         await db_session.execute(text("UPDATE support_ticket_replies SET send_attempts = 0"))
     assert violated_constraint(refused.value) == "ck_support_ticket_replies_send_attempts_positive"
+
+
+async def test_the_claim_token_never_drops_below_one(db_session: AsyncSession) -> None:
+    world = await build_world(db_session)
+    ticket_id = await ticket_id_of(db_session)
+    await db_session.execute(INSERT, values(world, ticket_id))
+
+    with pytest.raises(IntegrityError) as refused:
+        await db_session.execute(text("UPDATE support_ticket_replies SET claim_seq = 0"))
+    assert violated_constraint(refused.value) == "ck_support_ticket_replies_claim_seq_positive"
 
 
 async def test_one_reply_per_staff_member_and_key(db_session: AsyncSession) -> None:

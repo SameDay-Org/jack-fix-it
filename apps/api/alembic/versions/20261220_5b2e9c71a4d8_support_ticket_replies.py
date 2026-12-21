@@ -41,6 +41,9 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        # The token of the current claim, moved by every claim (first send, retry, new attempt): an
+        # outcome is recorded only while its own claim is still the current one.
+        sa.Column("claim_seq", sa.Integer(), server_default="1", nullable=False),
         sa.Column("idempotency_key", sa.Uuid(), nullable=True),
         sa.Column("idempotency_fingerprint", sa.String(length=64), nullable=True),
         sa.Column(
@@ -68,6 +71,9 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "send_attempts >= 1", name=op.f("ck_support_ticket_replies_send_attempts_positive")
+        ),
+        sa.CheckConstraint(
+            "claim_seq >= 1", name=op.f("ck_support_ticket_replies_claim_seq_positive")
         ),
         sa.ForeignKeyConstraint(
             ["ticket_id"],

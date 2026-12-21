@@ -452,7 +452,10 @@ them idempotent: they can run twice.
   a new key, and its audit row says so; never automatic. A sent one is 409 `reply_already_sent`,
   a recent `sending` one 409 `reply_sending`, an `unconfirmed` one without the flag 409
   `reply_unconfirmed`. The provider key is `support-ticket-reply:<reply id>:<attempt>`, stable per
-  reply and attempt. The full state x event table is in `support/replies.py`.
+  reply and attempt. A try's outcome is recorded only for its own claim (attempt AND `claim_seq`
+  token, moved by every claim): a late answer of an older claim never overwrites a newer one,
+  and every UPDATE of the reply row carries that guard (a test fails on any other). The full
+  state x event table is in `support/replies.py`.
   `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket

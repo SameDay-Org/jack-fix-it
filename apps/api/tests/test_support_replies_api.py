@@ -14,6 +14,7 @@ from typing import Any, Final
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +37,7 @@ from app.modules.support.models import (
     TicketStatus,
     TicketTopic,
 )
-from app.modules.support.repository import SupportReplyRepository
+from app.modules.support.repository import Claim, SupportReplyRepository
 from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import ERASED_TEXT, UserRole
@@ -509,12 +510,12 @@ async def test_a_lost_answer_leaves_the_reply_sending_and_resend_waits_then_reus
     assert (stored.email_status, stored.send_attempts) == (ReplyEmailStatus.SENT, 1)
 
 
-async def test_a_late_answer_never_overwrites_a_newer_try(
+async def test_an_outcome_counts_only_for_its_own_claim(
     db_session: AsyncSession, world: JobWorld
 ) -> None:
-    """An outcome is recorded only for the try that is claimed now: the first try's late answer
-    (attempt 1) changes nothing once a second try (attempt 2) was claimed, and nothing changes a
-    reply that is not `sending`."""
+    """Every write of a try's outcome is a compare-and-set on the exact claim (attempt AND token):
+    the answer of an older claim, of the same attempt or an earlier one, is dropped and changes
+    nothing; the current claim's answer is recorded."""
     ticket = await visitor_ticket(db_session)
     repository = SupportReplyRepository(db_session)
     stored = await repository.add(
@@ -522,26 +523,46 @@ async def test_a_late_answer_never_overwrites_a_newer_try(
             ticket_id=ticket.id,
             staff_user_id=world.agent.id,
             body=REPLY,
-            email_status=ReplyEmailStatus.FAILED,
+            email_status=ReplyEmailStatus.SENDING,
         )
     )
     reply_id = stored.id
-    assert await repository.claim_attempt(reply_id, new_attempt=True) == 2
+    first = Claim(attempt=1, seq=1)  # the first send
+    retry = await repository.claim_attempt(reply_id, first, new_attempt=False)
+    assert retry == Claim(attempt=1, seq=2)  # the SAME attempt, a NEW claim
 
-    await repository.finish_attempt(reply_id, 1, ReplyEmailStatus.SENT)  # the first try, late
-    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.SENDING
+    async def status() -> ReplyEmailStatus:
+        return (await replies_of(db_session, ticket.id))[0].email_status
 
-    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.FAILED)
-    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.FAILED
-    # `failed` is only ever recorded over `sending`; nothing of another attempt changes it ...
-    await repository.finish_attempt(reply_id, 1, ReplyEmailStatus.SENT)
-    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.FAILED
-    # ... but a delivery of THIS attempt is a fact (a same-key retry accepted after an earlier
-    # answer said no) and outranks the failure.
-    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.SENT)
-    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.SENT
-    await repository.finish_attempt(reply_id, 2, ReplyEmailStatus.FAILED)  # never undoes it
-    assert (await replies_of(db_session, ticket.id))[0].email_status is ReplyEmailStatus.SENT
+    # The first send's answers, late, whatever they say: dropped.
+    assert not await repository.finish_attempt(reply_id, first, ReplyEmailStatus.FAILED)
+    assert not await repository.finish_attempt(reply_id, first, ReplyEmailStatus.SENT)
+    assert await status() is ReplyEmailStatus.SENDING
+    # A claim that never existed: dropped.
+    assert not await repository.finish_attempt(reply_id, Claim(1, 9), ReplyEmailStatus.SENT)
+    assert not await repository.finish_attempt(reply_id, Claim(2, 2), ReplyEmailStatus.SENT)
+    assert await status() is ReplyEmailStatus.SENDING
+    # A claim decided on a stale read does not take effect either.
+    assert await repository.claim_attempt(reply_id, first, new_attempt=True) is None
+    assert not await repository.mark_unconfirmed(reply_id, first)
+    assert await status() is ReplyEmailStatus.SENDING
+    # The current claim's answer is recorded, once.
+    assert await repository.finish_attempt(reply_id, retry, ReplyEmailStatus.FAILED)
+    assert await status() is ReplyEmailStatus.FAILED
+    assert not await repository.finish_attempt(reply_id, retry, ReplyEmailStatus.SENT)
+    assert await status() is ReplyEmailStatus.FAILED  # `sent` never overwrites a `failed`
+
+    # A new attempt is a new claim again; the answer of attempt 1 never touches it.
+    second = await repository.claim_attempt(reply_id, retry, new_attempt=True)
+    assert second == Claim(attempt=2, seq=3)
+    assert not await repository.finish_attempt(reply_id, retry, ReplyEmailStatus.SENT)
+    assert await status() is ReplyEmailStatus.SENDING
+    # Moved to `unconfirmed` while its answer was on the way, the claim's own delivery still counts.
+    assert await repository.mark_unconfirmed(reply_id, second)
+    assert await repository.finish_attempt(reply_id, second, ReplyEmailStatus.SENT)
+    assert await status() is ReplyEmailStatus.SENT
+    assert not await repository.finish_attempt(reply_id, second, ReplyEmailStatus.FAILED)
+    assert await status() is ReplyEmailStatus.SENT
 
 
 async def test_resend_of_sent_reply_409(
@@ -1569,3 +1590,147 @@ async def test_repeated_uncertain_retries_do_not_extend_the_providers_window(
     [after] = await replies_of(db_session, ticket_id)
     assert after.attempt_submitted_at == submitted
     assert after.updated_at > claimed
+
+
+# ---- Round 3 (#797 B6): a late answer never overwrites a newer claim of the same attempt ----
+
+
+@dataclass(frozen=True)
+class LateFirstAnswer:
+    """What the first send's provider answer was, what the retry's was, and where it all ends."""
+
+    first: str  # refused (a documented 429) | accepted (200)
+    retry: str  # accepted | refused | lost (a timeout)
+    final: ReplyEmailStatus
+
+
+LATE_FIRST_ANSWERS = [
+    # The Gatekeeper's probe: the first refusal lands after the retry was claimed and accepted.
+    LateFirstAnswer("refused", "accepted", ReplyEmailStatus.SENT),
+    LateFirstAnswer("refused", "lost", ReplyEmailStatus.SENDING),
+    LateFirstAnswer("refused", "refused", ReplyEmailStatus.SENDING),
+    LateFirstAnswer("accepted", "accepted", ReplyEmailStatus.SENT),
+    LateFirstAnswer("accepted", "lost", ReplyEmailStatus.SENDING),
+    LateFirstAnswer("accepted", "refused", ReplyEmailStatus.SENDING),
+]
+
+
+@pytest.mark.parametrize("case", LATE_FIRST_ANSWERS, ids=lambda c: f"{c.first}-then-{c.retry}")
+async def test_a_late_first_answer_never_overwrites_the_claim_of_a_same_attempt_retry(
+    app: FastAPI,
+    committed: Committed,
+    committed_world: tuple[Party, SupportTicket],
+    monkeypatch: pytest.MonkeyPatch,
+    case: LateFirstAnswer,
+) -> None:
+    """The first send's answer is known but its recording is delayed; meanwhile the aged claim is
+    retried (the same attempt, the same key). Whatever the late answer says, it belongs to a claim
+    that is no longer the current one: it is dropped, the retry's claim is untouched, no other
+    resend gets a new key, and the provider never accepts two keys (one email at most)."""
+    staff, ticket = committed_world
+    first_recorded_late = asyncio.Event()
+    release_first = asyncio.Event()
+    retry_in_flight = asyncio.Event()
+    release_retry = asyncio.Event()
+    keys: list[str] = []
+    accepted: set[str] = set()
+    original_finish = SupportReplyRepository.finish_attempt
+
+    async def hold_the_first_claims_answer(
+        self: SupportReplyRepository, reply_id: uuid.UUID, claim: Claim, outcome: ReplyEmailStatus
+    ) -> bool:
+        if claim.seq == 1:
+            first_recorded_late.set()
+            await release_first.wait()
+        return await original_finish(self, reply_id, claim, outcome)
+
+    async def provider(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers["Idempotency-Key"])
+        call = len(keys)
+        answer = {1: case.first, 2: case.retry}.get(call, "accepted")
+        if call == 2:
+            retry_in_flight.set()
+            await release_retry.wait()
+        if answer == "lost":
+            raise httpx.ReadTimeout("the answer never came")
+        if answer == "refused":
+            return httpx.Response(429, json={"name": "rate_limit_exceeded"})
+        accepted.add(request.headers["Idempotency-Key"])
+        return httpx.Response(200, json={"id": "local-test-provider-id"})
+
+    monkeypatch.setattr(SupportReplyRepository, "finish_attempt", hold_the_first_claims_answer)
+    app.dependency_overrides[get_email_sender] = lambda: ResendEmailSender(
+        api_key="fixture",
+        sender="support@example.invalid",
+        timeout_seconds=5,
+        transport=httpx.MockTransport(provider),
+    )
+
+    async def status_of(reply_id: uuid.UUID) -> ReplyEmailStatus:
+        async with committed.sessions() as session:
+            row = await session.get(SupportTicketReply, reply_id, populate_existing=True)
+            assert row is not None
+            return row.email_status
+
+    initial = asyncio.create_task(reply(committed.client, staff, ticket.id))
+    retry: asyncio.Task[httpx.Response] | None = None
+    try:
+        await asyncio.wait_for(first_recorded_late.wait(), 10)
+        async with committed.sessions() as session:
+            [row] = await replies_of(session, ticket.id)
+            reply_id = row.id
+            await age_attempt(
+                session,
+                reply_id,
+                since_submitted=timedelta(hours=1),
+                since_claim=timedelta(minutes=10),
+            )
+            await session.commit()
+        path = f"{reply_path(ticket.id)}/{reply_id}/resend"
+        retry = asyncio.create_task(committed.client.post(path, headers=staff.headers))
+        await asyncio.wait_for(retry_in_flight.wait(), 10)
+
+        release_first.set()  # the first send's answer is recorded NOW: after the retry's claim
+        first_answer = await asyncio.wait_for(initial, 10)
+        assert first_answer.status_code == 201
+        # Its answer was dropped: the retry's claim is what the row shows, and it is fresh, so
+        # another resend is refused instead of getting a new key.
+        assert await status_of(reply_id) is ReplyEmailStatus.SENDING
+        another = await asyncio.wait_for(committed.client.post(path, headers=staff.headers), 10)
+        assert (another.status_code, another.json()["error"]["code"]) == (409, "reply_sending")
+
+        release_retry.set()
+        retried = await asyncio.wait_for(retry, 10)
+        assert retried.status_code == 200
+    finally:
+        release_first.set()
+        release_retry.set()
+        await asyncio.gather(initial, *([retry] if retry is not None else []))
+
+    assert await status_of(reply_id) is case.final
+    if case.final is ReplyEmailStatus.SENDING:
+        # Still not known: once aged, the next resend is the same attempt under the same key.
+        async with committed.sessions() as session:
+            await age_attempt(
+                session,
+                reply_id,
+                since_submitted=timedelta(hours=1),
+                since_claim=timedelta(minutes=10),
+            )
+            await session.commit()
+        again = await committed.client.post(path, headers=staff.headers)
+        assert (again.status_code, again.json()["email_status"]) == (200, "sent")
+    assert set(keys) == {f"support-ticket-reply:{reply_id}:1"}  # never a second key
+    assert len(accepted) <= 1
+
+
+async def test_the_dedup_window_is_capped_at_the_providers_retention() -> None:
+    """Resend keeps an idempotency key 24 hours: a longer window would let a same-key retry send
+    again after the provider forgot the key."""
+    assert make_settings().support_reply_dedup_window_seconds == 86_400
+    assert (
+        make_settings(support_reply_dedup_window_seconds=1).support_reply_dedup_window_seconds == 1
+    )
+    for too_long in (86_401, 172_800):
+        with pytest.raises(ValidationError, match="support_reply_dedup_window_seconds"):
+            make_settings(support_reply_dedup_window_seconds=too_long)

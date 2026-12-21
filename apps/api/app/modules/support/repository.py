@@ -20,6 +20,16 @@ Before = tuple[datetime, uuid.UUID]
 
 
 @dataclass(frozen=True)
+class Claim:
+    """One claim of a reply's email: the attempt it sends (the provider's key) and the token that
+    names THIS claim, since a retry of the same attempt is a new claim with the same attempt.
+    The outcome of a try is recorded only for its own claim."""
+
+    attempt: int
+    seq: int
+
+
+@dataclass(frozen=True)
 class JobRequest:
     """The request a ticket's job belongs to: its id and public code (#503)."""
 
@@ -297,58 +307,77 @@ class SupportReplyRepository:
         )
         return set((await self._session.scalars(statement)).all())
 
-    async def mark_unconfirmed(self, reply_id: uuid.UUID) -> None:
-        """sending -> unconfirmed (terminal). The caller holds the row's lock."""
-        await self._session.execute(
+    async def mark_unconfirmed(self, reply_id: uuid.UUID, seen: Claim) -> bool:
+        """sending -> unconfirmed (terminal), only while `seen`, the claim the caller read under
+        the row's lock, is still the current one. Whether it was."""
+        result = await self._session.execute(
             update(SupportTicketReply)
             .where(
                 SupportTicketReply.id == reply_id,
                 SupportTicketReply.email_status == ReplyEmailStatus.SENDING,
+                SupportTicketReply.send_attempts == seen.attempt,
+                SupportTicketReply.claim_seq == seen.seq,
             )
             .values(email_status=ReplyEmailStatus.UNCONFIRMED)
             .execution_options(synchronize_session=False)
         )
+        return bool(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
 
-    async def claim_attempt(self, reply_id: uuid.UUID, *, new_attempt: bool) -> int:
-        """Claims a try of the reply's email: status `sending`, and the attempt number that keys
-        it to the provider (one more after a refusal, the same one again when the outcome of the
-        last is not known). The caller holds the row's lock and commits BEFORE the email goes."""
-        values: dict[str, object] = {"email_status": ReplyEmailStatus.SENDING}
+    async def claim_attempt(
+        self, reply_id: uuid.UUID, seen: Claim, *, new_attempt: bool
+    ) -> Claim | None:
+        """Claims a try of the reply's email: status `sending`, a new claim token, and the attempt
+        number that keys it to the provider (one more after a refusal, the same one again when the
+        outcome of the last is not known). Only while `seen`, the claim the caller read under the
+        row's lock, is still the current one; None when it is not. The caller commits BEFORE the
+        email goes."""
+        values: dict[str, object] = {
+            "email_status": ReplyEmailStatus.SENDING,
+            "claim_seq": SupportTicketReply.claim_seq + 1,
+        }
         if new_attempt:
             values["send_attempts"] = SupportTicketReply.send_attempts + 1
             # The first submission of THIS attempt; a retry of it never moves it.
             values["attempt_submitted_at"] = func.now()
         statement = (
             update(SupportTicketReply)
-            .where(SupportTicketReply.id == reply_id)
+            .where(
+                SupportTicketReply.id == reply_id,
+                SupportTicketReply.send_attempts == seen.attempt,
+                SupportTicketReply.claim_seq == seen.seq,
+            )
             .values(**values, updated_at=func.now())
-            .returning(SupportTicketReply.send_attempts)
+            .returning(SupportTicketReply.send_attempts, SupportTicketReply.claim_seq)
             .execution_options(synchronize_session=False)
         )
-        return int((await self._session.execute(statement)).scalar_one())
+        row = (await self._session.execute(statement)).one_or_none()
+        return None if row is None else Claim(attempt=int(row[0]), seq=int(row[1]))
 
     async def finish_attempt(
-        self, reply_id: uuid.UUID, attempt: int, outcome: ReplyEmailStatus
-    ) -> None:
-        """Records how try `attempt` ended: `sent` or `failed`. Only for that very attempt, so a
-        late answer never overwrites a newer try. `failed` only while it is still `sending`;
-        `sent` also over a `failed` or `unconfirmed` of the same attempt: a delivery is a fact,
-        and a same-key retry that was accepted outranks an earlier answer that said no."""
+        self, reply_id: uuid.UUID, claim: Claim, outcome: ReplyEmailStatus
+    ) -> bool:
+        """Records how the try of `claim` ended: `sent` or `failed`. A compare-and-set on the exact
+        claim (attempt AND token): once a newer claim exists (a retry of the same attempt, a new
+        attempt) a late answer of this one is dropped and changes nothing; False then. `failed`
+        only while it is still `sending`; `sent` also over the `unconfirmed` that this very claim
+        was moved to while its answer was on the way (a delivery is a fact)."""
         allowed = (
             [ReplyEmailStatus.SENDING]
             if outcome is ReplyEmailStatus.FAILED
-            else [ReplyEmailStatus.SENDING, ReplyEmailStatus.FAILED, ReplyEmailStatus.UNCONFIRMED]
+            else [ReplyEmailStatus.SENDING, ReplyEmailStatus.UNCONFIRMED]
         )
-        await self._session.execute(
+        result = await self._session.execute(
             update(SupportTicketReply)
             .where(
                 SupportTicketReply.id == reply_id,
                 SupportTicketReply.email_status.in_(allowed),
-                SupportTicketReply.send_attempts == attempt,
+                SupportTicketReply.send_attempts == claim.attempt,
+                SupportTicketReply.claim_seq == claim.seq,
             )
             .values(email_status=outcome)
             .execution_options(synchronize_session=False)
         )
+        return bool(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
 
     async def delete_of_writer(self, user_id: uuid.UUID) -> int:
         """Deletes the replies on every ticket of the user (account deletion, #97); how many."""

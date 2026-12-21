@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     SmallInteger,
     String,
     Text,
@@ -176,6 +177,8 @@ class SupportTicketReply(IdTimestampsMixin, Base):
     `failed` when it refused it for certain; a try whose outcome is not known stays `sending`,
     and becomes `unconfirmed` once the provider's idempotency window has passed since the
     attempt was first submitted (`attempt_submitted_at`).
+    `claim_seq` is the token of the current claim: an outcome counts only for the claim it came
+    from.
     `send_attempts` counts the tries and keys each one to the provider: a retry after a refusal
     is a new message (new attempt), a retry of a try whose outcome is not known reuses its
     attempt, so the provider sends it once. The idempotency key and fingerprint make a retried
@@ -189,6 +192,7 @@ class SupportTicketReply(IdTimestampsMixin, Base):
         ),
         CheckConstraint("body ~ '[^[:space:]]'", name="body_not_blank"),
         CheckConstraint("send_attempts >= 1", name="send_attempts_positive"),
+        CheckConstraint("claim_seq >= 1", name="claim_seq_positive"),
         # A ticket's thread, oldest first; also serves the ticket_id foreign key.
         Index("ix_support_ticket_replies_ticket_id_created_at", "ticket_id", "created_at", "id"),
         # A staff member's replies of the last day; also serves the staff_user_id foreign key.
@@ -214,5 +218,9 @@ class SupportTicketReply(IdTimestampsMixin, Base):
     attempt_submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # The token of the CURRENT claim: every claim (the first send, a retry of the same attempt, a
+    # new attempt) moves it by one, and a try's outcome is recorded only while its own claim is
+    # still the current one, so a late answer never overwrites what a newer claim did (#797).
+    claim_seq: Mapped[int] = mapped_column(Integer, server_default="1")
     idempotency_key: Mapped[uuid.UUID | None]
     idempotency_fingerprint: Mapped[str | None] = mapped_column(String(64))

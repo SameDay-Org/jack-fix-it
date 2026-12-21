@@ -28,6 +28,14 @@
     sent, resend -> 409, no email
   Every resend runs under the reply's row lock with the status read again under it, and commits
   its claim and audit row before any email.
+- A claim is (attempt, token): every claim, the first send, a retry of the same attempt and a new
+  attempt, moves `claim_seq` by one. A try's outcome is recorded only while its own claim is still
+  the current one (a compare-and-set on both); once a newer claim exists, a late answer of an older
+  one, whatever it says (a refusal and a delivery alike), is dropped and logged, and nothing it
+  says changes the newer claim's state. So a delayed first refusal cannot unlock a new key while a
+  same-attempt retry is in flight. Every UPDATE of the row (`claim_attempt`, `mark_unconfirmed`,
+  `finish_attempt`) carries that guard: `tests/test_support_reply_claim_guard.py` fails on any
+  other.
 - The ticket's row is locked first (as a status change does), so replies to one ticket and a
   status change run one after the other. Then the staff member's budget is locked (an advisory
   transaction lock keyed by the staff id), so the limits are counted and the reply inserted one
@@ -90,7 +98,7 @@ from app.modules.support.models import (
     TicketStatus,
     TicketTopic,
 )
-from app.modules.support.repository import SupportReplyRepository, SupportTicketRepository
+from app.modules.support.repository import Claim, SupportReplyRepository, SupportTicketRepository
 from app.modules.support.schemas import (
     SupportReplyIn,
     SupportReplyOut,
@@ -189,6 +197,7 @@ class SupportReplyService:
                     body=data.body,
                     email_status=ReplyEmailStatus.SENDING,
                     send_attempts=1,
+                    claim_seq=1,
                     idempotency_key=idempotency_key,
                     idempotency_fingerprint=None if idempotency_key is None else fingerprint,
                 )
@@ -231,7 +240,9 @@ class SupportReplyService:
         await self._session.commit()
         # Only now, with the reply committed and claimed (`sending`), does the email go.
         ticket_id = ticket.id
-        await self._send_and_record(reply_id, topic, data.body, recipient, attempt=1, email=email)
+        await self._send_and_record(
+            reply_id, topic, data.body, recipient, claim=Claim(attempt=1, seq=1), email=email
+        )
         out = await self._sent_out(ticket_id, reply_id)
         logger.info(
             "support_reply_created",
@@ -262,6 +273,9 @@ class SupportReplyService:
             await self._session.rollback()
             raise ReplyNotFoundError
         status = reply.email_status
+        # The claim this resend decided on, read under the row's lock: every write below is
+        # conditional on it still being the current one.
+        seen = Claim(attempt=reply.send_attempts, seq=reply.claim_seq)
         if status is ReplyEmailStatus.SENT:
             await self._session.rollback()
             raise ReplyAlreadySentError
@@ -269,7 +283,9 @@ class SupportReplyService:
             [reply.id], self._config.dedup_window
         ):
             # Past the provider's retention a same-key retry would send again: it is final.
-            await self._replies.mark_unconfirmed(reply.id)
+            if not await self._replies.mark_unconfirmed(reply.id, seen):
+                await self._session.rollback()
+                raise ReplySendingError  # the claim moved under us: someone else is sending
             status = ReplyEmailStatus.UNCONFIRMED
         retry_of_unknown = False
         confirmed_duplicate = False
@@ -294,7 +310,11 @@ class SupportReplyService:
             raise
         body, topic = reply.body, ticket.topic
         # A refusal is a new message (a new attempt); an unknown outcome is the same one again.
-        attempt = await self._replies.claim_attempt(reply.id, new_attempt=not retry_of_unknown)
+        claim = await self._replies.claim_attempt(reply.id, seen, new_attempt=not retry_of_unknown)
+        if claim is None:
+            await self._session.rollback()
+            raise ReplySendingError  # the claim moved under us: someone else is sending
+        attempt = claim.attempt
         after: dict[str, str | int | bool | None] = {
             "reply_id": str(reply.id),
             "attempt": attempt,
@@ -319,7 +339,7 @@ class SupportReplyService:
             topic,
             body,
             recipient,
-            attempt=attempt,
+            claim=claim,
             email=email,
             retry_of_unknown=retry_of_unknown,
         )
@@ -406,19 +426,30 @@ class SupportReplyService:
         body: str,
         recipient: _Recipient,
         *,
-        attempt: int,
+        claim: Claim,
         email: EmailSender,
         retry_of_unknown: bool = False,
     ) -> None:
         """One try of the email, whose claim is already committed, and its outcome recorded:
         `sent`, `failed` (refused for certain) or left `sending` (not known). A refusal of a
         RETRY of an attempt whose earlier submission has an unknown outcome proves nothing about
-        that earlier one: it stays `sending`."""
-        delivery = await self._deliver(reply_id, topic, body, recipient, attempt, email)
+        that earlier one: it stays `sending`. The outcome is recorded only while `claim` is still
+        the current claim (a compare-and-set): when a newer claim exists, whatever this try's
+        answer says (a refusal included: it says nothing about a retry in flight) is dropped."""
+        delivery = await self._deliver(reply_id, topic, body, recipient, claim.attempt, email)
         if delivery is _Delivery.UNKNOWN or (delivery is _Delivery.REFUSED and retry_of_unknown):
             return
         outcome = ReplyEmailStatus.SENT if delivery is _Delivery.SENT else ReplyEmailStatus.FAILED
-        await self._replies.finish_attempt(reply_id, attempt, outcome)
+        if not await self._replies.finish_attempt(reply_id, claim, outcome):
+            logger.info(
+                "support_reply_late_answer_dropped",
+                extra={
+                    "reply_id": str(reply_id),
+                    "attempt": claim.attempt,
+                    "claim": claim.seq,
+                    "answer": outcome.value,
+                },
+            )
         await self._session.commit()
 
     async def _deliver(
