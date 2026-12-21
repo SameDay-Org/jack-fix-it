@@ -521,7 +521,8 @@ them idempotent: they can run twice.
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
-  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10, kept below the cap on all staff, #823): 429
+  `ticket_reply_limit` / `staff_reply_limit`,
   exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
   commit, so one staff member's sends count and insert one at a time across tickets). All staff
   together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429

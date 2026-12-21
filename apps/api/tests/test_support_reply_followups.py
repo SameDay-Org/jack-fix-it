@@ -12,7 +12,7 @@ from typing import Any, Final
 import httpx
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -97,6 +97,38 @@ def test_support_reply_to_must_be_exactly_one_plain_address(value: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "value",
+    [
+        "j\u0430ck@example.com",  # a Cyrillic "a": a look-alike of another mailbox
+        "\u00fcser@example.com",  # non-ASCII local part
+        "user@exa\u0301mple.com",  # a combining mark in the domain
+        "user@\u00e9xample.com",  # non-ASCII domain
+        "a" * 65 + "@example.com",  # a local part over 64 characters
+        "a" * 200 + "@example.com",
+    ],
+    ids=["look_alike", "umlaut", "combining_mark", "idn_domain", "local_65", "local_200"],
+)
+def test_support_reply_to_must_be_ascii_with_a_local_part_of_at_most_64(value: str) -> None:
+    """#823 N3: operator-only, and the provider would fail the send rather than misdirect it, but
+    a look-alike or an over-long local part is a typo or a mistake worth stopping at startup."""
+    with pytest.raises(ValidationError, match="SUPPORT_REPLY_TO must be exactly one plain ASCII"):
+        make_settings(support_reply_to=value)
+
+
+def test_support_reply_to_accepts_a_local_part_of_exactly_64() -> None:
+    value = "a" * 64 + "@example.com"
+
+    assert make_settings(support_reply_to=value).support_reply_to == value
+
+
+def test_the_refusal_of_a_non_ascii_address_does_not_print_it() -> None:
+    with pytest.raises(ValidationError) as refused:
+        make_settings(support_reply_to="s\u00e9cret-mailbox@example.com")
+    [error] = [e for e in refused.value.errors() if e["loc"] == ("support_reply_to",)]
+    assert "cret-mailbox" not in error["msg"]
+
+
+@pytest.mark.parametrize(
     "value", ["support@johngotit.com", "help-775@example.com", "Help.Desk+jack@Example.COM"]
 )
 def test_support_reply_to_accepts_one_address(value: str) -> None:
@@ -122,6 +154,19 @@ def test_the_refusal_names_the_setting_and_not_the_value() -> None:
 
 
 # --- N2: the global daily cap's setting --------------------------------------------------------
+
+
+def test_the_per_staff_default_is_10_and_below_the_global_cap() -> None:
+    """#823 N1: one staff member (or a stolen staff session) cannot spend the day's whole cap and
+    block the others. Both stay settings: the paid Resend plan raises them."""
+    defaults = make_settings()
+
+    assert defaults.support_reply_daily_limit_per_staff == 10
+    assert defaults.support_reply_daily_limit_per_staff < defaults.support_reply_daily_cap
+    assert (
+        make_settings(support_reply_daily_limit_per_staff=7).support_reply_daily_limit_per_staff
+        == 7
+    )
 
 
 def test_the_daily_cap_defaults_under_the_free_plans_quota_and_comes_from_settings() -> None:
@@ -242,6 +287,74 @@ async def test_a_refusal_at_the_cap_sends_no_email_and_logs_no_text(
     assert sender.sent == []
     assert "support_reply_daily_cap_reached" in caplog.text
     assert REPLY not in caplog.text
+
+
+# --- #823 N2: the REAL window constant ------------------------------------------------------
+# DAY above is the test's own; these use literal hours, so a changed `DAILY_WINDOW` (23 or 25
+# hours, say) fails here. 23h59 is inside the window, 24h01 outside, for both counts.
+
+
+@pytest.mark.parametrize(
+    ("age", "refused"),
+    [
+        (timedelta(hours=23, minutes=59), True),
+        (timedelta(hours=24, minutes=1), False),
+    ],
+    ids=["23h59_counts", "24h01_does_not"],
+)
+async def test_the_global_cap_counts_attempts_in_a_window_of_exactly_a_day(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+    age: timedelta,
+    refused: bool,
+) -> None:
+    await plant_attempts(db_session, world.admin.id, CAP, age=age)
+    fresh = await visitor_ticket(db_session)
+    await db_session.commit()
+
+    response = await reply(db_client, world.agent, fresh.id)
+
+    assert response.status_code == (429 if refused else 201), response.text
+
+
+@pytest.mark.parametrize(
+    ("age", "refused"),
+    [
+        (timedelta(hours=23, minutes=59), True),
+        (timedelta(hours=24, minutes=1), False),
+    ],
+    ids=["23h59_counts", "24h01_does_not"],
+)
+async def test_a_staff_members_limit_counts_replies_in_a_window_of_exactly_a_day(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+    age: timedelta,
+    refused: bool,
+) -> None:
+    """The per-staff count reads the reply rows with the same constant. The global count (audit
+    rows, fresh) stays under its cap, so only the staff limit can refuse."""
+    for _ in range(PER_STAFF):
+        ticket = await visitor_ticket(db_session)
+        await db_session.commit()
+        assert (await reply(db_client, world.agent, ticket.id)).status_code == 201
+    await db_session.execute(
+        update(SupportTicketReply)
+        .where(SupportTicketReply.staff_user_id == world.agent.id)
+        .values(created_at=datetime.now(UTC) - age)
+    )
+    await db_session.commit()
+    fresh = await visitor_ticket(db_session)
+    await db_session.commit()
+
+    response = await reply(db_client, world.agent, fresh.id)
+
+    assert response.status_code == (429 if refused else 201), response.text
+    if refused:
+        assert response.json()["error"]["code"] == "staff_reply_limit"
 
 
 async def test_attempts_of_the_last_day_count_toward_the_daily_cap(
