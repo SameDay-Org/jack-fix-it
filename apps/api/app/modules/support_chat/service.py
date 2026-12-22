@@ -46,12 +46,9 @@ Never logged: the subject, a body or a cursor. Logs carry the chat's, the messag
 user's ids, and a body's length.
 """
 
-import base64
-import binascii
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Final
 
 from sqlalchemy.exc import IntegrityError
@@ -60,6 +57,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.db import violated_constraint
 from app.errors import ForbiddenError, NotFoundError
+from app.modules.support_chat.cursors import decode_position as _decode_cursor
+from app.modules.support_chat.cursors import encode_position as _encode_position
+from app.modules.support_chat.cursors import encode_row as _encode_cursor
 from app.modules.support_chat.errors import (
     InvalidSupportChatInputError,
     InvalidSupportChatMessageError,
@@ -73,7 +73,7 @@ from app.modules.support_chat.models import (
     SupportChatMessage,
     SupportChatStatus,
 )
-from app.modules.support_chat.repository import Before, SupportChatRepository
+from app.modules.support_chat.repository import SupportChatRepository
 from app.modules.support_chat.schemas import (
     SupportChatIn,
     SupportChatMessageIn,
@@ -316,28 +316,3 @@ def _message_out(message: SupportChatMessage, *, viewer: uuid.UUID) -> SupportCh
         body=message.body,
         created_at=message.created_at,
     )
-
-
-def _encode_cursor(row: SupportChat | SupportChatMessage) -> str:
-    return _encode_position(row.created_at, row.id)
-
-
-def _encode_position(created_at: datetime, row_id: uuid.UUID) -> str:
-    """A position as a cursor (`_decode_cursor` reads it back): never logged, it holds a
-    timestamp and an id."""
-    raw = f"{created_at.isoformat()}|{row_id}".encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def _decode_cursor(cursor: str) -> Before:
-    """A cursor only positions the page: whatever it holds, the list never leaves the
-    caller's own chats, and a thread never leaves its chat."""
-    try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        created_at, chat_id = raw.split("|")
-        decoded = datetime.fromisoformat(created_at)
-        if decoded.tzinfo is None:
-            raise ValueError("naive timestamp")
-        return decoded.astimezone(UTC), uuid.UUID(chat_id)
-    except (binascii.Error, UnicodeDecodeError, ValueError, OverflowError):
-        raise InvalidSupportChatInputError from None

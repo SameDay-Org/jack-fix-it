@@ -8,16 +8,24 @@ from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import ProUser
-from app.modules.support_chat.models import MESSAGE_MAX_LENGTH, SUBJECT_MAX_LENGTH
+from app.modules.auth.permissions import PanelUser, ProUser
+from app.modules.support_chat.inbox import SupportChatInboxService
+from app.modules.support_chat.models import (
+    MESSAGE_MAX_LENGTH,
+    SUBJECT_MAX_LENGTH,
+    SupportChatStatus,
+)
 from app.modules.support_chat.schemas import (
     SupportChatIn,
+    SupportChatInboxPage,
+    SupportChatInboxSummary,
     SupportChatMessageIn,
     SupportChatMessageOut,
     SupportChatOut,
     SupportChatPage,
     SupportChatReadIn,
     SupportChatReadOut,
+    SupportChatStaffThread,
     SupportChatThread,
 )
 from app.modules.support_chat.service import SupportChatConfig, SupportChatService
@@ -26,6 +34,8 @@ from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 # A pro's own conversations with the team (#733, #734). No HTTP cache keeps a subject, a body
 # or a count.
 router = APIRouter(prefix="/support/chats", tags=["support"], route_class=NoStoreRoute)
+# The team's inbox and every conversation's thread, in the panel (#735). No-store as well.
+staff_router = APIRouter(prefix="/admin/support/chats", tags=["support"], route_class=NoStoreRoute)
 
 
 def _error(description: str) -> dict[str, Any]:
@@ -40,6 +50,16 @@ def get_support_chat_service(
 
 
 Chats = Annotated[SupportChatService, Depends(get_support_chat_service)]
+
+
+def get_support_chat_inbox_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> SupportChatInboxService:
+    return SupportChatInboxService(session, SupportChatConfig.from_settings(settings))
+
+
+Inbox = Annotated[SupportChatInboxService, Depends(get_support_chat_inbox_service)]
 Limit = Annotated[int | None, Query(gt=0, description="Page size; capped.")]
 Cursor = Annotated[str | None, Query(max_length=200)]
 
@@ -231,3 +251,103 @@ async def mark_my_chat_read(
     """Moves the caller's read position to the message, only forward: an older one, or the
     same again, changes nothing. Allowed in every status."""
     return SupportChatReadOut(unread_count=await chats.mark_read(user, chat_id, data.up_to))
+
+
+# --- The team's side (#735) -------------------------------------------------------------
+
+_STAFF_ACCESS: dict[int | str, dict[str, Any]] = {
+    status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
+    status.HTTP_403_FORBIDDEN: _error("forbidden: only the team (agents and admins) works here."),
+}
+_ANY_CHAT: dict[int | str, dict[str, Any]] = {
+    **_STAFF_ACCESS,
+    status.HTTP_404_NOT_FOUND: _error("not_found: no conversation with this id."),
+}
+
+
+@staff_router.get(
+    "",
+    response_model=SupportChatInboxPage,
+    summary="List one group of the live chat inbox (staff)",
+    responses={
+        **_STAFF_ACCESS,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a missing or unknown group, a bad limit, or a bad cursor (one of "
+            "another group included)."
+        ),
+    },
+)
+async def staff_list_chats(
+    user: PanelUser,
+    inbox: Inbox,
+    group: Annotated[
+        SupportChatStatus,
+        Query(description="requested: waiting to be accepted; open: being answered; closed."),
+    ],
+    limit: Limit = None,
+    cursor: Cursor = None,
+) -> SupportChatInboxPage:
+    """One group of the conversations: requested oldest first (the queue to accept), open with
+    the latest message first, closed with the latest closed first. Each names the pro, the
+    assignee and the closer by first name alone, with the caller's own unread count (the pro's
+    messages after the caller's read position). Every staff member sees every conversation."""
+    return await inbox.inbox(user, group, limit=limit, cursor=cursor)
+
+
+@staff_router.get(
+    "/summary",
+    response_model=SupportChatInboxSummary,
+    summary="Count the live chat inbox (staff)",
+    responses=_STAFF_ACCESS,
+)
+async def staff_chat_summary(user: PanelUser, inbox: Inbox) -> SupportChatInboxSummary:
+    """The conversations waiting to be accepted, and the caller's own open conversations with
+    an unread message of the pro: the panel's badge and tab title."""
+    return await inbox.summary(user)
+
+
+@staff_router.get(
+    "/{chat_id}/messages",
+    response_model=SupportChatStaffThread,
+    summary="Read a live chat conversation (staff)",
+    responses={
+        **_ANY_CHAT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a bad cursor, after or limit, or cursor and after together."
+        ),
+    },
+)
+async def staff_read_chat(
+    chat_id: uuid.UUID,
+    user: PanelUser,
+    inbox: Inbox,
+    limit: Limit = None,
+    cursor: Cursor = None,
+    after: Cursor = None,
+) -> SupportChatStaffThread:
+    """The conversation, in any status, and its messages newest first: the pro's, or the
+    staff's with the writer's first name. Paged and polled as the pro's thread (`cursor` back,
+    `after` forward with `newest_cursor` and `more_after`). It never moves the read position
+    (POST .../read does) and writes nothing."""
+    return await inbox.thread(user, chat_id, limit=limit, cursor=cursor, after=after)
+
+
+@staff_router.post(
+    "/{chat_id}/read",
+    response_model=SupportChatReadOut,
+    summary="Mark a live chat conversation read up to a message (staff)",
+    responses={
+        **_ANY_CHAT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "invalid_message: up_to is not a message of this conversation; validation_error: "
+            "a bad body."
+        ),
+    },
+)
+async def staff_mark_chat_read(
+    chat_id: uuid.UUID, data: SupportChatReadIn, user: PanelUser, inbox: Inbox
+) -> SupportChatReadOut:
+    """Moves the caller's own read position to the message, only forward: an older one, or the
+    same again, changes nothing, and another staff member's position never moves. Allowed in
+    every status."""
+    return SupportChatReadOut(unread_count=await inbox.mark_read(user, chat_id, data.up_to))
