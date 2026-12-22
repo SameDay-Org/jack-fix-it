@@ -98,11 +98,7 @@ class SupportChatActionService:
             raise SupportChatClosedError
         now = await self._chats.now()
         message = await self._add_message(chat, actor, data, now)
-        chat.status = SupportChatStatus.OPEN
-        chat.assigned_agent_id = actor.id
-        chat.accepted_at = now
-        chat.last_message_at = now
-        await self._session.flush()
+        chat = await self._chats.accept(chat.id, actor.id, now)
         await self._record(
             actor,
             AuditAction.SUPPORT_CHAT_ACCEPT,
@@ -175,13 +171,7 @@ class SupportChatActionService:
             raise SupportChatNotAcceptedError
         if chat.assigned_agent_id != actor.id and actor.role is not UserRole.ADMIN:
             raise SupportChatNotAssigneeError
-        # Read before the first change: the query autoflushes, and a closed row without its
-        # closed_at breaks a CHECK.
-        now = await self._chats.now()
-        chat.status = SupportChatStatus.CLOSED
-        chat.closed_at = now
-        chat.closed_by_id = actor.id
-        await self._session.flush()
+        chat = await self._chats.close(chat.id, actor.id, await self._chats.now())
         await self._record(
             actor,
             AuditAction.SUPPORT_CHAT_CLOSE,

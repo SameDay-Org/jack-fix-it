@@ -3,7 +3,7 @@ from collections.abc import Collection
 from datetime import datetime
 from typing import Any, Final
 
-from sqlalchemy import CompoundSelect, and_, false, func, or_, select, tuple_
+from sqlalchemy import CompoundSelect, and_, false, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -107,6 +107,38 @@ class SupportChatRepository:
         self._session.add(message)
         await self._session.flush()
         return message
+
+    async def accept(self, chat_id: uuid.UUID, agent_id: uuid.UUID, at: datetime) -> SupportChat:
+        """Opens a requested chat for `agent_id` (#736) in one statement, so the status and the
+        columns its CHECKs tie to it reach the database together: accepted at `at`, the time of
+        its first message. The caller holds the chat's lock (`get(lock=True)`). Returns the chat
+        as written."""
+        statement = (
+            update(SupportChat)
+            .where(SupportChat.id == chat_id)
+            .values(
+                status=SupportChatStatus.OPEN,
+                assigned_agent_id=agent_id,
+                accepted_at=at,
+                last_message_at=at,
+            )
+            .returning(SupportChat)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one()
+
+    async def close(self, chat_id: uuid.UUID, closer_id: uuid.UUID, at: datetime) -> SupportChat:
+        """Closes an open chat (#736) in one statement: the status, `closed_at` (`at`) and
+        `closed_by_id` together. The caller holds the chat's lock. Returns the chat as
+        written."""
+        statement = (
+            update(SupportChat)
+            .where(SupportChat.id == chat_id)
+            .values(status=SupportChatStatus.CLOSED, closed_at=at, closed_by_id=closer_id)
+            .returning(SupportChat)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one()
 
     async def message_in_chat(
         self, chat_id: uuid.UUID, message_id: uuid.UUID

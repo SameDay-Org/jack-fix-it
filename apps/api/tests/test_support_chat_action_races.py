@@ -449,6 +449,42 @@ async def test_a_close_that_waited_for_a_pro_send_closes_after_its_message(
     assert message.created_at < chat.closed_at
 
 
+async def test_a_close_that_began_first_and_committed_second_closes_after_the_message(
+    world: World, audited: Audited, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The close's transaction begins and waits before the chat's lock; the pro's send runs and
+    commits. closed_at is read from the clock under the chat's lock, after that commit, never
+    the close's transaction start: a chat is never closed before its last message."""
+    chat_id = await open_chat(world)
+    get = SupportChatRepository.get
+    close_in, send_done = asyncio.Event(), asyncio.Event()
+
+    async def locking(
+        repo: SupportChatRepository, chat_id: uuid.UUID, *, lock: bool = False
+    ) -> SupportChat | None:
+        if lock and not close_in.is_set():
+            close_in.set()
+            await within(send_done.wait())
+        return await get(repo, chat_id, lock=lock)
+
+    monkeypatch.setattr(SupportChatRepository, "get", locking)
+    closing: asyncio.Task[httpx.Response] | None = None
+    try:
+        closing = asyncio.create_task(act(world.client, "close", agent_of(world).headers, chat_id))
+        await within(close_in.wait())
+        sent = await within(pro_send(world, chat_id))
+        send_done.set()
+        closed = await within(closing)
+    finally:
+        await finish(closing)
+
+    assert sent.status_code == 201, sent.text
+    assert closed.status_code == 200, closed.text
+    chat, [message] = await state(world, chat_id)
+    assert chat.closed_at is not None
+    assert chat.closed_at > message.created_at == chat.last_message_at
+
+
 # --- A deactivation and its agent's send ----------------------------------------------------
 
 

@@ -259,8 +259,8 @@ team's writes come with the next piece, which extends this section.
 - **Who acts, and the lock order (#736).** The caller's role and status are read as last
   committed and share-locked first (`AuditService.current_staff`), never the token's; then a
   new assignee's row (FOR SHARE); then the pro's FOR KEY SHARE; then the chat FOR NO KEY UPDATE
-  (`SupportChatRepository.get(lock=True)`), and the clock is read under it, before the first
-  change (a query autoflushes, and a half-made row breaks a CHECK). A deactivation locks the
+  (`SupportChatRepository.get(lock=True)`), and the clock is read under it. A status is written
+  with its columns in one UPDATE (`SupportChatRepository.accept`, `close`). A deactivation locks the
   agent's row only, and the account deletion the pro's then the chats, so none of them meets a
   chat lock taken before a users row. Each action writes its audit row
   (`support_chat.accept|message_sent|close|reassign`, entity `support_chat`: ids and statuses,
