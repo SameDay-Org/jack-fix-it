@@ -126,12 +126,17 @@ async def test_the_slower_of_two_accepts_waits_for_the_first_then_gets_a_409(
     world: World, audited: Audited, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first accept holds the chat's row until its commit; the second waits for it (as
-    Postgres reports), then reads the chat open and writes nothing."""
+    Postgres reports), then reads the chat open and writes nothing. The chat each request read
+    before its lock is held (as any caller of the session may hold it): the locked read must
+    read the row as last committed, not the copy the session keeps."""
     chat_id = await requested_chat(world)
     first, second = agent_of(world), await staff(world)
     get, add_message = SupportChatRepository.get, SupportChatRepository.add_message
     first_inside, second_locking = asyncio.Event(), asyncio.Event()
     pids: dict[str, int] = {}
+    held_reads: list[SupportChat | None] = []
+    # Per locked read: whether it answered the very object the request held, and its status.
+    locked_reads: list[tuple[bool, SupportChatStatus | None]] = []
 
     async def locking(
         repo: SupportChatRepository, chat_id: uuid.UUID, *, lock: bool = False
@@ -139,7 +144,12 @@ async def test_the_slower_of_two_accepts_waits_for_the_first_then_gets_a_409(
         if lock and first_inside.is_set():
             pids["second"] = await backend_pid(repo._session)
             second_locking.set()
-        return await get(repo, chat_id, lock=lock)
+        found = await get(repo, chat_id, lock=lock)
+        if not lock:
+            held_reads.append(found)
+        else:
+            locked_reads.append((found is held_reads[-1], found.status if found else None))
+        return found
 
     async def held(repo: SupportChatRepository, message: SupportChatMessage) -> SupportChatMessage:
         added = await add_message(repo, message)
@@ -172,6 +182,8 @@ async def test_the_slower_of_two_accepts_waits_for_the_first_then_gets_a_409(
     )
     assert chat.accepted_at == chat.last_message_at == message.created_at
     assert audited == [(first.id, "support_chat.accept", chat_id)]
+    # The same objects each request held: refreshed under the lock, the second reads it open.
+    assert locked_reads == [(True, SupportChatStatus.REQUESTED), (True, OPEN)]
 
 
 async def test_accepts_at_once_open_the_chat_once(world: World, audited: Audited) -> None:
