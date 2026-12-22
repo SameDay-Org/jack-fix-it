@@ -87,11 +87,16 @@ export function SkeletonControl({
   );
 }
 
-/** The box of a `Stat`: its label, its value and, with `delta`, the change under it. */
+/**
+ * The box of a `Stat`: its label, its value and, with `delta`, the change under it. With
+ * `label` (a label known before the data is) the label's place wraps as the `Stat`'s will.
+ */
 export function SkeletonStat({
+  label,
   delta = false,
   className,
 }: {
+  label?: string;
   delta?: boolean;
   className?: string;
 }) {
@@ -104,7 +109,13 @@ export function SkeletonStat({
         className,
       )}
     >
-      <SkeletonLine size="xs" className="w-24" />
+      {label ? (
+        <SkeletonWords className="text-xs font-semibold tracking-wide break-words uppercase">
+          {label}
+        </SkeletonWords>
+      ) : (
+        <SkeletonLine size="xs" className="w-24" />
+      )}
       <SkeletonLine size="2xl" className="w-16" />
       {delta ? <SkeletonLine size="xs" className="w-20" /> : null}
     </div>

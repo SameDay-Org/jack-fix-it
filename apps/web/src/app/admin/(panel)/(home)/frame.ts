@@ -1,0 +1,41 @@
+/*
+ * The board's frame, shared by the page and its loading view so nothing moves when the data
+ * arrives: the reader's numbers in one row of three, then the cards, one column on a phone,
+ * two from 768 px and three from 1280 px. A card's rows are only known when they arrive: its
+ * head holds its place, its height follows its rows.
+ */
+
+/** The reader's three numbers: one row at every width (short labels, two lines at most). */
+export const NUMBERS = "grid grid-cols-3 gap-2 sm:gap-4";
+
+/** One of them: a little less padding on a phone, where three share the row. */
+export const STAT = "p-3 sm:p-4";
+
+/** The cards, in the API's order, each as tall as what it holds (an empty one is its head). */
+export const CARDS = "grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3";
+
+/** One card: a raised surface, its head, then its rows. */
+export const CARD =
+  "flex min-w-0 flex-col overflow-hidden rounded-md border border-panel-line bg-panel-raised";
+
+/** The card's name and "See all", its count, and the line about its oldest row. */
+export const CARD_HEAD = "flex flex-col gap-1 p-4";
+
+/** The card's name beside "See all", on one line while both fit. */
+export const CARD_TITLE_ROW = "flex items-baseline justify-between gap-3";
+
+/** The count and what it counts ("7 requests waiting"). */
+export const CARD_COUNT = "flex flex-wrap items-baseline gap-x-2";
+
+/**
+ * The line under the count: how long the oldest row has waited, or, on an empty card, its one
+ * quiet sentence; so every card's head is as tall as the loading view's.
+ */
+export const CARD_LINE = "text-xs text-panel-muted";
+
+/**
+ * "See all": its reach is 48 px tall where the pointer may be a finger (as the back link's), a
+ * plain text link from 1024 px.
+ */
+export const SEE_ALL =
+  "relative shrink-0 text-sm font-semibold whitespace-nowrap text-panel-ink after:absolute after:-inset-x-2 after:-inset-y-3.5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink lg:after:hidden";
