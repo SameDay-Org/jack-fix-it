@@ -97,7 +97,7 @@ export default async function KpisLoading() {
   // Which range the page will show is its own business: any range writes a sentence as long.
   const days = presetDays(30, today);
   return (
-    <div aria-busy="true" className="flex max-w-5xl flex-col gap-6">
+    <div aria-busy="true" className="flex flex-col gap-6">
       <PageHeader title={t("admin.kpis.title")} description={t("admin.kpis.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.kpis.loading")}

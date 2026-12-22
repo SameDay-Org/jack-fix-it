@@ -81,7 +81,7 @@ export default async function DisputesPage({
   };
 
   return (
-    <div className="flex max-w-6xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("admin.disputes.title")} description={t("admin.disputes.subtitle")} />
       <div data-part="work" className={WORK}>
         <WorkBar>

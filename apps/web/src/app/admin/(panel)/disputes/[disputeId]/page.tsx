@@ -63,7 +63,7 @@ export default async function DisputePage({ params }: { params: Promise<{ disput
   const dispute = isUuid(disputeId) ? await loadDispute(await staffAuth(), disputeId) : "not_found";
 
   return (
-    <div className="flex max-w-5xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <Link
         href={DISPUTES_PATH}
         className="inline-flex items-center gap-2 self-start rounded-pill text-sm font-semibold text-navy-900 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2"
@@ -383,7 +383,7 @@ function DisputeView({
               <h3 id="resolution-note" className="text-sm font-semibold text-gray-500">
                 {t("admin.disputes.detail.resolution.note")}
               </h3>
-              <p className="rounded-md bg-gray-50 p-4 break-words whitespace-pre-wrap">
+              <p className="rounded-md bg-gray-50 p-4 break-words whitespace-pre-wrap xl:max-w-prose">
                 {dispute.resolution_note}
               </p>
             </section>
@@ -428,7 +428,7 @@ function TextCard({ id, title, children }: { id: string; title: string; children
         <h2 id={id} className="text-sm font-semibold text-gray-500">
           {title}
         </h2>
-        <p className="break-words whitespace-pre-wrap">{children}</p>
+        <p className="break-words whitespace-pre-wrap xl:max-w-prose">{children}</p>
       </section>
     </Card>
   );

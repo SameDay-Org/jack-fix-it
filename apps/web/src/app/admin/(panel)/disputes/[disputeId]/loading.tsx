@@ -27,7 +27,7 @@ export default async function DisputeLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   return (
-    <div className="flex max-w-5xl flex-col gap-6" aria-busy="true">
+    <div className="flex flex-col gap-6" aria-busy="true">
       <Link
         href={DISPUTES_PATH}
         className="inline-flex items-center gap-2 self-start rounded-pill text-sm font-semibold text-panel-ink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-panel-brand-ink focus-visible:ring-offset-2"

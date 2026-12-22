@@ -26,7 +26,7 @@ type TicketPage = { items: TicketItem[]; next_cursor: string | null };
 // One row: who, what about, when, status. Stacked on a phone, columns from md up; the header
 // row uses the same columns.
 const COLUMNS =
-  "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_8rem] md:items-center md:gap-4";
+  "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_--spacing(32)] md:items-center md:gap-4";
 const PILL_LINK =
   "inline-flex h-9 items-center rounded-pill bg-white px-4 text-sm font-semibold text-navy-900 shadow-sm outline-none hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
@@ -65,7 +65,7 @@ export default async function SupportPage({
   const page = await loadTickets(await staffAuth(), filter, cursor);
 
   return (
-    <div className="flex max-w-5xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("admin.support.title")} description={t("admin.support.subtitle")} />
       <nav aria-label={t("admin.support.filter.label")} className="flex flex-wrap gap-2">
         {TICKET_FILTERS.map((value) => (

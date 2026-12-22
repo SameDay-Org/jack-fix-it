@@ -277,7 +277,8 @@ describe("the follow-ups while they load", () => {
     );
     // A row: stacked on a phone, the page's four columns from 1024 px.
     const row = layout(classesAt(page, /<div[^>]*lg:grid-cols[^>]*>/));
-    expect(row).toContain("lg:grid-cols-[8rem_minmax(0,1fr)_14rem_auto]");
+    // Its fixed columns are spacing steps, so they grow with the page on a wide screen.
+    expect(row).toContain("lg:grid-cols-[--spacing(32)_minmax(0,1fr)_--spacing(56)_auto]");
     expect(layout(classesAt(loading, /<div data-skeleton="row"[^>]*>/))).toEqual(row);
   });
 });
