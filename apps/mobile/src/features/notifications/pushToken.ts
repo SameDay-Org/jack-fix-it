@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 import {
   apiConfig,
   apiDelete,
+  apiPost,
   apiPut,
   beforeSignOut,
   isCurrentGeneration,
@@ -58,6 +59,11 @@ type DevicePlatform = "ios" | "android";
 //   account's PUT too. So until a removal is confirmed no acknowledged PUT proves who holds the
 //   token: it is registered again right before it is removed, never removed on that proof alone.
 // - `retired`: the tokens Expo replaced. Each stays until the server confirms its own removal.
+// - `toRemove`: written by a logout's removal before it sends anything, cleared by the server's
+//   confirmation (#769). Left by a removal the logout's bound cut off, that failed, or that the
+//   process died in: the account that signed out may hold the owed and retired tokens, and they
+//   come off without a session (`releaseLeftBehind`), at the next start or before the next
+//   registration.
 // So whatever ends a session (a logout cut off by its bound, an expired refresh token, the process
 // killed at any step), an account may still hold a token only while the record says so, and the
 // next sign-in on this device moves it off that account. Here: what the last read or write that
@@ -125,18 +131,23 @@ async function lastSent(): Promise<StoredPushToken | null> {
   return known;
 }
 
-/** A record as it is written: a flag or a list that holds nothing is left out. */
+/**
+ * A record as it is written: a flag or a list that holds nothing is left out, and so is `toRemove`
+ * once nothing is owed or retired.
+ */
 function recordOf(
   token: string,
   owed: boolean,
   unanswered: boolean,
   retired: readonly string[] = [],
+  toRemove = false,
 ): StoredPushToken {
   return {
     token,
     owed,
     ...(unanswered ? { unanswered: true as const } : {}),
     ...(retired.length > 0 ? { retired: [...retired] } : {}),
+    ...(toRemove && (owed || retired.length > 0) ? { toRemove: true as const } : {}),
   };
 }
 
@@ -146,6 +157,7 @@ function sameRecord(a: StoredPushToken, b: StoredPushToken): boolean {
     a.token === b.token &&
     a.owed === b.owed &&
     (a.unanswered ?? false) === (b.unanswered ?? false) &&
+    (a.toRemove ?? false) === (b.toRemove ?? false) &&
     left.length === right.length &&
     left.every((token, index) => token === right[index])
   );
@@ -168,29 +180,33 @@ async function remember(next: StoredPushToken): Promise<void> {
   known = next;
 }
 
-// Set while the logout's removal runs (`removePushToken`). The operations here run one at a time,
-// so only that removal's calls carry it: the calls a leaving session still sends (#757).
-let cleaningUp = false;
-const pinnedTo = (startedIn: number) =>
-  ({ auth: true, generation: startedIn, signOutCleanup: cleaningUp }) as const;
+/**
+ * The options of a call pinned to the session of `startedIn`. `cleanup`: the call is the logout's
+ * removal (`removePushToken`), the one kind a leaving session still sends (#757). Each caller
+ * passes it (#769), so it holds whatever else runs at the same time.
+ */
+const pinnedTo = (startedIn: number, cleanup: boolean) =>
+  ({ auth: true, generation: startedIn, signOutCleanup: cleanup }) as const;
 
 /**
  * Registers `token` for the session's account. Recorded first, on the device, as owed and
  * unanswered: from that write on this account may hold the token, whatever becomes of the request
  * (a mark that cannot be written stops it). The server's answer clears `unanswered`, unless an
  * earlier PUT of the token (`earlier`) is still without its own: this answer says nothing about
- * when that one lands.
+ * when that one lands. `cleanup`: the logout's removal, whose writes keep `toRemove`; any other
+ * registration's writes clear it (the token comes onto its account).
  */
 async function put(
   token: string,
   platform: DevicePlatform,
   startedIn: number,
   earlier: boolean,
+  cleanup: boolean,
 ): Promise<void> {
-  await remember(recordOf(token, true, true, known?.retired));
-  await apiPut("/v1/devices", { expo_push_token: token, platform }, pinnedTo(startedIn));
+  await remember(recordOf(token, true, true, known?.retired, cleanup));
+  await apiPut("/v1/devices", { expo_push_token: token, platform }, pinnedTo(startedIn, cleanup));
   registered = { token, generation: startedIn };
-  if (!earlier) await remember(recordOf(token, true, false, known?.retired));
+  if (!earlier) await remember(recordOf(token, true, false, known?.retired, cleanup));
 }
 
 /**
@@ -198,10 +214,10 @@ async function put(
  * caller has made sure the account holds it (`moveOwedToken`): the API answers a DELETE of a
  * token its caller does not hold the same way, and that answer confirms nothing.
  */
-async function unregister(token: string, startedIn: number): Promise<void> {
-  await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn));
+async function unregister(token: string, startedIn: number, cleanup: boolean): Promise<void> {
+  await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn, cleanup));
   registered = null;
-  await remember(recordOf(token, false, false, known?.retired));
+  await remember(recordOf(token, false, false, known?.retired, cleanup));
 }
 
 /**
@@ -222,10 +238,11 @@ async function moveOwedToken(
   last: StoredPushToken | null,
   startedIn: number,
   platform: DevicePlatform,
+  cleanup: boolean,
 ): Promise<string | null> {
   if (!last?.owed || !isCurrentGeneration(startedIn)) return null;
   if (heldHere(last, startedIn)) return null;
-  await put(last.token, platform, startedIn, last.unanswered === true);
+  await put(last.token, platform, startedIn, last.unanswered === true, cleanup);
   return last.token;
 }
 
@@ -239,13 +256,18 @@ async function removeRetired(
   startedIn: number,
   platform: DevicePlatform,
   held: string | null,
+  cleanup: boolean,
 ): Promise<void> {
   for (const token of known?.retired ?? []) {
     if (!isCurrentGeneration(startedIn)) return;
     if (token !== held) {
-      await apiPut("/v1/devices", { expo_push_token: token, platform }, pinnedTo(startedIn));
+      await apiPut(
+        "/v1/devices",
+        { expo_push_token: token, platform },
+        pinnedTo(startedIn, cleanup),
+      );
     }
-    await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn));
+    await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn, cleanup));
     const now = known;
     if (!now) return;
     await remember(
@@ -254,8 +276,48 @@ async function removeRetired(
         now.owed,
         now.unanswered === true,
         (now.retired ?? []).filter((item) => item !== token),
+        cleanup,
       ),
     );
+  }
+}
+
+/**
+ * Takes off, without a session, the tokens a logout left on the account that signed out (the
+ * record's `toRemove`, #769): `POST /v1/devices/unregister`, where holding the token is the
+ * credential. Retired ones first, then the owed one; each leaves the record once the server
+ * confirms, and the mark goes with the last. A token whose PUT is unanswered stays owed (that PUT
+ * may still land): the next sign-in moves it off, as before. Rejects at the first failure: the
+ * rest stay marked, for the next try.
+ */
+async function releaseLeftBehind(): Promise<void> {
+  const last = await lastSent();
+  if (!last?.toRemove) return;
+  for (const token of [...(last.retired ?? []), ...(last.owed ? [last.token] : [])]) {
+    await apiPost("/v1/devices/unregister", { expo_push_token: token });
+    const now = known;
+    if (!now) return;
+    const retired = (now.retired ?? []).filter((item) => item !== token);
+    const owed = token === now.token ? now.unanswered === true : now.owed;
+    await remember(recordOf(now.token, owed, now.unanswered === true, retired, true));
+  }
+  const now = known;
+  if (now?.toRemove) {
+    await remember(recordOf(now.token, now.owed, now.unanswered === true, now.retired));
+  }
+}
+
+/**
+ * `releaseLeftBehind` before a registration: a failure to reach the server does not hold the
+ * registration back (moving the owed token onto the signed-in account takes it off the one that
+ * signed out too, and clears the mark). A record that cannot be read or written stops it.
+ */
+async function releaseBeforeRegistering(): Promise<void> {
+  try {
+    await releaseLeftBehind();
+  } catch (error) {
+    if (error instanceof PushTokenStateError) throw error;
+    reportFailure("Push token release failed", error);
   }
 }
 
@@ -266,9 +328,10 @@ async function register(startedIn: number): Promise<void | false> {
   if ((await bounded(refreshPermission())) !== "granted") return;
   await bounded(ensureNotificationChannel());
   // A record that cannot be read stops the registration here (the caller tries again): the token
-  // an earlier account may still hold is in it.
+  // an earlier account may still hold is in it. What a logout left behind comes off first (#769).
+  await releaseBeforeRegistering();
   const last = await lastSent();
-  const moved = await moveOwedToken(last, startedIn, platform);
+  const moved = await moveOwedToken(last, startedIn, platform, false);
   const before = known ?? null;
   let token: string;
   try {
@@ -302,7 +365,7 @@ async function register(startedIn: number): Promise<void | false> {
   const cleanup: { failed: boolean; error?: unknown } = { failed: false };
   if (known?.retired) {
     try {
-      await removeRetired(startedIn, platform, held);
+      await removeRetired(startedIn, platform, held, false);
     } catch (error) {
       if (error instanceof PushTokenStateError) throw error;
       cleanup.failed = true;
@@ -310,7 +373,7 @@ async function register(startedIn: number): Promise<void | false> {
     }
   }
   // The owed token just moved here is already registered.
-  if (rotated || moved !== token) await put(token, platform, startedIn, earlier);
+  if (rotated || moved !== token) await put(token, platform, startedIn, earlier, false);
   if (cleanup.failed) {
     reportFailure("Old push token removal failed", cleanup.error);
     return false;
@@ -369,14 +432,15 @@ export function settleOwedPushToken(): Promise<boolean> {
   return settled("Owed push token removal failed", async (startedIn) => {
     const platform = devicePlatform();
     if (!platform) return;
+    await releaseBeforeRegistering(); // what a logout left behind (#769)
     const owed = await lastSent();
     if (!owed || (!owed.owed && !owed.retired) || !isCurrentGeneration(startedIn)) return;
-    await moveOwedToken(owed, startedIn, platform);
+    await moveOwedToken(owed, startedIn, platform, false);
     // Turned on meanwhile: the token stays on this account (still owed, by it now), for the
     // registration that follows; it takes the retired ones off too.
     if ((await bounded(refreshPermission())) === "granted") return;
-    if (owed.owed) await unregister(owed.token, startedIn);
-    await removeRetired(startedIn, platform, null);
+    if (owed.owed) await unregister(owed.token, startedIn, false);
+    await removeRetired(startedIn, platform, null, false);
   });
 }
 
@@ -390,21 +454,13 @@ export function settleOwedPushToken(): Promise<boolean> {
  */
 export function removePushToken(): Promise<void> {
   const startedIn = sessionGeneration();
-  return serialized(async () => {
-    cleaningUp = true;
-    try {
-      await removeFor(startedIn);
-    } finally {
-      cleaningUp = false;
-    }
-  }).catch((error: unknown) => reportFailure("Push token removal failed", error));
+  return serialized(() => removeFor(startedIn)).catch((error: unknown) =>
+    reportFailure("Push token removal failed", error),
+  );
 }
 
-/** The removal itself, for the session of `startedIn`. */
+/** The removal itself, for the session of `startedIn`. Every call it sends is cleanup (#757). */
 async function removeFor(startedIn: number): Promise<void> {
-  // Cut off (the logout's bound ran out while a registration held the queue): what the account
-  // may hold is marked owed already, for the next sign-in to settle.
-  if (!isCurrentGeneration(startedIn)) return;
   const read = await lastSent().then(
     (record) => ({ record, readable: true }),
     (error: unknown) => {
@@ -412,6 +468,17 @@ async function removeFor(startedIn: number): Promise<void> {
       return { record: null, readable: false };
     },
   );
+  // Marked before anything is sent (#769), and cleared once the server confirms the removal: if
+  // the logout's bound cuts it off (a registration may hold the queue until then), it fails, or the
+  // process dies, what the record marks comes off without a session at the next start or before
+  // the next registration.
+  const marked = read.record;
+  if (marked) {
+    await remember(
+      recordOf(marked.token, marked.owed, marked.unanswered === true, marked.retired, true),
+    );
+  }
+  if (!isCurrentGeneration(startedIn)) return;
   if (!read.readable) {
     // The record is there, with whatever it marks, and cannot be read now. Nothing is written
     // over it (that would drop the marks it holds), and nothing is sent that could put a token
@@ -420,7 +487,7 @@ async function removeFor(startedIn: number): Promise<void> {
     // marks stays for the next sign-in, which reads the device again.
     const token = registered?.token ?? (await fetchDeviceToken().catch(() => null));
     if (!token || !isCurrentGeneration(startedIn)) return;
-    await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn));
+    await apiDelete("/v1/devices", { expo_push_token: token }, pinnedTo(startedIn, true));
     registered = null;
     return;
   }
@@ -429,7 +496,7 @@ async function removeFor(startedIn: number): Promise<void> {
   // is unanswered and may have landed anywhere since: the DELETE only takes a token off its
   // caller, so the token moves here first.
   const platform = devicePlatform();
-  if (platform) await moveOwedToken(last, startedIn, platform);
+  if (platform) await moveOwedToken(last, startedIn, platform, true);
   // No token sent from this install yet (a logout right after the first start, notifications
   // off): ask Expo for it. The fetch needs no permission; the logout's own bound limits the wait.
   const token = last?.token ?? (await fetchDeviceToken().catch(() => null));
@@ -438,12 +505,28 @@ async function removeFor(startedIn: number): Promise<void> {
   // token: it moves here first, as an owed one does. Marked owed first either way, as before
   // every PUT: when the mark cannot be written nothing is sent.
   if (!last && platform) {
-    await put(token, platform, startedIn, false);
+    await put(token, platform, startedIn, false, true);
   } else if (!last?.owed) {
-    await remember(recordOf(token, true, false, last?.retired));
+    await remember(recordOf(token, true, false, last?.retired, true));
   }
-  await unregister(token, startedIn);
-  if (platform) await removeRetired(startedIn, platform, null);
+  await unregister(token, startedIn, true);
+  if (platform) await removeRetired(startedIn, platform, null, true);
+}
+
+/**
+ * At every app start, whatever the session (the root layout): takes off, without a session, the
+ * tokens a logout left on the account that signed out (#769). Never rejects; resolves to false
+ * after a failure (logged by its class), retried at the next start or before the next
+ * registration.
+ */
+export function releasePushTokensLeftBehind(): Promise<boolean> {
+  return serialized(releaseLeftBehind).then(
+    () => true,
+    (error: unknown) => {
+      reportFailure("Push token release failed", error);
+      return false;
+    },
+  );
 }
 
 // Armed as the app starts (the root layout, before the restore: a logout the app was killed in is

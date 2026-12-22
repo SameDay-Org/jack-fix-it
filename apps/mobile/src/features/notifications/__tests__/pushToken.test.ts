@@ -28,6 +28,7 @@ import {
 import { resetPermissionForTests } from "../permission";
 import {
   armPushTokenRemoval,
+  releasePushTokensLeftBehind,
   removePushToken,
   resetPushTokenForTests,
   settleOwedPushToken,
@@ -76,6 +77,12 @@ const deviceCalls = () =>
       body: callBody(call),
     }));
 
+/** The session-free removals (#769): no Authorization, the token as the credential. */
+const releases = () =>
+  fetchMock.mock.calls
+    .filter((call) => callPath(call) === "/v1/devices/unregister")
+    .map((call) => ({ auth: callHeader(call, "Authorization"), body: callBody(call) }));
+
 async function signInAs(account: ApiSchema<"UserOut">): Promise<void> {
   loginAs = account;
   await login({ email: account.email, password: "a-long-password" });
@@ -98,6 +105,7 @@ beforeEach(() => {
     },
     "/v1/auth/logout": async () => jsonResponse(204),
     "/v1/devices": async () => jsonResponse(204),
+    "/v1/devices/unregister": async () => jsonResponse(204),
   };
   fetchMock = installFetchMock();
   fetchMock.mockImplementation((url, init) => {
@@ -415,6 +423,15 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
       if (init?.method === "DELETE" && holders.get(token) === auth) holders.delete(token);
       return jsonResponse(204);
     };
+    // Without a session (#769): holding the token is the credential, and whoever holds it loses it.
+    routes["/v1/devices/unregister"] = async (init) => {
+      if (offline) throw new TypeError("Network request failed");
+      const { expo_push_token: token } = JSON.parse(String(init?.body)) as {
+        expo_push_token: string;
+      };
+      holders.delete(token);
+      return jsonResponse(204);
+    };
     return {
       holders,
       setOffline: (value: boolean) => {
@@ -707,6 +724,10 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     restart();
     notifications.getPermissionsAsync.mockImplementation(async () => permission("denied", false));
     await signInAs(userB);
+    // The session-free removal (#769) cannot be reached either: the move and its removal run.
+    routes["/v1/devices/unregister"] = async () => {
+      throw new TypeError("Network request failed");
+    };
     // The move's two writes go through (unanswered, then answered); the cleared mark does not.
     const restore = failWrites(1, 2);
     try {
@@ -774,7 +795,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
       } finally {
         if (write) secureStoreMock.setItemAsync.mockImplementation(write);
       }
-      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true });
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, toRemove: true });
       expect(server.holders.has(MOCK_PUSH_TOKEN)).toBe(cut === "before");
 
       restart();
@@ -796,7 +817,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
   it("the device marks the removal owed until the server confirms it", async () => {
     const server = deviceServer();
     await offlineLogoutOfA(server);
-    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true });
+    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, toRemove: true });
 
     restart();
     await signInAs(userA);
@@ -807,7 +828,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     expect(server.holders.size).toBe(0);
   });
 
-  it("after a restart, a rotated token: the old one moves to B and comes off it, then the new one registers", async () => {
+  it("after a restart, a rotated token: the old one comes off A without a session, then the new one registers (#769)", async () => {
     const server = deviceServer();
     await offlineLogoutOfA(server);
     restart();
@@ -817,13 +838,8 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
 
     await syncPushToken();
 
+    expect(releases()).toEqual([{ auth: undefined, body: { expo_push_token: MOCK_PUSH_TOKEN } }]);
     expect(deviceCalls().slice(before)).toEqual([
-      {
-        method: "PUT",
-        auth: "Bearer access-2",
-        body: { expo_push_token: MOCK_PUSH_TOKEN, platform: Platform.OS },
-      },
-      { method: "DELETE", auth: "Bearer access-2", body: { expo_push_token: MOCK_PUSH_TOKEN } },
       {
         method: "PUT",
         auth: "Bearer access-2",
@@ -852,7 +868,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
   });
 
-  it("after a restart, B signs in with notifications off: the token moves to B and comes off it", async () => {
+  it("after a restart, B signs in with notifications off: the token comes off A without a session, and B's session sends nothing (#769)", async () => {
     const server = deviceServer();
     await offlineLogoutOfA(server);
     restart();
@@ -862,27 +878,23 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
 
     await expect(settleOwedPushToken()).resolves.toBe(true);
 
-    expect(deviceCalls().slice(before)).toEqual([
-      {
-        method: "PUT",
-        auth: "Bearer access-2",
-        body: { expo_push_token: MOCK_PUSH_TOKEN, platform: Platform.OS },
-      },
-      { method: "DELETE", auth: "Bearer access-2", body: { expo_push_token: MOCK_PUSH_TOKEN } },
-    ]);
+    expect(deviceCalls().slice(before)).toEqual([]);
+    expect(releases()).toEqual([{ auth: undefined, body: { expo_push_token: MOCK_PUSH_TOKEN } }]);
     expect(server.holders.size).toBe(0);
     expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: false });
     expect(notifications.getExpoPushTokenAsync).toHaveBeenCalledTimes(1); // A's sign-in only
   });
 
-  it("notifications turned on while the settle was queued: the token moves to B and stays", async () => {
+  it("notifications turned on while the settle was queued: the token comes off A, and B's registration puts it on B (#769)", async () => {
     const server = deviceServer();
     await offlineLogoutOfA(server);
     restart();
     await signInAs(userB); // the hook saw them off; they are on by the time the settle runs
 
     await expect(settleOwedPushToken()).resolves.toBe(true);
+    expect(server.holders.size).toBe(0);
 
+    await expect(syncPushToken()).resolves.toBe(true);
     expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
     expect(deviceCalls().at(-1)?.method).toBe("PUT");
   });
@@ -928,6 +940,10 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     restart();
     notifications.getPermissionsAsync.mockImplementation(async () => permission("denied", false));
     await signInAs(userB);
+    // The session-free removal (#769) cannot be reached either: the move and its removal run.
+    routes["/v1/devices/unregister"] = async () => {
+      throw new TypeError("Network request failed");
+    };
     const reachable = routes["/v1/devices"];
     routes["/v1/devices"] = async (init) => {
       if (init?.method === "DELETE") throw new TypeError("Network request failed");
@@ -970,7 +986,12 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     // The skipped removal left the token owed: A still holds it on the server. The PUT the
     // logout cut off is recorded as unanswered.
     expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-1");
-    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true });
+    expect(await stored()).toEqual({
+      token: MOCK_PUSH_TOKEN,
+      owed: true,
+      unanswered: true,
+      toRemove: true,
+    });
 
     restart();
     routes["/v1/devices"] = reachable;
@@ -1070,7 +1091,12 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     };
     await expect(syncPushToken()).resolves.toBe(false);
     await logout(); // offline too: nothing comes off
-    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true });
+    expect(await stored()).toEqual({
+      token: MOCK_PUSH_TOKEN,
+      owed: true,
+      unanswered: true,
+      toRemove: true,
+    });
 
     restart(); // nothing in memory says a PUT is still out: only the device's record does
     routes["/v1/devices"] = reachable;
@@ -1215,7 +1241,12 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     await logout();
 
     expect([...server.holders]).toEqual([[MOCK_PUSH_TOKEN, "Bearer access-1"]]);
-    expect(await stored()).toEqual({ token: ROTATED, owed: false, retired: [MOCK_PUSH_TOKEN] });
+    expect(await stored()).toEqual({
+      token: ROTATED,
+      owed: false,
+      retired: [MOCK_PUSH_TOKEN],
+      toRemove: true,
+    });
 
     restart();
     routes["/v1/devices"] = reachable;
@@ -1285,6 +1316,110 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     expect(server.holders.size).toBe(0);
     expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: false });
   });
+  describe("a logout's removal that does not finish: the token comes off without a session (#769)", () => {
+    const sentSince = (from: number) =>
+      fetchMock.mock.calls
+        .slice(from)
+        .map((call) => `${call[1]?.method ?? "GET"} ${callPath(call)}`)
+        .filter((call) => call.includes("/v1/devices"));
+
+    it("a removal that completes leaves no mark, and the next start sends nothing", async () => {
+      const server = deviceServer();
+      await signInAs(userA);
+      await syncPushToken();
+      await logout();
+      expect(server.holders.size).toBe(0);
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: false });
+
+      restart();
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+      expect(releases()).toEqual([]);
+    });
+
+    it("one that fails leaves the token marked, and the next start takes it off A", async () => {
+      const server = deviceServer();
+      await offlineLogoutOfA(server);
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, toRemove: true });
+
+      restart(); // signed out: no session to remove it with
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+
+      expect(releases()).toEqual([{ auth: undefined, body: { expo_push_token: MOCK_PUSH_TOKEN } }]);
+      expect(server.holders.size).toBe(0);
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: false });
+      restart();
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+      expect(releases()).toHaveLength(1); // nothing left to take off
+    });
+
+    it("offline at the next start too: still marked, and the start after takes it off", async () => {
+      const server = deviceServer();
+      await offlineLogoutOfA(server);
+      restart();
+      server.setOffline(true);
+
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(false);
+      expect(warnings()).toContain("Push token release failed: NetworkError");
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, toRemove: true });
+      expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-1");
+
+      server.setOffline(false);
+      restart();
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+      expect(server.holders.size).toBe(0);
+    });
+
+    it("the next sign-in takes it off A before it registers its own", async () => {
+      const server = deviceServer();
+      await offlineLogoutOfA(server);
+      await signInAs(userB);
+      const before = fetchMock.mock.calls.length;
+
+      await expect(syncPushToken()).resolves.toBe(true);
+
+      expect(sentSince(before)).toEqual(["POST /v1/devices/unregister", "PUT /v1/devices"]);
+      expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true });
+    });
+
+    it("unreachable at that sign-in: B's registration still moves the token off A, and the mark goes", async () => {
+      const server = deviceServer();
+      await offlineLogoutOfA(server);
+      routes["/v1/devices/unregister"] = async () => {
+        throw new TypeError("Network request failed");
+      };
+      await signInAs(userB);
+
+      await expect(syncPushToken()).resolves.toBe(true);
+
+      expect(warnings()).toContain("Push token release failed: NetworkError");
+      expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true }); // B's now
+    });
+
+    it("a rotated token: the retired one and the owed one both come off without a session", async () => {
+      const server = deviceServer();
+      await signInAs(userA);
+      await syncPushToken();
+      notifications.getExpoPushTokenAsync.mockResolvedValue({ type: "expo", data: ROTATED });
+      server.setOffline(true);
+      await syncPushToken(); // the old token is retired, the new one's PUT fails
+      await logout();
+      server.setOffline(false);
+      const marked = (await stored()) as { retired?: string[]; toRemove?: true };
+      expect(marked).toMatchObject({ token: ROTATED, toRemove: true });
+      expect(marked.retired).toEqual([MOCK_PUSH_TOKEN]);
+
+      restart();
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+
+      expect(releases().map(({ body }) => body)).toEqual([
+        { expo_push_token: MOCK_PUSH_TOKEN },
+        { expo_push_token: ROTATED },
+      ]);
+      expect(server.holders.size).toBe(0);
+    });
+  });
 });
 
 // The Gatekeeper's round-two probes (#334 B1), as written: a logout cut off by its bound, killed
@@ -1309,6 +1444,13 @@ describe("Gatekeeper334 durable removal boundaries round two", () => {
         }
       }
       if (init?.method === "DELETE" && holders.get(token) === auth) holders.delete(token);
+      return jsonResponse(204);
+    };
+    routes["/v1/devices/unregister"] = async (init) => {
+      const { expo_push_token: token } = JSON.parse(String(init?.body)) as {
+        expo_push_token: string;
+      };
+      holders.delete(token);
       return jsonResponse(204);
     };
     return {
@@ -1487,6 +1629,11 @@ describe("Vault334 independent ownership probes", () => {
       return jsonResponse(204);
     };
     routes["/v1/devices"] = (init) => server(init);
+    routes["/v1/devices/unregister"] = async (init) => {
+      if (failDeletes) throw new TypeError("offline");
+      owners.delete(JSON.parse(String(init?.body)).expo_push_token as string);
+      return jsonResponse(204);
+    };
   });
 
   async function restartWithBOff() {

@@ -228,6 +228,8 @@ export const notificationsPromptStorage = {
  * - `unanswered`: a PUT of `token` left this device and no answer to it is recorded. It may still
  *   land, so an acknowledged PUT after it does not prove who holds the token.
  * - `retired`: tokens Expo replaced, each until the server confirms its removal.
+ * - `toRemove`: a logout's removal of the owed and retired tokens is not confirmed (#769): the
+ *   account that signed out may hold them, and they come off without a session.
  * A flag or a list that holds nothing is not written.
  */
 export type StoredPushToken = {
@@ -235,6 +237,7 @@ export type StoredPushToken = {
   owed: boolean;
   unanswered?: true;
   retired?: string[];
+  toRemove?: true;
 };
 
 function parsePushToken(value: string | null): StoredPushToken | null {
@@ -242,7 +245,7 @@ function parsePushToken(value: string | null): StoredPushToken | null {
   try {
     const parsed: unknown = JSON.parse(value);
     if (typeof parsed !== "object" || parsed === null) return null;
-    const { token, owed, unanswered, retired } = parsed as Record<string, unknown>;
+    const { token, owed, unanswered, retired, toRemove } = parsed as Record<string, unknown>;
     if (typeof token !== "string" || token === "" || typeof owed !== "boolean") return null;
     const tokens = Array.isArray(retired)
       ? retired.filter((item): item is string => typeof item === "string" && item !== "")
@@ -252,6 +255,7 @@ function parsePushToken(value: string | null): StoredPushToken | null {
       owed,
       ...(unanswered === true ? { unanswered: true as const } : {}),
       ...(tokens.length > 0 ? { retired: tokens } : {}),
+      ...(toRemove === true ? { toRemove: true as const } : {}),
     };
   } catch {
     return null;
@@ -278,6 +282,7 @@ export const pushTokenStorage = {
           owed: value.owed,
           ...(value.unanswered ? { unanswered: true } : {}),
           ...(value.retired?.length ? { retired: value.retired } : {}),
+          ...(value.toRemove ? { toRemove: true } : {}),
         }),
         WRITE_OPTIONS,
       ),
