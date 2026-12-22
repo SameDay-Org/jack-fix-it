@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.integrations.storage import get_storage
+from app.middleware import REQUEST_ID_HEADER
 from app.modules.addresses.models import Address
 from app.modules.categories.models import Category
 from app.modules.dispatch.models import DispatchStatus, RequestDispatch
@@ -569,14 +570,15 @@ async def test_logs_carry_ids_only(
     dispatch_id = await dispatch(db_session, request_id, world.me)
 
     with caplog.at_level(logging.DEBUG):
-        await listed(db_client, world.me)
-        await db_client.get(f"{BASE}/{dispatch_id}", headers=world.me.caller.headers)
+        listing = await listed(db_client, world.me)
+        opening = await db_client.get(f"{BASE}/{dispatch_id}", headers=world.me.caller.headers)
 
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
     for secret in ("probe-description", "probe-key", LINE1, "Orlando", EMAIL, '"rooms"'):
         assert secret not in output, secret
-    # The ZIP as a number: the lines' ids can spell 32801 (#815).
-    assert not mentions_number(output, "32801")
+    # The ZIP as a number: the lines' ids can spell 32801 (#815), the request ids too (#827).
+    request_ids = [response.headers[REQUEST_ID_HEADER] for response in (listing, opening)]
+    assert not mentions_number(output, "32801", ignore=request_ids)
     [opened] = [r for r in caplog.records if r.message == "opportunity_opened"]
     assert opened.__dict__["dispatch_id"] == str(dispatch_id)
     assert opened.__dict__["service_request_id"] == str(request_id)

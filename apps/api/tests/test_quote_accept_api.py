@@ -15,6 +15,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.middleware import REQUEST_ID_HEADER
 from app.modules.dispatch.models import DispatchStatus, RequestDispatch
 from app.modules.jobs.service import SystemActor
 from app.modules.notifications import events as push_events
@@ -632,8 +633,9 @@ async def test_accepting_a_quote_pushes_the_pro_once(
     output = "\n".join(JsonFormatter().format(record) for record in caplog.records)
     for secret in (pros[1].email, "María", "Pérez", "Replace the faucet", code):
         assert secret not in output, secret
-    # The amount as a number of its own, never digits in the lines' ids or clocks (#815).
-    assert not mentions_number(output, AMOUNT_PROBE)
+    # The amount as a number of its own, never digits in the lines' ids or clocks (#815), the
+    # request id's included (#827).
+    assert not mentions_number(output, AMOUNT_PROBE, ignore=[response.headers[REQUEST_ID_HEADER]])
     assert await statuses(db_session, request_id) == (
         RequestStatus.ACCEPTED,
         {other: QuoteStatus.PENDING, chosen: QuoteStatus.ACCEPTED},
@@ -769,8 +771,9 @@ async def test_accept_survives_a_failed_push_enqueue(
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
     for secret in (pros[0].email, "María", "Pérez", "Replace the faucet", code):
         assert secret not in output, secret
-    # The amount as a number of its own, never digits in the lines' ids or clocks (#815).
-    assert not mentions_number(output, AMOUNT_PROBE)
+    # The amount as a number of its own, never digits in the lines' ids or clocks (#815), the
+    # request id's included (#827).
+    assert not mentions_number(output, AMOUNT_PROBE, ignore=[response.headers[REQUEST_ID_HEADER]])
 
 
 async def test_a_quote_without_a_dispatch_still_pushes_its_pro_home(

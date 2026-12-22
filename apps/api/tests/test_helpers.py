@@ -248,23 +248,7 @@ def test_the_amount_beside_letters_hyphens_or_ids_is_found(text: str) -> None:
     [
         "5f398765-1a2b-4c3d-8e9f-0a1b2c3d4e5f",  # inside a uuid's group
         "a1b2c3d4-9876-4c3d-8e9f-98765b2c3d4e",  # a uuid group starting with it
-        # Inside 32 or 16 hex digits that are the whole value of a JSON key naming an id, as
-        # the logs (JSON lines) and Sentry (an envelope's JSON lines) write them: a request id,
-        # an ARQ job id, an event, trace or span id, at any depth.
-        '{"request_id": "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}',
-        '{"event_id":"4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}',
-        '{"contexts":{"trace":{"trace_id":"98765c3d4e5f0a1b2c3d4e5f0a1b2c3d"}}}',
-        '{"span_id": "0a1b98765c3d4e5f"}',
-        '{"parent_span_id": "0a1b98765c3d4e5f"}',
-        '{"job_id": "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}',
-        '{"X-Request-ID": "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}',
-        '{"trace-id": "0a1b98765c3d4e5f"}',
-        '{"id": "0a1b98765c3d4e5f"}',
-        '{"outer": {"id": "0a1b98765c3d4e5f"}}',
-        '[{"request_id": "0a1b98765c3d4e5f"}]',
-        # JSON lines: each line is read on its own.
-        '{"message": "request", "request_id": "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}\n'
-        '{"message": "released", "span_id": "0a1b98765c3d4e5f"}',
+        '{"tip_id": "5f398765-1a2b-4c3d-8e9f-0a1b2c3d4e5f"}',
         "pi_fake0abc_secret_98765abc",  # inside a fake Stripe id
         "tr_probe68198765ab",
         "evt_test_4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",
@@ -303,8 +287,8 @@ def test_a_number_of_any_size_is_found_as_a_value(number: int) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        # The same hex as a request id's, where no key names an id: data, so the number counts
-        # (#827 round 2, the Gatekeeper's probes).
+        # Hex that holds the number is data wherever it sits, under any key (#827: the
+        # Gatekeeper's probes of rounds 2 and 3, which no key rule survives now).
         "4e5f0a1b2c3d4e5f0a1b1250ab3d4e5f",
         "amount=ab1250cdabcdabcd",
         '{"detail": "amount=ab1250cdabcdabcd"}',
@@ -313,27 +297,19 @@ def test_a_number_of_any_size_is_found_as_a_value(number: int) -> None:
         '{"message": "ab1250cdabcdabcd"}',
         '{"title": "ab1250cdabcdabcd", "body": "x"}',
         '{"span": "ab1250cdabcdabcd"}',
-        # Keys that end in "id" without naming one.
         '{"paid": "ab1250cdabcdabcd"}',
         '{"valid": "ab1250cdabcdabcd"}',
         '{"ids": ["ab1250cdabcdabcd"]}',
         '{"idx": "ab1250cdabcdabcd"}',
-        # An id key, then a value that is not a whole id: glued, 17 hex, 33 hex, another field.
-        '{"request_id": "xab1250cdabcdabcd"}',
-        '{"request_id": "ab1250cdabcdabcd0"}',
-        '{"request_id": "ab1250cdabcdabcdabcdabcdabcdabcd0"}',
-        '{"request_id": "<id>", "detail": "ab1250cdabcdabcd"}',
-        # A whole key names an id, never a part of one (the Gatekeeper's round-3 probes).
         '{"not an id": "ab1250cdabcdabcdabcdabcdabcdabcd"}',
         '{"amount id": "ab1250cdabcdabcdabcdabcdabcdabcd"}',
         '{"amount/id": "ab1250cdabcdabcdabcdabcdabcdabcd"}',
         '{"price.id": "ab1250cdabcdabcdabcdabcdabcdabcd"}',
         '{"requestId": "ab1250cdabcdabcdabcdabcdabcdabcd"}',
         '{"grid": "ab1250cdabcdabcd"}',
-        '{"void": "ab1250cdabcdabcd"}',
         '{"valid_until": "ab1250cdabcdabcd"}',
-        '{"braid": "ab1250cdabcdabcd"}',
-        # Under an id key, a value that is no whole id is searched.
+        '{"request_id": "xab1250cdabcdabcd"}',
+        '{"request_id": "ab1250cdabcdabcd0"}',
         '{"request_id": "amount_cents=ab1250cdabcdabcdabcdabcdabcdabcd"}',
         '{"request_id": {"amount_cents": "ab1250cdabcdabcd"}}',
         '{"outer": {"id": "ab1250cdabcdabcd", "amount_cents": "ab1250cdabcdabcd"}}',
@@ -341,7 +317,7 @@ def test_a_number_of_any_size_is_found_as_a_value(number: int) -> None:
         '{"id": 1250.5}',
     ],
 )
-def test_hex_outside_an_id_keys_value_is_data(text: str) -> None:
+def test_hex_that_holds_the_number_is_data_under_any_key(text: str) -> None:
     assert mentions_number(text, 1250)
 
 
@@ -357,7 +333,7 @@ def test_hex_outside_an_id_keys_value_is_data(text: str) -> None:
 )
 def test_a_strings_content_is_never_read_as_keys(field: str, content: str) -> None:
     """#827 round 3 (B3): an id-looking assignment inside a data string is data, JSON text
-    inside a string included; only real keys of the parsed document name an id."""
+    inside a string included."""
     assert mentions_number(json.dumps({field: content}), 1250)
 
 
@@ -366,15 +342,39 @@ def test_a_strings_content_is_never_read_as_keys(field: str, content: str) -> No
     [
         "request_id=ab1250cdabcdabcd",
         "X-Request-ID: ab1250cdabcdabcd",
-        "{'request_id': 'ab1250cdabcdabcdabcdabcdabcdabcd'}",  # a Python repr is no JSON
+        "{'request_id': 'ab1250cdabcdabcdabcdabcdabcdabcd'}",
         "https://example.invalid/?request_id=ab1250cdabcdabcdabcdabcdabcdabcd&kind=fixture",
         "request ab1250cdabcdabcd done",
-        '{"request_id": "ab1250cdabcdabcd"',  # cut JSON is no JSON
+        '{"request_id": "ab1250cdabcdabcd"',
     ],
 )
 def test_hex_in_free_text_is_data(text: str) -> None:
-    """#827 round 3: outside parsed JSON only uuids and fake Stripe ids are taken out; a hex run
-    beside a key-looking word is data. (No leak check reads a hex id from free text today.)"""
+    assert mentions_number(text, 1250)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Every value written is searched: duplicate keys, a later value never hides an earlier
+        # one (#827 round 4, B4: the Gatekeeper's probes).
+        '{"amount":1250,"amount":0}',
+        '{"amount":"1250","amount":"safe"}',
+        '{"outer":{"amount":1250},"outer":{}}',
+        '[{"amount":1250,"amount":0}]',
+        '{"request_id":1250,"request_id":"ababcdefabcdabcd"}',
+        '{"amount":1250,"amount":0}\n{"event":"safe"}',
+        # A number is its digits, never an id, whatever its spelling or key.
+        '{"request_id":1250e00000000000}',
+        '{"id":1250e000000000000000000000000000}',
+        '{"X-Request-ID":1250e00000000000}',
+        # Nesting, cut and double-encoded JSON are text like any other.
+        "[" * 1100 + "1250" + "]" * 1100,
+        '{"amount":1250',
+        json.dumps(json.dumps({"detail": '{"request_id":"ab1250cdabcdabcd"}'})),
+        '{"value":NaN,"amount":1250}',
+    ],
+)
+def test_every_written_value_is_searched(text: str) -> None:
     assert mentions_number(text, 1250)
 
 
@@ -391,6 +391,69 @@ def test_uuids_and_stripe_ids_are_taken_out_everywhere(text: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "known"),
+    [
+        # A request, event, trace, span or job id: random hex a test reads back from the
+        # response or the event, as the logs and Sentry write it (#827 round 4).
+        ('{"request_id": "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}', "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"),
+        ('{"event_id":"4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}', "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"),
+        (
+            '{"contexts":{"trace":{"trace_id":"98765c3d4e5f0a1b2c3d4e5f0a1b2c3d"}}}',
+            "98765c3d4e5f0a1b2c3d4e5f0a1b2c3d",
+        ),
+        ('{"span_id": "0a1b98765c3d4e5f"}', "0a1b98765c3d4e5f"),
+        (
+            '{"X-Request-ID": "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}',
+            "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",
+        ),
+        ("X-Request-ID: 4e5f0a1b2c3d4e5f0a1b98765c3d4e5f", "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"),
+        ("{'job_id': '4e5f0a1b2c3d4e5f0a1b98765c3d4e5f'}", "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"),
+        # Every place it is written.
+        (
+            '{"request_id": "0a1b98765c3d4e5f"}\n'
+            '{"message": "done", "request_id": "0a1b98765c3d4e5f"}',
+            "0a1b98765c3d4e5f",
+        ),
+    ],
+)
+def test_a_random_hex_id_is_counted_unless_the_test_gives_it(text: str, known: str) -> None:
+    assert mentions_number(text, 98765)
+    assert not mentions_number(text, 98765, ignore=[known])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Only the exact id, as a whole token: a longer string that holds it is data.
+        '{"request_id": "x0a1b98765c3d4e5f"}',
+        '{"request_id": "0a1b98765c3d4e5f0"}',
+        '{"request_id": "0a1b98765c3d4e5fab"}',
+        '{"request_id": "0a1b98765c3d4e5f0a1b2c3d4e5f0a1b"}',  # 32 hex starting with it
+        '{"request_id": "0A1B98765C3D4E5F"}',  # another case is another string
+        # Never the number written anywhere else.
+        '{"request_id": "0a1b98765c3d4e5f", "amount": 98765}',
+        '{"request_id": "0a1b98765c3d4e5f"} amount=98765',
+    ],
+)
+def test_ignore_takes_out_only_the_exact_id(text: str) -> None:
+    assert mentions_number(text, 98765, ignore=["0a1b98765c3d4e5f"])
+
+
+def test_an_ignored_id_is_a_string_never_a_pattern() -> None:
+    assert mentions_number("abx98765 done", 98765, ignore=["ab.98765"])
+    assert not mentions_number("ab.98765 done", 98765, ignore=["ab.98765"])
+
+
+def test_ignore_is_a_list_of_ids_never_an_empty_one() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        mentions_number('{"request_id": "0a1b98765c3d4e5f"}', 98765, ignore=[""])
+    with pytest.raises(ValueError, match="empty"):
+        mentions_number("amount=98765", 98765, ignore=["0a1b98765c3d4e5f", ""])
+    with pytest.raises(TypeError, match="list"):
+        mentions_number('{"request_id": "0a1b98765c3d4e5f"}', 98765, ignore="0a1b98765c3d4e5f")
+
+
+@pytest.mark.parametrize(
     "value",
     [
         "a1b2c3d4-1250-4c3d-8e9f-0a1b2c3d4e5f",
@@ -398,9 +461,12 @@ def test_uuids_and_stripe_ids_are_taken_out_everywhere(text: str) -> None:
         "ab1250cdabcdabcdabcdabcdabcdabcd",
     ],
 )
-def test_an_id_holding_the_number_is_no_leak(value: str) -> None:
-    """The Gatekeeper's round-2 controls on PR #827: a request id of each shape."""
-    assert not mentions_number(json.dumps({"request_id": value}), 1250)
+def test_an_id_holding_the_number_is_no_leak_once_given(value: str) -> None:
+    """The Gatekeeper's round-2 controls on PR #827, a request id of each shape: a uuid is taken
+    out on its own; a hex id once the test gives it (#827 round 4)."""
+    text = json.dumps({"request_id": value})
+    assert not mentions_number(text, 1250, ignore=[value])
+    assert mentions_number(text, 1250) is ("-" not in value)
 
 
 def test_a_uuid_group_that_is_the_number_is_not_the_number() -> None:

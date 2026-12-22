@@ -264,8 +264,21 @@ async def test_a_refused_release_reaches_sentry_without_ids_or_amounts(
         assert leak not in wire, leak
         assert leak not in rendered, leak
     # The amount as a number of its own: the job, payment and transfer ids in the event, and a
-    # record's clock, can spell 17000 (#448, #815).
-    assert not mentions_number(wire, PAYOUT)
+    # record's clock, can spell 17000 (#448, #815). So can the random hex Sentry gives each
+    # event: its event, trace and span ids and the release (a commit sha), read from the events
+    # and taken out exactly (#827).
+    sentry_ids = [
+        value
+        for event in (json.loads(p) for p in payloads)
+        for value in (
+            event.get("event_id"),
+            event.get("release"),
+            event.get("contexts", {}).get("trace", {}).get("trace_id"),
+            event.get("contexts", {}).get("trace", {}).get("span_id"),
+        )
+        if value
+    ]
+    assert not mentions_number(wire, PAYOUT, ignore=sentry_ids)
     assert not mentions_number(rendered, PAYOUT)
     assert uuid.UUID(events[0]["extra"]["transfer_id"])
 

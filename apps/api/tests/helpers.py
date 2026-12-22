@@ -6,7 +6,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from typing import Final
@@ -36,22 +36,14 @@ _CLOCK: Final = re.compile(
 )
 # A uuid as str(uuid.UUID) writes it.
 _UUID: Final = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
-# The random ids that tests' texts carry (#815). Two shapes say what they are wherever they sit,
-# each as a whole token (no letter, digit or underscore glued to it): a uuid (row ids, tip ids)
-# and a Stripe id of the prefixes the fakes use, which add random hex to it
-# (pi_probe273a2<hex>, tr_probe68<n><hex>).
-_UUID_OR_STRIPE_ID: Final = (
+# The random ids that say what they are, wherever they sit (#815, #827), each as a whole token
+# (no letter, digit or underscore glued to it): a uuid (row ids, tip ids) and a Stripe id of the
+# prefixes the fakes use, which add random hex to it (pi_probe273a2<hex>, tr_probe68<n><hex>).
+_SELF_IDENTIFYING_ID: Final = re.compile(
+    r"(?<![0-9A-Za-z_])(?:"
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"|(?:acct|ch|cus|cuss|ek|evt|pi|pm|re|req|seti|tr)_[0-9A-Za-z_]+"
-)
-_SELF_IDENTIFYING_ID: Final = re.compile(
-    rf"(?<![0-9A-Za-z_])(?:{_UUID_OR_STRIPE_ID})(?![0-9A-Za-z_])"
-)
-# A whole JSON string that is an id: one of those, or 32 or 16 hex digits with a letter in them
-# (a request id, an ARQ job id, a Sentry event, trace or span id). A decimal run is a number,
-# whatever its length (#827).
-_ID_VALUE: Final = re.compile(
-    rf"(?:{_UUID_OR_STRIPE_ID}|(?=[0-9]*[a-f])(?:[0-9a-f]{{32}}|[0-9a-f]{{16}}))"
+    r")(?![0-9A-Za-z_])"
 )
 
 
@@ -87,80 +79,32 @@ def log_fields(records: list[logging.LogRecord]) -> list[str]:
     )
 
 
-def without_random_ids(text: str) -> str:
-    """`text` with each uuid and fake Stripe id replaced by `<id>`: the ids that say what they
-    are. Nothing else is taken out, a hex run included: in free text it is data (#827)."""
+def without_random_ids(text: str, ignore: Iterable[str] = ()) -> str:
+    """`text` with each id it is known to carry replaced by `<id>`, each as a whole token (no
+    letter, digit or underscore glued to it): every exact string in `ignore` (an id the test
+    itself knows: a request id read from the response, a job id it made), then every uuid and
+    fake Stripe id. Nothing else is taken out: hex, JSON and key names are all data (#827)."""
+    if isinstance(ignore, str):
+        raise TypeError("ignore takes a list of exact ids, not one string")
+    for known in ignore:
+        if not known:
+            raise ValueError("an empty ignore entry names no id")
+        text = re.sub(rf"(?<![0-9A-Za-z_]){re.escape(known)}(?![0-9A-Za-z_])", "<id>", text)
     return _SELF_IDENTIFYING_ID.sub("<id>", text)
 
 
-def names_an_id(key: str) -> bool:
-    """Whether a JSON key, the whole of it, names an id: `id`, or a name ending in _id or -id, in
-    any case (request_id, trace_id, X-Request-ID). Never a key that merely holds one ("amount
-    id", "price.id", "paid")."""
-    folded = key.lower()
-    return folded == "id" or folded.endswith(("_id", "-id"))
+def mentions_number(text: str, number: int | str, *, ignore: Iterable[str] = ()) -> bool:
+    """Whether `text` (a log line, a response body, any text) carries `number`: its digits with no
+    digit on either side (amount=1250, amount=1250USD, /amount-1250, USD1250, -1250, 1250.5).
 
-
-class _NotJson:
-    pass
-
-
-_NOT_JSON: Final = _NotJson()
-
-
-def _parsed(text: str) -> object:
-    """`text` as JSON, its numbers kept as their own digits; _NOT_JSON when it is no JSON."""
-    try:
-        return json.loads(text, parse_int=str, parse_float=str, parse_constant=str)
-    except ValueError:
-        return _NOT_JSON
-
-
-def _searched_values(value: object) -> Iterator[str]:
-    """Every key and every value of parsed JSON, at any depth, except one value: a string that is
-    a whole id (_ID_VALUE) right under a key that names one (names_an_id). A string's content is
-    never read as keys: `{"detail": "request_id=..."}` is a detail. Numbers are always there."""
-    if isinstance(value, dict):
-        for key, item in value.items():
-            yield key
-            if not (isinstance(item, str) and names_an_id(key) and _ID_VALUE.fullmatch(item)):
-                yield from _searched_values(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _searched_values(item)
-    elif value is not None:
-        yield str(value)
-
-
-def _searched_texts(text: str) -> Iterator[str]:
-    """What a leak check reads in `text`: a JSON document's keys and values (_searched_values),
-    each line of JSON lines (a log, a Sentry envelope) the same way, any other line as it is."""
-    whole = _parsed(text)
-    if whole is not _NOT_JSON:
-        yield from _searched_values(whole)
-        return
-    for line in text.splitlines():
-        parsed = _parsed(line)
-        if parsed is _NOT_JSON:
-            yield line
-        else:
-            yield from _searched_values(parsed)
-
-
-def mentions_number(text: str, number: int | str) -> bool:
-    """Whether `text` (a log line, a response body, JSON or not) carries `number`: its digits with
-    no digit on either side (amount=1250, amount=1250USD, /amount-1250, USD1250, -1250, 1250.5).
-
-    Random ids are taken out first, and nothing else (#815, #827):
-    - in JSON (a whole document or JSON lines), the value of a key that names an id when that
-      value is a whole id: a uuid, a fake Stripe id, or 32 or 16 hex digits with a letter;
-    - everywhere, uuids and fake Stripe ids (without_random_ids).
-    So the number is found at any length, as a JSON number too, and so is hex that holds it
-    anywhere else: a detail, a message, or free text such as `request_id=<hex>`. A longer number
-    (12500, 11250) is another number, and so is a microsecond fraction that holds it (.987650).
-    A string is a number written with its leading zeros, as a ZIP is ("00001")."""
+    The text is read as it is, never parsed (#815, #827). Only ids are taken out first
+    (without_random_ids): uuids and fake Stripe ids, and the exact ids in `ignore`. A random hex
+    id (a request, event, trace or span id) is counted unless the test passes it in `ignore`.
+    So the number is found at any length, under any key, and as many times as it is written. A
+    longer number (12500, 11250) is another number, and so is a microsecond fraction that holds
+    it (.987650). A string is a number written with its leading zeros, as a ZIP is ("00001")."""
     needle = re.compile(rf"(?<!\d){re.escape(str(number))}(?!\d)")
-    return any(needle.search(without_random_ids(part)) for part in _searched_texts(text))
+    return needle.search(without_random_ids(text, ignore)) is not None
 
 
 # Timed runs per measurement: a busy test machine can stall one run; backtracking would make
