@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PAGE_WIDTH } from "@/components/panel/detail";
 import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar, path } = vi.hoisted(() => ({
@@ -103,7 +104,11 @@ describe("the panel shell", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(html.match(/<main /g)).toHaveLength(1);
     expect(html.match(/<header /g)).toHaveLength(1);
-    expect(html).toMatch(/<main id="panel-main" tabindex="-1"[^>]*>page<\/main>/);
+    // The page sits in the one centred width every panel page has, bigger on a wide screen.
+    expect(html).toMatch(
+      /<main id="panel-main" tabindex="-1" class="flex-1 py-6 outline-none md:py-8"><div data-panel-page="true" class="([^"]*)">page<\/div><\/main>/,
+    );
+    expect(/<div data-panel-page="true" class="([^"]*)">page/.exec(html)?.[1]).toBe(PAGE_WIDTH);
     expect(html).toMatch(/<a href="#panel-main"[^>]*>Skip to content<\/a>/);
     expect(html).toMatch(/<nav aria-label="Panel"/);
     // The frame carries the language, the panel's motion scope and the site's font.
@@ -362,6 +367,75 @@ describe("NavBadge", () => {
     expect(html).toContain('<span class="sr-only">1250 due today</span>');
     // Amber is a fill, with ink on it.
     expect(html).toMatch(/class="[^"]*\bbg-panel-warning\b[^"]*\btext-panel-ink\b/);
+  });
+});
+
+/** Every page's and kit part's source (not the tests), by its file name. */
+function panelSources(): [string, string][] {
+  const sources: [string, string][] = [];
+  for (const root of [
+    new URL("./", import.meta.url),
+    new URL("../../../components/panel/", import.meta.url),
+  ]) {
+    for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      if (!/\.tsx?$/.test(name) || /\.test\.tsx?$/.test(name)) continue;
+      sources.push([name, readFileSync(new URL(name.replaceAll("\\", "/"), root), "utf8")]);
+    }
+  }
+  return sources;
+}
+
+/** A class's variants and its utility: `lg:w-[32rem]` is `["lg"]` and `w-[32rem]`. */
+function variantsOf(token: string): [string[], string] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < token.length; index += 1) {
+    if (token[index] === "[") depth += 1;
+    if (token[index] === "]") depth -= 1;
+    if (token[index] === ":" && depth === 0) {
+      parts.push(token.slice(start, index));
+      start = index + 1;
+    }
+  }
+  return [parts, token.slice(start)];
+}
+
+describe("every panel page's width", () => {
+  // The layout gives every page one centred width (`PAGE_WIDTH`); a page that capped its own
+  // root again would sit narrower than its neighbours, against the sidebar.
+  it("is the layout's alone: no page or kit part caps itself at a fixed column", () => {
+    const capped = panelSources()
+      .filter(([, source]) => /\bmax-w-(3xl|4xl|5xl|6xl|7xl)\b/.test(source))
+      .map(([name]) => name);
+    expect(capped).toEqual([]);
+  });
+
+  // From 1440 px a page is a step bigger (theme/panel.css, "Wide screens"): its spacing and type
+  // steps grow, a rem or a px does not. A column, a gap or a margin sized in either would stay
+  // put while the text in it grew, and wrap or crowd it.
+  it("sizes nothing that applies from 1440 px in rem or px, so all of it grows with the page", () => {
+    const fixed: string[] = [];
+    for (const [name, source] of panelSources()) {
+      for (const token of source.split(/[\s"'`]+/)) {
+        if (!/\[[^\]]*\d(\.\d+)?(rem|px)/.test(token)) continue;
+        const [variants, utility] = variantsOf(token);
+        // Never on a wide screen: a phone's or a tablet's own size.
+        if (variants.includes("max-lg")) continue;
+        // A shadow is drawn outside its box and takes no room.
+        if (utility.startsWith("shadow-")) continue;
+        // The top bar is outside the page and keeps its height: what sits under it says so.
+        if (utility === "top-[3.5rem]") continue;
+        // A margin against the window, not a size in the page.
+        const left = utility.replace(/calc\(100(%|vw|dvh)-[\d.]+(rem|px)\)/g, "");
+        if (!/\d(\.\d+)?(rem|px)/.test(left)) continue;
+        // A track from 1024 px that the same frame replaces from 1280 px.
+        const kind = utility.slice(0, utility.indexOf("-["));
+        if (variants.join(":") === "lg" && source.includes(`xl:${kind}-`)) continue;
+        fixed.push(`${name}: ${token}`);
+      }
+    }
+    expect(fixed).toEqual([]);
   });
 });
 

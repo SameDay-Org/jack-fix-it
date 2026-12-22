@@ -326,8 +326,8 @@ them idempotent: they can run twice.
   requests, then the user's row FOR UPDATE (a payment's order); the checks read each stage
   before the next. A request the account sent before the deletion may still write after its
   commit: the worker erases the account again after `ACCOUNT_DELETION_SETTLE_SECONDS`. Kept
-  untouched: jobs, payments, transfers, refunds, cancellations, disputes, reviews, quotes and the
-  audit log. The shared name readers (`UserService.public_names`, `first_names`, `legal_name`)
+  untouched: jobs, payments, transfers, refunds, cancellations, disputes, reviews, quotes, the
+  pros' fee tiers (`pro_fee_tiers`: numbers and dates only, #611) and the audit log. The shared name readers (`UserService.public_names`, `first_names`, `legal_name`)
   show "Deleted user", and a deleted pro is never hireable. The files' rows go at once; the
   worker deletes the files from storage (those rows named, and every other upload under
   `u/<user id>/` but the job and dispute photos; the last pass comes after the upload URLs'
@@ -468,10 +468,17 @@ them idempotent: they can run twice.
   address); any other peer, a missing header or a value that is no address keeps the socket's, and
   the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
   a route: use `client_ip`. The trust model: `docs/railway.md`. The "trusts every address" guard
-  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817); it never
+  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817), with the space no peer
+  connects from (`224.0.0.0/3`, `::ffff:0:0/96`, `ff00::/8`) counted as covered (#822); it never
   refuses a routable network, since the edge's range may be public. `client_ip` and the web
   service's forwarded visitor (`web_service.visitor_ip`) are bucket KEYS (`rate_limit.bucket_ip`):
   an IPv6 client is its /64, an IPv4 one its address; never store them as the client's address.
+  **APP_ENV on Railway (#812):** `Settings` refuses to start when any Railway variable
+  (`config.RAILWAY_MARKERS`) is set and APP_ENV is absent (`model_fields_set`, so the env or a
+  `.env` both count): an absent one is `development` and would skip every staging/production
+  check. It covers the api, the worker, alembic and the scripts (they all build `Settings`);
+  nothing else was changed, and a machine with no Railway variable keeps the `development`
+  default.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
@@ -514,7 +521,8 @@ them idempotent: they can run twice.
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
-  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10, kept below the cap on all staff, #823): 429
+  `ticket_reply_limit` / `staff_reply_limit`,
   exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
   commit, so one staff member's sends count and insert one at a time across tickets). All staff
   together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429
@@ -534,6 +542,21 @@ them idempotent: they can run twice.
   replies on the user's tickets (`support.erasure`); no foreign key cascades. It updates the
   tickets FIRST and deletes the replies after (#818): a reply in flight holds its ticket's row
   lock, so the UPDATE waits for it and the DELETE then finds it.
+
+## Platform fee (#611)
+
+The platform's take rate is per pro and fixed on the quote. `PlatformFeeService.rate_for(pro_id)`
+(`fees/service.py`) is the one answer: the flat `platform_take_rate_bps` while the setting
+`platform_fee_tiers_enabled` is not exactly `true` (seeded `false`; anything else reads as off and
+logs `setting_invalid`, the key only); with it on, the pro's `pro_fee_tiers` row for the current
+UTC month, else the previous month's, never above the base; no row or a NULL tier is the base. A
+malformed base raises `SettingMalformedError` (503) with the switch on or off. The opportunity
+detail's `take_rate_bps` and the quote use it; the quote stores it in `quotes.take_rate_bps` when
+it is created, and the payment uses that stored rate and never reads the setting again. Only a
+quote without one (made before #611, or by the API still running during its deploy) reads the
+current `platform_take_rate_bps`. `pro_fee_tiers` is only written by a later part (the monthly
+recompute); `split_amount` is still the only split. Other modules reach the fees through the
+service only.
 
 ## Stripe webhooks (#40, #280)
 

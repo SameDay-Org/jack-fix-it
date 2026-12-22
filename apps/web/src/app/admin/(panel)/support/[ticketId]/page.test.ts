@@ -109,6 +109,10 @@ describe("support ticket page", () => {
     );
     expect(html).toContain("&lt;b&gt;please&lt;/b&gt;");
     expect(page).toContain("whitespace-pre-wrap");
+    // A readable width once the page is wide (max-w-prose from 1280 px).
+    expect(html).toMatch(
+      /<p class="[^"]*\bxl:max-w-prose\b[^"]*">The app froze on the payment step/,
+    );
     expect(pressed(page)).toEqual({ Open: "false", "In progress": "true", Closed: "false" });
     // No button is disabled (the focus never lands on a dead control): the pressed one
     // submits nothing, the others submit their status.

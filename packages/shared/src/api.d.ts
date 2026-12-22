@@ -5206,7 +5206,7 @@ export interface components {
             media_pending: number;
             /**
              * Take Rate Bps
-             * @description The platform's take rate in basis points (1500 = 15%), for the quote form's live 'you'll receive' preview only: the quote's response carries the amounts that count.
+             * @description The rate this pro's quote would be charged at now, in basis points (1500 = 15%), for the quote form's live 'you'll receive' preview only: the quote's response carries the amounts that count.
              * @example 1500
              */
             take_rate_bps: number;

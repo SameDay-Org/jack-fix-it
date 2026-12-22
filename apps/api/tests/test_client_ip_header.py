@@ -307,6 +307,71 @@ async def test_a_zone_id_in_the_header_of_the_edge_is_one_bucket_not_a_new_key()
     assert await seen(EDGE, {HEADER: "fe80::1%" + "z" * 4000}) == "fe80::/64"
 
 
+# ---- #822: what the middleware writes to the scope, and who counts as a trusted peer ----
+
+
+async def scope_client_of(
+    peer: str, headers: dict[str, str] | None = None, *, forwarded_allow_ips: str = EDGE_RANGE
+) -> str:
+    """The `scope["client"]` host the application behind the middleware sees (not a bucket key)."""
+    wrapped = ClientIpHeaderMiddleware(
+        echo_client, header=HEADER, forwarded_allow_ips=forwarded_allow_ips
+    )
+    transport = httpx.ASGITransport(app=wrapped, client=(peer, 40_000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        return (await client.get("/ip", headers=headers)).text
+
+
+@pytest.mark.parametrize(
+    ("value", "address"),
+    [
+        ("2001:db8:1:2::ffff", "2001:db8:1:2::ffff"),
+        ("2001:0DB8:0:0:0:0:0:7", "2001:db8::7"),
+        ("fe80::1%eth0", "fe80::1"),
+        (f"::ffff:{VISITOR}", VISITOR),
+        (VISITOR, VISITOR),
+    ],
+)
+async def test_the_scope_keeps_the_exact_address_never_its_64_bucket(
+    value: str, address: str
+) -> None:
+    """The bucket is made where the limit reads the address (`rate_limit.bucket_ip`): the scope
+    holds the client's address, which logs and every other reader may need exactly."""
+    assert await scope_client_of(EDGE, {HEADER: value}) == address
+
+
+async def test_a_trusted_peer_is_matched_exactly_not_by_its_64() -> None:
+    """One host in the list does not make its whole /64 trusted: a neighbour in that /64 is a
+    direct caller, so its header is ignored and its own address stays."""
+    allowed = "2001:db8:1:2::1"
+    assert (
+        await scope_client_of("2001:db8:1:2::1", {HEADER: VISITOR}, forwarded_allow_ips=allowed)
+        == VISITOR
+    )
+    assert (
+        await scope_client_of("2001:db8:1:2::2", {HEADER: VISITOR}, forwarded_allow_ips=allowed)
+        == "2001:db8:1:2::2"
+    )
+    assert (
+        await scope_client_of(
+            "2001:db8:1:2:ffff::1", {HEADER: VISITOR}, forwarded_allow_ips=allowed
+        )
+        == "2001:db8:1:2:ffff::1"
+    )
+
+
+def test_trusted_peers_match_an_address_or_a_network_exactly() -> None:
+    peers = TrustedPeers("2001:db8:1:2::1, 2001:db8:5::/48, 100.64.3.9")
+    assert peers.trusts("2001:db8:1:2::1")
+    assert not peers.trusts("2001:db8:1:2::2")  # same /64, not in the list
+    assert not peers.trusts("2001:db8:1:3::1")  # the next /64
+    assert peers.trusts("2001:db8:5:ffff::1")  # inside the listed /48
+    assert not peers.trusts("2001:db8:6::1")
+    assert peers.trusts("100.64.3.9")
+    assert not peers.trusts("100.64.3.10")
+    assert peers.trusts("::ffff:100.64.3.9")  # IPv4 on the dual-stack socket
+
+
 class Ticking:
     """A clock the test moves."""
 

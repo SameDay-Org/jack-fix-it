@@ -11,6 +11,7 @@ missing or invalid row means depends on the setting:
 | `quote_max_amount_cents`     | 1..int4 max | None: no cap          | SettingMalformedError |
 | `quote_max_duration_minutes` | 1..int4 max | None: no cap          | SettingMalformedError |
 | `platform_take_rate_bps`     | 0..10000    | the default, 1500     | SettingMalformedError |
+| `platform_fee_tiers_enabled` | JSON bool   | false (seeded false)  | false                 |
 
 The quote TTL has no default in code: on None the caller refuses to act (not_configured). An
 optional limit is read with `optional_positive_int`: absent means not set (the int4 column
@@ -22,6 +23,10 @@ The take rate (Cesar, 2026-10-29: 15%, the platform absorbs Stripe's card fee) i
 an absent row reads as the default without a log, so an admin's row overrides it. A present
 value outside 0..10000 (or not an int) is never read as 0 or as the default: it raises
 SettingMalformedError, like a malformed cap.
+
+The fee tiers' switch (#611, `platform_fee_tiers_enabled`) is a JSON boolean, seeded false: while
+it is not true every pro pays the flat take rate. Anything that is not exactly true or false
+(a string, a number, null, an object) reads as false and logs `setting_invalid` with the key only.
 """
 
 import logging
@@ -49,6 +54,7 @@ _POSITIVE_INT4: Final = range(1, INT4_MAX + 1)
 PLATFORM_TAKE_RATE_BPS: Final = "platform_take_rate_bps"
 PLATFORM_TAKE_RATE_BPS_DEFAULT: Final = 1500
 PLATFORM_TAKE_RATE_BPS_ALLOWED: Final = range(0, 10_001)
+PLATFORM_FEE_TIERS_ENABLED: Final = "platform_fee_tiers_enabled"
 
 
 class SettingsService:
@@ -85,6 +91,17 @@ class SettingsService:
             return row.value
         logger.warning("setting_invalid", extra={"key": PLATFORM_TAKE_RATE_BPS})
         raise SettingMalformedError(PLATFORM_TAKE_RATE_BPS)
+
+    async def platform_fee_tiers_enabled(self) -> bool:
+        """Whether per-pro fee tiers apply (#611): false when the row is absent (nothing logged)
+        and for any value that is not a JSON boolean (`setting_invalid`, the key only)."""
+        row = await self._settings.get(PLATFORM_FEE_TIERS_ENABLED)
+        if row is None:
+            return False
+        if type(row.value) is bool:
+            return row.value
+        logger.warning("setting_invalid", extra={"key": PLATFORM_FEE_TIERS_ENABLED})
+        return False
 
     async def optional_positive_int(self, key: str) -> int | None:
         """An optional setting from 1 to the int4 maximum, such as a cap: None when its row is

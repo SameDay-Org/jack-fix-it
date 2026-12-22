@@ -8,13 +8,31 @@ vi.mock("next/link", () => ({
   default: (props: AnchorHTMLAttributes<HTMLAnchorElement>) => createElement("a", props),
 }));
 
-import { BackLink, KeyFact, Nothing, Section } from "./detail";
+import { BackLink, KeyFact, Nothing, PAGE, PAGE_WIDTH, Section } from "./detail";
 import { PageHeader } from "./page-header";
 
 // The kit's frame of a record's page (detail.tsx), and the page heading it hands the focus to.
 const html = renderToStaticMarkup;
 const classesOf = (markup: string): string[] =>
   /class="([^"]*)"/.exec(markup)?.[1].split(" ") ?? [];
+
+describe("the panel's page width (PAGE_WIDTH)", () => {
+  it("is centred, as wide as the area beside the sidebar up to 1680 px, its margins growing", () => {
+    // 420 spacing steps: 1680 px, and bigger with the page on a wide screen.
+    expect(PAGE_WIDTH.split(" ")).toEqual(
+      expect.arrayContaining(["mx-auto", "w-full", "max-w-420"]),
+    );
+    // 16 px on a phone and 32 px from 768 px, as the panel's margins always were; then wider from
+    // 1440 px and 1920 px, the steps where the page itself grows (theme/panel.css).
+    expect(PAGE_WIDTH.split(" ")).toEqual(
+      expect.arrayContaining(["px-4", "md:px-8", "min-[90rem]:px-12", "min-[120rem]:px-16"]),
+    );
+  });
+
+  it("leaves a record's page uncapped: the width is the layout's", () => {
+    expect(PAGE.split(" ").filter((name) => name.startsWith("max-w-"))).toEqual([]);
+  });
+});
 
 describe("a record's page (detail)", () => {
   it("draws a part as a section named by its own heading, with its one sentence", () => {

@@ -93,7 +93,8 @@ describe("dispute page", () => {
     expect(page).toContain("The customer's report");
     expect(page).toContain("The pro's reply");
     expect(page).toContain(REPLY);
-    expect(page).toMatch(/whitespace-pre-wrap">The tap still leaks.\n</);
+    // Read at a readable width once the page is wide (max-w-prose from 1280 px).
+    expect(page).toMatch(/whitespace-pre-wrap xl:max-w-prose">The tap still leaks.\n</);
   });
 
   it("says Deleted user for a deleted customer or pro (#97)", async () => {
@@ -309,6 +310,7 @@ describe("dispute page", () => {
     expect(resolution).toMatch(/<dt[^>]*>Released to the pro<\/dt><dd[^>]*>\$45.50</);
     expect(resolution).toMatch(/<dt[^>]*>Refunded to the customer<\/dt><dd[^>]*>\$72.20</);
     expect(resolution).toContain("Half the job was done.\n<i>checked photos</i>");
+    expect(resolution).toMatch(/<p class="[^"]*\bxl:max-w-prose\b[^"]*">Half the job was done/);
     expect(await markup()).toContain("&lt;i&gt;checked photos&lt;/i&gt;");
     expect(page).not.toContain("Review the decision");
   });

@@ -188,7 +188,12 @@ describe("the request card's layout", () => {
 
     const columns = doc.querySelector('[data-part="columns"]');
     expect(classes(columns)).toEqual(
-      expect.arrayContaining(["flex", "flex-col", "xl:grid", "xl:grid-cols-[minmax(0,1fr)_20rem]"]),
+      expect.arrayContaining([
+        "flex",
+        "flex-col",
+        "xl:grid",
+        "xl:grid-cols-[minmax(0,1fr)_--spacing(80)]",
+      ]),
     );
     // One column under 1280 px, in the order of the markup: the actions, the customer and the
     // holder, then the record's parts.

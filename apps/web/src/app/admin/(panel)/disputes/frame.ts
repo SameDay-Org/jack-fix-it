@@ -11,6 +11,6 @@
  * 1280 px (Spanish ones with four figures, 198 px, in 200) and on two under that.
  */
 export const FACTS =
-  "flex flex-wrap items-center gap-x-4 gap-y-2 lg:grid lg:w-[32rem] lg:grid-cols-[minmax(0,1fr)_12.5rem_9rem] lg:gap-3 xl:w-[36rem] xl:grid-cols-[minmax(0,1fr)_12.5rem_12.5rem] xl:gap-4";
+  "flex flex-wrap items-center gap-x-4 gap-y-2 lg:grid lg:w-[32rem] lg:grid-cols-[minmax(0,1fr)_12.5rem_9rem] lg:gap-3 xl:w-144 xl:grid-cols-[minmax(0,1fr)_--spacing(50)_--spacing(50)] xl:gap-4";
 /** The money's column: its figures line up on the right. */
 export const FACT_MONEY = "lg:text-right";

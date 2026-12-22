@@ -39,6 +39,7 @@ from app.modules.dispatch.schemas import (
     OpportunityPage,
     OpportunitySummary,
 )
+from app.modules.fees.service import PlatformFeeService
 from app.modules.pros.service import ProService
 from app.modules.requests.errors import InvalidRequestError
 from app.modules.requests.media_copies import SAFE_KEY_PREFIX
@@ -74,6 +75,7 @@ class OpportunityService:
         self._categories = CategoryService(session)
         self._pros = ProService(session)
         self._settings = SettingsService(session)
+        self._fees = PlatformFeeService(session)
         self._storage = storage
         self._config = config
 
@@ -132,8 +134,8 @@ class OpportunityService:
         if dispatch is None or view is None or pro_id is None:
             raise NotFoundError
         # Before any write: a malformed rate or cap (503, logged by the settings service) marks
-        # nothing.
-        take_rate_bps = await self._settings.platform_take_rate_bps()
+        # nothing. The rate is this pro's own (#611), the one a quote would be created at now.
+        take_rate_bps = await self._fees.rate_for(pro_id)
         quote_max_amount_cents = await self._settings.quote_max_amount_cents()
         quote_max_duration_minutes = await self._settings.quote_max_duration_minutes()
         first_view = await self._dispatches.mark_viewed(dispatch.id, datetime.now(UTC))

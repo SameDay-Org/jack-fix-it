@@ -54,8 +54,28 @@ A 4 px grid, and in practice six steps of it:
 | 32   | `8`      | The page gutter from 768 px                                   |
 
 Inside a component the steps are 4, 8 and 12; between components, 16 and 24. The only values off
-the grid are the skeleton lines' (10 px tall with 3 px above and below), which exist to occupy
-exactly a 16 px line of text.
+the grid are the skeleton lines' (10 px tall with 3 px above and below, `my-0.75`), which exist to
+occupy exactly a 16 px line of text, and grow with it on a wide screen.
+
+### The page's width, and a wide screen
+
+Every page sits in one box the layout draws around it (`PAGE_WIDTH`, `components/panel/detail.tsx`):
+centred in the area beside the sidebar, as wide as that area up to 1680 px (`max-w-420`, which
+grows with the page on a wide screen, below), with a gutter of
+16 px on a phone, 32 px from 768 px, 48 px from 1440 px and 64 px from 1920 px (both a step bigger
+with the page, below). A page never caps
+its own root (`max-w-3xl` … `max-w-7xl`). A long message (a ticket's, a dispute's report, reply
+or note) keeps a readable width inside it: `xl:max-w-prose`.
+
+From 1440 px everything in that box is one step bigger (×1.0625), and again from 1920 px
+(×1.125): the box redefines the spacing step and every type step (theme/panel.css, "Wide
+screens"), so text, paddings, row heights, controls and icons grow together, and a loading view
+with them. The sidebar and the top bar are outside the box and keep their size, so a sticky part
+that stays under the top bar keeps `top-[3.5rem]`, not a spacing step. A column fixed in a
+frame is a spacing step too (`w-144`, `--spacing(50)` in a grid), never a `rem`, or its text
+would outgrow it. Not from 1280 px: there a page already fills the area beside the sidebar, no wider than at 1279 px,
+and a bigger step or a wider gutter would take the room its columns need. Under 1440 px none of
+this applies.
 
 ## Color
 
@@ -456,7 +476,7 @@ A loading view is its page's frame, at any width:
 ```tsx
 export default async function Loading() {
   return (
-    <div aria-busy="true" className="flex max-w-6xl flex-col gap-6">
+    <div aria-busy="true" className="flex flex-col gap-6">
       <PageHeader title={t("admin.disputes.title")} description={t("admin.disputes.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.disputes.loading")}

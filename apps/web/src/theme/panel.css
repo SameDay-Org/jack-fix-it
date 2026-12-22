@@ -127,6 +127,38 @@
 }
 
 /*
+ * Wide screens: a page is one step bigger from 1440 px and again from 1920 px. The page's box
+ * (`PAGE_WIDTH` in components/panel/detail.tsx, marked `data-panel-page`) sets the spacing and
+ * type steps every utility reads, so its text, paddings, heights, gaps and icons grow together
+ * and its loading view grows with it. The sidebar and the top bar are outside the box and keep
+ * their size. Not from 1280 px: there a page already fills the area beside the sidebar, no wider
+ * than at 1279 px, and a bigger step would take the room its columns need (a date in the request
+ * card's key facts wrapped and moved the page). From 1440 px a page has more room for its text
+ * than it had at 1280 px. The page's gutters grow at the same two widths (PAGE_WIDTH). Under
+ * 1440 px nothing here applies.
+ */
+@media (width >= 90rem) {
+  [data-panel-page] {
+    --panel-scale: 1.0625;
+    --spacing: calc(0.25rem * var(--panel-scale));
+    --text-xs: calc(0.75rem * var(--panel-scale));
+    --text-sm: calc(0.875rem * var(--panel-scale));
+    --text-base: calc(1rem * var(--panel-scale));
+    --text-lg: calc(1.125rem * var(--panel-scale));
+    --text-xl: calc(1.25rem * var(--panel-scale));
+    --text-2xl: calc(1.5rem * var(--panel-scale));
+    --text-3xl: calc(1.875rem * var(--panel-scale));
+    --text-4xl: calc(2.25rem * var(--panel-scale));
+    font-size: var(--text-base);
+  }
+}
+@media (width >= 120rem) {
+  [data-panel-page] {
+    --panel-scale: 1.125;
+  }
+}
+
+/*
  * Reduce Motion: every change inside the panel is instant. One rule for the whole panel, so a
  * component cannot forget it; nothing in the panel waits for an animation to end.
  */

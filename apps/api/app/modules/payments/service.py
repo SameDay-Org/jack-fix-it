@@ -21,8 +21,10 @@ PaymentIntent closed; #61 reopened the quote) stays as history, and accepting th
 again makes a new row, with its own id, idempotency key and PaymentIntent; a partial unique
 index on quote_id (status <> 'canceled') keeps a quote to one live payment. Every amount is
 computed here from database values (AGENTS.md "Money"): the quote's amount; the platform's fee
-and the pro's payout from app.money.split_amount at the current take rate (settings
-platform_take_rate_bps; a malformed value is 503 not_configured, never a fee of 0); the tax, 0
+and the pro's payout from app.money.split_amount at the take rate fixed on the quote when it
+was created (#611; never read again, so a setting or tier change after the quote changes
+nothing), or, for a quote without one, at the current take rate (settings platform_take_rate_bps;
+a malformed value is 503 not_configured, never a fee of 0); the tax, 0
 in the MVP (Cesar, 2026-11-06; to confirm with the accountant before launch); the customer's
 total, amount plus tax. It is committed before any Stripe call, with the id its idempotency key
 derives from, so a lost answer leaves a row the retry sends the same key for (the #279 lesson),
@@ -116,7 +118,7 @@ from app.modules.payments.repository import PaymentRepository
 from app.modules.payments.schemas import PaymentSheetOut
 from app.modules.payouts.errors import PaymentsProviderError, PaymentsUnavailableError
 from app.modules.pros.service import ProService
-from app.modules.quotes.service import QuoteReader
+from app.modules.quotes.service import LockedQuote, QuoteReader
 from app.modules.requests.service import CustomerRequestReader
 from app.modules.requests.state_machine import RequestStateMachine, RequestStatus
 from app.modules.settings.errors import SettingMalformedError
@@ -323,7 +325,7 @@ class PaymentService:
             raise ProNotHireableError
         created = payment is None
         if payment is None:
-            take_rate_bps = await self._take_rate_bps()
+            take_rate_bps = await self._take_rate_bps(quote)
             split = split_amount(quote.amount_cents, take_rate_bps)
             payment = await self._payments.add(
                 Payment(
@@ -597,7 +599,12 @@ class PaymentService:
             )
         return payment
 
-    async def _take_rate_bps(self) -> int:
+    async def _take_rate_bps(self, quote: LockedQuote) -> int:
+        """The rate fixed on the quote when it was created (#611): never read again. A quote
+        without one (made before #611, or by the API still running during its deploy) reads the
+        current setting, as it always did."""
+        if quote.take_rate_bps is not None:
+            return quote.take_rate_bps
         try:
             return await self._settings.platform_take_rate_bps()
         except SettingMalformedError as error:

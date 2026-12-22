@@ -74,14 +74,31 @@ def running_on_railway() -> bool:
     return any(os.environ.get(name, "").strip() for name in RAILWAY_MARKERS)
 
 
+# Address space no peer connects from, added to each family's list BEFORE the cover check (#822):
+# a list that leaves out only this space trusts every peer that can exist, and would otherwise
+# pass ("0.0.0.0/1,128.0.0.0/2,192.0.0.0/3" is everything but multicast and reserved space). Only
+# the check reads them: no list gains a trusted peer.
+_NO_PEER_V4: Final = (ipaddress.IPv4Network("224.0.0.0/3"),)  # multicast and reserved
+_NO_PEER_V6: Final = (
+    ipaddress.IPv6Network("::ffff:0:0/96"),  # IPv4-mapped: a peer on it is read as its IPv4
+    ipaddress.IPv6Network("ff00::/8"),  # multicast
+)
+
+
 def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
     """Whether FORWARDED_ALLOW_IPS trusts every address of a family: `*`, a network of prefix
     length 0, or networks that together cover one (0.0.0.0/1 with 128.0.0.0/1, ::/1 with 8000::/1,
-    #817): the networks of each family are collapsed first, so a union is a /0 as well. A list
-    that covers less than a whole family (a /1 alone, say) is the operator's to judge: the edge's
-    own range may well be public, so nothing here refuses a routable network."""
-    v4: list[ipaddress.IPv4Network] = []
-    v6: list[ipaddress.IPv6Network] = []
+    #817): the networks of each family are collapsed first, so a union is a /0 as well. The space
+    no peer connects from (`_NO_PEER_V4`, `_NO_PEER_V6`) counts as covered, so a list that skips
+    only that space is a /0 too (#822). A list that covers less than a whole family (a /1 alone,
+    say) is the operator's to judge: the edge's own range may well be public, so nothing here
+    refuses a routable network.
+
+    An entry with an IPv6 zone id (`::%eth0/1`) is read as the network without its zone: it can
+    complete a cover, so a list that only covers a family through zoned entries is refused. That
+    over-refusal is the safe direction: a zone names a local interface, never an edge's range."""
+    v4: list[ipaddress.IPv4Network] = list(_NO_PEER_V4)
+    v6: list[ipaddress.IPv6Network] = list(_NO_PEER_V6)
     for entry in (part.strip() for part in forwarded_allow_ips.split(",")):
         if entry == "*":
             return True
@@ -97,6 +114,9 @@ def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
         network.prefixlen == 0 for network in ipaddress.collapse_addresses(v6)
     )
 
+
+# The longest local part of an address (RFC 5321 §4.5.3.1.1).
+SUPPORT_REPLY_TO_LOCAL_MAX: Final = 64
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
@@ -840,13 +860,16 @@ class Settings(BaseSettings):
     # sends per rolling day. Each reply is a real email on the free Resend plan's account.
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
-    support_reply_daily_limit_per_staff: int = Field(default=100, gt=0)
+    # One staff member's share of the day's replies, kept BELOW the cap on all staff together
+    # (`support_reply_daily_cap`, 30): one member, or a stolen staff session, cannot spend the
+    # whole day's cap and block the others. Raise both with the paid Resend plan (#823).
+    support_reply_daily_limit_per_staff: int = Field(default=10, gt=0)
     # The most reply EMAILS, ALL staff together, per rolling day (#818): a first send and every new
     # attempt (a resend, a confirmed resend) each count one; past it the answer is a 429
-    # `support_reply_daily_cap` and no email goes. One staff member's own limit above equals the
-    # free Resend plan's whole daily quota (100), which the password reset codes and the public
-    # form's confirmations share; this cap is what keeps replies below it. Keep it well under the
-    # plan's daily quota less the confirmations' cap, and raise it with the plan.
+    # `support_reply_daily_cap` and no email goes. The free Resend plan sends 100 a day in all,
+    # which the password reset codes and the public form's confirmations share; this cap is what
+    # keeps replies below it. Keep it well under the plan's daily quota less the confirmations'
+    # cap, and above one staff member's limit above; raise it with the plan.
     support_reply_daily_cap: int = Field(default=30, gt=0)
     # An email whose outcome is not known is NEVER sent again by the api: its reply stays
     # `sending`, and once it has been so for this many seconds it counts as `unconfirmed`: the
@@ -940,6 +963,22 @@ class Settings(BaseSettings):
     payouts_status_window_seconds: int = Field(default=600, gt=0)
 
     @model_validator(mode="after")
+    def _app_env_is_set_on_railway(self) -> Self:
+        """A Railway deployment must NAME its environment (#812). An absent APP_ENV is
+        `development`, which skips every "required in staging and production" check (the JWT
+        secret, storage, Twilio, Stripe, the client-IP allowlist...), so a service that lost the
+        variable would start quietly with development defaults. A misspelled value is already an
+        error (the field is a Literal). Runs for every process that builds Settings: the api, the
+        worker, alembic and the scripts. A machine with none of Railway's variables (a developer's,
+        CI) keeps the `development` default. First of the validators, so this is the error shown."""
+        if running_on_railway() and "app_env" not in self.model_fields_set:
+            raise ValueError(
+                "APP_ENV must be set on a Railway deployment (staging or production): "
+                "without it the process runs as development and skips the checks they require"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _a_sending_reply_outlives_its_dispatch(self) -> Self:
         """The invariant that makes a `sending` reply older than the timeout safe to resend: no
         dispatch of it can still be in flight. A dispatch starts within the start limit and the
@@ -975,7 +1014,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _client_ip_header_needs_a_proxy_list(self) -> Self:
         """With CLIENT_IP_HEADER, FORWARDED_ALLOW_IPS names the one thing that may set it. A list
-        that trusts everyone (`*`, 0.0.0.0/0, ::/0) lets any direct caller name its own address:
+        that trusts everyone (`*`, a /0, or networks that together cover a whole family, #817,
+        #822) lets any direct caller name its own address:
         never limited, and able to fill a victim's bucket. Refused where it is public (#762):
         in staging and production, AND on any Railway deployment whatever APP_ENV says (an absent
         APP_ENV is `development`; a value outside the known set is already a startup error, since
@@ -994,14 +1034,18 @@ class Settings(BaseSettings):
     @field_validator("support_reply_to")
     @classmethod
     def _support_reply_to_is_one_address(cls, value: str) -> str:
-        """Exactly ONE plain address (#818): it goes to the provider as the email's Reply-To, so a
-        list ("a@x.com, b@y.com"), a display name ("Support <a@x.com>"), a quoted local part,
-        surrounding whitespace or a line break (a header injection) must stop startup. The
-        message names the setting, never the value."""
+        """Exactly ONE plain ASCII address (#818, #823): it goes to the provider as the email's
+        Reply-To, so a list ("a@x.com, b@y.com"), a display name ("Support <a@x.com>"), a quoted
+        local part, surrounding whitespace or a line break (a header injection) must stop startup;
+        so must a non-ASCII address (a look-alike letter reads as another mailbox) and a local part
+        over 64 characters (RFC 5321). The message names the setting, never the value."""
+        refused = ValueError("SUPPORT_REPLY_TO must be exactly one plain ASCII email address")
+        if not value.isascii() or len(value.rpartition("@")[0]) > SUPPORT_REPLY_TO_LOCAL_MAX:
+            raise refused
         try:
             validate_email(value, check_deliverability=False)
         except EmailNotValidError:
-            raise ValueError("SUPPORT_REPLY_TO must be exactly one plain email address") from None
+            raise refused from None
         return value
 
     @field_validator("database_url")

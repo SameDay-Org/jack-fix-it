@@ -17,8 +17,9 @@ the operator said so. Any caller that connects from an address in the list can n
 address in the header; it is the proxy's job to overwrite it. A caller outside the list (a direct
 caller, and a service on railway.internal only for as long as its addresses stay outside the list:
 Railway publishes no range for them, so check it on staging, docs/railway.md) keeps its socket
-address and its header is ignored. The list must be the edge's range: `*`, 0.0.0.0/0 and ::/0 are
-refused at startup in staging, in production and on any Railway deployment (config.py).
+address and its header is ignored. The list must be the edge's range: a list that trusts every
+address (`*`, a /0, or networks that together cover a whole family, config.py `_trusts_every_peer`)
+is refused at startup in staging, in production and on any Railway deployment.
 X-Forwarded-For is not used here: its entry count and order are unsupported and not guaranteed
 by Railway.
 """

@@ -168,8 +168,10 @@ async def add_quote(
     created_at: datetime = T0,
     scope: str = "Replace the faucet",
     quote_id: uuid.UUID | None = None,
+    take_rate_bps: int | None = None,
 ) -> uuid.UUID:
-    """created_at is set: rows flushed in one transaction would otherwise share now()."""
+    """created_at is set: rows flushed in one transaction would otherwise share now().
+    `take_rate_bps` is the rate fixed on the quote (#611); None is a quote that has none."""
     quote = Quote(
         id=quote_id,
         request_id=request_id,
@@ -181,6 +183,7 @@ async def add_quote(
         expires_at=datetime.now(UTC) + expires_in,
         status=status,
         created_at=created_at,
+        take_rate_bps=take_rate_bps,
     )
     session.add(quote)
     await session.flush()
