@@ -892,6 +892,8 @@ def lock_trail(statements: list[str]) -> list[str]:
             trail.append("users FOR SHARE")
         elif text.startswith("SELECT") and "FROM users" in text and "FOR KEY SHARE" in text:
             trail.append("pro FOR KEY SHARE")
+        elif text.startswith("SELECT") and "FROM staff_invites" in text:
+            trail.append("invites read")
         elif text.startswith("SELECT") and "FROM support_chats" in text:
             trail.append("chat FOR NO KEY UPDATE" if "FOR NO KEY UPDATE" in text else "chat read")
         elif "clock_timestamp()" in text:
@@ -905,7 +907,9 @@ async def test_every_action_locks_in_the_deletions_order_and_reads_the_clock_und
     db_client: httpx.AsyncClient, db_session: AsyncSession, team: Team
 ) -> None:
     """The caller's users row (and a new assignee's) first, then the pro's FOR KEY SHARE, then
-    the chat's FOR NO KEY UPDATE; the clock is read after the chat's lock, then the writes."""
+    the chat's FOR NO KEY UPDATE; the clock is read after the chat's lock, then the writes. The
+    assignee's invites are read after their users row is share-locked: an invite's accept
+    locks that row first (FOR UPDATE), so it went first and is seen, or it waits."""
     at = await clock(db_session)
     [pro] = await pros(db_session, 1)
     chat = await chat_of(db_session, pro, REQUESTED, at=at(0))
@@ -927,12 +931,13 @@ async def test_every_action_locks_in_the_deletions_order_and_reads_the_clock_und
         trails[route] = lock_trail(statements)
 
     assert trails == {
-        "accept": [*locks, *message, *chat_update, *audit],
+        "accept": [locks[0], "invites read", *locks[1:], *message, *chat_update, *audit],
         "send": [*locks, *message, *chat_update, *audit],
         "reassign": [
             "users FOR SHARE",
             "chat read",
             "users FOR SHARE",
+            "invites read",
             "pro FOR KEY SHARE",
             "chat FOR NO KEY UPDATE",
             *chat_update,

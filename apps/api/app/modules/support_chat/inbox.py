@@ -16,9 +16,11 @@ rules are in support_chat.models; the pro's side is support_chat.service.
   member's reading changes nothing in the caller's counts.
 - The summary: the conversations waiting to be accepted (all of them), and the caller's own
   open conversations (assigned to the caller) with an unread message of the pro: the panel's
-  badge and tab title. An admin's count also takes the open conversations whose assignee is no
-  longer an active agent or admin (#736): a deactivated agent keeps their conversations, and
-  only an admin can hand them over, so the pro's next message reaches the admins' badges. One
+  badge and tab title. An admin's count also takes the open conversations whose assignee does
+  not attend chats (#736): no longer an active agent or admin, or an invited account that never
+  accepted its invite (InviteAcceptanceService.never_accepted, the rule a hand-over's target
+  meets in support_chat.actions). A deactivated agent keeps their conversations, and only an
+  admin can hand them over, so the pro's next message reaches the admins' badges. One
   statement.
 - The thread: any conversation, with its messages newest first and the same `cursor` and
   `after` paging as the pro's thread (support_chat.service), each message the pro's or the
@@ -35,9 +37,11 @@ subject, a body or a cursor.
 import uuid
 from collections.abc import Iterable
 
+from sqlalchemy import except_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ForbiddenError, NotFoundError
+from app.modules.staff.service import InviteAcceptanceService
 from app.modules.support_chat.cursors import (
     decode_group_position,
     decode_position,
@@ -101,18 +105,20 @@ class SupportChatInboxService:
 
     async def summary(self, staff: UserAccount) -> SupportChatInboxSummary:
         """The waiting conversations, and the caller's own open ones with an unread message of
-        the pro (an admin's: also those whose assignee is no longer active staff)."""
+        the pro (an admin's: also those whose assignee does not attend chats)."""
         _ensure_staff(staff)
-        active_staff = (
-            UserService.active_ids_of_role(UserRole.AGENT).union(
-                UserService.active_ids_of_role(UserRole.ADMIN)
+        # Who attends chats: the active agents and admins, less the invitees who never accepted.
+        attending = (
+            except_(
+                UserService.active_ids_of_role(UserRole.AGENT).union(
+                    UserService.active_ids_of_role(UserRole.ADMIN)
+                ),
+                InviteAcceptanceService.never_accepted_ids(),
             )
             if staff.role is UserRole.ADMIN
             else None
         )
-        requested, unread_chats = await self._chats.summary_counts(
-            staff.id, active_staff=active_staff
-        )
+        requested, unread_chats = await self._chats.summary_counts(staff.id, attending=attending)
         return SupportChatInboxSummary(requested=requested, unread_chats=unread_chats)
 
     async def thread(

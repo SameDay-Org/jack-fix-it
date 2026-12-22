@@ -311,13 +311,14 @@ class SupportChatRepository:
         self,
         staff_id: uuid.UUID,
         *,
-        active_staff: CompoundSelect[uuid.UUID] | None = None,
+        attending: CompoundSelect[uuid.UUID] | None = None,
     ) -> tuple[int, int]:
         """The inbox's counts, in one statement: the chats waiting to be accepted, and the
         staff member's own open chats (assigned to them) with a message of the pro after their
-        own marker. With `active_staff` (the ids of the active agents and admins, as a
-        statement), also the open chats whose assignee is not among them, with a message of
-        the pro after the staff member's own marker: a deactivated agent's chats (#736)."""
+        own marker. With `attending` (the ids of the staff who attend chats, as a statement),
+        also the open chats whose assignee is not among them, with a message of the pro after
+        the staff member's own marker: a deactivated agent's chats, or an invitee's who never
+        accepted (#736)."""
         marker = SupportChatRead
         waiting = (
             select(func.count())
@@ -343,7 +344,7 @@ class SupportChatRepository:
             .exists()
         )
         unattended = (
-            false() if active_staff is None else SupportChat.assigned_agent_id.not_in(active_staff)
+            false() if attending is None else SupportChat.assigned_agent_id.not_in(attending)
         )
         unread = (
             select(func.count())

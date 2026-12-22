@@ -7,6 +7,10 @@ reads are support_chat.inbox (#735); the pro's side is support_chat.service.
   their token was issued is refused (403), and cannot be until this commits. Each action is
   audited in its own transaction (AuditService.record_staff_action): an audit write that fails
   rolls the action back. One commit per action.
+- Who may be an assignee: an active agent or admin as last committed who is a team member,
+  so not an invited account that never accepted its invite (#722,
+  InviteAcceptanceService.never_accepted): 422 invalid_assignee for the hand-over's target and
+  for an accept by such an account. The inbox's badge reads the same rule (support_chat.inbox).
 - Accept: a `requested` conversation becomes `open`, assigned to the caller, with
   `accepted_at`, the caller's first message and `last_message_at` all at one database clock
   read. The first accept wins: the slower of two reads the conversation open under its lock and
@@ -19,14 +23,16 @@ reads are support_chat.inbox (#735); the pro's side is support_chat.service.
 - Close: the assignee or an admin, only while open (a requested conversation is 409
   support_chat_not_accepted: accept it first, so the pro always gets an answer). Records who
   and when. A closed conversation answers as it is and nothing is written.
-- Hand over: admins only, as last committed; only while open; to an active agent or admin as
-  last committed, read share-locked (422 invalid_assignee otherwise). To the current assignee,
-  it answers as it is and nothing is written.
+- Hand over: admins only, as last committed; only while open; to someone who may be an
+  assignee, read share-locked (422 invalid_assignee otherwise). To the current assignee, it
+  answers as it is and nothing is written.
 
 Lock order, in every action (the account deletion's and the pro's send's, #734):
 1. the caller's users row, FOR SHARE (AuditService.current_staff); for a hand-over, the new
    assignee's next, FOR SHARE. A deactivation (#722) takes the row FOR NO KEY UPDATE and no
-   conversation lock, so it waits for this commit or went first and is seen.
+   conversation lock, so it waits for this commit or went first and is seen; an invite's
+   accept takes it FOR UPDATE before it writes `accepted_at`, so the invite read after this
+   lock is as last committed too.
 2. the conversation's pro's users row, FOR KEY SHARE (UserService.get_current_key_shared), the
    row the account deletion locks first (FOR UPDATE) before its erasure closes the pro's
    conversations: an action that waited for a deletion reads the conversation closed (409),
@@ -52,6 +58,7 @@ from app.db import violated_constraint
 from app.errors import ForbiddenError, NotFoundError
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import ActorNotStaffError, AuditAction, AuditEntity, AuditEntityType
+from app.modules.staff.service import InviteAcceptanceService
 from app.modules.support_chat.errors import (
     InvalidSupportChatAssigneeError,
     InvalidSupportChatInputError,
@@ -84,6 +91,7 @@ class SupportChatActionService:
         self._chats = SupportChatRepository(session)
         self._users = UserService(session)
         self._audit = AuditService(session)
+        self._invites = InviteAcceptanceService(session)
 
     async def accept(
         self, staff: UserAccount, chat_id: uuid.UUID, data: SupportChatMessageIn
@@ -91,6 +99,7 @@ class SupportChatActionService:
         """Opens a requested conversation, assigned to the caller, with their first message;
         audited; one commit."""
         actor = await self._actor(staff)
+        await self._ensure_assignable(actor)  # the chat goes to the caller
         chat = await self._locked(chat_id)
         if chat.status is SupportChatStatus.OPEN:
             raise SupportChatAlreadyAcceptedError
@@ -198,13 +207,7 @@ class SupportChatActionService:
         # The new assignee as last committed, share-locked until this commits (users rows come
         # before the conversation's): one deactivated first is refused, and a deactivation
         # after waits for this commit.
-        target = await self._users.get_current_shared(agent_id)
-        if (
-            target is None
-            or target.role not in _STAFF_ROLES
-            or target.status is not UserStatus.ACTIVE
-        ):
-            raise InvalidSupportChatAssigneeError
+        target = await self._ensure_assignable(await self._users.get_current_shared(agent_id))
         chat = await self._locked(chat_id, pro_user_id=pro_user_id)
         _ensure_open(chat)
         if chat.assigned_agent_id == target.id:
@@ -242,6 +245,21 @@ class SupportChatActionService:
         if actor is None:
             raise ForbiddenError
         return actor
+
+    async def _ensure_assignable(self, account: UserAccount | None) -> UserAccount:
+        """`account` (read share-locked by the caller) may be a chat's assignee: an active agent
+        or admin as last committed, and a team member, so not an invited account that never
+        accepted its invite (#722: its password is one nobody knows). 422 invalid_assignee
+        otherwise."""
+        if (
+            account is None
+            or account.role not in _STAFF_ROLES
+            or account.status is not UserStatus.ACTIVE
+        ):
+            raise InvalidSupportChatAssigneeError
+        if await self._invites.never_accepted([account.id]):
+            raise InvalidSupportChatAssigneeError
+        return account
 
     async def _pro_of(self, chat_id: uuid.UUID) -> uuid.UUID:
         """The conversation's pro, read without a lock (a conversation never changes pro); 404

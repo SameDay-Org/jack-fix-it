@@ -234,9 +234,11 @@ team's writes come with the next piece, which extends this section.
   in the caller's counts, and a staff message is never news. `GET .../summary` answers
   `requested` (every chat waiting) and `unread_chats` (the caller's own open chats, assigned to
   them, with news) in one statement: the panel's badge and tab title. An admin's
-  `unread_chats` also counts the open chats whose assignee is no longer an active agent or
-  admin (#736): a deactivated agent (#722) keeps their chats, and only an admin hands them
-  over, so the pro's next message reaches every admin's badge, not nobody's.
+  `unread_chats` also counts the open chats whose assignee does not attend them (#736): no
+  longer an active agent or admin, or an invitee who never accepted the invite
+  (`InviteAcceptanceService.never_accepted`). A deactivated agent (#722) keeps their chats, and
+  only an admin hands them over, so the pro's next message reaches every admin's badge, not
+  nobody's.
 - **The team's thread and read position (#735).** `GET .../{id}/messages` pages and polls as
   the pro's thread (`cursor`, `after`, `newest_cursor`, `more_after`); each message is `pro` or
   `staff`, a staff one with its writer's first name. `POST .../{id}/read {up_to}` moves the
@@ -255,7 +257,10 @@ team's writes come with the next piece, which extends this section.
   an admin, while open (requested: 409 `support_chat_not_accepted`, so the pro always gets an
   answer); records `closed_by_id` and `closed_at`; a closed chat answers as it is and nothing
   is written. `PATCH .../{id}/assignee {agent_id}`: admins only, while open, to an active agent
-  or admin (422 `invalid_assignee`); to the current assignee nothing is written.
+  or admin (422 `invalid_assignee`); to the current assignee nothing is written. An invitee who
+  never accepted the invite is not a team member yet (#722): never an assignee, so the
+  hand-over to them and their own accept are 422 `invalid_assignee`, the same rule as the
+  badge's.
 - **Who acts, and the lock order (#736).** The caller's role and status are read as last
   committed and share-locked first (`AuditService.current_staff`), never the token's; then a
   new assignee's row (FOR SHARE); then the pro's FOR KEY SHARE; then the chat FOR NO KEY UPDATE
