@@ -12,7 +12,7 @@ from typing import Any, Final
 import httpx
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -157,8 +157,9 @@ def test_the_refusal_names_the_setting_and_not_the_value() -> None:
 
 
 def test_the_per_staff_default_is_10_and_below_the_global_cap() -> None:
-    """#823 N1: one staff member (or a stolen staff session) cannot spend the day's whole cap and
-    block the others. Both stay settings: the paid Resend plan raises them."""
+    """#823 N1: one staff member (or a stolen staff session) cannot spend the day's whole cap
+    alone; startup refuses a limit above the cap (#829). Both stay settings: the paid Resend plan
+    raises them."""
     defaults = make_settings()
 
     assert defaults.support_reply_daily_limit_per_staff == 10
@@ -174,7 +175,9 @@ def test_the_daily_cap_defaults_under_the_free_plans_quota_and_comes_from_settin
     # The free Resend plan sends 100 a day; the public form's confirmations and the reset codes
     # share it, so the replies' cap plus the confirmations' cap stays under it.
     assert defaults.support_reply_daily_cap + defaults.support_public_confirmation_daily_cap < 100
-    assert make_settings(support_reply_daily_cap=7).support_reply_daily_cap == 7
+    # A cap under the per-staff default needs a limit under it too (#829).
+    lowered = make_settings(support_reply_daily_cap=7, support_reply_daily_limit_per_staff=7)
+    assert lowered.support_reply_daily_cap == 7
 
 
 @pytest.mark.parametrize("value", [0, -1])
@@ -335,18 +338,10 @@ async def test_a_staff_members_limit_counts_replies_in_a_window_of_exactly_a_day
     age: timedelta,
     refused: bool,
 ) -> None:
-    """The per-staff count reads the reply rows with the same constant. The global count (audit
-    rows, fresh) stays under its cap, so only the staff limit can refuse."""
-    for _ in range(PER_STAFF):
-        ticket = await visitor_ticket(db_session)
-        await db_session.commit()
-        assert (await reply(db_client, world.agent, ticket.id)).status_code == 201
-    await db_session.execute(
-        update(SupportTicketReply)
-        .where(SupportTicketReply.staff_user_id == world.agent.id)
-        .values(created_at=datetime.now(UTC) - age)
-    )
-    await db_session.commit()
+    """The per-staff count reads the audit rows (#829) with the same constant as the global one.
+    The rows are planted at the age (the audit log is append-only: they cannot be moved). The
+    global count stays under its cap, so only the staff limit can refuse."""
+    await plant_attempts(db_session, world.agent.id, PER_STAFF, age=age)
     fresh = await visitor_ticket(db_session)
     await db_session.commit()
 
@@ -419,7 +414,8 @@ async def test_a_resend_of_a_failed_reply_takes_a_slot(
     assert await attempts_today(db_session) == CAP
     sent_before = len(sender.sent)
 
-    refused = await db_client.post(resend_path, headers=world.agent.headers)
+    # The admin resends it: the agent's own limit (PER_STAFF, used) would refuse them first.
+    refused = await db_client.post(resend_path, headers=world.admin.headers)
 
     assert (refused.status_code, refused.json()["error"]["code"]) == (
         429,

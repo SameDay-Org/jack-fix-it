@@ -334,6 +334,10 @@ async def test_the_limit_counts_each_email_however_it_is_typed(
         {"email": "not-an-email"},
         {"email": ""},
         {"email": "a" * 243 + "@example.com"},  # 255 characters
+        {
+            "email": "\u00fcser@example.com"
+        },  # SMTPUTF8 local part (#829): the provider may refuse it
+        {"email": "j\u0430ck@example.com"},  # a Cyrillic "a": a look-alike, not plain ASCII
         {"email": ...},
         {"message": ""},
         {"message": " \n\t "},
@@ -603,3 +607,13 @@ async def test_when_the_cap_cannot_be_counted_the_ticket_is_stored_and_no_email_
     assert response.status_code == 201
     assert len(await tickets(db_session)) == 1
     assert sender.sent == []
+
+
+async def test_an_ascii_address_with_a_non_ascii_domain_is_still_accepted(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    """#829 is about the part before the @, the one the reply path cannot send to."""
+    response = await db_client.post(PATH, json=body(email="ana.643@exa\u00e9mple.com"))
+
+    assert response.status_code == 201, response.text
+    assert len(await tickets(db_session)) == 1

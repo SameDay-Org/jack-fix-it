@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.modules.addresses.schemas import NO_NUL
 from app.modules.auth.schemas import NormalizedEmail
@@ -46,6 +46,22 @@ AppVersion = Annotated[
     ),
 ]
 
+
+def _ascii_local_part(value: str) -> str:
+    """The part before the @ of a visitor's address is plain ASCII (#829): EmailStr also accepts
+    SMTPUTF8 local parts ("\u00fcser@example.com"), which the email provider may always refuse,
+    and a reply to such a ticket could then never be sent. The same rule SUPPORT_REPLY_TO
+    follows. New tickets only: an existing ticket's address is never re-validated."""
+    if not value.rpartition("@")[0].isascii():
+        raise ValueError(
+            "The part of the address before the @ must use plain letters, digits and symbols "
+            "(no accents or other alphabets)"
+        )
+    return value
+
+
+# The public form's address: a normalized one whose local part is ASCII.
+PublicContactEmail = Annotated[NormalizedEmail, AfterValidator(_ascii_local_part)]
 
 # The public form's honeypot (#643): a field people never see. Bounded so it carries no body of
 # its own.
@@ -92,9 +108,10 @@ class PublicSupportTicketIn(BaseModel):
         description=f"Who is writing, trimmed: 1 to {CONTACT_NAME_MAX_LENGTH} characters."
     )
     # The address validator refuses one over 254 characters (CONTACT_EMAIL_MAX_LENGTH).
-    email: NormalizedEmail = Field(
-        description="Where the team answers, trimmed and lowercased: a valid address, at most "
-        f"{CONTACT_EMAIL_MAX_LENGTH} characters. A confirmation is sent to it."
+    email: PublicContactEmail = Field(
+        description="Where the team answers, trimmed and lowercased: a valid address with a plain "
+        f"ASCII part before the @, at most {CONTACT_EMAIL_MAX_LENGTH} characters. A confirmation "
+        "is sent to it."
     )
     topic: TicketTopic = Field(description="What the ticket is about.")
     message: Message = Field(

@@ -98,6 +98,7 @@ from app.modules.support.email_copy import TICKET_REPLY, ticket_reply_email
 from app.modules.support.errors import (
     NoRecipientError,
     ReplyAlreadySentError,
+    ReplyAttemptLimitError,
     ReplyDailyCapError,
     ReplyIdempotencyKeyReusedError,
     ReplyNotFoundError,
@@ -136,8 +137,9 @@ DAILY_WINDOW: Final = timedelta(days=1)
 class ReplyConfig:
     reply_to: str  # the support mailbox a person's answer reaches
     max_per_ticket: int
-    daily_limit_per_staff: int
+    daily_limit_per_staff: int  # emails (sends and resends) per staff member, per rolling day
     daily_cap: int  # all staff together, per rolling day
+    max_attempts: int  # provider attempts one reply gets, the first send included
     sending_timeout: timedelta  # how long an unknown outcome waits before a resend
     dispatch_start_limit: timedelta  # a dispatch must start this soon after its request began
     sender: SenderIdentity  # the email's footer
@@ -149,6 +151,7 @@ class ReplyConfig:
             max_per_ticket=settings.support_reply_max_per_ticket,
             daily_limit_per_staff=settings.support_reply_daily_limit_per_staff,
             daily_cap=settings.support_reply_daily_cap,
+            max_attempts=settings.support_reply_max_attempts,
             sending_timeout=timedelta(seconds=settings.support_reply_sending_timeout_seconds),
             dispatch_start_limit=timedelta(
                 seconds=settings.support_reply_dispatch_start_limit_seconds
@@ -329,6 +332,15 @@ class SupportReplyService:
                 await self._session.rollback()
                 raise ReplySendingError  # the claim moved under us: someone else is sending
             status = ReplyEmailStatus.UNCONFIRMED
+        if reply.send_attempts >= self._config.max_attempts:
+            # Before the unconfirmed question: confirming could not make it go. Commit keeps a
+            # transition made above (sending -> unconfirmed).
+            await self._session.commit()
+            logger.info(
+                "support_reply_attempt_limit_reached",
+                extra={"reply_id": str(reply.id), "attempts": reply.send_attempts},
+            )
+            raise ReplyAttemptLimitError
         confirmed_duplicate = False
         if status is ReplyEmailStatus.UNCONFIRMED:
             if not confirm:
@@ -345,7 +357,11 @@ class SupportReplyService:
             await self._session.rollback()
             raise
         body, topic = reply.body, ticket.topic
-        await self._reserve_daily_cap(staff)  # a new attempt calls the provider: it takes a slot
+        # A new attempt calls the provider: it takes a slot of the staff member's day and of the
+        # day for all staff, under the same locks, in the same order as a send (#829).
+        await self._replies.lock_staff_budget(staff.id)
+        await self._enforce_staff_limit(staff)
+        await self._reserve_daily_cap(staff)
         claim = await self._replies.claim_attempt(reply.id, seen)
         if claim is None:
             await self._session.rollback()
@@ -443,11 +459,18 @@ class SupportReplyService:
         if await self._replies.count_for_ticket(ticket.id) >= self._config.max_per_ticket:
             await self._session.rollback()
             raise TicketReplyLimitError
-        sent_today = await self._replies.count_by_staff_since(staff.id, DAILY_WINDOW)
+        await self._enforce_staff_limit(staff)
+        await self._reserve_daily_cap(staff)
+
+    async def _enforce_staff_limit(self, staff: UserAccount) -> None:
+        """The staff member's own share of the day (#829): every email they sent in the last
+        day, a first send and a resend alike, counted from the audit log. The caller holds the
+        staff member's budget lock, so the count is exact."""
+        sent_today = await self._replies.count_attempts_by_staff_since(staff.id, DAILY_WINDOW)
         if sent_today >= self._config.daily_limit_per_staff:
             await self._session.rollback()
+            logger.warning("support_reply_staff_limit_reached", extra={"staff_id": str(staff.id)})
             raise StaffReplyLimitError
-        await self._reserve_daily_cap(staff)
 
     async def _reserve_daily_cap(self, staff: UserAccount) -> None:
         """The slot of ONE new provider attempt in the day's cap for all staff together (#818),
