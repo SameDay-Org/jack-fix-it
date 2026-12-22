@@ -33,6 +33,7 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "CLIENT_IP_HEADER",
         "FORWARDED_ALLOW_IPS",
         "JWT_SECRET",
+        "ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY",
         *DOCUMENTED_MARKERS,
     ):
         monkeypatch.delenv(name, raising=False)
@@ -68,6 +69,9 @@ def test_an_explicit_development_on_railway_is_refused_too(
 ) -> None:
     set_header(monkeypatch, "0.0.0.0/0")
     monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv(
+        "ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY", "true"
+    )  # isolates the allowlist guard
     monkeypatch.setenv(marker, "set-by-railway")
 
     with pytest.raises(ValidationError, match=REFUSED):
@@ -111,6 +115,9 @@ def test_the_edge_range_is_accepted_on_railway(
 ) -> None:
     set_header(monkeypatch, EDGE)
     monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv(
+        "ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY", "true"
+    )  # isolates the allowlist guard
     monkeypatch.setenv(marker, "set-by-railway")
 
     assert settings_from_env().forwarded_allow_ips == EDGE
@@ -122,6 +129,9 @@ def test_without_the_header_nothing_changes_on_railway(
 ) -> None:
     monkeypatch.setenv("FORWARDED_ALLOW_IPS", ALL)
     monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv(
+        "ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY", "true"
+    )  # isolates the allowlist guard
     monkeypatch.setenv(marker, "set-by-railway")
 
     assert settings_from_env().client_ip_header is None
@@ -238,6 +248,9 @@ def test_a_union_that_covers_a_whole_family_is_refused_on_railway(
     APP_ENV says (an absent APP_ENV on Railway is a startup error of its own, #812)."""
     set_header(monkeypatch, allowed)
     monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv(
+        "ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY", "true"
+    )  # isolates the allowlist guard
     monkeypatch.setenv(marker, "set-by-railway")
 
     with pytest.raises(ValidationError, match=REFUSED):
@@ -263,6 +276,9 @@ def test_a_list_that_covers_less_than_a_whole_family_is_accepted_on_railway(
 ) -> None:
     set_header(monkeypatch, allowed)
     monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv(
+        "ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY", "true"
+    )  # isolates the allowlist guard
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
 
     assert settings_from_env().forwarded_allow_ips == allowed

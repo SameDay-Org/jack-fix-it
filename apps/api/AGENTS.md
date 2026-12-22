@@ -478,7 +478,11 @@ them idempotent: they can run twice.
   `.env` both count): an absent one is `development` and would skip every staging/production
   check. It covers the api, the worker, alembic and the scripts (they all build `Settings`);
   nothing else was changed, and a machine with no Railway variable keeps the `development`
-  default.
+  default. An explicit `development` or `test` on Railway is refused too (#824) unless
+  `ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY=true` (a scratch environment, on purpose). The repair
+  scripts (`scripts/resolve_*`) load their settings through `staff_operator.load_settings`: an
+  invalid one prints "the settings did not load, so nothing ran" (names only), not the
+  "check the payment before running again" of a run that failed.
 - **The public support form (#643, #714).** `POST /v1/support/public-tickets` counts per address
   and per email, and **fails closed** (`rate_limit.enforce_limit_closed`: Redis down or slower
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
