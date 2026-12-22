@@ -73,7 +73,7 @@ export default async function FollowupsLoading() {
               </div>
               <div className="flex flex-col gap-1">
                 {/* The time, then its mark ("Today", "Overdue"): side by side on a phone, the
-                    mark under the time in the 14rem column. */}
+                    mark under the time in its fixed column (56 spacing steps). */}
                 <div className="flex flex-wrap items-center gap-2">
                   <SkeletonLine className="w-48" />
                   <Skeleton className="h-5 w-16 rounded-pill" />

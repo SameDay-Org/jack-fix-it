@@ -370,11 +370,6 @@ describe("NavBadge", () => {
   });
 });
 
-/**
- * A "use client" file's exports reach a server component as references: a component renders,
- * a constant or a function silently does not (the rail cookie's name was once read as
- * `undefined`). The layout runs on the server, so it takes only components from them.
- */
 /** Every page's and kit part's source (not the tests), by its file name. */
 function panelSources(): [string, string][] {
   const sources: [string, string][] = [];
@@ -417,21 +412,23 @@ describe("every panel page's width", () => {
   });
 
   // From 1440 px a page is a step bigger (theme/panel.css, "Wide screens"): its spacing and type
-  // steps grow, a rem does not. A column, a gap or a margin sized in rem would stay put while the
-  // text in it grew, and wrap or crowd it.
-  it("sizes nothing that applies from 1440 px in rem, so all of it grows with the page", () => {
+  // steps grow, a rem or a px does not. A column, a gap or a margin sized in either would stay
+  // put while the text in it grew, and wrap or crowd it.
+  it("sizes nothing that applies from 1440 px in rem or px, so all of it grows with the page", () => {
     const fixed: string[] = [];
     for (const [name, source] of panelSources()) {
       for (const token of source.split(/[\s"'`]+/)) {
-        if (!/\[[^\]]*\d(\.\d+)?rem/.test(token)) continue;
+        if (!/\[[^\]]*\d(\.\d+)?(rem|px)/.test(token)) continue;
         const [variants, utility] = variantsOf(token);
         // Never on a wide screen: a phone's or a tablet's own size.
         if (variants.includes("max-lg")) continue;
+        // A shadow is drawn outside its box and takes no room.
+        if (utility.startsWith("shadow-")) continue;
         // The top bar is outside the page and keeps its height: what sits under it says so.
         if (utility === "top-[3.5rem]") continue;
         // A margin against the window, not a size in the page.
-        if (!/\d(\.\d+)?rem/.test(utility.replace(/calc\(100(%|vw|dvh)-[\d.]+rem\)/g, "")))
-          continue;
+        const left = utility.replace(/calc\(100(%|vw|dvh)-[\d.]+(rem|px)\)/g, "");
+        if (!/\d(\.\d+)?(rem|px)/.test(left)) continue;
         // A track from 1024 px that the same frame replaces from 1280 px.
         const kind = utility.slice(0, utility.indexOf("-["));
         if (variants.join(":") === "lg" && source.includes(`xl:${kind}-`)) continue;
@@ -442,6 +439,11 @@ describe("every panel page's width", () => {
   });
 });
 
+/**
+ * A "use client" file's exports reach a server component as references: a component renders,
+ * a constant or a function silently does not (the rail cookie's name was once read as
+ * `undefined`). The layout runs on the server, so it takes only components from them.
+ */
 describe("the layout's imports", () => {
   it("takes only components from client files", () => {
     const here = new URL("./", import.meta.url);

@@ -242,6 +242,18 @@ describe("Skeleton", () => {
     expect(px("h") + 2 * px("my")).toBe(lineHeight);
   });
 
+  // From 1440 px the text grows with the page (theme/panel.css, "Wide screens"); a px in a line
+  // would not, and the line would stop matching its text.
+  it("is sized in spacing steps alone, so a line grows with its text on a wide screen", () => {
+    for (const size of ["xs", "sm", "base", "lg", "xl", "2xl", "3xl"] as const) {
+      const classes = classesOf(html(createElement(SkeletonLine, { size })));
+      expect(
+        classes.filter((name) => /\[[^\]]*px\]/.test(name)),
+        size,
+      ).toEqual([]);
+    }
+  });
+
   it("has one radius: its own, or the one it is given", () => {
     const radii = (className?: string): string[] =>
       classesOf(html(createElement(Skeleton, { className }))).filter((name) =>

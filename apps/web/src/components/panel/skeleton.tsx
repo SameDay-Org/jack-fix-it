@@ -11,7 +11,7 @@ const BLOCK =
 
 /** A line of text takes its line's full height, so the real text lands where the bar was. */
 const LINE = {
-  xs: "my-[3px] h-2.5", // text-xs, 12/16
+  xs: "my-0.75 h-2.5", // text-xs, 12/16 (3 px above and below, and more with the page)
   sm: "my-1 h-3", // text-sm, 14/20
   base: "my-1.5 h-3", // text-base, 16/24
   lg: "my-1.5 h-4", // text-lg, 18/28

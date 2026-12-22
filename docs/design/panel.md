@@ -54,8 +54,8 @@ A 4 px grid, and in practice six steps of it:
 | 32   | `8`      | The page gutter from 768 px                                   |
 
 Inside a component the steps are 4, 8 and 12; between components, 16 and 24. The only values off
-the grid are the skeleton lines' (10 px tall with 3 px above and below), which exist to occupy
-exactly a 16 px line of text.
+the grid are the skeleton lines' (10 px tall with 3 px above and below, `my-0.75`), which exist to
+occupy exactly a 16 px line of text, and grow with it on a wide screen.
 
 ### The page's width, and a wide screen
 
@@ -64,7 +64,8 @@ centred in the area beside the sidebar, as wide as that area up to 1680 px (`max
 grows with the page on a wide screen, below), with a gutter of
 16 px on a phone, 32 px from 768 px, 48 px from 1440 px and 64 px from 1920 px (both a step bigger
 with the page, below). A page never caps
-its own root (`max-w-3xl` … `max-w-7xl`); a paragraph keeps `max-w-prose` inside it.
+its own root (`max-w-3xl` … `max-w-7xl`). A long message (a ticket's, a dispute's report, reply
+or note) keeps a readable width inside it: `xl:max-w-prose`.
 
 From 1440 px everything in that box is one step bigger (×1.0625), and again from 1920 px
 (×1.125): the box redefines the spacing step and every type step (theme/panel.css, "Wide

@@ -150,7 +150,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
               <h2 id="ticket-message" className="text-sm font-semibold text-gray-500">
                 {t("admin.support.detail.message")}
               </h2>
-              <p className="rounded-md bg-gray-50 p-4 break-words whitespace-pre-wrap">
+              <p className="rounded-md bg-gray-50 p-4 break-words whitespace-pre-wrap xl:max-w-prose">
                 {ticket.message}
               </p>
             </section>
