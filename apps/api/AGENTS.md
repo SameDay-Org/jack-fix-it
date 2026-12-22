@@ -149,8 +149,9 @@ targets are the `HOME_*` settings (1 to 30 days each: outside that the API does 
 
 A pro talks live with the BDC from the app (`app/modules/support_chat`; a module of its own,
 not `support`, whose tickets are another aggregate). Today the module holds the tables, their
-part of the account deletion, the pro's list and create (#733) and the pro's thread, send and
-read position (#734); the panel's routes come with the next pieces, which extend this section.
+part of the account deletion, the pro's list and create (#733), the pro's thread, send and
+read position (#734), and the panel's inbox, counts, thread and read position (#735); the
+team's writes come with the next piece, which extends this section.
 
 - **Tables.** `support_chats` (one conversation, named by its `subject`),
   `support_chat_messages` (append-only; `from_staff` tells the team's messages from the pro's)
@@ -218,6 +219,27 @@ read position (#734); the panel's routes come with the next pieces, which extend
   send that holds a chat's lock is erased by the second, and one that waits finds the chat
   closed. It is idempotent, and the worker's second pass erases a chat or a message that landed
   after the commit.
+- **The team's inbox (#735)** (`support_chat/inbox.py`, `staff_router` under
+  `/v1/admin/support/chats`, `PanelUser`: pros and customers get 403, before any chat is looked
+  up; `NoStoreRoute`). Every staff member reads every chat, in every status: by role, until
+  #724's permissions land. `GET ?group=requested|open|closed` lists one group in its index's
+  order (`repository.INBOX_ORDER`): requested oldest first by `(created_at, id)`, open by
+  `(last_message_at, id)` and closed by `(closed_at, id)`, newest first. Its cursor names the
+  group (`cursors.py`), so another group's cursor is a 422. An item names the pro, the
+  assignee and the closer by first name alone (`UserService.first_names`, one statement for the
+  page; `pro_deleted` for a deleted pro; `closed_by_id` null when the account deletion closed
+  it) and carries the caller's `unread_count`. Three statements a page, whatever its size.
+- **Unread, per staff member (#735).** The pro's messages (`from_staff` false) after the
+  caller's own marker, all of them without one: another staff member's reading changes nothing
+  in the caller's counts, and a staff message is never news. `GET .../summary` answers
+  `requested` (every chat waiting) and `unread_chats` (the caller's own open chats, assigned to
+  them, with news) in one statement: the panel's badge and tab title.
+- **The team's thread and read position (#735).** `GET .../{id}/messages` pages and polls as
+  the pro's thread (`cursor`, `after`, `newest_cursor`, `more_after`); each message is `pro` or
+  `staff`, a staff one with its writer's first name. `POST .../{id}/read {up_to}` moves the
+  caller's own marker, forward only, in every status. An unknown chat is a 404. Nothing here
+  writes a chat or a message, so nothing takes a chat's row lock; reads are not audited, and
+  logs carry ids only.
 
 ## Live position (#350)
 
