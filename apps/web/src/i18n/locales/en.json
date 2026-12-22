@@ -591,13 +591,15 @@
         "title": "Your numbers",
         "claimed": "Requests you hold",
         "followups": "Your follow-ups due",
-        "resolved": "Closed today"
+        "resolved": "Closed today",
+        "unknown": "Not available"
       },
       "allClear": {
         "title": "All clear",
         "body": "Nothing is waiting on any board. New work shows up here by itself."
       },
-      "loadError": "The board could not be read. It tries again by itself in a minute.",
+      "loadError": "The board could not be read. It tries again by itself.",
+      "partial": "Some boards could not be read; they try again by themselves.",
       "retry": "Try again",
       "seeAll": "See all",
       "card": {

@@ -22,7 +22,7 @@ import {
   STAT,
 } from "./frame";
 import { Greeting } from "./greeting";
-import { SHOWN_KEYS } from "./home";
+import { CARD_HREF, SHOWN_KEYS } from "./home";
 
 /** Rows drawn in each card while the board is read: a busy card's, short of its five. */
 const ROWS = 3;
@@ -59,7 +59,9 @@ export default async function HomeLoading() {
                 <SkeletonWords className="min-w-0 text-sm font-semibold">
                   {t(`admin.home.card.${key}.title`)}
                 </SkeletonWords>
-                <SkeletonWords className={SEE_ALL}>{t("admin.home.seeAll")}</SkeletonWords>
+                {CARD_HREF[key] ? (
+                  <SkeletonWords className={SEE_ALL}>{t("admin.home.seeAll")}</SkeletonWords>
+                ) : null}
               </div>
               <div className={CARD_COUNT}>
                 <SkeletonLine size="3xl" className="w-10" />

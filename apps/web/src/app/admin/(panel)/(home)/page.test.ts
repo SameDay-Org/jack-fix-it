@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,10 +21,23 @@ vi.mock("next/navigation", async () => {
   };
 });
 
+// The two client pieces render nothing on the server: here they show what the page gave them.
+vi.mock("../queue/auto-refresh", async () => {
+  const { createElement } = await import("react");
+  return {
+    AutoRefresh: ({ everyMs }: { everyMs: number }) =>
+      createElement("i", { "data-every": everyMs }),
+  };
+});
+vi.mock("@/components/panel/shell-slots", async () => {
+  const { createElement } = await import("react");
+  return { PanelUpdated: ({ at }: { at: string }) => createElement("i", { "data-updated": at }) };
+});
+
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
 
 import type { HomeAnswer } from "./home";
-import { answer, card, failed, item, minutesAgo, PLUMBING, quiet } from "./home-test-helpers";
+import { answer, card, failed, item, minutesAgo, NOW, PLUMBING, quiet } from "./home-test-helpers";
 import PanelHome, { generateMetadata } from "./page";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -149,8 +164,11 @@ describe("the panel's home (#778)", () => {
     const text = words(await page());
 
     expect(text).toContain("Requests you hold 2");
-    expect(text).toContain("Your follow-ups due —");
+    expect(text).toContain("Your follow-ups due — Not available");
     expect(text).toContain("Closed today 4");
+    expect(await page()).toMatch(
+      /<span aria-hidden="true">—<\/span><span class="sr-only">Not available<\/span>/,
+    );
   });
 
   it("draws the cards it knows in the API's order, each a region named by its heading", async () => {
@@ -180,12 +198,20 @@ describe("the panel's home (#778)", () => {
     expect(requests).toMatch(/<a[^>]*href="\/admin\/queue"[^>]*>See all<span[^>]*>: New requests/);
   });
 
-  it("lists up to five rows, each a link to its page, with its age and marker", async () => {
-    api(busy());
+  it("lists the five rows the API sends, each a link to its page, with its age and marker", async () => {
+    const board = busy();
+    const requests0 = board.cards[0];
+    if (requests0) {
+      requests0.items.push(item("r3"), item("r4"), item("r5"));
+    }
+    api(board);
     const requests = sectionOf(await page(), "requests_waiting");
 
     const rows = requests.match(/<li[\s\S]*?<\/li>/g) ?? [];
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(5);
+    expect(rows.map((row) => /href="([^"]+)"/.exec(row)?.[1])).toEqual(
+      ["r1", "r2", "r3", "r4", "r5"].map((id) => `/admin/requests/${id}`),
+    );
     expect(rows[0]).toMatch(/<a[^>]*href="\/admin\/requests\/r1"[^>]*>Plumbing in Miami<\/a>/);
     expect(words(rows[0] ?? "")).toContain("23 min ago");
     expect(words(rows[0] ?? "")).toContain("Urgent");
@@ -224,6 +250,48 @@ describe("the panel's home (#778)", () => {
     expect(documents).not.toContain("<li");
   });
 
+  it("gives the documents card no See all: no list holds every document waiting", async () => {
+    api(busy());
+    const html = await page();
+
+    expect(sectionOf(html, "documents_review")).not.toContain("See all");
+    expect(html.match(/>See all<span/g)).toHaveLength(5);
+  });
+
+  it("never says nothing needs you while a card could not be read", async () => {
+    const board = quiet();
+    board.cards[0] = failed("requests_waiting");
+    api(board);
+    const html = await page();
+
+    expect(html).toContain("Some boards could not be read; they try again by themselves.");
+    expect(html).not.toContain("Nothing needs you");
+    expect(html).not.toContain("All clear");
+
+    const busier = busy();
+    busier.cards[3] = failed("pros_pending");
+    api(busier);
+    expect(await page()).toContain(
+      "11 things need you. Some boards could not be read; they try again by themselves.",
+    );
+  });
+
+  it("reads itself again every 10 s after a good read, every 60 s after a failed one", async () => {
+    api(busy());
+    expect(await page()).toContain('data-every="10000"');
+    api(null);
+    expect(await page()).toContain('data-every="60000"');
+    api(answer([failed("requests_waiting")]));
+    expect(await page()).toContain('data-every="60000"');
+  });
+
+  it("tells the top bar when the board was read, after a good read only", async () => {
+    api(busy());
+    expect(await page()).toContain(`data-updated="${NOW.toISOString()}"`);
+    api(null);
+    expect(await page()).not.toContain("data-updated");
+  });
+
   it("leaves out the cards that are not built yet and a card whose source failed", async () => {
     const board = busy();
     board.cards[3] = failed("pros_pending");
@@ -239,7 +307,7 @@ describe("the panel's home (#778)", () => {
     api(quiet());
     const html = await page();
 
-    expect(html).toContain(">All clear<");
+    expect(html.match(/>All clear</g)).toHaveLength(1);
     expect(html).toContain("Nothing needs you right now.");
     expect(html).not.toContain('<section aria-labelledby="home-card');
   });
@@ -327,5 +395,17 @@ describe("the home's tab title (#778)", () => {
   it("is in the reader's language", async () => {
     api(busy(), () => me("agent", "es"));
     expect((await generateMetadata()).title).toBe("(12) Operaciones de John Got It");
+  });
+});
+
+/** The home paints with the panel's roles only (docs/design/panel.md), as the kit does. */
+describe("the home's colors", () => {
+  it("are panel roles, never a deck token", () => {
+    const deck =
+      /\b(bg|text|border|ring|outline|from|via|to|fill|stroke|divide|decoration)-(navy|green|gray|white|black|danger|success|warning)\b/;
+    for (const file of ["page.tsx", "card.tsx", "loading.tsx", "greeting.tsx", "frame.ts"]) {
+      const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+      expect(deck.exec(source)?.[0], file).toBeUndefined();
+    }
   });
 });

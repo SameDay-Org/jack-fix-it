@@ -1,18 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  boardState,
-  CARD_HREF,
-  documentTitle,
-  markerOf,
-  SHOWN_KEYS,
-  shownCards,
-  spanOf,
-  total,
-} from "./home";
+import { CARD_HREF, documentTitle, markerOf, readBoard, SHOWN_KEYS, spanOf } from "./home";
 import { answer, card, failed, item, minutesAgo, NOW, quiet } from "./home-test-helpers";
 
 const busy = (count: number) => card("requests_waiting", { count, items: [item("r1")] });
+const state = (board: Parameters<typeof readBoard>[0]) => readBoard(board).state;
 
 describe("the cards the board draws (#778)", () => {
   it("are the ones it knows that answered, in the API's order", () => {
@@ -23,7 +15,7 @@ describe("the cards the board draws (#778)", () => {
       card("requests_waiting", { count: 2 }),
     ]);
 
-    expect(shownCards(board).map((shown) => shown.key)).toEqual([
+    expect(readBoard(board).cards.map((shown) => shown.key)).toEqual([
       "support_open",
       "requests_waiting",
     ]);
@@ -38,43 +30,60 @@ describe("the cards the board draws (#778)", () => {
       "disputes_open",
       "support_open",
     ]);
-    expect(Object.values(CARD_HREF).every((href) => href.startsWith("/admin/"))).toBe(true);
+    const lists = Object.values(CARD_HREF).filter((href) => href !== null);
+    expect(lists).toHaveLength(5);
+    expect(lists.every((href) => href.startsWith("/admin/"))).toBe(true);
+  });
+
+  it("give the documents no See all: no list holds every document waiting", () => {
+    expect(CARD_HREF.documents_review).toBeNull();
   });
 });
 
 describe("the board's state (#778)", () => {
   it("is all clear when every card it knows answered and nothing waits", () => {
-    expect(boardState(quiet())).toBe("all-clear");
+    expect(state(quiet())).toBe("all-clear");
   });
 
   it("shows its cards when something waits", () => {
     const board = quiet();
     board.cards[0] = busy(1);
-    expect(boardState(board)).toBe("cards");
+    expect(state(board)).toBe("cards");
   });
 
   it("is never all clear while a card it knows could not be read: what it holds is unknown", () => {
     const board = quiet();
     board.cards[2] = failed("followups_due");
-    expect(boardState(board)).toBe("cards");
+    expect(readBoard(board)).toMatchObject({ state: "cards", partial: true, waiting: 0 });
   });
 
-  it("is unreadable when no card it knows could be read", () => {
-    expect(boardState(answer([failed("requests_waiting"), failed("chats_waiting")]))).toBe(
-      "unreadable",
-    );
+  it("is never all clear while a card it does not draw holds something", () => {
+    const board = quiet();
+    board.cards[7] = card("chats_waiting", { count: 3 });
+    expect(readBoard(board)).toMatchObject({ state: "cards", partial: false, waiting: 3 });
+  });
+
+  it("is unreadable when no card it knows could be read, or the read failed", () => {
+    expect(state(answer([failed("requests_waiting"), failed("chats_waiting")]))).toBe("unreadable");
+    expect(readBoard(null)).toEqual({ state: "unreadable", cards: [], waiting: 0, partial: true });
   });
 
   it("is all clear when the API sends no card the board knows and none failed", () => {
-    expect(boardState(answer([failed("chats_waiting")]))).toBe("all-clear");
-    expect(boardState(answer([]))).toBe("all-clear");
+    expect(state(answer([failed("chats_waiting")]))).toBe("all-clear");
+    expect(state(answer([]))).toBe("all-clear");
   });
 });
 
-describe("the total and the tab's title (#778)", () => {
-  it("adds up the counts", () => {
-    expect(total([busy(4), card("support_open", { count: 3 })])).toBe(7);
-    expect(total([])).toBe(0);
+describe("what waits and the tab's title (#778)", () => {
+  it("adds up the counts of every card that answered, drawn or not", () => {
+    const board = answer([
+      busy(4),
+      card("support_open", { count: 3 }),
+      card("chats_waiting", { count: 2 }),
+      { ...failed("disputes_open"), count: 9 },
+    ]);
+    expect(readBoard(board).waiting).toBe(9);
+    expect(readBoard(answer([])).waiting).toBe(0);
   });
 
   it("put the count first while something waits, and nothing when it is zero", () => {
@@ -107,6 +116,11 @@ describe("a row's marker (#778)", () => {
   it("counts from the due time when the row has one", () => {
     const row = item("a", { badge: "new", created_at: minutesAgo(600), due_at: minutesAgo(5) });
     expect(markerOf(row, target, now)).toBe("new");
+  });
+
+  it("stays urgent once the API found it urgent, whatever the browser's clock says", () => {
+    const row = item("a", { badge: "urgent", created_at: minutesAgo(16) });
+    expect(markerOf(row, target, now - 10 * 60_000)).toBe("urgent");
   });
 
   it("is none on a card with no target, or when the API sends none", () => {

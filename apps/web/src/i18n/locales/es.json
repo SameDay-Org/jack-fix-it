@@ -591,13 +591,15 @@
         "title": "Tus números",
         "claimed": "Solicitudes que tienes",
         "followups": "Tus seguimientos pendientes",
-        "resolved": "Cerradas hoy"
+        "resolved": "Cerradas hoy",
+        "unknown": "No disponible"
       },
       "allClear": {
         "title": "Todo al día",
         "body": "No hay nada esperando en ningún tablero. El trabajo nuevo aparece aquí solo."
       },
-      "loadError": "No pudimos leer el tablero. Lo vuelve a intentar solo en un minuto.",
+      "loadError": "No pudimos leer el tablero. Lo vuelve a intentar solo.",
+      "partial": "Algunos tableros no se pudieron leer; lo vuelven a intentar solos.",
       "retry": "Intentar de nuevo",
       "seeAll": "Ver todo",
       "card": {
