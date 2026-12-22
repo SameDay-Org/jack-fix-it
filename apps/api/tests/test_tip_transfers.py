@@ -210,11 +210,13 @@ def test_the_leak_check_reads_the_amount_never_digits_in_an_id(
 ) -> None:
     """#815: a tip_id whose hex spells the amount, as a whole group or inside one, and a request
     id that does, are no leak; the amount as a value, beside letters or a hyphen (what the old
-    substring check caught: the Gatekeeper's probes on PR #827), or a Stripe id, is."""
+    substring check caught: the Gatekeeper's probes on PR #827), or a Stripe id, is. Hex that
+    holds the amount is a leak in any field but an id's (#827, round 2)."""
     spelled = uuid.UUID("12501250-1250-4250-8250-125012501250")
     record = logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
     record.tip_id = str(spelled)
-    record.request_id = spelled.hex
+    record.request_id = "1250ab12501250cd1250ef1250abcdef"
+    record.span_id = "ab1250cdabcdabcd"
     caplog.records.clear()
     caplog.records.append(record)
     assert str(TIP) in logged_text(caplog.records)  # the old check failed here
@@ -229,6 +231,10 @@ def test_the_leak_check_reads_the_amount_never_digits_in_an_id(
         ("detail", f"amount-{TIP}"),
         ("detail", f"amount={TIP}-cents"),
         ("detail", f"https://example.invalid/amount-{TIP}"),
+        # The Gatekeeper's round-2 probes: id-shaped hex in a field that holds data.
+        ("detail", f"amount=ab{TIP}cdabcdabcd"),
+        ("amount_cents", f"ab{TIP}cdabcdabcd"),
+        ("detail", f"amount=ab{TIP}cdabcdabcdabcdabcdabcdabcd"),
     ]
     for field, value in leaks:
         caplog.records.clear()

@@ -5,6 +5,7 @@ must not trip."""
 
 import asyncio
 import gc
+import json
 import logging
 from collections.abc import Callable, Iterator
 from typing import Final
@@ -245,8 +246,17 @@ def test_the_amount_beside_letters_hyphens_or_ids_is_found(text: str) -> None:
     [
         "5f398765-1a2b-4c3d-8e9f-0a1b2c3d4e5f",  # inside a uuid's group
         "a1b2c3d4-9876-4c3d-8e9f-98765b2c3d4e",  # a uuid group starting with it
-        "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",  # inside a request id (a uuid's hex)
-        '{"span_id": "0a1b98765c3d4e5f"}',  # inside a Sentry span id
+        # Inside 32 or 16 hex digits under a key that names an id, as the logs, Sentry and the
+        # headers write them: a request id, an ARQ job id, an event, trace or span id.
+        '{"request_id": "4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}',
+        '{"event_id":"4e5f0a1b2c3d4e5f0a1b98765c3d4e5f"}',
+        '"contexts":{"trace":{"trace_id":"98765c3d4e5f0a1b2c3d4e5f0a1b2c3d"',
+        '{"span_id": "0a1b98765c3d4e5f"}',
+        '{"parent_span_id": "0a1b98765c3d4e5f"}',
+        "{'job_id': '4e5f0a1b2c3d4e5f0a1b98765c3d4e5f'}",
+        "X-Request-ID: 4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",
+        "request_id=0a1b98765c3d4e5f",
+        '{"id": "0a1b98765c3d4e5f"}',
         "pi_fake0abc_secret_98765abc",  # inside a fake Stripe id
         "tr_probe68198765ab",
         "evt_test_4e5f0a1b2c3d4e5f0a1b98765c3d4e5f",
@@ -257,6 +267,71 @@ def test_the_amount_beside_letters_hyphens_or_ids_is_found(text: str) -> None:
 )
 def test_digits_inside_ids_and_longer_numbers_are_not_the_number(text: str) -> None:
     assert not mentions_number(text, 98765)
+
+
+@pytest.mark.parametrize("number", [1234567890123456, 12345678901234567890123456789012])
+@pytest.mark.parametrize(
+    "render",
+    [
+        "{}",
+        "amount={}",
+        '{{"amount_cents": {}}}',
+        # A decimal run is a number even where an id would sit: never taken for one.
+        '{{"request_id": "{}"}}',
+        '{{"span_id": {}}}',
+    ],
+)
+def test_a_number_is_found_whatever_its_length(number: int, render: str) -> None:
+    """#827 round 2 (the Gatekeeper's probes): 16 and 32 digits are the shapes of a span id and a
+    request id, but decimal digits alone are a number, wherever they are written."""
+    assert mentions_number(render.format(number), number)
+
+
+@pytest.mark.parametrize("number", [0, 1, 9, 1250, 482915, 2147483648, 999999999999999])
+def test_a_number_of_any_size_is_found_as_a_value(number: int) -> None:
+    assert mentions_number(json.dumps({"amount_cents": number}), number)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The same hex as a request id's, where no key names an id: data, so the number counts
+        # (#827 round 2, the Gatekeeper's probes).
+        "4e5f0a1b2c3d4e5f0a1b1250ab3d4e5f",
+        "amount=ab1250cdabcdabcd",
+        '{"detail": "amount=ab1250cdabcdabcd"}',
+        '{"amount_cents": "ab1250cdabcdabcd"}',
+        '{"detail": "amount=ab1250cdabcdabcdabcdabcdabcdabcd"}',
+        '{"message": "ab1250cdabcdabcd"}',
+        '{"title": "ab1250cdabcdabcd", "body": "x"}',
+        '{"span": "ab1250cdabcdabcd"}',
+        # Keys that end in "id" without naming one.
+        '{"paid": "ab1250cdabcdabcd"}',
+        '{"valid": "ab1250cdabcdabcd"}',
+        '{"ids": ["ab1250cdabcdabcd"]}',
+        '{"idx": "ab1250cdabcdabcd"}',
+        # An id key, then a value that is not a whole id: glued, 17 hex, 33 hex, another field.
+        '{"request_id": "xab1250cdabcdabcd"}',
+        '{"request_id": "ab1250cdabcdabcd0"}',
+        '{"request_id": "ab1250cdabcdabcdabcdabcdabcdabcd0"}',
+        '{"request_id": "<id>", "detail": "ab1250cdabcdabcd"}',
+    ],
+)
+def test_hex_outside_an_id_keys_value_is_data(text: str) -> None:
+    assert mentions_number(text, 1250)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a1b2c3d4-1250-4c3d-8e9f-0a1b2c3d4e5f",
+        "ab1250cdabcdabcd",
+        "ab1250cdabcdabcdabcdabcdabcdabcd",
+    ],
+)
+def test_an_id_holding_the_number_is_no_leak(value: str) -> None:
+    """The Gatekeeper's round-2 controls on PR #827: a request id of each shape."""
+    assert not mentions_number(json.dumps({"request_id": value}), 1250)
 
 
 def test_a_uuid_group_that_is_the_number_is_not_the_number() -> None:

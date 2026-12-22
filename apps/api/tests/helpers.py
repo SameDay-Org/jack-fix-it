@@ -36,17 +36,25 @@ _CLOCK: Final = re.compile(
 )
 # A uuid as str(uuid.UUID) writes it.
 _UUID: Final = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
-# The random ids that tests' texts carry, each as a whole token (no letter, digit or underscore
-# glued to it): a uuid (row ids, tip ids), its 32 hex digits (request ids, ARQ job ids, Sentry
-# event and trace ids), a Sentry span id (16 hex digits), and a Stripe id of the prefixes the
-# fakes use, which add random hex to it (pi_probe273a2<hex>, tr_probe68<n><hex>, #815).
-_RANDOM_ID: Final = re.compile(
+# The random ids that tests' texts carry (#815), each as a whole token (no letter, digit or
+# underscore glued to it). Two shapes say what they are wherever they sit: a uuid (row ids, tip
+# ids) and a Stripe id of the prefixes the fakes use, which add random hex to it
+# (pi_probe273a2<hex>, tr_probe68<n><hex>).
+_SELF_IDENTIFYING_ID: Final = re.compile(
     r"(?<![0-9A-Za-z_])(?:"
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    r"|[0-9a-f]{32}"
-    r"|[0-9a-f]{16}"
     r"|(?:acct|ch|cus|cuss|ek|evt|pi|pm|re|req|seti|tr)_[0-9A-Za-z_]+"
     r")(?![0-9A-Za-z_])"
+)
+# 32 or 16 hex digits (a request id, an ARQ job id, a Sentry event, trace or span id) say nothing
+# of what they are, so they are an id only as the value of a key that names one: `id`, or a name
+# ending in _id or -id in any case (request_id, trace_id, span_id, X-Request-ID), right before
+# the value as JSON, a Python repr or key=value write it. And only with a letter in them: a
+# decimal run is a number, whatever its length. Anywhere else (a detail, a message, an amount)
+# the same characters are data, and a number in them counts (#827).
+_KEYED_HEX_ID: Final = re.compile(
+    r"(?P<key>(?<![0-9A-Za-z_-])(?i:(?:[0-9a-z]+[_-])*id)[\"']?\s*[:=]\s*[\"']?)"
+    r"(?=[0-9]*[a-f])(?:[0-9a-f]{32}|[0-9a-f]{16})(?![0-9A-Za-z_])"
 )
 
 
@@ -83,18 +91,20 @@ def log_fields(records: list[logging.LogRecord]) -> list[str]:
 
 
 def without_random_ids(text: str) -> str:
-    """`text` with each random id (_RANDOM_ID) replaced by `<id>`: what is left is what the code
-    chose to write, beside the ids."""
-    return _RANDOM_ID.sub("<id>", text)
+    """`text` with each random id replaced by `<id>`: every uuid and fake Stripe id, and the
+    32- or 16-hex value of a key that names an id (_KEYED_HEX_ID). What is left is what the code
+    chose to write, beside the ids: never a number, nor hex outside an id's key."""
+    return _KEYED_HEX_ID.sub(r"\g<key><id>", _SELF_IDENTIFYING_ID.sub("<id>", text))
 
 
 def mentions_number(text: str, number: int | str) -> bool:
     """Whether `text` (a log line, a response body) carries `number`: its digits with no digit on
     either side (amount=1250, amount=1250USD, /amount-1250, USD1250, -1250, 1250.5), once the random
-    ids are taken out. A uuid, a request id or a fake Stripe id that spells the number by chance is
-    no leak (#815); a longer number (12500, 11250) is another number, and so is a microsecond
-    fraction that holds it (.987650). A string is a number written with its leading zeros, as a
-    ZIP is ("00001")."""
+    ids are taken out (without_random_ids). A uuid, a fake Stripe id, or a request id under its key
+    that spells the number by chance is no leak (#815); the number at any length is found, and so
+    is hex holding it outside an id's key (#827). A longer number (12500, 11250) is another
+    number, and so is a microsecond fraction that holds it (.987650). A string is a number written
+    with its leading zeros, as a ZIP is ("00001")."""
     needle = re.escape(str(number))
     return re.search(rf"(?<!\d){needle}(?!\d)", without_random_ids(text)) is not None
 
