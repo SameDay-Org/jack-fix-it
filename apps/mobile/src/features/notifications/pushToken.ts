@@ -471,12 +471,13 @@ async function removeFor(startedIn: number): Promise<void> {
   // Marked before anything is sent (#769), and cleared once the server confirms the removal: if
   // the logout's bound cuts it off (a registration may hold the queue until then), it fails, or the
   // process dies, what the record marks comes off without a session at the next start or before
-  // the next registration.
+  // the next registration. The mark only backs the removal up: one that cannot be written is
+  // logged, and the removal goes on as it did before the mark existed.
   const marked = read.record;
   if (marked) {
     await remember(
       recordOf(marked.token, marked.owed, marked.unanswered === true, marked.retired, true),
-    );
+    ).catch((error: unknown) => reportFailure("Push token removal mark failed", error));
   }
   if (!isCurrentGeneration(startedIn)) return;
   if (!read.readable) {

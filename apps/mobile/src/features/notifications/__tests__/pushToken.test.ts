@@ -1336,6 +1336,24 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
       expect(releases()).toEqual([]);
     });
 
+    it("a mark that cannot be written is logged, and the removal still takes the token off A", async () => {
+      const server = deviceServer();
+      await signInAs(userA);
+      await syncPushToken();
+      const restore = failWrites(1); // the mark's write
+      try {
+        await logout();
+      } finally {
+        restore();
+      }
+
+      expect(warnings()).toContain(
+        "Push token removal mark failed: PushTokenStateError (E_STORE_WRITE)",
+      );
+      expect(server.holders.size).toBe(0);
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: false });
+    });
+
     it("one that fails leaves the token marked, and the next start takes it off A", async () => {
       const server = deviceServer();
       await offlineLogoutOfA(server);
