@@ -93,6 +93,17 @@ class AuditService:
         row, value or reason leaves the log."""
         return AuditRepository.count_all_since(since, actions)
 
+    @staticmethod
+    def count_by_actor_since(
+        actor_user_id: uuid.UUID,
+        since: datetime | ColumnElement[datetime],
+        actions: Sequence[AuditAction],
+    ) -> Select[int]:
+        """How many of `actions` this staff member took from `since` on, as a statement for
+        another module's query (#829: one member's share of the support replies' daily emails).
+        A count only: no row, value or reason leaves the log."""
+        return AuditRepository.count_by_actor_since(actor_user_id, since, actions)
+
     async def admin_operator(self, email: str) -> uuid.UUID | None:
         """The user id of the active admin account with this email; None for anyone else
         (unknown, another role, suspended)."""

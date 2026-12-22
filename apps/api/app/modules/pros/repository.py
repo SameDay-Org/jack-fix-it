@@ -341,6 +341,14 @@ class ProProfileRepository:
             statement = statement.with_for_update().execution_options(populate_existing=True)
         return await self._session.scalar(statement)
 
+    async def fee_override_bps(self, pro_id: uuid.UUID) -> int | None:
+        """The pro's fee override, read as a column and never as the entity: a profile already
+        in the session (a payment loads cards, a quote loads the pro) would hand back a value
+        loaded before a newer commit. NULL, or no such pro: None."""
+        return await self._session.scalar(
+            select(ProProfile.fee_override_bps).where(ProProfile.id == pro_id)
+        )
+
     async def set_stripe_account_id(self, pro_id: uuid.UUID, account_id: str) -> None:
         await self._session.execute(
             update(ProProfile)

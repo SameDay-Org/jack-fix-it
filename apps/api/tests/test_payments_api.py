@@ -38,12 +38,12 @@ from app.integrations.stripe_payments import (
     get_stripe_payments,
 )
 from app.modules.fees.models import ProFeeTier
-from app.modules.fees.service import period_start
+from app.modules.fees.service import PlatformFeeService, period_start
 from app.modules.payments.models import Payment, PaymentStatus
 from app.modules.payments.schemas import PaymentSheetOut
 from app.modules.payments.service import PaymentsConfig
 from app.modules.pros.models import ProProfile, ProVerificationStatus
-from app.modules.quotes.models import QuoteStatus
+from app.modules.quotes.models import Quote, QuoteStatus
 from app.modules.requests.models import RequestStatus
 from app.modules.settings.service import PLATFORM_FEE_TIERS_ENABLED
 from app.modules.users.models import User
@@ -1524,3 +1524,57 @@ def test_the_payment_sheet_limit_is_documented(app: FastAPI) -> None:
 
     assert "rate_limited" in documented["description"]
     assert "Retry-After" in documented["headers"]
+
+
+# The pro's fee override (#715): the payment uses the rate the quote froze, whatever happens to
+# the override after (the quote route freezes it: test_quote_freezes_the_pros_override)
+
+
+async def set_override(session: AsyncSession, pro_id: uuid.UUID, bps: int | None) -> None:
+    await session.execute(
+        update(ProProfile)
+        .where(ProProfile.id == pro_id)
+        .values(fee_override_bps=bps)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def quote_made_at(
+    session: AsyncSession, world: World, override: int | None
+) -> tuple[uuid.UUID, uuid.UUID, QuotingPro]:
+    """An accepted quote whose rate was frozen as a new quote does: `rate_for` at its creation,
+    with the pro's override at `override` then."""
+    request_id, quote_id, pro = await accepted_request(session, world)
+    await set_override(session, pro.profile_id, override)
+    frozen = await PlatformFeeService(session).rate_for(pro.profile_id)
+    await session.execute(update(Quote).where(Quote.id == quote_id).values(take_rate_bps=frozen))
+    return request_id, quote_id, pro
+
+
+@pytest.mark.parametrize(
+    ("made_at", "later", "frozen"),
+    [(1000, 1300, 1000), (1000, None, 1000), (None, 1000, TAKE_RATE_BPS), (0, 1300, 0)],
+    ids=["changed", "cleared", "set_after", "zero_kept"],
+)
+async def test_an_override_change_after_the_quote_changes_nothing(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    stripe_fake: FakeStripePayments,
+    made_at: int | None,
+    later: int | None,
+    frozen: int,
+) -> None:
+    request_id, quote_id, pro = await quote_made_at(db_session, world, made_at)
+    await set_override(db_session, pro.profile_id, later)
+
+    response = await pay(db_client, world, request_id, quote_id)
+
+    assert response.status_code == 200, response.text
+    [payment] = await payments_of(db_session, quote_id)
+    split = split_amount(10_000, frozen)
+    assert (payment.take_rate_bps, payment.platform_fee_cents, payment.pro_payout_cents) == (
+        frozen,
+        split.platform_fee_cents,
+        split.pro_payout_cents,
+    )

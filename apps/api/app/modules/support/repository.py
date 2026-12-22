@@ -254,11 +254,14 @@ class SupportReplyRepository:
         statement = select(func.count()).where(SupportTicketReply.ticket_id == ticket_id)
         return int(await self._session.scalar(statement) or 0)
 
-    async def count_by_staff_since(self, staff_id: uuid.UUID, window: timedelta) -> int:
-        """The staff member's replies within the last `window`, by the database's clock."""
-        statement = select(func.count()).where(
-            SupportTicketReply.staff_user_id == staff_id,
-            SupportTicketReply.created_at > func.now() - window,
+    async def count_attempts_by_staff_since(self, staff_id: uuid.UUID, window: timedelta) -> int:
+        """The emails the staff member's replies sent within the last `window`, by the
+        database's clock (#829): one per audit row of their first sends and one per audit row of
+        their resends, each written in the transaction that claimed the attempt. Counted from the
+        audit log, like the all-staff count: a resend is an email too, and a deleted reply row
+        would give its slot back."""
+        statement = AuditService.count_by_actor_since(
+            staff_id, func.now() - window, EMAIL_ATTEMPT_ACTIONS
         )
         return int(await self._session.scalar(statement) or 0)
 

@@ -852,6 +852,9 @@ class Settings(BaseSettings):
     # Live support chat (#734): messages one user may send in one chat per window.
     support_chat_message_rate_limit: int = Field(default=20, gt=0)
     support_chat_message_rate_window_seconds: int = Field(default=60, gt=0)
+    # Live support chat (#736): messages one staff member may send in one chat per window.
+    support_chat_staff_message_rate_limit: int = Field(default=30, gt=0)
+    support_chat_staff_message_rate_window_seconds: int = Field(default=60, gt=0)
     # The public support form (#643): tickets per visitor address, and per email, per window.
     # Both fail closed (#714): when Redis cannot count, the form answers 503 and stores nothing.
     support_public_ticket_limit: int = Field(default=5, gt=0)
@@ -867,10 +870,16 @@ class Settings(BaseSettings):
     # sends per rolling day. Each reply is a real email on the free Resend plan's account.
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
-    # One staff member's share of the day's replies, kept BELOW the cap on all staff together
-    # (`support_reply_daily_cap`, 30): one member, or a stolen staff session, cannot spend the
-    # whole day's cap and block the others. Raise both with the paid Resend plan (#823).
+    # The most reply EMAILS one staff member sends per rolling day: a first send and every resend
+    # each count one (#829), counted from the audit log. Startup refuses a limit above the cap on
+    # all staff together (`support_reply_daily_cap`, 30). Under it, one member (or a stolen staff
+    # session) can use at most their own limit of the day's cap, so the others keep the rest;
+    # several members together can still reach the cap. Raise both with the paid Resend plan.
     support_reply_daily_limit_per_staff: int = Field(default=10, gt=0)
+    # The most provider attempts ONE reply gets, the first send included (#829): a resend after a
+    # certain refusal, or a confirmed one after an unknown outcome, is one more. Past it the answer
+    # is a 409 `reply_attempt_limit`: write a new reply instead.
+    support_reply_max_attempts: int = Field(default=3, gt=0)
     # The most reply EMAILS, ALL staff together, per rolling day (#818): a first send and every new
     # attempt (a resend, a confirmed resend) each count one; past it the answer is a 429
     # `support_reply_daily_cap` and no email goes. The free Resend plan sends 100 a day in all,
@@ -1046,6 +1055,16 @@ class Settings(BaseSettings):
                 "FORWARDED_ALLOW_IPS must list the proxy's addresses, not every address, "
                 "when CLIENT_IP_HEADER is set and the deployment is staging, production or "
                 f"on Railway (APP_ENV is {self.app_env})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _a_staff_limit_is_within_the_daily_cap(self) -> Self:
+        """One member's limit above the cap on all staff together would let them spend the whole
+        day's cap alone (#829). Names the settings, never a value."""
+        if self.support_reply_daily_limit_per_staff > self.support_reply_daily_cap:
+            raise ValueError(
+                "SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF must not be above SUPPORT_REPLY_DAILY_CAP"
             )
         return self
 

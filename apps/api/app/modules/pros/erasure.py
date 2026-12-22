@@ -5,7 +5,7 @@ a transfer went and how Stripe's events find it), but loses its bio and photo, i
 and service areas (so dispatch never offers it a request), and its documents: the ID, license,
 background check and insurance scans. Their rows go at once, so nothing serves them; the caller
 deletes the files from storage (accounts.cleanup). Staff's review of the profile (status,
-reason) stays.
+reason) stays, and so does a fee override (#715): a number, not personal data.
 """
 
 import uuid
