@@ -95,7 +95,7 @@ _SUBJECT_CHECKS: Final = frozenset(
     {"ck_support_chats_subject_not_blank", "ck_support_chats_subject_length"}
 )
 # The same for a message's body (#734).
-_BODY_CHECKS: Final = frozenset(
+BODY_CHECKS: Final = frozenset(
     {"ck_support_chat_messages_body_not_blank", "ck_support_chat_messages_body_length"}
 )
 
@@ -240,7 +240,7 @@ class SupportChatService:
             )
         except IntegrityError as error:
             await savepoint.rollback()
-            if violated_constraint(error) in _BODY_CHECKS:
+            if violated_constraint(error) in BODY_CHECKS:
                 raise InvalidSupportChatInputError from None
             raise
         await savepoint.commit()

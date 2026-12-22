@@ -3,7 +3,7 @@ from collections.abc import Collection
 from datetime import datetime
 from typing import Any, Final
 
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import CompoundSelect, and_, false, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +42,9 @@ class SupportChatRepository:
 
     The team's routes (#735) reach every chat by role: `get`, `page_of_status`,
     `unread_from_pro` and `summary_counts` name no owner, and the inbox service checks the
-    caller's role before it asks. Their child helpers are the thread's above, after `get`."""
+    caller's role before it asks. Their child helpers are the thread's above, after `get`. The
+    team's actions (#736) lock a chat through `get(lock=True)`, after the users rows (see
+    support_chat.actions)."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -215,9 +217,16 @@ class SupportChatRepository:
         )
         return {chat_id: count for chat_id, count in await self._session.execute(statement)}
 
-    async def get(self, chat_id: uuid.UUID) -> SupportChat | None:
-        """The chat by its id alone, for the team's routes (#735)."""
+    async def get(self, chat_id: uuid.UUID, *, lock: bool = False) -> SupportChat | None:
+        """The chat by its id alone, for the team's routes (#735). `lock` (#736): FOR NO KEY
+        UPDATE until the transaction ends, read as last committed: the team's actions decide
+        on this read, and a send of the pro's (the same lock) runs before or after, never
+        between."""
         statement = select(SupportChat).where(SupportChat.id == chat_id)
+        if lock:
+            statement = statement.with_for_update(key_share=True).execution_options(
+                populate_existing=True
+            )
         return (await self._session.scalars(statement)).one_or_none()
 
     async def page_of_status(
@@ -266,10 +275,17 @@ class SupportChatRepository:
         )
         return {chat_id: count for chat_id, count in await self._session.execute(statement)}
 
-    async def summary_counts(self, staff_id: uuid.UUID) -> tuple[int, int]:
+    async def summary_counts(
+        self,
+        staff_id: uuid.UUID,
+        *,
+        active_staff: CompoundSelect[uuid.UUID] | None = None,
+    ) -> tuple[int, int]:
         """The inbox's counts, in one statement: the chats waiting to be accepted, and the
         staff member's own open chats (assigned to them) with a message of the pro after their
-        own marker."""
+        own marker. With `active_staff` (the ids of the active agents and admins, as a
+        statement), also the open chats whose assignee is not among them, with a message of
+        the pro after the staff member's own marker: a deactivated agent's chats (#736)."""
         marker = SupportChatRead
         waiting = (
             select(func.count())
@@ -294,12 +310,15 @@ class SupportChatRepository:
             )
             .exists()
         )
+        unattended = (
+            false() if active_staff is None else SupportChat.assigned_agent_id.not_in(active_staff)
+        )
         unread = (
             select(func.count())
             .select_from(SupportChat)
             .where(
                 SupportChat.status == SupportChatStatus.OPEN,
-                SupportChat.assigned_agent_id == staff_id,
+                or_(SupportChat.assigned_agent_id == staff_id, unattended),
                 has_unread,
             )
             .scalar_subquery()
