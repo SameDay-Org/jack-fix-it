@@ -6120,7 +6120,7 @@ export interface components {
             /**
              * Email
              * Format: email
-             * @description Where the team answers, trimmed and lowercased: a valid address, at most 254 characters. A confirmation is sent to it.
+             * @description Where the team answers, trimmed and lowercased: a valid address with a plain ASCII part before the @, at most 254 characters. A confirmation is sent to it.
              */
             email: string;
             /** @description What the ticket is about. */
@@ -14039,7 +14039,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today; support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most reply emails today (a resend counts); support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -14120,7 +14120,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today; support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most reply emails today (a resend counts); support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
             429: {
                 headers: {
                     [name: string]: unknown;
