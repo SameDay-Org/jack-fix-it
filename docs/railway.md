@@ -573,9 +573,14 @@ The trust model (`app/client_ip.py`):
   `production`: a misspelling is a startup error (never `development`), and so is an ABSENT one on
   a Railway deployment (#812: the api, the worker, alembic and every script refuse to start with
   "APP_ENV must be set on a Railway deployment"; elsewhere an absent one is still `development`,
-  for a developer's machine and CI). Set it on every Railway service, the worker and the
-  pre-deploy command included. Only a machine with none of the
-  Railway variables and `APP_ENV` development or test may trust everyone.
+  for a developer's machine and CI). An EXPLICIT `development` or `test` on a Railway deployment
+  is refused as well (#824, "APP_ENV must be staging or production on a Railway deployment"):
+  both skip every staging/production check and run the webhooks in non-live mode. The only way
+  around it is `ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY=true`, for a scratch environment on purpose
+  (unset on every service; never set it on staging or production). Set `APP_ENV` on every Railway
+  service, the worker and the pre-deploy command included. Only a machine with none of the
+  Railway variables (`RAILWAY_TOKEN`, a CLI credential, is not one) and `APP_ENV` development or
+  test may trust everyone, or run as development at all.
 - It fails to one shared bucket, quietly, in two ways, so the api logs a WARNING for each (at most
   once per `CLIENT_IP_WARN_INTERVAL_SECONDS`, 60 by default, never with an address, never for a
   health check): `client_ip_header_missing_from_trusted_peer` (the header is missing or is not an
