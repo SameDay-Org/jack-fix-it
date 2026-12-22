@@ -27,7 +27,7 @@ export default async function FollowupsLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   return (
-    <div className="flex max-w-6xl flex-col gap-6" aria-busy="true">
+    <div className="flex flex-col gap-6" aria-busy="true">
       <PageHeader title={t("admin.followups.title")} description={t("admin.followups.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.followups.loading")}
@@ -60,7 +60,7 @@ export default async function FollowupsLoading() {
           <li key={index}>
             <div
               data-skeleton="row"
-              className="flex flex-col gap-3 rounded-md bg-panel-raised px-4 py-4 ring-1 ring-panel-line ring-inset lg:grid lg:grid-cols-[8rem_minmax(0,1fr)_14rem_auto] lg:items-center lg:gap-4"
+              className="flex flex-col gap-3 rounded-md bg-panel-raised px-4 py-4 ring-1 ring-panel-line ring-inset lg:grid lg:grid-cols-[--spacing(32)_minmax(0,1fr)_--spacing(56)_auto] lg:items-center lg:gap-4"
             >
               <div className="flex flex-col gap-1">
                 <SkeletonLine size="base" className="w-24" />
@@ -73,7 +73,7 @@ export default async function FollowupsLoading() {
               </div>
               <div className="flex flex-col gap-1">
                 {/* The time, then its mark ("Today", "Overdue"): side by side on a phone, the
-                    mark under the time in the 14rem column. */}
+                    mark under the time in its fixed column (56 spacing steps). */}
                 <div className="flex flex-wrap items-center gap-2">
                   <SkeletonLine className="w-48" />
                   <Skeleton className="h-5 w-16 rounded-pill" />

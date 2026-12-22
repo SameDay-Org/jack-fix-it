@@ -167,7 +167,7 @@ describe("the pros list's rows (#781)", () => {
       expect.arrayContaining([
         "gap-2",
         "lg:gap-0",
-        "[&_a]:scroll-mt-[calc(var(--work-bar,5.25rem)+2.25rem)]",
+        "[&_a]:scroll-mt-[calc(var(--work-bar,--spacing(21))+--spacing(9))]",
       ]),
     );
     expect(classesAt(html, part("list"))).toEqual(
@@ -207,7 +207,7 @@ describe("the pros list's toolbar (#781)", () => {
     const html = await page({ status: "approved" });
 
     expect(classesAt(html, part("bar"))).toEqual(
-      expect.arrayContaining(["sticky", "top-14", "z-10", "bg-panel-canvas"]),
+      expect.arrayContaining(["sticky", "top-[3.5rem]", "z-10", "bg-panel-canvas"]),
     );
     const bar = html.slice(html.search(part("bar")), html.search(part("list")));
     const tabs = bar.match(/<a [^>]*>/g) ?? [];

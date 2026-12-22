@@ -36,7 +36,7 @@ export default async function ProsLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   return (
-    <div aria-busy="true" className="flex max-w-6xl flex-col gap-6">
+    <div aria-busy="true" className="flex flex-col gap-6">
       <PageHeader title={t("admin.pros.title")} description={t("admin.pros.subtitle")} />
       <p role="status" className="sr-only">
         {t("admin.pros.loading")}

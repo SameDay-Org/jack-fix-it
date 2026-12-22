@@ -12,6 +12,7 @@ import {
 import { cookies } from "next/headers";
 import { Suspense, type ReactNode } from "react";
 
+import { PAGE_WIDTH } from "@/components/panel/detail";
 import { Toaster } from "@/components/panel/toast";
 import { Badge } from "@/components/ui/badge";
 import { ErrorCopyProvider } from "@/features/site/error-copy";
@@ -200,13 +201,12 @@ export default async function PanelLayout({ children }: { children: ReactNode })
             </form>
           </UserMenu>
         </header>
-        <main
-          id="panel-main"
-          tabIndex={-1}
-          className="flex-1 px-4 py-6 outline-none md:px-8 md:py-8"
-        >
-          {/* A page that fails keeps the frame and speaks the staff member's language (#462). */}
-          <ErrorCopyProvider copy={panelErrorCopy(t)}>{children}</ErrorCopyProvider>
+        <main id="panel-main" tabIndex={-1} className="flex-1 py-6 outline-none md:py-8">
+          {/* Every page in one centred width (`PAGE_WIDTH`), bigger on a wide screen. */}
+          <div data-panel-page className={PAGE_WIDTH}>
+            {/* A page that fails keeps the frame and speaks the staff member's language (#462). */}
+            <ErrorCopyProvider copy={panelErrorCopy(t)}>{children}</ErrorCopyProvider>
+          </div>
         </main>
       </ShellBody>
       {/* Beside the sidebar and the page, in neither: the list opens over both. */}

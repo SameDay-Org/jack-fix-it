@@ -109,7 +109,7 @@ export default async function QueuePage({
   const timerText = { left: t("admin.queue.timer.left"), late: t("admin.queue.timer.late") };
 
   return (
-    <div className="flex max-w-6xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <AutoRefresh everyMs={queueRefreshMs()} />
       {page ? <PanelUpdated at={now.toISOString()} /> : null}
       <PageHeader title={t("admin.queue.title")} description={t("admin.queue.subtitle")} />

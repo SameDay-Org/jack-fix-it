@@ -9,8 +9,20 @@ import { cn } from "@/lib/utils";
 // the one way a part of the page is drawn: a heading, then its content on one raised surface.
 // Nothing is boxed inside a box.
 
+/**
+ * The one width every panel page has, set once by the panel's layout around the page: centred in
+ * the area beside the sidebar, as wide as that area up to 1680 px (a spacing step, so the cap
+ * grows with the page on a wide screen: 1785 px from 1440 px, 1890 px from 1920 px), its margins
+ * growing with the screen. Under 768 px and at 768 px the margins are the ones the panel always had (16 and 32 px).
+ * `data-panel-page` on the same box makes everything in it one step bigger from 1440 px and again
+ * from 1920 px (theme/panel.css, "Wide screens"). A page never sets its own width: a paragraph
+ * that must stay readable keeps `max-w-prose` inside the page.
+ */
+export const PAGE_WIDTH =
+  "mx-auto w-full max-w-420 px-4 md:px-8 min-[90rem]:px-12 min-[120rem]:px-16";
+
 /** The page's column: the back link, the header, the key facts, then the columns. */
-export const PAGE = "flex max-w-6xl flex-col gap-6";
+export const PAGE = "flex flex-col gap-6";
 /** `PageHeader`'s own boxes, for the loading view that cannot name the record yet. */
 export const HEADER = "flex flex-wrap items-start justify-between gap-x-6 gap-y-3";
 export const HEADER_TEXT = "flex min-w-0 flex-col gap-1";
@@ -21,7 +33,7 @@ export const BADGES = "flex flex-wrap items-center gap-2";
  * beside it stays on the right; under that, one column in the same order as the markup.
  */
 export const COLUMNS =
-  "flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start";
+  "flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,1fr)_--spacing(80)] xl:items-start";
 export const ACTIONS = "xl:col-start-1 xl:row-start-1";
 export const ASIDE = "flex flex-col gap-6 xl:col-start-2 xl:row-span-2 xl:row-start-1";
 export const PARTS = "flex flex-col gap-6 xl:col-start-1 xl:row-start-2";

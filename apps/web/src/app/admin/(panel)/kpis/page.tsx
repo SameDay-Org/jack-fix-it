@@ -75,7 +75,7 @@ export default async function KpisPage({
   const shown = data ? { from: data.from_date, to: data.to_date } : days;
 
   return (
-    <div className="flex max-w-5xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("admin.kpis.title")} description={t("admin.kpis.subtitle")} />
       <RangeControl
         preset={
@@ -196,7 +196,7 @@ function PerDay({ data, locale, t }: { data: MetricsOut; locale: string; t: TFun
           {t("admin.kpis.series.showTable")}
         </summary>
         <div className="overflow-x-auto pt-4">
-          <table className="w-full min-w-[28rem] text-left text-sm text-navy-900">
+          <table className="w-full min-w-112 text-left text-sm text-navy-900">
             <caption className="pb-2 text-left text-gray-500">
               {t("admin.kpis.series.tableCaption", {
                 from: formatDay(data.from_date, locale),
