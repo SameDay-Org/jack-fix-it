@@ -41,6 +41,8 @@ class ProProfile(IdTimestampsMixin, Base):
     __table_args__ = (
         CheckConstraint("jobs_count >= 0", name="jobs_count_non_negative"),
         CheckConstraint("years_of_experience BETWEEN 0 AND 80", name="years_of_experience_range"),
+        # The basis-point domain; who may set which value is the staff route's rule (#715).
+        CheckConstraint("fee_override_bps BETWEEN 0 AND 10000", name="fee_override_bps_range"),
     )
 
     # One profile per user; the unique constraint's index also serves the foreign key.
@@ -63,6 +65,10 @@ class ProProfile(IdTimestampsMixin, Base):
     # When the account's create was attempted (#39), committed before the call: a create whose
     # answer was lost long ago is looked up in Stripe before another one.
     stripe_account_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A platform fee set for this pro alone (#715), in basis points; NULL: none. It comes first
+    # in PlatformFeeService.rate_for, applies to quotes created after it is set, and is written
+    # only by staff (a later part). Not personal data: it stays when the account is deleted.
+    fee_override_bps: Mapped[int | None]
     payouts_enabled: Mapped[bool] = mapped_column(server_default=false())
     # The PAYOUTS_READ_SEQUENCE number of the Stripe read that last set or confirmed
     # payouts_enabled (#524); NULL until the first read.

@@ -11,7 +11,7 @@ from typing import Any, Literal
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -19,6 +19,7 @@ from app.integrations.storage import get_storage
 from app.modules.dispatch.models import DispatchStatus, RequestDispatch
 from app.modules.fees.models import ProFeeTier
 from app.modules.fees.service import period_start
+from app.modules.pros.models import ProProfile
 from app.modules.quotes.models import Quote
 from app.modules.quotes.schemas import (
     CustomerQuote,
@@ -642,3 +643,108 @@ def test_customer_quote_has_no_payout_fields(app: FastAPI) -> None:
         names = _response_property_names(operation, components)
         assert "amount_cents" in names or "bio" in names  # the walk reached the schema
         assert not SPLIT_FIELDS & names
+
+
+# The pro's fee override (#715) is the rate the quote freezes
+
+
+async def set_override(session: AsyncSession, pro_id: uuid.UUID, bps: int | None) -> None:
+    """What a later staff route does: a statement on the column (no route writes it yet)."""
+    await session.execute(
+        update(ProProfile)
+        .where(ProProfile.id == pro_id)
+        .values(fee_override_bps=bps)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def test_quote_freezes_the_pros_override(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await set_override(db_session, world.me.profile_id, 1000)
+    mine = await make_request(db_session, world)
+    other = await make_request(db_session, world)
+    my_dispatch = await dispatch(db_session, mine, world.me)
+    their_dispatch = await dispatch(db_session, other, world.other)
+
+    mine_out = await db_client.post(
+        quote_path(my_dispatch), headers=world.me.caller.headers, json=body(amount_cents=8000)
+    )
+    theirs_out = await db_client.post(
+        quote_path(their_dispatch), headers=world.other.caller.headers, json=body(amount_cents=8000)
+    )
+
+    assert mine_out.status_code == theirs_out.status_code == 201, mine_out.text
+    assert (mine_out.json()["pro_payout_cents"], mine_out.json()["platform_fee_cents"]) == (
+        7200,
+        800,
+    )
+    # The other pro has none: the flat rate, 1500, as today.
+    assert (theirs_out.json()["pro_payout_cents"], theirs_out.json()["platform_fee_cents"]) == (
+        6800,
+        1200,
+    )
+    [stored_mine] = await quotes_of(db_session, mine)
+    [stored_theirs] = await quotes_of(db_session, other)
+    assert (stored_mine.take_rate_bps, stored_theirs.take_rate_bps) == (1000, 1500)
+
+
+async def test_a_zero_override_is_a_quote_at_zero(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await set_override(db_session, world.me.profile_id, 0)
+    request_id = await make_request(db_session, world)
+    dispatch_id = await dispatch(db_session, request_id, world.me)
+
+    out = await db_client.post(
+        quote_path(dispatch_id), headers=world.me.caller.headers, json=body(amount_cents=8000)
+    )
+
+    assert out.status_code == 201, out.text
+    assert (out.json()["pro_payout_cents"], out.json()["platform_fee_cents"]) == (8000, 0)
+    [stored] = await quotes_of(db_session, request_id)
+    assert stored.take_rate_bps == 0  # a frozen 0 is a rate, not "none"
+
+
+async def test_a_quote_after_the_change_freezes_the_new_override_and_the_old_one_keeps_its_own(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await set_override(db_session, world.me.profile_id, 1000)
+    first = await make_request(db_session, world)
+    first_dispatch = await dispatch(db_session, first, world.me)
+    assert (
+        await db_client.post(
+            quote_path(first_dispatch), headers=world.me.caller.headers, json=body()
+        )
+    ).status_code == 201
+
+    await set_override(db_session, world.me.profile_id, 1300)
+    await set_override(db_session, world.other.profile_id, 1300)
+    second = await make_request(db_session, world)
+    second_dispatch = await dispatch(db_session, second, world.other)
+    assert (
+        await db_client.post(
+            quote_path(second_dispatch), headers=world.other.caller.headers, json=body()
+        )
+    ).status_code == 201
+
+    [stored_first] = await quotes_of(db_session, first)
+    [stored_second] = await quotes_of(db_session, second)
+    await db_session.refresh(stored_first)
+    assert (stored_first.take_rate_bps, stored_second.take_rate_bps) == (1000, 1300)
+
+
+async def test_opportunity_detail_shows_the_pros_override(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await set_override(db_session, world.me.profile_id, 1000)
+    mine = await dispatch(db_session, await make_request(db_session, world), world.me)
+    theirs = await dispatch(db_session, await make_request(db_session, world), world.other)
+
+    seen_by_me = await db_client.get(detail_path(mine), headers=world.me.caller.headers)
+    seen_by_them = await db_client.get(detail_path(theirs), headers=world.other.caller.headers)
+
+    assert seen_by_me.json()["take_rate_bps"] == 1000
+    assert seen_by_them.json()["take_rate_bps"] == 1500
+    # Nothing says where the rate comes from.
+    assert not [key for key in seen_by_me.json() if "override" in key or "source" in key]

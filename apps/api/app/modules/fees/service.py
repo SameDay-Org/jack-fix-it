@@ -1,10 +1,13 @@
-"""The platform's fee rate for one pro (#611, part 1).
+"""The platform's fee rate for one pro (#611, part 1; the override #715).
 
 `PlatformFeeService.rate_for(pro_id)` is the one answer to "what rate does this pro pay now":
 the opportunity preview and the quote both ask it, and the quote stores the answer when it is
 created, so a later change (a tier, a setting) never changes a fee the pro was shown. The
 payment uses the quote's stored rate; only a legacy quote without one reads the setting.
 
+- The pro's fee override (`pro_profiles.fee_override_bps`, set by staff, NULL for none) comes
+  FIRST: when there is one it is the rate, whatever the switch and the tiers say, and it is
+  never clamped to the base (it may be above it). Zero is a rate, not "none".
 - Switch off (settings `platform_fee_tiers_enabled`, false unless an admin turns it on): the
   flat `platform_take_rate_bps`, whatever tier rows exist.
 - Switch on: the pro's tier row for the current UTC month, else the previous month's (the hours
@@ -12,8 +15,10 @@ payment uses the quote's stored rate; only a legacy quote without one reads the 
   without a reduced rate, is the base rate. A tier never raises a fee above the base.
 
 A malformed base rate raises SettingMalformedError (503 not_configured) with the switch on or
-off, as it always did. Money is integer basis points only; the split is app.money.split_amount.
-This module imports settings and its own repository only (ADR 0003).
+off, and for a pro with an override too: the base is read first, so a broken setting is never
+hidden. Money is integer basis points only; the split is app.money.split_amount. This module
+reaches settings and the pro's profile through their services and has its own repository
+(ADR 0003).
 """
 
 import uuid
@@ -23,6 +28,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.fees.repository import FeeTierRepository
+from app.modules.pros.service import ProService
 from app.modules.settings.service import SettingsService
 
 
@@ -45,11 +51,15 @@ class PlatformFeeService:
     def __init__(self, session: AsyncSession, clock: Callable[[], datetime] = utc_now) -> None:
         self._settings = SettingsService(session)
         self._tiers = FeeTierRepository(session)
+        self._pros = ProService(session)
         self._clock = clock
 
     async def rate_for(self, pro_id: uuid.UUID) -> int:
         """The rate, in basis points, a quote of this pro is charged at now."""
-        base = await self._settings.platform_take_rate_bps()
+        base = await self._settings.platform_take_rate_bps()  # raises when malformed, always
+        override = await self._pros.fee_override_bps(pro_id)
+        if override is not None:  # 0 is a rate
+            return override
         if not await self._settings.platform_fee_tiers_enabled():
             return base
         current = period_start(self._clock().astimezone(UTC).date())

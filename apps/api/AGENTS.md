@@ -558,7 +558,11 @@ them idempotent: they can run twice.
 ## Platform fee (#611)
 
 The platform's take rate is per pro and fixed on the quote. `PlatformFeeService.rate_for(pro_id)`
-(`fees/service.py`) is the one answer: the flat `platform_take_rate_bps` while the setting
+(`fees/service.py`) is the one answer. The order: the pro's fee override first
+(`pro_profiles.fee_override_bps`, #715: NULL for none, 0 is a rate, never clamped to the base, read
+fresh as a column through `ProService.fee_override_bps`); then the tier while the switch is on; then
+the base. Only a later part's staff route writes the override (nothing does yet), and it stays on a
+deleted pro's profile. Without an override: the flat `platform_take_rate_bps` while the setting
 `platform_fee_tiers_enabled` is not exactly `true` (seeded `false`; anything else reads as off and
 logs `setting_invalid`, the key only); with it on, the pro's `pro_fee_tiers` row for the current
 UTC month, else the previous month's, never above the base; no row or a NULL tier is the base. A
