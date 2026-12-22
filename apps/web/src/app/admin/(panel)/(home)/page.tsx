@@ -1,7 +1,6 @@
 import { CircleCheck } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { cache } from "react";
 
 import { buttonClass } from "@/components/panel/button";
 import { PAGE } from "@/components/panel/detail";
@@ -22,15 +21,12 @@ import { homeRefreshMs } from "./config";
 import { greetingText } from "./copy";
 import { CARDS, NUMBERS, STAT } from "./frame";
 import { Greeting } from "./greeting";
-import { type Board, documentTitle, type HomeAnswer, readBoard } from "./home";
+import { type Board, type HomeAnswer, readBoard } from "./home";
 
 type T = Awaited<ReturnType<typeof getT>>;
 
-/**
- * The board, or null when the API cannot be read (shown as the error state). Read once per
- * request: the tab's title and the page share it.
- */
-const loadHome = cache(async (): Promise<HomeAnswer | null> => {
+/** The board, or null when the API cannot be read (shown as the error state). */
+async function loadHome(): Promise<HomeAnswer | null> {
   // Outside the try: a sign-in that ended redirects to the sign-in page, never to the error.
   const auth = await staffAuth();
   try {
@@ -38,7 +34,7 @@ const loadHome = cache(async (): Promise<HomeAnswer | null> => {
   } catch {
     return null;
   }
-});
+}
 
 /**
  * The line under the greeting: how many things wait; never "nothing" while a card could not be
@@ -51,15 +47,16 @@ function summary({ state, waiting, partial }: Board, t: T): string | undefined {
   return waiting > 0 ? `${t("admin.home.summary", { count: waiting })} ${part}` : part;
 }
 
-/** "(7) John Got It Operations": what waits, in the tab, so it shows from another tab. */
+/**
+ * The tab's title, "John Got It Operations". It reads no board: the panel prefetches the
+ * sidebar's Home link from every page, and that prefetch makes the title, so a count here would
+ * read the board on every page view (the 10 s read must be its only caller, #790 Vault N4).
+ * What waits comes into the tab with the live board, from the browser.
+ */
 export async function generateMetadata(): Promise<Metadata> {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
-  const board = readBoard(await loadHome());
-  const count = board.state === "unreadable" ? 0 : board.waiting;
-  return {
-    title: documentTitle(count, t("admin.home.documentTitle", { brand: t("brand.name") })),
-  };
+  return { title: t("admin.home.documentTitle", { brand: t("brand.name") }) };
 }
 
 /**

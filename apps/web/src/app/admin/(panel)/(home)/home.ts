@@ -63,11 +63,6 @@ export function readBoard(answer: HomeAnswer | null): Board {
   return { state: !partial && waiting === 0 ? "all-clear" : "cards", cards, waiting, partial };
 }
 
-/** The tab's title: the count first while something waits, so it shows in a narrow tab. */
-export function documentTitle(count: number, title: string): string {
-  return count > 0 ? `(${count}) ${title}` : title;
-}
-
 export type Marker = "urgent" | "new";
 
 /**

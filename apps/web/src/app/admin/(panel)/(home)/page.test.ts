@@ -380,21 +380,17 @@ describe("the panel's home (#778)", () => {
 });
 
 describe("the home's tab title (#778)", () => {
-  it("puts what waits first", async () => {
+  it("names the panel in the reader's language", async () => {
     api(busy());
-    expect((await generateMetadata()).title).toBe("(12) John Got It Operations");
-  });
-
-  it("is the plain title when nothing waits or the board cannot be read", async () => {
-    api(quiet());
     expect((await generateMetadata()).title).toBe("John Got It Operations");
-    api(null);
-    expect((await generateMetadata()).title).toBe("John Got It Operations");
-  });
-
-  it("is in the reader's language", async () => {
     api(busy(), () => me("agent", "es"));
-    expect((await generateMetadata()).title).toBe("(12) Operaciones de John Got It");
+    expect((await generateMetadata()).title).toBe("Operaciones de John Got It");
+  });
+
+  it("reads no board: the prefetch of the Home link makes it on every panel page (Vault N4)", async () => {
+    api(busy());
+    await generateMetadata();
+    expect(requestsTo(fetchMock.mock.calls, "/v1/admin/home")).toHaveLength(0);
   });
 });
 

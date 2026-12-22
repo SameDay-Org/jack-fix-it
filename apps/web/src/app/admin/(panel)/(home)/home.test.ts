@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CARD_HREF, documentTitle, markerOf, readBoard, SHOWN_KEYS, spanOf } from "./home";
+import { CARD_HREF, markerOf, readBoard, SHOWN_KEYS, spanOf } from "./home";
 import { answer, card, failed, item, minutesAgo, NOW, quiet } from "./home-test-helpers";
 
 const busy = (count: number) => card("requests_waiting", { count, items: [item("r1")] });
@@ -74,7 +74,7 @@ describe("the board's state (#778)", () => {
   });
 });
 
-describe("what waits and the tab's title (#778)", () => {
+describe("what waits (#778)", () => {
   it("adds up the counts of every card that answered, drawn or not", () => {
     const board = answer([
       busy(4),
@@ -84,11 +84,6 @@ describe("what waits and the tab's title (#778)", () => {
     ]);
     expect(readBoard(board).waiting).toBe(9);
     expect(readBoard(answer([])).waiting).toBe(0);
-  });
-
-  it("put the count first while something waits, and nothing when it is zero", () => {
-    expect(documentTitle(7, "John Got It Operations")).toBe("(7) John Got It Operations");
-    expect(documentTitle(0, "John Got It Operations")).toBe("John Got It Operations");
   });
 });
 
