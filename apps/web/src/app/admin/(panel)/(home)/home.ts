@@ -79,6 +79,27 @@ export function markerOf(item: HomeItem, card: HomeCard, nowMs: number): Marker 
   return nowMs - since > card.target_seconds * 1000 ? "urgent" : "new";
 }
 
+/**
+ * Whether a card holds a row past its target: one of the rows it shows, or one further down. A
+ * card shows five rows and counts them all, and the lists that open newest first (the pros, the
+ * tickets) keep their oldest row out of sight: `oldest_at` is the bound of every row it counts,
+ * by the same clock as the rows' own badges (#777).
+ */
+export function holdsUrgent(card: HomeCard, nowMs: number): boolean {
+  if (card.items.some((item) => markerOf(item, card, nowMs) === "urgent")) return true;
+  if (card.target_seconds === null || card.oldest_at === null) return false;
+  return nowMs - Date.parse(card.oldest_at) > card.target_seconds * 1000;
+}
+
+/**
+ * The cards in the order the board wants them (#778 AC1): the ones that hold an urgent row
+ * first, the API's order inside each group.
+ */
+export function urgentFirst<Card extends HomeCard>(cards: readonly Card[], nowMs: number): Card[] {
+  const urgent = cards.filter((card) => holdsUrgent(card, nowMs));
+  return [...urgent, ...cards.filter((card) => !urgent.includes(card))];
+}
+
 export type Span =
   { unit: "now"; count: 0 } | { unit: "minutes" | "hours" | "days"; count: number };
 
