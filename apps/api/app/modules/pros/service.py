@@ -163,6 +163,11 @@ class ProService:
         self._users = UserService(session)
         self._categories = CategoryService(session)
 
+    async def fee_override_bps(self, pro_id: uuid.UUID) -> int | None:
+        """The platform fee set for this pro alone, in basis points (#715): None when there is
+        none or the pro is unknown. Read fresh from the database. For the fees module only."""
+        return await self._profiles.fee_override_bps(pro_id)
+
     async def pending_board(self, limit: int) -> Board[PendingPro]:
         """The pros waiting for the team's decision, the newest first, for the panel's
         home board (#777): the Pending list's own rule, so a deleted account is not one
