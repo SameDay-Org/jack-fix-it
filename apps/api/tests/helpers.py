@@ -36,25 +36,22 @@ _CLOCK: Final = re.compile(
 )
 # A uuid as str(uuid.UUID) writes it.
 _UUID: Final = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
-# The random ids that tests' texts carry (#815), each as a whole token (no letter, digit or
-# underscore glued to it). Two shapes say what they are wherever they sit: a uuid (row ids, tip
-# ids) and a Stripe id of the prefixes the fakes use, which add random hex to it
+# The random ids that tests' texts carry (#815). Two shapes say what they are wherever they sit,
+# each as a whole token (no letter, digit or underscore glued to it): a uuid (row ids, tip ids)
+# and a Stripe id of the prefixes the fakes use, which add random hex to it
 # (pi_probe273a2<hex>, tr_probe68<n><hex>).
-_SELF_IDENTIFYING_ID: Final = re.compile(
-    r"(?<![0-9A-Za-z_])(?:"
+_UUID_OR_STRIPE_ID: Final = (
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"|(?:acct|ch|cus|cuss|ek|evt|pi|pm|re|req|seti|tr)_[0-9A-Za-z_]+"
-    r")(?![0-9A-Za-z_])"
 )
-# 32 or 16 hex digits (a request id, an ARQ job id, a Sentry event, trace or span id) say nothing
-# of what they are, so they are an id only as the value of a key that names one: `id`, or a name
-# ending in _id or -id in any case (request_id, trace_id, span_id, X-Request-ID), right before
-# the value as JSON, a Python repr or key=value write it. And only with a letter in them: a
-# decimal run is a number, whatever its length. Anywhere else (a detail, a message, an amount)
-# the same characters are data, and a number in them counts (#827).
-_KEYED_HEX_ID: Final = re.compile(
-    r"(?P<key>(?<![0-9A-Za-z_-])(?i:(?:[0-9a-z]+[_-])*id)[\"']?\s*[:=]\s*[\"']?)"
-    r"(?=[0-9]*[a-f])(?:[0-9a-f]{32}|[0-9a-f]{16})(?![0-9A-Za-z_])"
+_SELF_IDENTIFYING_ID: Final = re.compile(
+    rf"(?<![0-9A-Za-z_])(?:{_UUID_OR_STRIPE_ID})(?![0-9A-Za-z_])"
+)
+# A whole JSON string that is an id: one of those, or 32 or 16 hex digits with a letter in them
+# (a request id, an ARQ job id, a Sentry event, trace or span id). A decimal run is a number,
+# whatever its length (#827).
+_ID_VALUE: Final = re.compile(
+    rf"(?:{_UUID_OR_STRIPE_ID}|(?=[0-9]*[a-f])(?:[0-9a-f]{{32}}|[0-9a-f]{{16}}))"
 )
 
 
@@ -91,22 +88,79 @@ def log_fields(records: list[logging.LogRecord]) -> list[str]:
 
 
 def without_random_ids(text: str) -> str:
-    """`text` with each random id replaced by `<id>`: every uuid and fake Stripe id, and the
-    32- or 16-hex value of a key that names an id (_KEYED_HEX_ID). What is left is what the code
-    chose to write, beside the ids: never a number, nor hex outside an id's key."""
-    return _KEYED_HEX_ID.sub(r"\g<key><id>", _SELF_IDENTIFYING_ID.sub("<id>", text))
+    """`text` with each uuid and fake Stripe id replaced by `<id>`: the ids that say what they
+    are. Nothing else is taken out, a hex run included: in free text it is data (#827)."""
+    return _SELF_IDENTIFYING_ID.sub("<id>", text)
+
+
+def names_an_id(key: str) -> bool:
+    """Whether a JSON key, the whole of it, names an id: `id`, or a name ending in _id or -id, in
+    any case (request_id, trace_id, X-Request-ID). Never a key that merely holds one ("amount
+    id", "price.id", "paid")."""
+    folded = key.lower()
+    return folded == "id" or folded.endswith(("_id", "-id"))
+
+
+class _NotJson:
+    pass
+
+
+_NOT_JSON: Final = _NotJson()
+
+
+def _parsed(text: str) -> object:
+    """`text` as JSON, its numbers kept as their own digits; _NOT_JSON when it is no JSON."""
+    try:
+        return json.loads(text, parse_int=str, parse_float=str, parse_constant=str)
+    except ValueError:
+        return _NOT_JSON
+
+
+def _searched_values(value: object) -> Iterator[str]:
+    """Every key and every value of parsed JSON, at any depth, except one value: a string that is
+    a whole id (_ID_VALUE) right under a key that names one (names_an_id). A string's content is
+    never read as keys: `{"detail": "request_id=..."}` is a detail. Numbers are always there."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            if not (isinstance(item, str) and names_an_id(key) and _ID_VALUE.fullmatch(item)):
+                yield from _searched_values(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _searched_values(item)
+    elif value is not None:
+        yield str(value)
+
+
+def _searched_texts(text: str) -> Iterator[str]:
+    """What a leak check reads in `text`: a JSON document's keys and values (_searched_values),
+    each line of JSON lines (a log, a Sentry envelope) the same way, any other line as it is."""
+    whole = _parsed(text)
+    if whole is not _NOT_JSON:
+        yield from _searched_values(whole)
+        return
+    for line in text.splitlines():
+        parsed = _parsed(line)
+        if parsed is _NOT_JSON:
+            yield line
+        else:
+            yield from _searched_values(parsed)
 
 
 def mentions_number(text: str, number: int | str) -> bool:
-    """Whether `text` (a log line, a response body) carries `number`: its digits with no digit on
-    either side (amount=1250, amount=1250USD, /amount-1250, USD1250, -1250, 1250.5), once the random
-    ids are taken out (without_random_ids). A uuid, a fake Stripe id, or a request id under its key
-    that spells the number by chance is no leak (#815); the number at any length is found, and so
-    is hex holding it outside an id's key (#827). A longer number (12500, 11250) is another
-    number, and so is a microsecond fraction that holds it (.987650). A string is a number written
-    with its leading zeros, as a ZIP is ("00001")."""
-    needle = re.escape(str(number))
-    return re.search(rf"(?<!\d){needle}(?!\d)", without_random_ids(text)) is not None
+    """Whether `text` (a log line, a response body, JSON or not) carries `number`: its digits with
+    no digit on either side (amount=1250, amount=1250USD, /amount-1250, USD1250, -1250, 1250.5).
+
+    Random ids are taken out first, and nothing else (#815, #827):
+    - in JSON (a whole document or JSON lines), the value of a key that names an id when that
+      value is a whole id: a uuid, a fake Stripe id, or 32 or 16 hex digits with a letter;
+    - everywhere, uuids and fake Stripe ids (without_random_ids).
+    So the number is found at any length, as a JSON number too, and so is hex that holds it
+    anywhere else: a detail, a message, or free text such as `request_id=<hex>`. A longer number
+    (12500, 11250) is another number, and so is a microsecond fraction that holds it (.987650).
+    A string is a number written with its leading zeros, as a ZIP is ("00001")."""
+    needle = re.compile(rf"(?<!\d){re.escape(str(number))}(?!\d)")
+    return any(needle.search(without_random_ids(part)) for part in _searched_texts(text))
 
 
 # Timed runs per measurement: a busy test machine can stall one run; backtracking would make
