@@ -31,6 +31,9 @@ function write(text: string, plain: string, own: Own): void {
  * When another version of the board arrives while the tab is hidden, the count leaves the title
  * for a second and comes back: one blink, no sound, no permission asked; none under Reduce
  * Motion, and it ends at once if the tab is shown.
+ *
+ * The framework writes the page's plain title again each time the page is read again (measured
+ * in the browser, Next 16), so the title is watched and the count put back as it does.
  */
 export function TitleCount({
   title,
@@ -56,20 +59,25 @@ export function TitleCount({
     if (version !== null) mine.version = version;
     const blinks =
       news && wanted !== title && document.visibilityState === "hidden" && !prefersReducedMotion();
-    if (!blinks) {
-      write(wanted, title, mine);
-      return;
-    }
-    write(title, title, mine);
-    const timer = window.setTimeout(() => write(wanted, title, mine), BLINK_MS);
-    const onShown = () => {
-      if (document.visibilityState !== "visible") return;
+    // What the tab says now: during a blink, the plain title for a second.
+    let text = blinks ? title : wanted;
+    const put = () => write(text, title, mine);
+    const show = () => {
       window.clearTimeout(timer);
-      write(wanted, title, mine);
+      text = wanted;
+      put();
     };
+    const timer = blinks ? window.setTimeout(show, BLINK_MS) : undefined;
+    const onShown = () => {
+      if (document.visibilityState === "visible") show();
+    };
+    put();
+    const rewritten = new MutationObserver(put);
+    rewritten.observe(document.head, { subtree: true, childList: true, characterData: true });
     document.addEventListener("visibilitychange", onShown);
     return () => {
       window.clearTimeout(timer);
+      rewritten.disconnect();
       document.removeEventListener("visibilitychange", onShown);
     };
   }, [title, wanted, version]);

@@ -51,6 +51,24 @@ describe("what waits, in the tab's title (#778 AC4)", () => {
     expect(document.title).toBe(PLAIN);
   });
 
+  it("puts the count back when the page's title is written again, as each read of the page does", async () => {
+    await draw(7);
+    await act(async () => {
+      document.title = PLAIN;
+    });
+    expect(document.title).toBe(`(7) ${PLAIN}`);
+
+    // Not during a blink: for that second the plain title is what the tab says.
+    await visibility("hidden");
+    await draw(8, "v2");
+    await act(async () => {
+      document.querySelector("title")?.replaceChildren(PLAIN);
+    });
+    expect(document.title).toBe(PLAIN);
+    await advance(BLINK_MS);
+    expect(document.title).toBe(`(8) ${PLAIN}`);
+  });
+
   it("starts no read: the board's own read is its only source (Vault N4)", async () => {
     await draw(7);
     await visibility("hidden");
