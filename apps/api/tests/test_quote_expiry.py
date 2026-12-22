@@ -36,7 +36,7 @@ from app.modules.users.types import UserAccount, UserRole
 from app.observability import JsonFormatter
 from app.queue import get_job_queue
 from tests.conftest import LOCK_WAIT_DEADLINE_SECONDS, TEST_JWT_SECRET, backend_pid
-from tests.helpers import REVIEW_PUBLISH_AFTER, as_status_writer
+from tests.helpers import REVIEW_PUBLISH_AFTER, as_status_writer, mentions_number
 from tests.test_opportunities_api import EMAIL, LINE1, PHONE, Pro, World, build_world, make_request
 from tests.test_quotes_api import TTL_HOURS, body, quotes_of, status_of
 from tests.test_requests_api import ENQUEUE_TIMEOUT, FakeStorage, RecordingQueue
@@ -415,8 +415,10 @@ async def test_logs_carry_ids_and_counts_only(
     await sweep(db_session, caplog)
 
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
-    for value in ("probe-expiry-scope", str(AMOUNT), EMAIL, PHONE, LINE1):
+    for value in ("probe-expiry-scope", EMAIL, PHONE, LINE1):
         assert value not in output
+    # The amount as a number: the lines' quote and request ids can spell 87654 (#815).
+    assert not mentions_number(output, AMOUNT)
     standard = set(logging.makeLogRecord({}).__dict__) | {"message"}
     [summary] = [r for r in caplog.records if r.message == "quotes_expired"]
     assert set(summary.__dict__) - standard == set(COUNTS)
