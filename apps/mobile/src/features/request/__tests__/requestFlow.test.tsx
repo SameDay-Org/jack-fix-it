@@ -2,7 +2,14 @@ import "@/i18n";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderRouter,
+  screen,
+  waitFor,
+} from "expo-router/testing-library";
 import { createElement } from "react";
 import {
   AccessibilityInfo,
@@ -286,6 +293,27 @@ beforeEach(() => {
   mockGeneration.current = 1;
   signOut();
 });
+
+// Each test walks the real router through up to five screens, all of it work: no slow import or real
+// timer to mock. The longest takes about 3 s with a warm Jest cache on a busy machine and 5 s with a
+// cold one, right at Jest's default limit (#806), so these get the room of the payment and sign-up
+// suites.
+const WALK_TIMEOUT_MS = 30_000;
+jest.setTimeout(WALK_TIMEOUT_MS);
+
+/** The running test's body: Jest stops waiting for one that times out, but cannot stop it. */
+let body: Promise<void> = Promise.resolve();
+
+/** Jest's `it`, with the body kept so that `afterEach` can see it end. */
+const it = (name: string, run: () => Promise<void>) => test(name, () => (body = run()));
+
+// A timed-out body left running would press and render in the next test's tree, and fail that one
+// too (#806). With its tree gone, its next query throws and it ends; what it rendered meanwhile goes.
+afterEach(async () => {
+  await cleanup();
+  await body.catch(() => undefined);
+  await cleanup();
+}, WALK_TIMEOUT_MS);
 
 describe("the request flow", () => {
   it("walks the steps, sends the exact request once, and gives way to the confirmation", async () => {
