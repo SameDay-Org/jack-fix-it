@@ -711,6 +711,11 @@ async def test_the_thread_pages_back_and_polls_forward(
         True,
     )
     assert ([m["id"] for m in rest["items"]], rest["more_after"]) == ([str(later[2].id)], False)
+    # Exactly a page of news: nothing waits after it.
+    exact = (
+        await thread(db_client, team.lucia, chat.id, limit=1, after=new["newest_cursor"])
+    ).json()
+    assert ([m["id"] for m in exact["items"]], exact["more_after"]) == ([str(later[2].id)], False)
 
 
 @pytest.mark.parametrize(
