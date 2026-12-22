@@ -1,6 +1,7 @@
 """The live support chat as the pro sees it (#733, #734): their own conversations with the
 team, and the messages of each; and as the team sees it in the panel (#735): the inbox, its
-counts and every conversation's thread.
+counts and every conversation's thread, and what the team does with one (#736): accept it with
+the first message, write, close, hand it over.
 
 The subject and the bodies are stored as typed. They leave the API only to that pro and to the
 team: no other user ever reads them. To the pro a message is named by its side only, me or
@@ -198,7 +199,9 @@ class SupportChatInboxSummary(_Out):
     requested: int = Field(description="Conversations waiting for someone to accept them.")
     unread_chats: int = Field(
         description="The caller's own open conversations (assigned to them) with a message of "
-        "the pro after the caller's read position: the panel's badge and tab title."
+        "the pro after the caller's read position: the panel's badge and tab title. For an "
+        "admin, also the open conversations whose assignee is no longer an active agent or "
+        "admin, which only an admin can hand over."
     )
 
 
@@ -238,4 +241,22 @@ class SupportChatStaffThread(_Out):
     unread_count: int = Field(
         description="The pro's messages after the caller's own read position in this "
         "conversation (all of it, not only this page)."
+    )
+
+
+class SupportChatAcceptOut(_Out):
+    """An accepted conversation (#736): now open and assigned to the caller, with the first
+    message the caller wrote."""
+
+    chat: SupportChatInboxItem = Field(
+        description="The conversation as the inbox lists it, with the caller's unread count."
+    )
+    message: SupportChatStaffMessageOut = Field(description="The first message, as stored.")
+
+
+class SupportChatAssigneeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: uuid.UUID = Field(
+        description="The staff member who takes the conversation over: an active agent or admin."
     )

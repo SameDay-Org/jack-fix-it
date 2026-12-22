@@ -8088,6 +8088,121 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Write in a live chat conversation assigned to me (staff)",
+        "description": "Stores the assignee's message, trimmed, while the conversation is open, and answers it\nas stored. Audited (the message's id only).",
+        "operationId": "staff_write_in_chat_v1_admin_support_chats__chat_id__messages_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Chat Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportChatMessageIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportChatStaffMessageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a body empty, blank or longer than 2000 characters, or a field other than body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no conversation with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "support_chat_not_accepted: nobody accepted it yet; support_chat_closed: it is closed. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited: too many messages in this conversation; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current limit window ends.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/admin/support/chats/{chat_id}/read": {
@@ -8168,6 +8283,293 @@
           },
           "404": {
             "description": "not_found: no conversation with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/support/chats/{chat_id}/accept": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Accept a live chat conversation with the first message (staff)",
+        "description": "Takes a waiting conversation: it becomes open and assigned to the caller, with the\ncaller's first message (required). The first accept wins. Audited.",
+        "operationId": "staff_accept_chat_v1_admin_support_chats__chat_id__accept_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Chat Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportChatMessageIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportChatAcceptOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a body empty, blank or longer than 2000 characters, or a field other than body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only the team (agents and admins) works here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no conversation with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "support_chat_already_accepted: someone on the team accepted it first; support_chat_closed: it is closed. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/support/chats/{chat_id}/close": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Close a live chat conversation (staff)",
+        "description": "Closes an open conversation, by its assignee or an admin, recording who and when:\nread-only for good. Closing a closed one answers it as it is and writes nothing. Audited.",
+        "operationId": "staff_close_chat_v1_admin_support_chats__chat_id__close_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Chat Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportChatInboxItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no conversation with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "support_chat_not_accepted: accept it first, so the pro always gets an answer. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/support/chats/{chat_id}/assignee": {
+      "patch": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Hand a live chat conversation to another staff member (admin)",
+        "description": "Gives an open conversation to another active agent or admin: only they write in it\nfrom now on. To the current assignee it answers as it is and writes nothing. Audited\n(the assignee before and after).",
+        "operationId": "staff_reassign_chat_v1_admin_support_chats__chat_id__assignee_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Chat Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportChatAssigneeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportChatInboxItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_assignee: not an active agent or admin; validation_error: a bad body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only an admin hands a conversation over.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no conversation with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "support_chat_not_accepted: nobody accepted it yet; support_chat_closed: it is closed. Nothing was written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23879,6 +24281,42 @@
         ],
         "title": "StatusChangeOut"
       },
+      "SupportChatAcceptOut": {
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/SupportChatInboxItem",
+            "description": "The conversation as the inbox lists it, with the caller's unread count."
+          },
+          "message": {
+            "$ref": "#/components/schemas/SupportChatStaffMessageOut",
+            "description": "The first message, as stored."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "chat",
+          "message"
+        ],
+        "title": "SupportChatAcceptOut",
+        "description": "An accepted conversation (#736): now open and assigned to the caller, with the first\nmessage the caller wrote."
+      },
+      "SupportChatAssigneeIn": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Agent Id",
+            "description": "The staff member who takes the conversation over: an active agent or admin."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agent_id"
+        ],
+        "title": "SupportChatAssigneeIn"
+      },
       "SupportChatIn": {
         "properties": {
           "subject": {
@@ -24090,7 +24528,7 @@
           "unread_chats": {
             "type": "integer",
             "title": "Unread Chats",
-            "description": "The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title."
+            "description": "The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee is no longer an active agent or admin, which only an admin can hand over."
           }
         },
         "additionalProperties": false,

@@ -16,7 +16,12 @@ rules are in support_chat.models; the pro's side is support_chat.service.
   member's reading changes nothing in the caller's counts.
 - The summary: the conversations waiting to be accepted (all of them), and the caller's own
   open conversations (assigned to the caller) with an unread message of the pro: the panel's
-  badge and tab title. One statement.
+  badge and tab title. An admin's count also takes the open conversations whose assignee does
+  not attend chats (#736): no longer an active agent or admin, or an invited account that never
+  accepted its invite (InviteAcceptanceService.never_accepted, the rule a hand-over's target
+  meets in support_chat.actions). A deactivated agent keeps their conversations, and only an
+  admin can hand them over, so the pro's next message reaches the admins' badges. One
+  statement.
 - The thread: any conversation, with its messages newest first and the same `cursor` and
   `after` paging as the pro's thread (support_chat.service), each message the pro's or the
   staff's, a staff message with its writer's first name. Four statements a page.
@@ -24,16 +29,19 @@ rules are in support_chat.models; the pro's side is support_chat.service.
   only forward; a message of any other conversation is a 422. Allowed in every status.
 
 Nothing here writes a conversation or a message (the accept, send, close and reassign are
-#736), so nothing here takes a conversation's row lock. Reads are not audited. Never logged: a
+support_chat.actions, #736), so nothing here takes a conversation's row lock. Reads are not
+audited. Never logged: a
 subject, a body or a cursor.
 """
 
 import uuid
 from collections.abc import Iterable
 
+from sqlalchemy import except_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ForbiddenError, NotFoundError
+from app.modules.staff.service import InviteAcceptanceService
 from app.modules.support_chat.cursors import (
     decode_group_position,
     decode_position,
@@ -87,7 +95,7 @@ class SupportChatInboxService:
         names = await self._names(page)
         unread = await self._chats.unread_from_pro([chat.id for chat in page], staff.id)
         return SupportChatInboxPage(
-            items=[_item(chat, names, unread.get(chat.id, 0)) for chat in page],
+            items=[inbox_item(chat, names, unread.get(chat.id, 0)) for chat in page],
             next_cursor=(
                 encode_group_position(group, *_inbox_position(page[-1], group))
                 if more and page
@@ -97,9 +105,20 @@ class SupportChatInboxService:
 
     async def summary(self, staff: UserAccount) -> SupportChatInboxSummary:
         """The waiting conversations, and the caller's own open ones with an unread message of
-        the pro."""
+        the pro (an admin's: also those whose assignee does not attend chats)."""
         _ensure_staff(staff)
-        requested, unread_chats = await self._chats.summary_counts(staff.id)
+        # Who attends chats: the active agents and admins, less the invitees who never accepted.
+        attending = (
+            except_(
+                UserService.active_ids_of_role(UserRole.AGENT).union(
+                    UserService.active_ids_of_role(UserRole.ADMIN)
+                ),
+                InviteAcceptanceService.never_accepted_ids(),
+            )
+            if staff.role is UserRole.ADMIN
+            else None
+        )
+        requested, unread_chats = await self._chats.summary_counts(staff.id, attending=attending)
         return SupportChatInboxSummary(requested=requested, unread_chats=unread_chats)
 
     async def thread(
@@ -141,8 +160,8 @@ class SupportChatInboxService:
         names = await self._names([chat], also=writers)
         unread = (await self._chats.unread_from_pro([chat.id], staff.id)).get(chat.id, 0)
         return SupportChatStaffThread(
-            chat=_item(chat, names, unread),
-            items=[_message_out(message, names) for message in page],
+            chat=inbox_item(chat, names, unread),
+            items=[staff_message_out(message, names) for message in page],
             next_cursor=next_cursor,
             newest_cursor=newest_cursor,
             more_after=more_after,
@@ -202,7 +221,7 @@ def _inbox_position(chat: SupportChat, group: SupportChatStatus) -> Before:
     return key, chat.id
 
 
-def _item(chat: SupportChat, names: PartyNames, unread_count: int) -> SupportChatInboxItem:
+def inbox_item(chat: SupportChat, names: PartyNames, unread_count: int) -> SupportChatInboxItem:
     return SupportChatInboxItem(
         id=chat.id,
         subject=chat.subject,
@@ -225,7 +244,7 @@ def _item(chat: SupportChat, names: PartyNames, unread_count: int) -> SupportCha
     )
 
 
-def _message_out(message: SupportChatMessage, names: PartyNames) -> SupportChatStaffMessageOut:
+def staff_message_out(message: SupportChatMessage, names: PartyNames) -> SupportChatStaffMessageOut:
     """The pro's message, or the staff's with its writer's first name."""
     if message.from_staff:
         return SupportChatStaffMessageOut(

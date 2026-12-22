@@ -233,13 +233,45 @@ team's writes come with the next piece, which extends this section.
   caller's own marker, all of them without one: another staff member's reading changes nothing
   in the caller's counts, and a staff message is never news. `GET .../summary` answers
   `requested` (every chat waiting) and `unread_chats` (the caller's own open chats, assigned to
-  them, with news) in one statement: the panel's badge and tab title.
+  them, with news) in one statement: the panel's badge and tab title. An admin's
+  `unread_chats` also counts the open chats whose assignee does not attend them (#736): no
+  longer an active agent or admin, or an invitee who never accepted the invite
+  (`InviteAcceptanceService.never_accepted`). A deactivated agent (#722) keeps their chats, and
+  only an admin hands them over, so the pro's next message reaches every admin's badge, not
+  nobody's.
 - **The team's thread and read position (#735).** `GET .../{id}/messages` pages and polls as
   the pro's thread (`cursor`, `after`, `newest_cursor`, `more_after`); each message is `pro` or
   `staff`, a staff one with its writer's first name. `POST .../{id}/read {up_to}` moves the
   caller's own marker, forward only, in every status. An unknown chat is a 404. Nothing here
   writes a chat or a message, so nothing takes a chat's row lock; reads are not audited, and
   logs carry ids only.
+- **The team's actions (#736)** (`support_chat/actions.py`, on `staff_router`, `NoStoreRoute`).
+  `POST .../{id}/accept {body}`: any agent or admin; the first message is required (422
+  without); a requested chat becomes open, assigned to the caller, with `accepted_at`, the
+  message and `last_message_at` at one clock read; an open one is 409
+  `support_chat_already_accepted` (the first accept wins), a closed one 409
+  `support_chat_closed`. `POST .../{id}/messages {body}`: the assignee only (anyone else, an
+  admin too, 403 `support_chat_not_assignee`), while open; limited to
+  `SUPPORT_CHAT_STAFF_MESSAGE_RATE_LIMIT` per `SUPPORT_CHAT_STAFF_MESSAGE_RATE_WINDOW_SECONDS` per
+  staff member per chat, counted as the pro's limit is. `POST .../{id}/close`: the assignee or
+  an admin, while open (requested: 409 `support_chat_not_accepted`, so the pro always gets an
+  answer); records `closed_by_id` and `closed_at`; a closed chat answers as it is and nothing
+  is written. `PATCH .../{id}/assignee {agent_id}`: admins only, while open, to an active agent
+  or admin (422 `invalid_assignee`); to the current assignee nothing is written. An invitee who
+  never accepted the invite is not a team member yet (#722): never an assignee, so the
+  hand-over to them and their own accept are 422 `invalid_assignee`, the same rule as the
+  badge's.
+- **Who acts, and the lock order (#736).** The caller's role and status are read as last
+  committed and share-locked first (`AuditService.current_staff`), never the token's; then a
+  new assignee's row (FOR SHARE); then the pro's FOR KEY SHARE; then the chat FOR NO KEY UPDATE
+  (`SupportChatRepository.get(lock=True)`), and the clock is read under it. A status is written
+  with its columns in one UPDATE (`SupportChatRepository.accept`, `close`). A deactivation locks the
+  agent's row only, and the account deletion the pro's then the chats, so none of them meets a
+  chat lock taken before a users row. Each action writes its audit row
+  (`support_chat.accept|message_sent|close|reassign`, entity `support_chat`: ids and statuses,
+  never a subject or a body) in its own transaction, so an audit failure leaves nothing of it.
+  Logs carry ids and a body's length. #724's `support_chat` permission, once it lands, goes in
+  front of these routes and the inbox's.
 
 ## Live position (#350)
 
