@@ -5,8 +5,10 @@ import { useEffect, useRef, useState, useTransition } from "react";
 
 import { type Poller, type PollerClock, startPoller } from "./poller";
 
+// performance.now(), not Date.now(): the wait is not stretched when the system clock is set
+// back (a time sync, a change by hand).
 const BROWSER_CLOCK: PollerClock = {
-  now: () => Date.now(),
+  now: () => performance.now(),
   setTimeout: (run, ms) => window.setTimeout(run, ms),
   clearTimeout: (id) => window.clearTimeout(id),
 };
@@ -60,6 +62,7 @@ export function AutoRefresh({ everyMs }: { everyMs: number }) {
 
   // After a failed read the page asks for a longer interval; the poller keeps its one read.
   useEffect(() => {
+    firstEvery.current = everyMs;
     poller.current?.every(everyMs);
   }, [everyMs]);
 

@@ -1,4 +1,4 @@
-/** The clock a poller runs on: the browser's, or a test's fake one. */
+/** The clock a poller runs on: the browser's monotonic one, or a test's fake one. */
 export type PollerClock = {
   now: () => number;
   setTimeout: (run: () => void, ms: number) => number;
@@ -39,7 +39,9 @@ export function startPoller({
   let timer: number | null = null;
   // The page was just read: the first read again is a whole interval away.
   let settledAt = clock.now();
-  // Which run of the poller a read belongs to: a read that settles after stop() is ignored.
+  // Which run of the poller a read belongs to: a read that settles after stop() is ignored, so
+  // a late answer can never restart polling. (stop() is for good, so `stopped` already holds
+  // this; the number keeps it true if the poller is ever made to start again.)
   let generation = 0;
 
   const cancel = () => {

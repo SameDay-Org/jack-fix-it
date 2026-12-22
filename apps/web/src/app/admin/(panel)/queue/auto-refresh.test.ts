@@ -20,8 +20,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * The router's refresh as the App Router does it: it sets the page to an answer that is not
  * there yet, and React shows the new page only once the answer arrives (the update suspends in
  * the transition the refresh runs in). Here the test holds each answer until it releases it.
+ * As on the panel's pages, AutoRefresh is part of the page that comes back, and its interval
+ * comes with the answer (longer when the page's own read failed).
  */
-type Answer = Promise<string>;
+type Read = { text: string; everyMs: number };
+type Answer = Promise<Read>;
 const router = vi.hoisted(() => ({ refresh: vi.fn<() => void>() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
@@ -30,41 +33,41 @@ import { AutoRefresh } from "./auto-refresh";
 const EVERY = 10_000;
 
 /** An answer already there: React reads a settled thenable without suspending. */
-function ready(value: string): Answer {
+function ready(value: Read): Answer {
   return Object.assign(Promise.resolve(value), { status: "fulfilled" as const, value });
 }
 
 const page: { setAnswer: Dispatch<SetStateAction<Answer>> } = { setAnswer: () => undefined };
-let held: ((value: string) => void)[] = [];
+let held: ((value: Read) => void)[] = [];
 let applied: string[] = [];
 
-function Shown({ answer }: { answer: Answer }) {
-  const value = use(answer);
+function Board({ answer }: { answer: Answer }) {
+  const { text, everyMs } = use(answer);
   useEffect(() => {
-    applied.push(value);
-  }, [value]);
-  return createElement("p", null, value);
-}
-
-function Page({ everyMs }: { everyMs: number }) {
-  const [answer, set] = useState<Answer>(() => ready("read 0"));
-  useEffect(() => {
-    page.setAnswer = set;
-  }, []);
+    applied.push(text);
+  }, [text]);
   return createElement(
     Fragment,
     null,
     createElement(AutoRefresh, { everyMs }),
-    createElement(Suspense, { fallback: "blank" }, createElement(Shown, { answer })),
+    createElement("p", null, text),
   );
+}
+
+function Page() {
+  const [answer, set] = useState<Answer>(() => ready({ text: "read 0", everyMs: EVERY }));
+  useEffect(() => {
+    page.setAnswer = set;
+  }, []);
+  return createElement(Suspense, { fallback: "blank" }, createElement(Board, { answer }));
 }
 
 let root: Root;
 let host: HTMLDivElement;
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-const release = (value: string) =>
+const release = (text: string, everyMs = EVERY) =>
   act(async () => {
-    held.shift()?.(value);
+    held.shift()?.({ text, everyMs });
   });
 const shown = () => host.textContent;
 const visibility = (state: "visible" | "hidden") =>
@@ -78,12 +81,12 @@ beforeEach(async () => {
   held = [];
   applied = [];
   router.refresh.mockImplementation(() => {
-    page.setAnswer(new Promise<string>((resolve) => held.push(resolve)));
+    page.setAnswer(new Promise<Read>((resolve) => held.push(resolve)));
   });
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
   host = document.createElement("div");
   root = createRoot(host);
-  await act(async () => root.render(createElement(Page, { everyMs: EVERY })));
+  await act(async () => root.render(createElement(Page)));
 });
 
 afterEach(async () => {
@@ -120,15 +123,21 @@ describe("AutoRefresh, the panel's polling (#835)", () => {
     expect(applied).toEqual(["read 0", "read 1", "read 2"]);
   });
 
-  it("waits the longer interval after a failed read, and keeps its one refresh", async () => {
+  it("waits the longer interval the page asks for after a failed read, then the usual one", async () => {
     await advance(EVERY);
-    await release("error state");
-    // The page that read badly asks for a read every minute.
-    await act(async () => root.render(createElement(Page, { everyMs: 60_000 })));
+    // The page comes back with its error state, which asks for a read every minute.
+    await release("error state", 60_000);
     await advance(59_999);
     expect(router.refresh).toHaveBeenCalledTimes(1);
     await advance(1);
     expect(router.refresh).toHaveBeenCalledTimes(2);
+
+    // That read worked: every ten seconds again, after it.
+    await release("read 2");
+    await advance(EVERY - 1);
+    expect(router.refresh).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(router.refresh).toHaveBeenCalledTimes(3);
   });
 
   it("keeps one refresh in flight while the tab flaps between hidden and shown", async () => {
@@ -154,7 +163,7 @@ describe("AutoRefresh, the panel's polling (#835)", () => {
     await advance(EVERY);
     const late = held.shift();
     await act(async () => root.unmount());
-    await act(async () => late?.("read 1"));
+    await act(async () => late?.({ text: "read 1", everyMs: EVERY }));
     await advance(10 * EVERY);
     expect(router.refresh).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
