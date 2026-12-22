@@ -1,15 +1,33 @@
 import uuid
+from collections.abc import Collection
 from datetime import datetime
+from typing import Any, Final
 
 from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.support_chat.models import SupportChat, SupportChatMessage, SupportChatRead
+from app.modules.support_chat.models import (
+    SupportChat,
+    SupportChatMessage,
+    SupportChatRead,
+    SupportChatStatus,
+)
 
 # A position in a list: a row's (created_at, id). A page starts strictly before it (`cursor`)
 # or strictly after it (`after`).
 Before = tuple[datetime, uuid.UUID]
+
+# The team's inbox (#735): each group's sort key and whether it is newest first. Each order is
+# its index's (`ix_support_chats_status_created_at`, `_last_message_at`, `_closed_at`, all
+# `(status, key, id)`): requested oldest first, open by the latest message, closed by the
+# latest close. The status CHECKs keep the key set in its group (an open chat has a message, a
+# closed one its closed_at).
+INBOX_ORDER: Final[dict[SupportChatStatus, tuple[Any, bool]]] = {
+    SupportChatStatus.REQUESTED: (SupportChat.created_at, False),
+    SupportChatStatus.OPEN: (SupportChat.last_message_at, True),
+    SupportChatStatus.CLOSED: (SupportChat.closed_at, True),
+}
 
 
 class SupportChatRepository:
@@ -20,7 +38,11 @@ class SupportChatRepository:
     counts (get_of_pro, page_of_pro, unread_of_pro, unread_in) name the pro in their own
     statement. The thread's child helpers (messages_before, messages_after, message_in_chat,
     move_read) name only the chat id they are given: they rely on the caller having found that
-    chat through get_of_pro first, which every service method does before calling them."""
+    chat through get_of_pro first, which every service method does before calling them.
+
+    The team's routes (#735) reach every chat by role: `get`, `page_of_status`,
+    `unread_from_pro` and `summary_counts` name no owner, and the inbox service checks the
+    caller's role before it asks. Their child helpers are the thread's above, after `get`."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -192,3 +214,95 @@ class SupportChatRepository:
             .group_by(SupportChatMessage.chat_id)
         )
         return {chat_id: count for chat_id, count in await self._session.execute(statement)}
+
+    async def get(self, chat_id: uuid.UUID) -> SupportChat | None:
+        """The chat by its id alone, for the team's routes (#735)."""
+        statement = select(SupportChat).where(SupportChat.id == chat_id)
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def page_of_status(
+        self, status: SupportChatStatus, *, limit: int, after: Before | None
+    ) -> list[SupportChat]:
+        """One group of the team's inbox in its order (INBOX_ORDER), strictly past the cursor's
+        position. The status is always part of the statement: a cursor only positions the
+        page inside its group."""
+        key, newest_first = INBOX_ORDER[status]
+        statement = select(SupportChat).where(SupportChat.status == status)
+        if after is not None:
+            position = tuple_(key, SupportChat.id)
+            statement = statement.where(
+                position < tuple_(*after) if newest_first else position > tuple_(*after)
+            )
+        order = (key.desc(), SupportChat.id.desc()) if newest_first else (key, SupportChat.id)
+        return list((await self._session.scalars(statement.order_by(*order).limit(limit))).all())
+
+    async def unread_from_pro(
+        self, chat_ids: Collection[uuid.UUID], reader_id: uuid.UUID
+    ) -> dict[uuid.UUID, int]:
+        """Per chat of `chat_ids`: the pro's messages (`from_staff` false) after the reader's
+        own marker, all of them without one. Chats with none are absent. One statement, and
+        none for no chat. Only the reader's own marker counts: another staff member's reading
+        changes nothing here."""
+        if not chat_ids:
+            return {}
+        marker = SupportChatRead
+        statement = (
+            select(SupportChatMessage.chat_id, func.count())
+            .select_from(SupportChatMessage)
+            .outerjoin(
+                marker,
+                and_(marker.chat_id == SupportChatMessage.chat_id, marker.user_id == reader_id),
+            )
+            .where(
+                SupportChatMessage.chat_id.in_(chat_ids),
+                SupportChatMessage.from_staff.is_(False),
+                or_(
+                    marker.id.is_(None),
+                    tuple_(SupportChatMessage.created_at, SupportChatMessage.id)
+                    > tuple_(marker.last_read_message_at, marker.last_read_message_id),
+                ),
+            )
+            .group_by(SupportChatMessage.chat_id)
+        )
+        return {chat_id: count for chat_id, count in await self._session.execute(statement)}
+
+    async def summary_counts(self, staff_id: uuid.UUID) -> tuple[int, int]:
+        """The inbox's counts, in one statement: the chats waiting to be accepted, and the
+        staff member's own open chats (assigned to them) with a message of the pro after their
+        own marker."""
+        marker = SupportChatRead
+        waiting = (
+            select(func.count())
+            .select_from(SupportChat)
+            .where(SupportChat.status == SupportChatStatus.REQUESTED)
+            .scalar_subquery()
+        )
+        has_unread = (
+            select(SupportChatMessage.id)
+            .outerjoin(
+                marker,
+                and_(marker.chat_id == SupportChatMessage.chat_id, marker.user_id == staff_id),
+            )
+            .where(
+                SupportChatMessage.chat_id == SupportChat.id,
+                SupportChatMessage.from_staff.is_(False),
+                or_(
+                    marker.id.is_(None),
+                    tuple_(SupportChatMessage.created_at, SupportChatMessage.id)
+                    > tuple_(marker.last_read_message_at, marker.last_read_message_id),
+                ),
+            )
+            .exists()
+        )
+        unread = (
+            select(func.count())
+            .select_from(SupportChat)
+            .where(
+                SupportChat.status == SupportChatStatus.OPEN,
+                SupportChat.assigned_agent_id == staff_id,
+                has_unread,
+            )
+            .scalar_subquery()
+        )
+        row = (await self._session.execute(select(waiting, unread))).one()
+        return int(row[0]), int(row[1])
