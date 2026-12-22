@@ -468,7 +468,8 @@ them idempotent: they can run twice.
   address); any other peer, a missing header or a value that is no address keeps the socket's, and
   the two silent fallbacks log a throttled WARNING (`CLIENT_IP_WARN_INTERVAL_SECONDS`). Do not read a client address from a header in
   a route: use `client_ip`. The trust model: `docs/railway.md`. The "trusts every address" guard
-  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817); it never
+  collapses each family's networks first (`0.0.0.0/1,128.0.0.0/1` is a `/0`, #817), with the space no peer
+  connects from (`224.0.0.0/3`, `::ffff:0:0/96`, `ff00::/8`) counted as covered (#822); it never
   refuses a routable network, since the edge's range may be public. `client_ip` and the web
   service's forwarded visitor (`web_service.visitor_ip`) are bucket KEYS (`rate_limit.bucket_ip`):
   an IPv6 client is its /64, an IPv4 one its address; never store them as the client's address.
@@ -520,7 +521,8 @@ them idempotent: they can run twice.
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
-  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100): 429 `ticket_reply_limit` / `staff_reply_limit`,
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10, kept below the cap on all staff, #823): 429
+  `ticket_reply_limit` / `staff_reply_limit`,
   exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
   commit, so one staff member's sends count and insert one at a time across tickets). All staff
   together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429

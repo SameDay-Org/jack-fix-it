@@ -5,6 +5,8 @@ alone: an absent APP_ENV selects `development`, and a Railway deployment would t
 tests set real environment variables (monkeypatch) and build `Settings` from them.
 """
 
+import ipaddress
+
 import pytest
 from pydantic import ValidationError
 
@@ -155,6 +157,40 @@ def test_the_markers_are_exactly_the_documented_railway_system_variables() -> No
 
 # --- #817: a union that covers a whole family is an everyone-allowlist, with or without a /0 ---
 
+
+def _without_v4(
+    network: ipaddress.IPv4Network, gone: ipaddress.IPv4Network
+) -> list[ipaddress.IPv4Network]:
+    return list(network.address_exclude(gone)) if gone.subnet_of(network) else [network]
+
+
+def _without_v6(
+    network: ipaddress.IPv6Network, gone: ipaddress.IPv6Network
+) -> list[ipaddress.IPv6Network]:
+    return list(network.address_exclude(gone)) if gone.subnet_of(network) else [network]
+
+
+def all_but(whole: str, *left_out: str) -> str:
+    """The networks of `whole` that remain after `left_out`, as a FORWARDED_ALLOW_IPS list."""
+    remaining: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = [ipaddress.ip_network(whole)]
+    for entry in left_out:
+        gone = ipaddress.ip_network(entry)
+        kept: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for network in remaining:
+            if isinstance(network, ipaddress.IPv4Network) and isinstance(
+                gone, ipaddress.IPv4Network
+            ):
+                kept.extend(_without_v4(network, gone))
+            elif isinstance(network, ipaddress.IPv6Network) and isinstance(
+                gone, ipaddress.IPv6Network
+            ):
+                kept.extend(_without_v6(network, gone))
+            else:
+                kept.append(network)
+        remaining = kept
+    return ",".join(str(network) for network in remaining)
+
+
 COVERING_EVERYTHING = [
     "0.0.0.0/1,128.0.0.0/1",  # the two halves of IPv4
     "128.0.0.0/1, 0.0.0.0/1",  # in the other order, with a space
@@ -167,12 +203,25 @@ COVERING_EVERYTHING = [
     "::1,::/1,8000::/1",  # a host among them
     "0.0.0.0/1,::/0",  # one family whole, the other not
     "0.0.0.0/1,128.0.0.0/1,::1",  # IPv4 whole and an IPv6 host
+    # #822: leaving out only space no peer connects from is still every peer that can exist.
+    "0.0.0.0/1,128.0.0.0/2,192.0.0.0/3",  # IPv4 but 224.0.0.0/3 (multicast and reserved)
+    all_but("0.0.0.0/0", "224.0.0.0/3"),
+    all_but("::/0", "::ffff:0:0/96"),  # IPv6 but the IPv4-mapped range
+    all_but("::/0", "ff00::/8"),  # IPv6 but multicast
+    all_but("::/0", "::ffff:0:0/96", "ff00::/8"),  # IPv6 but both
+    f"{all_but('::/0', '::ffff:0:0/96', 'ff00::/8')},0.0.0.0/1,128.0.0.0/1",
+    # A zone id names a local interface: it is dropped, so zoned halves still cover (the safe
+    # direction of an over-refusal, documented on `_trusts_every_peer`).
+    "::%eth0/1,8000::%eth1/1",
 ]
 # Large, but not a whole family: the operator's to judge (the edge's own range may be public).
 NOT_A_WHOLE_FAMILY = [
     "0.0.0.0/1",
     "0.0.0.0/1,128.0.0.0/2",  # three quarters
-    "0.0.0.0/1,128.0.0.0/2,192.0.0.0/3",  # all but 224.0.0.0/3
+    "0.0.0.0/1,128.0.0.0/2,192.0.0.0/4",  # misses 208.0.0.0/4 too: a routable range
+    all_but("0.0.0.0/0", "224.0.0.0/3", "203.0.113.0/24"),  # a routable /24 left out
+    all_but("::/0", "::ffff:0:0/96", "ff00::/8", "2001:db8::/32"),  # a routable /32 left out
+    "::/1,8000::/2,c000::/3",  # a large part of IPv6, not the whole
     "::/1",
     "0.0.0.0/1,::/1",  # a half of each family is not a whole family
     EDGE,

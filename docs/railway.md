@@ -481,11 +481,15 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `APP_STORE_URL`                 | optional, https: the app's App Store page for the request flow's "sent" screen; set it and `PLAY_STORE_URL` once the app is in the stores (unset: the screen links to `/app`)                                                                                                                                       | no     | #86             |
 | `PLAY_STORE_URL`                | optional, https: the app's Google Play page, as `APP_STORE_URL`                                                                                                                                                                                                                                                     | no     | #86             |
 | `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
-| `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (100) cap the replies, each one a real email on the shared Resend account                                      | no     | #775            |
+| `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10) cap the replies, each one a real email on the shared Resend account                                       | no     | #775            |
 
-`SUPPORT_REPLY_TO` (api, #818) must be exactly ONE plain email address: a list, a display name, a
-quoted part, whitespace or a line break stops the api and the worker at startup (unset: the default
-applies). `SUPPORT_REPLY_DAILY_CAP` (api, 30 by default, #818) caps the reply EMAILS of all staff
+`SUPPORT_REPLY_TO` (api, #818, #823) must be exactly ONE plain ASCII email address with a local part
+of at most 64 characters: a list, a display name, a quoted part, whitespace, a line break or a
+non-ASCII letter stops the api and the worker at startup (unset: the default applies).
+`SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (api, 10 by default, #823) is one staff member's share of the
+day's replies and stays BELOW `SUPPORT_REPLY_DAILY_CAP`, so one member, or a stolen staff session,
+cannot use the day's whole cap and block the others; raise both with the paid Resend plan. None of
+the `SUPPORT_REPLY_*` variables is set on any Railway service today, so the defaults apply. `SUPPORT_REPLY_DAILY_CAP` (api, 30 by default, #818) caps the reply EMAILS of all staff
 together per rolling day: every new attempt that calls the provider (a first send, a resend, a
 confirmed resend) takes a slot, counted from the append-only audit log, so deleting a reply or an
 account gives none back; past it the api answers 429 `support_reply_daily_cap`. The free Resend plan
@@ -559,7 +563,7 @@ The trust model (`app/client_ip.py`):
 - A caller that really connects from inside `FORWARDED_ALLOW_IPS` can name any address in the
   header. Keep the list to the edge's range: with the header set, the api refuses to start when
   the list trusts everyone (`*`, `0.0.0.0/0`, `::/0`, or networks that together cover a whole
-  family, such as `0.0.0.0/1,128.0.0.0/1` or `::/1,8000::/1`: they are collapsed first, #817), because a direct caller would then never be
+  family, such as `0.0.0.0/1,128.0.0.0/1` or `::/1,8000::/1`: they are collapsed first, #817; space no peer connects from, `224.0.0.0/3`, `::ffff:0:0/96` and `ff00::/8`, counts as covered, so a list that skips only that is refused too, #822), because a direct caller would then never be
   limited and could fill a visitor's bucket. That applies in staging and production **and on any
   Railway deployment whatever `APP_ENV` says**: Railway sets `RAILWAY_ENVIRONMENT_NAME`,
   `RAILWAY_ENVIRONMENT_ID`, `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE_ID` and `RAILWAY_DEPLOYMENT_ID`
