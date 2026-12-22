@@ -92,6 +92,10 @@ describe("the home's loading view (#778)", () => {
       expect(waiting).toContain(`class="${frame}"`);
       expect(shown).toContain(`class="${frame}"`);
     }
+    // Each of the reader's numbers: a line on a phone, a box in a row of three from 640 px.
+    const stat = layout(classesAt(shown, /<div class="[^"]*\bp-3\b[^"]*">/));
+    expect(layout(classesAt(waiting, box('data-skeleton="stat"')))).toEqual(stat);
+    expect(stat).toEqual(expect.arrayContaining(["items-center", "sm:flex-col", "sm:p-4"]));
   });
 
   it("holds the words it knows unseen, so their places wrap as the page's will, in Spanish too", async () => {

@@ -1,15 +1,19 @@
 /*
  * The board's frame, shared by the page and its loading view so nothing moves when the data
- * arrives: the reader's numbers in one row of three, then the cards, one column on a phone,
+ * arrives: the reader's three numbers, then the cards, one column on a phone,
  * two from 768 px and three from 1280 px. A card's rows are only known when they arrive: its
  * head holds its place, its height follows its rows.
  */
 
-/** The reader's three numbers: one row at every width (short labels, two lines at most). */
-export const NUMBERS = "grid grid-cols-3 gap-2 sm:gap-4";
+/**
+ * The reader's three numbers: one under the other on a phone, where a third of the width cannot
+ * hold a long word of their labels ("SEGUIMIENTOS"), a row of three from 640 px.
+ */
+export const NUMBERS = "grid gap-2 sm:grid-cols-3 sm:gap-4";
 
-/** One of them: a little less padding on a phone, where three share the row. */
-export const STAT = "p-3 sm:p-4";
+/** One of them: on a phone, a line with its label on the left and its value on the right. */
+export const STAT =
+  "flex-row items-center justify-between gap-3 p-3 sm:flex-col sm:items-stretch sm:justify-start sm:gap-1 sm:p-4";
 
 /** The cards, in the API's order, each as tall as what it holds (an empty one is its head). */
 export const CARDS = "grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3";
