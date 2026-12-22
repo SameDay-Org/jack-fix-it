@@ -156,13 +156,13 @@ def test_the_refusal_names_the_setting_and_not_the_value() -> None:
 # --- N2: the global daily cap's setting --------------------------------------------------------
 
 
-def test_the_per_staff_default_is_10_and_below_the_global_cap() -> None:
+def test_the_per_staff_default_is_5_and_below_the_global_cap() -> None:
     """#823 N1: one staff member (or a stolen staff session) cannot spend the day's whole cap
     alone; startup refuses a limit above the cap (#829). Both stay settings: the paid Resend plan
     raises them."""
     defaults = make_settings()
 
-    assert defaults.support_reply_daily_limit_per_staff == 10
+    assert defaults.support_reply_daily_limit_per_staff == 5
     assert defaults.support_reply_daily_limit_per_staff < defaults.support_reply_daily_cap
     assert (
         make_settings(support_reply_daily_limit_per_staff=7).support_reply_daily_limit_per_staff
@@ -175,6 +175,22 @@ def test_the_daily_cap_defaults_under_the_free_plans_quota_and_comes_from_settin
     # The free Resend plan sends 100 a day; the public form's confirmations and the reset codes
     # share it, so the replies' cap plus the confirmations' cap stays under it.
     assert defaults.support_reply_daily_cap + defaults.support_public_confirmation_daily_cap < 100
+    # The free plan's daily budget (docs/railway.md): 20 replies + 15 confirmations leave 65 for
+    # the password reset codes and the BDC alert.
+    assert (defaults.support_reply_daily_cap, defaults.support_public_confirmation_daily_cap) == (
+        20,
+        15,
+    )
+    assert (
+        100 - defaults.support_reply_daily_cap - defaults.support_public_confirmation_daily_cap
+        == 65
+    )
+    # The confirmations' hourly cap is within their daily one, and each reply limit within its cap.
+    assert defaults.support_public_confirmation_hourly_cap == 5
+    assert (
+        defaults.support_public_confirmation_hourly_cap
+        <= defaults.support_public_confirmation_daily_cap
+    )
     # A cap under the per-staff default needs a limit under it too (#829).
     lowered = make_settings(support_reply_daily_cap=7, support_reply_daily_limit_per_staff=7)
     assert lowered.support_reply_daily_cap == 7

@@ -49,7 +49,7 @@ ATTEMPTS: Final = 3
 
 @pytest.fixture
 def settings() -> Settings:
-    # Not the defaults (10, 30 and 3): the limits come from settings. The ticket limit is out of
+    # Not the defaults (5, 20 and 3): the limits come from settings. The ticket limit is out of
     # the way, so each refusal comes from the limit the test names.
     return make_settings(
         **TEST_WEB_SERVICE_SETTINGS,

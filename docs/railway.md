@@ -338,10 +338,16 @@ the api's restart. Each is a whole number from 1 to 30 days (`43200` minutes, `7
 value outside that the api does not start.
 
 **Confirmation emails of the public support form (#714, #753).** `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP`
-(default `10`) and `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default `30`) cap the confirmation emails
+(default `5`) and `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default `15`) cap the confirmation emails
 the form sends across all visitors; past either the ticket is still stored and no email goes. The
 defaults fit the free Resend plan (100 emails a day and 3,000 a month, shared with the password
-reset codes): raise both caps when the plan is upgraded.
+reset codes and the BDC alert): raise both caps when the plan is upgraded.
+
+**The free plan's daily email budget (100 a day).** `SUPPORT_REPLY_DAILY_CAP` takes 20 (staff
+replies, resends included), `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` takes 15 (the public form's
+confirmations), and about 65 are left for the password reset codes and the BDC alert (#737). The
+Railway variables carry the same values as these defaults, so nothing differs between the code and
+a deployment. Raise the caps together with the plan, never above its quota.
 
 ### worker
 
@@ -486,15 +492,15 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 `SUPPORT_REPLY_TO` (api, #818, #823) must be exactly ONE plain ASCII email address with a local part
 of at most 64 characters: a list, a display name, a quoted part, whitespace, a line break or a
 non-ASCII letter stops the api and the worker at startup (unset: the default applies).
-`SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (api, 10 by default, #823, #829) is the most reply EMAILS one
+`SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (api, 5 by default, #823, #829) is the most reply EMAILS one
 staff member sends per rolling day, a first send and every resend alike (counted from the audit log),
-and the api and the worker refuse to start when it is above `SUPPORT_REPLY_DAILY_CAP`. Below the cap,
+and the api and the worker refuse to start when it is above `SUPPORT_REPLY_DAILY_CAP` (equal is accepted). Below the cap,
 one member, or a stolen staff session, uses at most their own limit and the others keep the rest;
 several members together can still reach the cap, which is what the cap is for. Raise both with the
 paid Resend plan. `SUPPORT_REPLY_MAX_ATTEMPTS` (api, 3 by default, #829) is the most provider
 attempts ONE reply gets, the first send included: past it a resend answers 409
 `reply_attempt_limit` and the answer is a new reply. None of the `SUPPORT_REPLY_*` variables is set
-on any Railway service today, so the defaults apply. `SUPPORT_REPLY_DAILY_CAP` (api, 30 by default, #818) caps the reply EMAILS of all staff
+on any Railway service today, so the defaults apply. `SUPPORT_REPLY_DAILY_CAP` (api, 20 by default, #818) caps the reply EMAILS of all staff
 together per rolling day: every new attempt that calls the provider (a first send, a resend, a
 confirmed resend) takes a slot, counted from the append-only audit log, so deleting a reply or an
 account gives none back; past it the api answers 429 `support_reply_daily_cap`. The free Resend plan
@@ -585,7 +591,9 @@ The trust model (`app/client_ip.py`):
   (unset on every service; never set it on staging or production). Set `APP_ENV` on every Railway
   service, the worker and the pre-deploy command included. Only a machine with none of the
   Railway variables (`RAILWAY_TOKEN`, a CLI credential, is not one) and `APP_ENV` development or
-  test may trust everyone, or run as development at all.
+  test may trust everyone. A Railway deployment runs as development or test only with the
+  explicit opt-in `ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY=true` (#830), a scratch environment on
+  purpose; without it the api refuses to start.
 - It fails to one shared bucket, quietly, in two ways, so the api logs a WARNING for each (at most
   once per `CLIENT_IP_WARN_INTERVAL_SECONDS`, 60 by default, never with an address, never for a
   health check): `client_ip_header_missing_from_trusted_peer` (the header is missing or is not an
