@@ -30,6 +30,7 @@ from app.integrations.email import (
 )
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
+from app.modules.audit.types import AuditAction
 from app.modules.auth.models import RefreshToken
 from app.modules.support.erasure import erase_messages
 from app.modules.support.models import (
@@ -41,7 +42,11 @@ from app.modules.support.models import (
     TicketTopic,
 )
 from app.modules.support.replies import ReplyConfig, SupportReplyService
-from app.modules.support.repository import Claim, SupportReplyRepository
+from app.modules.support.repository import (
+    EMAIL_ATTEMPT_ACTIONS,
+    Claim,
+    SupportReplyRepository,
+)
 from app.modules.support.router import get_support_reply_service
 from app.modules.users.models import User
 from app.modules.users.service import UserService
@@ -55,7 +60,7 @@ from tests.test_support_public_tickets_api import visitor
 
 STAFF: Final = "/v1/admin/support/tickets"
 PUBLIC: Final = "/v1/support/public-tickets"
-# Not the defaults (20 and 100), so the tests prove the values come from settings.
+# Not the defaults (20, 10 and 3), so the tests prove the values come from settings.
 REPLY_TO: Final = "help-775@example.com"
 PER_TICKET: Final = 3
 PER_DAY: Final = 5
@@ -1223,38 +1228,39 @@ async def test_the_staff_limit_is_exact_across_tickets_under_concurrency(
     sender: FakeSender,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#797 B2: PER_DAY - 1 replies exist; three sends to three tickets at once. Each pauses
-    right after it counted, long enough for the others to count too: without the staff lock all
-    three see one free slot and all insert."""
+    """#797 B2: PER_DAY - 1 emails were sent today; three sends to three tickets at once. Each
+    pauses right after it counted, long enough for the others to count too: without the staff
+    lock all three see one free slot and all insert.
+
+    The count is of audit rows (#829), and the audit log is append-only: a committed row could
+    never be deleted, so the audit writes are stood in for by a count (committed_world records
+    none)."""
     staff, first = committed_world
     tickets = [first, await committed_ticket(committed), await committed_ticket(committed)]
-    earlier = await committed_ticket(committed)  # the day's earlier replies, off the three
-    async with committed.sessions() as session:
-        session.add_all(
-            SupportTicketReply(
-                ticket_id=earlier.id,
-                staff_user_id=staff.id,
-                body=REPLY,
-                email_status=ReplyEmailStatus.SENT,
-            )
-            for _ in range(PER_DAY - 1)
-        )
-        await session.commit()
-    counted = SupportReplyRepository.count_by_staff_since
+    recorded = PER_DAY - 1  # the day's earlier emails, and then each audit write of a send
+
+    async def audit_stand_in(
+        self: AuditService, staff_id: uuid.UUID, action: AuditAction, *args: object
+    ) -> None:
+        nonlocal recorded
+        if action in EMAIL_ATTEMPT_ACTIONS:  # the status change's row is not an email
+            recorded += 1
+
+    monkeypatch.setattr(AuditService, "record_staff_action", audit_stand_in)
 
     first_counted, release = asyncio.Event(), asyncio.Event()
     counts = 0
 
     async def first_count_waits(self: SupportReplyRepository, *args: Any) -> int:
         nonlocal counts
-        result = await counted(self, *args)
+        result = recorded
         counts += 1
         if counts == 1:  # the one that holds the staff lock: it waits for the others to queue
             first_counted.set()
             await release.wait()
         return result
 
-    monkeypatch.setattr(SupportReplyRepository, "count_by_staff_since", first_count_waits)
+    monkeypatch.setattr(SupportReplyRepository, "count_attempts_by_staff_since", first_count_waits)
 
     async def waiting_for_the_lock() -> int:
         async with committed.sessions() as session:
@@ -1292,13 +1298,14 @@ async def test_the_staff_limit_is_exact_across_tickets_under_concurrency(
         "staff_reply_limit"
     }
     assert len(sender.sent) == 1
+    assert recorded == PER_DAY
     async with committed.sessions() as session:
         total = await session.scalar(
             select(func.count())
             .select_from(SupportTicketReply)
             .where(SupportTicketReply.staff_user_id == staff.id)
         )
-    assert total == PER_DAY
+    assert total == 1
 
 
 # ---- #797 round 6: no automatic same-key retry exists; an unknown outcome is dispatched once ----

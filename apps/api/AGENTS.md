@@ -525,10 +525,18 @@ them idempotent: they can run twice.
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
-  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10, kept below the cap on all staff, #823): 429
-  `ticket_reply_limit` / `staff_reply_limit`,
-  exact under concurrency (the ticket's row lock, then a per-staff advisory lock held to the
-  commit, so one staff member's sends count and insert one at a time across tickets). All staff
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10; startup refuses one above the cap on all staff, #829):
+  429 `ticket_reply_limit` / `staff_reply_limit`. The per-staff limit counts EMAILS (a first send
+  and every resend, from the audit rows of that actor, `AuditService.count_by_actor_since`), in
+  the resend path too (#829): a resend that only checked the shared cap let one member spend the
+  day's whole cap on resends while their own count stood at 1. Per reply, `SUPPORT_REPLY_MAX_ATTEMPTS`
+  (3, the first send included): the next resend is 409 `reply_attempt_limit`, nothing sent. Both
+  are exact under concurrency (the ticket's or the reply's row lock, then a per-staff advisory lock
+  held to the commit, so one staff member's sends and resends count and claim one at a time across
+  tickets). A refused (certain) attempt still takes its slot in both counts: Resend's pages do not
+  say that refused requests are not counted against the quota, so none is assumed. The public form
+  refuses an address whose part before the @ is not ASCII (new tickets only), the rule
+  `SUPPORT_REPLY_TO` follows. All staff
   together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429
   `support_reply_daily_cap`, counted under a third advisory lock taken after the other two (the
   free Resend plan's 100 a day is shared with the reset codes and the public form's
