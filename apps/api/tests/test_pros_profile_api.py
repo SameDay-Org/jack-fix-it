@@ -381,6 +381,7 @@ async def test_duplicate_ids_rejected(
         {"rating_avg": "5.00"},
         {"jobs_count": 99},
         {"stripe_account_id": "acct_test"},
+        {"fee_override_bps": 500},
         {"user_id": str(uuid.uuid4())},
         {"id": str(uuid.uuid4())},
     ],
@@ -404,6 +405,11 @@ async def test_patch_rejects_forbidden_fields(
         "pending",
         False,
     )
+    # The platform's fee is never a pro's to set (#715).
+    stored = await db_session.execute(
+        select(ProProfile.fee_override_bps).where(ProProfile.user_id == pro.id)
+    )
+    assert stored.scalar_one() is None
 
 
 @pytest.mark.parametrize(
@@ -637,3 +643,20 @@ async def test_a_coverage_change_kicks_the_redispatch_after_its_commit(
     }
     # Each kick queued after its update's commit (the bio's, then its own).
     assert queue.before == ["commit,commit", "commit,commit,commit"]
+
+
+async def test_my_profile_never_shows_the_fee_override(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, storage: FakeStorage
+) -> None:
+    """The pro is never told that staff set a fee, or what it is (#715): no key says so."""
+    pro = await make_caller(db_session)
+    assert (await get_me(db_client, pro)).status_code == 200  # creates the profile
+    await db_session.execute(
+        update(ProProfile).where(ProProfile.user_id == pro.id).values(fee_override_bps=1000)
+    )
+
+    response = await get_me(db_client, pro)
+
+    assert response.status_code == 200
+    assert not [key for key in response.json() if "override" in key or "fee" in key]
+    assert "1000" not in response.text

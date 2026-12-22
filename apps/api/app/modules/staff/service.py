@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 
+from sqlalchemy import CompoundSelect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -150,6 +151,11 @@ class InviteAcceptanceService:
         their password is one nobody knows, so they are not a team member yet. An account with no
         invite (made by the CLI) or with an accepted one is not among them."""
         return await self._invites.never_accepted(user_ids)
+
+    @staticmethod
+    def never_accepted_ids() -> CompoundSelect[uuid.UUID]:
+        """The same accounts, all of them, as a statement for another module's query (#736)."""
+        return StaffInviteRepository.never_accepted_ids()
 
 
 class StaffInviteService:

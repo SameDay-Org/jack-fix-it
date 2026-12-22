@@ -1798,6 +1798,164 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/support/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List one group of the live chat inbox (staff)
+         * @description One group of the conversations: requested oldest first (the queue to accept), open with
+         *     the latest message first, closed with the latest closed first. Each names the pro, the
+         *     assignee and the closer by first name alone, with the caller's own unread count (the pro's
+         *     messages after the caller's read position). Every staff member sees every conversation.
+         */
+        get: operations["staff_list_chats_v1_admin_support_chats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/chats/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the live chat inbox (staff)
+         * @description The conversations waiting to be accepted, and the caller's own open conversations with
+         *     an unread message of the pro: the panel's badge and tab title.
+         */
+        get: operations["staff_chat_summary_v1_admin_support_chats_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/chats/{chat_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a live chat conversation (staff)
+         * @description The conversation, in any status, and its messages newest first: the pro's, or the
+         *     staff's with the writer's first name. Paged and polled as the pro's thread (`cursor` back,
+         *     `after` forward with `newest_cursor` and `more_after`). It never moves the read position
+         *     (POST .../read does) and writes nothing.
+         */
+        get: operations["staff_read_chat_v1_admin_support_chats__chat_id__messages_get"];
+        put?: never;
+        /**
+         * Write in a live chat conversation assigned to me (staff)
+         * @description Stores the assignee's message, trimmed, while the conversation is open, and answers it
+         *     as stored. Audited (the message's id only).
+         */
+        post: operations["staff_write_in_chat_v1_admin_support_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/chats/{chat_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a live chat conversation read up to a message (staff)
+         * @description Moves the caller's own read position to the message, only forward: an older one, or the
+         *     same again, changes nothing, and another staff member's position never moves. Allowed in
+         *     every status.
+         */
+        post: operations["staff_mark_chat_read_v1_admin_support_chats__chat_id__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/chats/{chat_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a live chat conversation with the first message (staff)
+         * @description Takes a waiting conversation: it becomes open and assigned to the caller, with the
+         *     caller's first message (required). The first accept wins. Audited.
+         */
+        post: operations["staff_accept_chat_v1_admin_support_chats__chat_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/chats/{chat_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a live chat conversation (staff)
+         * @description Closes an open conversation, by its assignee or an admin, recording who and when:
+         *     read-only for good. Closing a closed one answers it as it is and writes nothing. Audited.
+         */
+        post: operations["staff_close_chat_v1_admin_support_chats__chat_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/chats/{chat_id}/assignee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Hand a live chat conversation to another staff member (admin)
+         * @description Gives an open conversation to another active agent or admin: only they write in it
+         *     from now on. To the current assignee it answers as it is and writes nothing. Audited
+         *     (the assignee before and after).
+         */
+        patch: operations["staff_reassign_chat_v1_admin_support_chats__chat_id__assignee_patch"];
+        trace?: never;
+    };
     "/v1/admin/agents": {
         parameters: {
             query?: never;
@@ -6120,7 +6278,7 @@ export interface components {
             /**
              * Email
              * Format: email
-             * @description Where the team answers, trimmed and lowercased: a valid address, at most 254 characters. A confirmation is sent to it.
+             * @description Where the team answers, trimmed and lowercased: a valid address with a plain ASCII part before the @, at most 254 characters. A confirmation is sent to it.
              */
             email: string;
             /** @description What the ticket is about. */
@@ -8099,6 +8257,26 @@ export interface components {
             status: components["schemas"]["RequestStatus"];
             note: components["schemas"]["NoteOut"];
         };
+        /**
+         * SupportChatAcceptOut
+         * @description An accepted conversation (#736): now open and assigned to the caller, with the first
+         *     message the caller wrote.
+         */
+        SupportChatAcceptOut: {
+            /** @description The conversation as the inbox lists it, with the caller's unread count. */
+            chat: components["schemas"]["SupportChatInboxItem"];
+            /** @description The first message, as stored. */
+            message: components["schemas"]["SupportChatStaffMessageOut"];
+        };
+        /** SupportChatAssigneeIn */
+        SupportChatAssigneeIn: {
+            /**
+             * Agent Id
+             * Format: uuid
+             * @description The staff member who takes the conversation over: an active agent or admin.
+             */
+            agent_id: string;
+        };
         /** SupportChatIn */
         SupportChatIn: {
             /**
@@ -8106,6 +8284,104 @@ export interface components {
              * @description What the conversation is about, trimmed: 1 to 80 characters, at least one of them visible. No invisible format character (zero-width space, text direction control, tag) but the zero width joiner and non-joiner. It names the conversation and is read by the team only.
              */
             subject: string;
+        };
+        /**
+         * SupportChatInboxItem
+         * @description One conversation in the panel's inbox and at the top of its thread.
+         */
+        SupportChatInboxItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Subject
+             * @description The conversation's name, as the pro typed it.
+             */
+            subject: string;
+            status: components["schemas"]["SupportChatStatus"];
+            /**
+             * Pro First Name
+             * @description The pro's first name alone; null when they have none, it shows a contact detail, or the account was deleted.
+             */
+            pro_first_name: string | null;
+            /**
+             * Pro Deleted
+             * @description True when the pro's account was deleted (#97): the name is then null and the app shows its own words for it ("Deleted user", "Usuario eliminado"). Absent from an API older than #590: read it as false.
+             */
+            pro_deleted?: boolean;
+            /**
+             * Assignee Id
+             * @description Who on the team it is assigned to: the one who accepted it, or the one an admin reassigned it to. Null while it waits to be accepted.
+             */
+            assignee_id: string | null;
+            /**
+             * Assignee First Name
+             * @description The assignee's first name alone; null when there is no assignee, or they have none or it shows a contact detail.
+             */
+            assignee_first_name: string | null;
+            /**
+             * Closed By Id
+             * @description Who on the team closed it. Null while it is not closed, and when the pro's account deletion closed it.
+             */
+            closed_by_id: string | null;
+            /**
+             * Closed By First Name
+             * @description The closer's first name alone; null as closed_by_id is, or when they have none or it shows a contact detail.
+             */
+            closed_by_first_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Accepted At
+             * @description When the team accepted it; null before.
+             */
+            accepted_at: string | null;
+            /**
+             * Last Message At
+             * @description When the newest message was written; null before the first.
+             */
+            last_message_at: string | null;
+            /**
+             * Closed At
+             * @description Set while the conversation is closed.
+             */
+            closed_at: string | null;
+            /**
+             * Unread Count
+             * @description The pro's messages after the caller's own read position in this conversation: all of them when the caller never read it. Each staff member has their own.
+             */
+            unread_count: number;
+        };
+        /** SupportChatInboxPage */
+        SupportChatInboxPage: {
+            /**
+             * Items
+             * @description requested: oldest first; open: latest message first; closed: latest closed first.
+             */
+            items: components["schemas"]["SupportChatInboxItem"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor`, with the same `group`, for the next page.
+             */
+            next_cursor: string | null;
+        };
+        /** SupportChatInboxSummary */
+        SupportChatInboxSummary: {
+            /**
+             * Requested
+             * @description Conversations waiting for someone to accept them.
+             */
+            requested: number;
+            /**
+             * Unread Chats
+             * @description The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee is no longer an active agent or admin, which only an admin can hand over.
+             */
+            unread_chats: number;
         };
         /** SupportChatMessageIn */
         SupportChatMessageIn: {
@@ -8218,6 +8494,66 @@ export interface components {
          * @enum {string}
          */
         SupportChatSender: "me" | "team";
+        /** SupportChatStaffMessageOut */
+        SupportChatStaffMessageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** @description Who wrote it: the pro, or the team. */
+            sender: components["schemas"]["SupportChatStaffSender"];
+            /**
+             * Staff First Name
+             * @description The staff writer's first name alone; null for the pro's messages, and when the writer has none or it shows a contact detail.
+             */
+            staff_first_name: string | null;
+            /**
+             * Body
+             * @description The text as its writer typed it (trimmed).
+             */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * SupportChatStaffSender
+         * @enum {string}
+         */
+        SupportChatStaffSender: "pro" | "staff";
+        /** SupportChatStaffThread */
+        SupportChatStaffThread: {
+            /** @description The conversation as the inbox lists it, with the caller's unread count. */
+            chat: components["schemas"]["SupportChatInboxItem"];
+            /**
+             * Items
+             * @description Newest first.
+             */
+            items: components["schemas"]["SupportChatStaffMessageOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for older messages. Always null on an `after` page.
+             */
+            next_cursor: string | null;
+            /**
+             * Newest Cursor
+             * @description Pass as `after` on the next poll: the position of the newest message in `items`; on an `after` page with nothing new, the position it was given. Null on an older page (`cursor`) and on the first page of a conversation with no messages.
+             */
+            newest_cursor: string | null;
+            /**
+             * More After
+             * @description True when this `after` page left newer messages out (more than the page size arrived): ask again at once with `newest_cursor`. Always false on other pages.
+             */
+            more_after: boolean;
+            /**
+             * Unread Count
+             * @description The pro's messages after the caller's own read position in this conversation (all of it, not only this page).
+             */
+            unread_count: number;
+        };
         /**
          * SupportChatStatus
          * @enum {string}
@@ -14039,7 +14375,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today; support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most reply emails today (a resend counts); support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -14120,7 +14456,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most replies today; support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
+            /** @description ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff member sent their most reply emails today (a resend counts); support_reply_daily_cap: all staff together sent their most reply emails today (a resend counts). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -14450,6 +14786,522 @@ export interface operations {
                 };
             };
             /** @description invalid_message: up_to is not a message of this conversation; validation_error: a bad body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_list_chats_v1_admin_support_chats_get: {
+        parameters: {
+            query: {
+                /** @description requested: waiting to be accepted; open: being answered; closed. */
+                group: components["schemas"]["SupportChatStatus"];
+                /** @description Page size; capped. */
+                limit?: number | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatInboxPage"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only the team (agents and admins) works here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a missing or unknown group, a bad limit, or a bad cursor (one of another group included). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_chat_summary_v1_admin_support_chats_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatInboxSummary"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only the team (agents and admins) works here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_read_chat_v1_admin_support_chats__chat_id__messages_get: {
+        parameters: {
+            query?: {
+                /** @description Page size; capped. */
+                limit?: number | null;
+                cursor?: string | null;
+                after?: string | null;
+            };
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatStaffThread"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only the team (agents and admins) works here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a bad cursor, after or limit, or cursor and after together. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_write_in_chat_v1_admin_support_chats__chat_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportChatMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatStaffMessageOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description support_chat_not_accepted: nobody accepted it yet; support_chat_closed: it is closed. Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a body empty, blank or longer than 2000 characters, or a field other than body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many messages in this conversation; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds until the current limit window ends. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_mark_chat_read_v1_admin_support_chats__chat_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportChatReadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatReadOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only the team (agents and admins) works here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_message: up_to is not a message of this conversation; validation_error: a bad body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_accept_chat_v1_admin_support_chats__chat_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportChatMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatAcceptOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only the team (agents and admins) works here. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description support_chat_already_accepted: someone on the team accepted it first; support_chat_closed: it is closed. Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a body empty, blank or longer than 2000 characters, or a field other than body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_close_chat_v1_admin_support_chats__chat_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatInboxItem"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description support_chat_not_accepted: accept it first, so the pro always gets an answer. Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_reassign_chat_v1_admin_support_chats__chat_id__assignee_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportChatAssigneeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportChatInboxItem"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only an admin hands a conversation over. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no conversation with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description support_chat_not_accepted: nobody accepted it yet; support_chat_closed: it is closed. Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_assignee: not an active agent or admin; validation_error: a bad body. */
             422: {
                 headers: {
                     [name: string]: unknown;

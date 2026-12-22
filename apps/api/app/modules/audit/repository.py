@@ -57,6 +57,25 @@ class AuditRepository:
             )
         )
 
+    @staticmethod
+    def count_by_actor_since(
+        actor_user_id: uuid.UUID,
+        since: datetime | ColumnElement[datetime],
+        actions: Sequence[AuditAction],
+    ) -> Select[int]:
+        """How many rows of this actor are one of `actions` from `since` on, as a statement for
+        another module's query: a number, never a row (#829: the emails one staff member's
+        support replies sent today)."""
+        return (
+            select(func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.actor_user_id == actor_user_id,
+                AuditLog.created_at >= since,
+                AuditLog.action.in_([action.value for action in actions]),
+            )
+        )
+
     async def add(
         self,
         *,

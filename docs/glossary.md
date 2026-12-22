@@ -186,6 +186,9 @@ name ("Home", "Work"). Separate from the address a request stores.
 quote when the quote is created (#611); the payment uses the quote's rate. While the fee tiers'
 switch is off, every pro pays the flat `platform_take_rate_bps`.
 
+**Fee override**: a platform fee set for one pro by staff (#715); it comes before the tier and the
+default, and applies to quotes created after the change.
+
 **Fee tier**: a lower take rate a pro earns from their completed jobs and ratings of the last 12
 months (#611, decided 2026-12-17: base 15%, down to a 5% floor). Stored per pro and month in
 `pro_fee_tiers`; it applies only when the switch `platform_fee_tiers_enabled` is on.

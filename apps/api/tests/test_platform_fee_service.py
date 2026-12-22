@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import JsonValue
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.fees.models import ProFeeTier
@@ -54,6 +54,17 @@ async def add_tier(
 
 async def rate(session: AsyncSession, pro_id: uuid.UUID, now: datetime = MID_JANUARY) -> int:
     return await PlatformFeeService(session, clock=lambda: now).rate_for(pro_id)
+
+
+async def set_override(session: AsyncSession, pro_id: uuid.UUID, bps: int | None) -> None:
+    """A statement that leaves an entity the session already holds as it was (as a commit of
+    another session would): what a later staff route does."""
+    await session.execute(
+        update(ProProfile)
+        .where(ProProfile.id == pro_id)
+        .values(fee_override_bps=bps)
+        .execution_options(synchronize_session=False)
+    )
 
 
 @pytest.fixture
@@ -161,3 +172,89 @@ def test_periods() -> None:
     assert previous_period(JAN) == DEC
     assert previous_period(date(2027, 3, 1)) == date(2027, 2, 1)
     assert previous_period(date(2027, 3, 15)) == date(2027, 2, 1)
+
+
+# The pro's fee override (#715) comes first
+
+
+@pytest.mark.parametrize("switch", [True, False])
+async def test_override_applies_with_tiers_on_or_off(
+    db_session: AsyncSession, pro_id: uuid.UUID, switch: bool
+) -> None:
+    await put(db_session, PLATFORM_FEE_TIERS_ENABLED, switch)
+    await set_override(db_session, pro_id, 1000)
+
+    assert await rate(db_session, pro_id) == 1000
+
+
+async def test_override_beats_the_tier(db_session: AsyncSession, pro_id: uuid.UUID) -> None:
+    await add_tier(db_session, pro_id, JAN, 800)
+    await set_override(db_session, pro_id, 1200)
+
+    assert await rate(db_session, pro_id) == 1200
+
+
+async def test_override_is_not_clamped_to_the_base(
+    db_session: AsyncSession, pro_id: uuid.UUID
+) -> None:
+    """An override above the base (an admin's 2000 while the base is 1500) applies as stored,
+    unlike a tier."""
+    await set_override(db_session, pro_id, 2000)
+
+    assert await rate(db_session, pro_id) == 2000
+
+
+async def test_zero_override_is_zero(db_session: AsyncSession, pro_id: uuid.UUID) -> None:
+    """A rate of 0 is a rate, not "none": the base and the tier do not take over."""
+    await add_tier(db_session, pro_id, JAN, 800)
+    await set_override(db_session, pro_id, 0)
+
+    assert await rate(db_session, pro_id) == 0
+
+
+async def test_a_null_override_changes_nothing(db_session: AsyncSession, pro_id: uuid.UUID) -> None:
+    await add_tier(db_session, pro_id, JAN, 1200)
+    await set_override(db_session, pro_id, None)
+
+    assert await rate(db_session, pro_id) == 1200
+
+
+async def test_other_pros_override_never_applies(
+    db_session: AsyncSession, pro_id: uuid.UUID
+) -> None:
+    other = await make_pro(db_session)
+    await set_override(db_session, pro_id, 1000)
+
+    assert await rate(db_session, pro_id) == 1000
+    assert await rate(db_session, other) == 1500
+
+
+async def test_an_unknown_pro_has_no_override(db_session: AsyncSession, pro_id: uuid.UUID) -> None:
+    assert await rate(db_session, uuid.uuid4()) == 1500
+
+
+@pytest.mark.parametrize("switch", [True, False])
+async def test_malformed_base_raises_even_with_an_override(
+    db_session: AsyncSession, pro_id: uuid.UUID, switch: bool
+) -> None:
+    """The base is read first: one failure mode for everyone, a broken setting never hidden."""
+    await put(db_session, PLATFORM_FEE_TIERS_ENABLED, switch)
+    await put(db_session, PLATFORM_TAKE_RATE_BPS, "1500")
+    await set_override(db_session, pro_id, 1000)
+
+    with pytest.raises(SettingMalformedError):
+        await rate(db_session, pro_id)
+
+
+async def test_override_read_is_fresh(db_session: AsyncSession, pro_id: uuid.UUID) -> None:
+    """The profile is loaded (as a payment or a quote does) and its column then changed by a
+    statement: the answer is the new value, not the one the session already holds."""
+    profile = await db_session.get(ProProfile, pro_id)
+    assert profile is not None
+    assert profile.fee_override_bps is None
+    assert await rate(db_session, pro_id) == 1500
+
+    await set_override(db_session, pro_id, 900)
+
+    assert await rate(db_session, pro_id) == 900
+    assert profile.fee_override_bps is None  # the entity still holds the old value
