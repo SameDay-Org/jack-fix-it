@@ -8,7 +8,8 @@ from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import PanelUser, ProUser
+from app.modules.auth.permissions import AdminUser, PanelUser, ProUser
+from app.modules.support_chat.actions import SupportChatActionService
 from app.modules.support_chat.inbox import SupportChatInboxService
 from app.modules.support_chat.models import (
     MESSAGE_MAX_LENGTH,
@@ -16,7 +17,10 @@ from app.modules.support_chat.models import (
     SupportChatStatus,
 )
 from app.modules.support_chat.schemas import (
+    SupportChatAcceptOut,
+    SupportChatAssigneeIn,
     SupportChatIn,
+    SupportChatInboxItem,
     SupportChatInboxPage,
     SupportChatInboxSummary,
     SupportChatMessageIn,
@@ -25,6 +29,7 @@ from app.modules.support_chat.schemas import (
     SupportChatPage,
     SupportChatReadIn,
     SupportChatReadOut,
+    SupportChatStaffMessageOut,
     SupportChatStaffThread,
     SupportChatThread,
 )
@@ -34,7 +39,8 @@ from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 # A pro's own conversations with the team (#733, #734). No HTTP cache keeps a subject, a body
 # or a count.
 router = APIRouter(prefix="/support/chats", tags=["support"], route_class=NoStoreRoute)
-# The team's inbox and every conversation's thread, in the panel (#735). No-store as well.
+# The team's inbox and every conversation's thread, in the panel (#735), and what the team
+# does with a conversation (#736). No-store as well.
 staff_router = APIRouter(prefix="/admin/support/chats", tags=["support"], route_class=NoStoreRoute)
 
 
@@ -60,6 +66,15 @@ def get_support_chat_inbox_service(
 
 
 Inbox = Annotated[SupportChatInboxService, Depends(get_support_chat_inbox_service)]
+
+
+def get_support_chat_action_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> SupportChatActionService:
+    return SupportChatActionService(session)
+
+
+Actions = Annotated[SupportChatActionService, Depends(get_support_chat_action_service)]
 Limit = Annotated[int | None, Query(gt=0, description="Page size; capped.")]
 Cursor = Annotated[str | None, Query(max_length=200)]
 
@@ -105,9 +120,40 @@ async def limit_chat_messages(
     )
 
 
+async def limit_staff_chat_messages(
+    chat_id: uuid.UUID,
+    user: PanelUser,
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """SUPPORT_CHAT_STAFF_MESSAGE_RATE_LIMIT messages per staff member per chat per
+    SUPPORT_CHAT_STAFF_MESSAGE_RATE_WINDOW_SECONDS (#736). It counts every attempt whose body
+    was parsed, a refused one too (a body's 422, a 403, a 404, a 409), as the pro's limit does.
+    A body the JSON parser refuses spends no slot, and another role is refused before anything
+    is counted."""
+    await enforce_limit(
+        limiter,
+        "support_chat_staff_message",
+        f"{user.id}:{chat_id}",
+        limit=settings.support_chat_staff_message_rate_limit,
+        window_seconds=settings.support_chat_staff_message_rate_window_seconds,
+        timeout_seconds=settings.rate_limit_timeout_seconds,
+    )
+
+
 _ACCESS: dict[int | str, dict[str, Any]] = {
     status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
     status.HTTP_403_FORBIDDEN: _error("forbidden: only pros talk to the team here."),
+}
+# The answer of a message refused by its limit (the pro's, #734; the team's, #736).
+_MESSAGE_LIMITED: dict[str, Any] = {
+    **_error("rate_limited: too many messages in this conversation; retry later."),
+    "headers": {
+        "Retry-After": {
+            "description": "Seconds until the current limit window ends.",
+            "schema": {"type": "integer"},
+        }
+    },
 }
 # One chat: the same 404 for another pro's chat as for an unknown id.
 _ONE_CHAT: dict[int | str, dict[str, Any]] = {
@@ -214,15 +260,7 @@ async def read_my_chat(
             f"validation_error: a body empty, blank or longer than {MESSAGE_MAX_LENGTH} "
             "characters, or a field other than body."
         ),
-        status.HTTP_429_TOO_MANY_REQUESTS: {
-            **_error("rate_limited: too many messages in this conversation; retry later."),
-            "headers": {
-                "Retry-After": {
-                    "description": "Seconds until the current limit window ends.",
-                    "schema": {"type": "integer"},
-                }
-            },
-        },
+        status.HTTP_429_TOO_MANY_REQUESTS: _MESSAGE_LIMITED,
     },
 )
 async def write_in_my_chat(
@@ -351,3 +389,113 @@ async def staff_mark_chat_read(
     same again, changes nothing, and another staff member's position never moves. Allowed in
     every status."""
     return SupportChatReadOut(unread_count=await inbox.mark_read(user, chat_id, data.up_to))
+
+
+# --- The team's actions (#736) ------------------------------------------------------------
+
+_ADMIN_ACCESS: dict[int | str, dict[str, Any]] = {
+    status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
+    status.HTTP_403_FORBIDDEN: _error("forbidden: only an admin hands a conversation over."),
+    status.HTTP_404_NOT_FOUND: _error("not_found: no conversation with this id."),
+}
+_BODY_422 = _error(
+    f"validation_error: a body empty, blank or longer than {MESSAGE_MAX_LENGTH} characters, "
+    "or a field other than body."
+)
+
+
+@staff_router.post(
+    "/{chat_id}/accept",
+    response_model=SupportChatAcceptOut,
+    summary="Accept a live chat conversation with the first message (staff)",
+    responses={
+        **_ANY_CHAT,
+        status.HTTP_409_CONFLICT: _error(
+            "support_chat_already_accepted: someone on the team accepted it first; "
+            "support_chat_closed: it is closed. Nothing was written."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _BODY_422,
+    },
+)
+async def staff_accept_chat(
+    chat_id: uuid.UUID, data: SupportChatMessageIn, user: PanelUser, actions: Actions
+) -> SupportChatAcceptOut:
+    """Takes a waiting conversation: it becomes open and assigned to the caller, with the
+    caller's first message (required). The first accept wins. Audited."""
+    return await actions.accept(user, chat_id, data)
+
+
+@staff_router.post(
+    "/{chat_id}/messages",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SupportChatStaffMessageOut,
+    summary="Write in a live chat conversation assigned to me (staff)",
+    dependencies=[Depends(limit_staff_chat_messages)],
+    responses={
+        **_ANY_CHAT,
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only the team works here; support_chat_not_assignee: the conversation "
+            "is assigned to someone else (an admin who is not the assignee reads only)."
+        ),
+        status.HTTP_409_CONFLICT: _error(
+            "support_chat_not_accepted: nobody accepted it yet; support_chat_closed: it is "
+            "closed. Nothing was written."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _BODY_422,
+        status.HTTP_429_TOO_MANY_REQUESTS: _MESSAGE_LIMITED,
+    },
+)
+async def staff_write_in_chat(
+    chat_id: uuid.UUID, data: SupportChatMessageIn, user: PanelUser, actions: Actions
+) -> SupportChatStaffMessageOut:
+    """Stores the assignee's message, trimmed, while the conversation is open, and answers it
+    as stored. Audited (the message's id only)."""
+    return await actions.send(user, chat_id, data)
+
+
+@staff_router.post(
+    "/{chat_id}/close",
+    response_model=SupportChatInboxItem,
+    summary="Close a live chat conversation (staff)",
+    responses={
+        **_ANY_CHAT,
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only the team works here; support_chat_not_assignee: an agent who is "
+            "not the assignee."
+        ),
+        status.HTTP_409_CONFLICT: _error(
+            "support_chat_not_accepted: accept it first, so the pro always gets an answer. "
+            "Nothing was written."
+        ),
+    },
+)
+async def staff_close_chat(
+    chat_id: uuid.UUID, user: PanelUser, actions: Actions
+) -> SupportChatInboxItem:
+    """Closes an open conversation, by its assignee or an admin, recording who and when:
+    read-only for good. Closing a closed one answers it as it is and writes nothing. Audited."""
+    return await actions.close(user, chat_id)
+
+
+@staff_router.patch(
+    "/{chat_id}/assignee",
+    response_model=SupportChatInboxItem,
+    summary="Hand a live chat conversation to another staff member (admin)",
+    responses={
+        **_ADMIN_ACCESS,
+        status.HTTP_409_CONFLICT: _error(
+            "support_chat_not_accepted: nobody accepted it yet; support_chat_closed: it is "
+            "closed. Nothing was written."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "invalid_assignee: not an active agent or admin; validation_error: a bad body."
+        ),
+    },
+)
+async def staff_reassign_chat(
+    chat_id: uuid.UUID, data: SupportChatAssigneeIn, user: AdminUser, actions: Actions
+) -> SupportChatInboxItem:
+    """Gives an open conversation to another active agent or admin: only they write in it
+    from now on. To the current assignee it answers as it is and writes nothing. Audited
+    (the assignee before and after)."""
+    return await actions.reassign(user, chat_id, data.agent_id)

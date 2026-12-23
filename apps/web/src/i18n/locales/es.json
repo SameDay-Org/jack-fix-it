@@ -575,8 +575,129 @@
       }
     },
     "home": {
-      "welcome": "Te damos la bienvenida, {{name}}",
-      "openQueue": "Abrir la cola de operaciones"
+      "documentTitle": "Operaciones de {{brand}}",
+      "greeting": {
+        "neutral": "Hola, {{name}}.",
+        "morning": "Buenos días, {{name}}.",
+        "afternoon": "Buenas tardes, {{name}}.",
+        "evening": "Buenas noches, {{name}}."
+      },
+      "summary_zero": "Nada te necesita ahora mismo.",
+      "summary_one": "1 cosa te necesita.",
+      "summary_other": "{{count}} cosas te necesitan.",
+      "summary_many": "{{count}} cosas te necesitan.",
+      "loading": "Cargando el tablero…",
+      "me": {
+        "title": "Tus números",
+        "claimed": "Solicitudes que tienes",
+        "followups": "Tus seguimientos pendientes",
+        "resolved": "Cerradas hoy",
+        "unknown": "No disponible"
+      },
+      "allClear": {
+        "title": "Todo al día",
+        "body": "No hay nada esperando en ningún tablero. El trabajo nuevo aparece aquí solo."
+      },
+      "loadError": "No pudimos leer el tablero. Lo vuelve a intentar solo.",
+      "partial": "Algunos tableros no se pudieron leer; lo vuelven a intentar solos.",
+      "retry": "Intentar de nuevo",
+      "seeAll": "Ver todo",
+      "card": {
+        "oldest": "Espera más larga: {{age}}",
+        "overdue": "El más atrasado: {{age}}",
+        "next": "El próximo vence en {{age}}",
+        "dueNow": "Vence ahora",
+        "requests_waiting": {
+          "title": "Solicitudes nuevas",
+          "unit_one": "solicitud en espera",
+          "unit_other": "solicitudes en espera",
+          "unit_many": "solicitudes en espera",
+          "empty": "Nadie está esperando."
+        },
+        "followups_due": {
+          "title": "Tus seguimientos de hoy",
+          "unit_one": "seguimiento pendiente",
+          "unit_other": "seguimientos pendientes",
+          "unit_many": "seguimientos pendientes",
+          "empty": "Nada vence hoy."
+        },
+        "pros_pending": {
+          "title": "Profesionales por revisar",
+          "unit_one": "profesional en espera",
+          "unit_other": "profesionales en espera",
+          "unit_many": "profesionales en espera",
+          "empty": "Ningún profesional espera revisión."
+        },
+        "documents_review": {
+          "title": "Documentos por revisar",
+          "unit_one": "documento en espera",
+          "unit_other": "documentos en espera",
+          "unit_many": "documentos en espera",
+          "empty": "Ningún documento espera revisión."
+        },
+        "disputes_open": {
+          "title": "Disputas abiertas",
+          "unit_one": "disputa abierta",
+          "unit_other": "disputas abiertas",
+          "unit_many": "disputas abiertas",
+          "empty": "No hay disputas abiertas."
+        },
+        "support_open": {
+          "title": "Tickets de soporte",
+          "unit_one": "ticket abierto",
+          "unit_other": "tickets abiertos",
+          "unit_many": "tickets abiertos",
+          "empty": "No hay tickets abiertos."
+        }
+      },
+      "item": {
+        "request": {
+          "both": "{{category}} en {{city}}",
+          "city": "Solicitud en {{city}}",
+          "none": "Solicitud sin clasificar"
+        },
+        "followup": {
+          "code": "Seguimiento de {{code}}",
+          "none": "Seguimiento"
+        },
+        "pro": {
+          "both": "{{name}}, {{category}}",
+          "category": "Profesional nuevo, {{category}}",
+          "none": "Profesional nuevo"
+        },
+        "document": {
+          "both": "{{document}} de {{name}}",
+          "unknown": "Documento"
+        },
+        "dispute": {
+          "code": "Disputa de {{code}}",
+          "none": "Disputa"
+        },
+        "ticket": {
+          "none": "Ticket de soporte"
+        }
+      },
+      "marker": {
+        "urgent": "Urgente",
+        "new": "Nuevo"
+      },
+      "age": {
+        "now": "menos de un minuto",
+        "minutes": "{{count}} min",
+        "hours": "{{count}} h",
+        "days_one": "{{count}} día",
+        "days_other": "{{count}} días",
+        "days_many": "{{count}} días"
+      },
+      "ago": {
+        "now": "Ahora mismo",
+        "past": "hace {{age}}"
+      },
+      "due": {
+        "now": "Vence ahora",
+        "past": "Venció hace {{age}}",
+        "future": "Vence en {{age}}"
+      }
     },
     "support": {
       "title": "Soporte",

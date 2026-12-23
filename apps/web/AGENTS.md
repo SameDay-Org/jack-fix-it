@@ -7,6 +7,9 @@ apply.
   `src/app/admin/` (its layout sets `noindex`). Server components are the default.
 - Strings: `src/i18n/locales/{en,es}.json`. Server components translate with
   `getT(locale)` from `src/i18n/server.ts`, which builds a fresh i18next instance per call.
+  A count's words take i18next's plural keys: `_one`, `_other` and `_many` in both catalogs
+  (Spanish says `many` for a million; English never reads it, but the two keep the same keys),
+  and `_zero` when nothing has its own sentence.
 - API calls: `src/lib/api.ts`, typed from `@jack/shared`. Server-side requests use
   `API_INTERNAL_URL` (the api service's private domain on Railway). API types are generated,
   never written by hand.

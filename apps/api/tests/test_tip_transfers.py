@@ -9,6 +9,7 @@ committed first: a release ends its transactions.
 
 import logging
 import uuid
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -52,6 +53,7 @@ from app.modules.users.models import User
 from app.modules.webhooks.events import AfterCommit, StripeEvent
 from app.modules.webhooks.handlers import handler_for
 from tests.conftest import make_settings
+from tests.helpers import mentions_number
 from tests.job_world import JobWorld, build_world, job_row, make_job
 from tests.log_fields import logged_text
 from tests.test_payments_api import TIP_CHARGE, FakeStripePayments
@@ -71,8 +73,10 @@ __all__ = ["Clock"]
 
 TIP = 1_250
 CUSTOMER = "cus_probe273a2"
-# Stripe objects the fakes hold; none may reach a log, nor the amount.
-LEAKS = (ACCOUNT, TIP_CHARGE, CUSTOMER, "tr_probe68", "pi_probe273a2", str(TIP))
+# Stripe objects the fakes hold; none may reach a log, nor the amount (TIP). The amount is matched
+# with mentions_number: a random tip_id or request id spells 1250 now and then, so the random ids
+# are taken out of the text first, and no digit may touch the amount (#815).
+LEAKS = (ACCOUNT, TIP_CHARGE, CUSTOMER, "tr_probe68", "pi_probe273a2")
 
 
 async def committed_tip(
@@ -165,11 +169,13 @@ async def tip_row(session: AsyncSession, tip_id: uuid.UUID) -> Tip:
     return (await session.scalars(statement)).one()
 
 
-def assert_no_leak(caplog: pytest.LogCaptureFixture) -> None:
+def assert_no_leak(caplog: pytest.LogCaptureFixture, ignore: Sequence[str] = ()) -> None:
     # The logged fields only: the raw line also holds the clock and the line number (#657).
+    # `ignore`: the exact random ids the records are known to carry (#827).
     rendered = logged_text(caplog.records)
     for leak in LEAKS:
         assert leak not in rendered, leak
+    assert not mentions_number(rendered, TIP, ignore=ignore), TIP
 
 
 def messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -199,6 +205,60 @@ def test_the_leak_check_reads_fields_not_the_clock(caplog: pytest.LogCaptureFixt
     )
     with pytest.raises(AssertionError):
         assert_no_leak(caplog)
+
+
+def test_the_leak_check_reads_the_amount_never_digits_in_an_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#815: a tip_id whose hex spells the amount, as a whole group or inside one, is no leak;
+    nor are a request id and a span id that do, once the check is given those exact ids. The
+    amount as a value, beside letters or a hyphen (what the old substring check caught: the
+    Gatekeeper's probes on PR #827), in hex anywhere, or a Stripe id, is a leak, with the same
+    ids given (#827, rounds 2 to 4)."""
+    spelled = uuid.UUID("12501250-1250-4250-8250-125012501250")
+    request_id = "1250ab12501250cd1250ef1250abcdef"
+    span_id = "ef1250efefefefef"
+    known = [request_id, span_id]
+    record = logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
+    record.tip_id = str(spelled)
+    record.request_id = request_id
+    record.span_id = span_id
+    caplog.records.clear()
+    caplog.records.append(record)
+    assert str(TIP) in logged_text(caplog.records)  # the old check failed here
+    assert_no_leak(caplog, ignore=known)
+    # A random hex id the check is not given is read like any other text (#827, round 4).
+    with pytest.raises(AssertionError):
+        assert_no_leak(caplog)
+
+    leaks: list[tuple[str, object]] = [
+        ("detail", f"amount={TIP}"),
+        ("amount_cents", TIP),
+        ("to", ACCOUNT),
+        ("detail", f"amount={TIP}USD"),
+        ("detail", f"USD{TIP}"),
+        ("detail", f"amount-{TIP}"),
+        ("detail", f"amount={TIP}-cents"),
+        ("detail", f"https://example.invalid/amount-{TIP}"),
+        # The Gatekeeper's round-2 probes: id-shaped hex in a field that holds data.
+        ("detail", f"amount=ab{TIP}cdabcdabcd"),
+        ("amount_cents", f"ab{TIP}cdabcdabcd"),
+        ("detail", f"amount=ab{TIP}cdabcdabcdabcdabcdabcdabcd"),
+        # Round 3: an id-looking assignment inside a data string is data.
+        ("detail", f"request_id=ab{TIP}cdabcdabcd"),
+        ("amount_cents", f"request_id=ab{TIP}cdabcdabcd"),
+        # Round 4: a given id is taken out only as a whole token.
+        ("detail", f"x{span_id}"),
+        ("detail", f"{span_id}x"),
+    ]
+    for field, value in leaks:
+        caplog.records.clear()
+        leaking = logging.LogRecord("app.tips", logging.INFO, __file__, 1, "released", (), None)
+        leaking.tip_id = str(spelled)
+        setattr(leaking, field, value)
+        caplog.records.append(leaking)
+        with pytest.raises(AssertionError):
+            assert_no_leak(caplog, ignore=known)
 
 
 # --- One transfer of the whole tip ----------------------------------------------------------
@@ -515,11 +575,13 @@ async def test_a_tip_charge_stripe_does_not_show_as_this_tips_and_paid_is_never_
     elif change == "disputed":
         payments.disputed_charges.add(intent)
     elif isinstance(change, dict):
-        status = change.pop("status", None)
+        # Read, never popped: the parametrized dict is shared by every run of this case.
+        status = change.get("status")
         if status is not None:
             payments.tip_statuses[intent] = str(status)
+        facts = {key: value for key, value in change.items() if key != "status"}
         payments.tip_facts[intent] = TipIntentFacts(
-            **{**payments.tip_facts[intent].__dict__, **change}
+            **{**payments.tip_facts[intent].__dict__, **facts}
         )
 
     outcome = await service(db_session, payments, stripe, clock).release(tip_id)

@@ -32,6 +32,13 @@ class AuditAction(StrEnum):
     # delivered (#775). Neither row carries the text.
     SUPPORT_TICKET_REPLY = "support_ticket.reply"
     SUPPORT_TICKET_REPLY_RESEND = "support_ticket.reply_resend"
+    # The team's live support chat actions (#736): an accept (requested to open, assigned to
+    # the staff member, with the first message), a message, a close, and an admin's hand-over
+    # to another staff member. Ids and statuses only: never a subject or a body.
+    SUPPORT_CHAT_ACCEPT = "support_chat.accept"
+    SUPPORT_CHAT_MESSAGE_SENT = "support_chat.message_sent"
+    SUPPORT_CHAT_CLOSE = "support_chat.close"
+    SUPPORT_CHAT_REASSIGN = "support_chat.reassign"
     # A staff read of a pro for review: the detail shows the legal name and hands out the
     # URLs of the verification documents (#41).
     PRO_REVIEW_READ = "pro_profile.read_for_review"
@@ -100,6 +107,7 @@ class AuditEntityType(StrEnum):
     PRO_DOCUMENT = "pro_document"
     JOB = "job"
     SUPPORT_TICKET = "support_ticket"
+    SUPPORT_CHAT = "support_chat"
     SERVICE_REQUEST = "service_request"
     DISPUTE = "dispute"
     USER = "user"

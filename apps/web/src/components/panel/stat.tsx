@@ -1,4 +1,5 @@
 import { Minus, TrendingDown, TrendingUp, TriangleAlert, type LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -29,7 +30,8 @@ export function Stat({
   className,
 }: {
   label: string;
-  value: number | string;
+  /** A number runs as a `Count`; anything else (a dash with words for a screen reader) shows as is. */
+  value: number | ReactNode;
   /** For the digits of a count. */
   locale: string;
   delta?: string;
