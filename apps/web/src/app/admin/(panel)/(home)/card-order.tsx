@@ -2,12 +2,9 @@
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 
-import { heldOrder } from "./live";
+import { heldOrder, sameOrder } from "./live";
 
 export type CardSlot = { id: string; node: ReactNode };
-
-const same = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((id, at) => id === b[at]);
 
 /** Whether `target` is the cards' own box or something in it. */
 const inside = (board: Element, target: EventTarget | null) =>
@@ -32,7 +29,7 @@ export function CardOrder({ cards, className }: { cards: readonly CardSlot[]; cl
   const [shown, setShown] = useState<readonly string[]>(wanted);
   const order = heldOrder(shown, wanted, over || within);
   // What is drawn is kept as it is drawn (a state that follows the props): a hold starts from it.
-  if (!same(order, shown)) setShown(order);
+  if (!sameOrder(order, shown)) setShown(order);
 
   // A row that leaves the board while it has the focus takes the focus with it, and no blur
   // event says so: each time the page draws its cards again the hold is checked against where

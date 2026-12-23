@@ -13,6 +13,7 @@ import { PanelUpdated } from "@/components/panel/shell-slots";
 import { Stat } from "@/components/panel/stat";
 import type { Locale } from "@/i18n/config";
 
+import { Announce } from "./announce";
 import { HomeCardView } from "./card";
 import { CardOrder } from "./card-order";
 import { greetingText } from "./copy";
@@ -20,6 +21,7 @@ import { CARDS, NUMBERS, STAT } from "./frame";
 import { Greeting } from "./greeting";
 import { type Board, type HomeAnswer, readBoard, urgentFirst } from "./home";
 import { TitleCount } from "./title-count";
+import { useBoardNow } from "./use-board-now";
 import { type Reading, useLiveHome } from "./use-live-home";
 import { type T, translator, type Words } from "./words";
 
@@ -40,7 +42,11 @@ function summary({ state, waiting, partial }: Board, t: T): string | undefined {
  * board the page read, then in the browser from each board its one reader brings
  * (`useLiveHome`), so what waits stays current without the page being read again. While no
  * board could be read yet it shows the error state, and takes the board's place by itself when
- * a read succeeds; after that, a read that fails leaves the last board where it is.
+ * a read succeeds; after that, a read that fails leaves the last board where it is, and the
+ * top bar says "Reconnecting" where it said "Live".
+ *
+ * Between two reads the ages go on counting (`useBoardNow`), and a change in what waits is
+ * said to a screen reader, politely and not too often (`Announce`).
  */
 export function HomeBoard({
   initial,
@@ -64,12 +70,12 @@ export function HomeBoard({
   homePath: string;
   reading: Reading;
 }) {
-  const { answer, arrivedAt } = useLiveHome(initial, reading);
+  const { answer, arrivedAt, failing } = useLiveHome(initial, reading);
   const t = useMemo(() => translator(words, locale), [words, locale]);
   const board = readBoard(answer);
   const { state, cards } = board;
   // Ages are counted from the board's own clock, so the server and the browser agree.
-  const nowMs = answer ? Date.parse(answer.generated_at) : 0;
+  const nowMs = useBoardNow(answer, arrivedAt);
   const me = answer?.me;
   // A number the API could not read is a dash, never a zero, and says so to a screen reader.
   const number = (value: number | null | undefined) =>
@@ -82,7 +88,13 @@ export function HomeBoard({
 
   return (
     <div className={PAGE}>
-      {answer ? <PanelUpdated at={answer.generated_at} receivedAt={arrivedAt} /> : null}
+      {answer ? (
+        <PanelUpdated
+          at={answer.generated_at}
+          receivedAt={arrivedAt}
+          live={failing ? "reconnecting" : "live"}
+        />
+      ) : null}
       <TitleCount
         title={title}
         count={answer ? board.waiting : null}
@@ -92,6 +104,7 @@ export function HomeBoard({
         title={<Greeting text={greetingText(t, name)} />}
         description={summary(board, t)}
       />
+      <Announce text={summary(board, t)} />
       <section aria-labelledby="home-me">
         <h2 id="home-me" className="sr-only">
           {t("admin.home.me.title")}

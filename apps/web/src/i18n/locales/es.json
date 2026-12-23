@@ -555,6 +555,8 @@
       "groups": { "work": "Trabajo", "people": "Personas", "insight": "Análisis" },
       "breadcrumbs": "Estás aquí",
       "updated": "Actualizado {{when}}",
+      "live": "En vivo",
+      "reconnecting": "Reconectando",
       "account": "Cuenta",
       "languageError": "El idioma no cambió. Inténtalo de nuevo.",
       "dismiss": "Descartar",

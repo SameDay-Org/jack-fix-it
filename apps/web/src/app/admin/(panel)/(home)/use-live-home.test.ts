@@ -47,8 +47,12 @@ function pageAt(path: string): Response {
 }
 
 function Probe({ initial }: { initial: HomeAnswer | null }) {
-  const { answer: shown, arrivedAt } = useLiveHome(initial, READING);
-  return createElement("p", { "data-arrived": arrivedAt }, shown ? shown.version : "no board");
+  const { answer: shown, arrivedAt, failing } = useLiveHome(initial, READING);
+  return createElement(
+    "p",
+    { "data-arrived": arrivedAt, "data-failing": failing },
+    shown ? shown.version : "no board",
+  );
 }
 
 const open = (initial: HomeAnswer | null = board("v1")) =>
@@ -79,6 +83,15 @@ const visibility = (state: "visible" | "hidden") =>
     Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
     document.dispatchEvent(new Event("visibilitychange"));
   });
+/** Whether the reader says its reads are failing: what shows may be old. */
+const failing = () => host.querySelector("p")?.getAttribute("data-failing") === "true";
+/** The browser going offline, or coming back: what it says, and the event it sends. */
+let onLine = vi.spyOn(navigator, "onLine", "get");
+const network = (on: boolean) =>
+  act(async () => {
+    onLine.mockReturnValue(on);
+    window.dispatchEvent(new Event(on ? "online" : "offline"));
+  });
 /** Hidden and shown again, `times` over, 200 ms each time. */
 async function flap(times: number): Promise<void> {
   for (let turn = 0; turn < times; turn += 1) {
@@ -103,6 +116,7 @@ beforeEach(async () => {
       }),
   );
   vi.stubGlobal("fetch", fetchMock);
+  onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   await visibility("visible");
   host = document.createElement("div");
   root = createRoot(host);
@@ -110,6 +124,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await leave();
+  onLine.mockRestore();
   vi.unstubAllGlobals();
   fetchMock.mockReset();
   router.refresh.mockReset();
@@ -474,6 +489,159 @@ describe("the open board's reader (#778)", () => {
     expect(remove).toHaveBeenCalledWith("visibilitychange", listeners[0]?.[1]);
     add.mockRestore();
     remove.mockRestore();
+  });
+
+  it("listens for the browser going offline and coming back only while the page is open", async () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    await open();
+    for (const type of ["online", "offline"]) {
+      const listeners = add.mock.calls.filter(([added]) => added === type);
+      expect(listeners, type).toHaveLength(1);
+    }
+    const added = add.mock.calls.filter(([type]) => type === "online" || type === "offline");
+    await leave();
+    for (const [type, listener] of added) expect(remove).toHaveBeenCalledWith(type, listener);
+    add.mockRestore();
+    remove.mockRestore();
+    // Gone with the page: what the browser says later starts nothing.
+    await network(false);
+    await network(true);
+    await advance(10 * SLOW);
+    expect(reads()).toBe(0);
+  });
+
+  it("says its reads are failing from the first one that fails until one succeeds", async () => {
+    await open();
+    expect(failing()).toBe(false);
+    await advance(EVERY);
+    await answerWith(new Response(null, { status: 502 }));
+    expect(failing()).toBe(true);
+    expect(shown()).toBe("v1");
+    await advance(SLOW);
+    await failWith(new TypeError("Failed to fetch"));
+    expect(failing()).toBe(true);
+    await advance(SLOW);
+    await answerWith(data("v2"));
+    expect(failing()).toBe(false);
+    expect(shown()).toBe("v2");
+  });
+
+  it("is failing while there is no board yet, and when the page read again brings none", async () => {
+    await open(null);
+    expect(failing()).toBe(true);
+    await advance(SLOW);
+    await answerWith(data("v1"));
+    expect(failing()).toBe(false);
+
+    // The page read again: with a board its read succeeded, with none it failed.
+    await open(board("v2", 5));
+    expect(failing()).toBe(false);
+    await open(null);
+    expect(failing()).toBe(true);
+    expect(shown()).toBe("v2");
+    await open(board("v3", 9));
+    expect(failing()).toBe(false);
+  });
+
+  it("offline, nothing is asked: each turn is a read that failed, 60 s apart", async () => {
+    await open();
+    onLine.mockReturnValue(false);
+    await advance(EVERY);
+    expect(reads()).toBe(0);
+    expect(failing()).toBe(true);
+    expect(shown()).toBe("v1");
+    await advance(10 * SLOW);
+    expect(reads()).toBe(0);
+    expect(vi.getTimerCount()).toBe(1); // the one poller, waiting for its next turn
+  });
+
+  it("says so at once when the browser goes offline, without waiting for a read to fail", async () => {
+    await open();
+    await advance(EVERY / 2);
+    await network(false);
+    expect(failing()).toBe(true);
+    expect(reads()).toBe(0);
+  });
+
+  it("back online: reads at once when the last read is older than 10 s, then every 10 s", async () => {
+    await open();
+    await network(false);
+    await advance(EVERY + 5_000);
+    expect(reads()).toBe(0);
+    await network(true);
+    await advance(0);
+    expect(reads()).toBe(1);
+    expect(failing()).toBe(true); // until the read says otherwise
+    await answerWith(data("v2"));
+    expect(failing()).toBe(false);
+    expect(shown()).toBe("v2");
+    await advance(EVERY - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+  });
+
+  it("back online within 10 s of the last read: waits until the 10 s are up", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(data("v2"));
+    await advance(2_000);
+    await network(false);
+    await advance(2_000);
+    await network(true);
+    expect(reads()).toBe(1);
+    await advance(EVERY - 4_000 - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+  });
+
+  it("back online in a hidden tab: the slow cadence stays", async () => {
+    await open();
+    await visibility("hidden");
+    await network(false);
+    await advance(EVERY + 5_000);
+    await network(true);
+    expect(reads()).toBe(0);
+    await advance(SLOW - EVERY - 5_000);
+    expect(reads()).toBe(1);
+  });
+
+  it("offline and online over and over makes no burst: one read, then one per 10 s at most", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(data("v2"));
+    for (let turn = 0; turn < 20; turn += 1) {
+      await network(false);
+      await advance(100);
+      await network(true);
+      await advance(100);
+    }
+    expect(reads()).toBe(1); // 4 s after the last read: not due yet
+    await advance(EVERY - 4_000);
+    expect(reads()).toBe(2);
+    for (let turn = 0; turn < 20; turn += 1) {
+      await network(false);
+      await network(true);
+      await advance(0);
+    }
+    expect(reads()).toBe(2); // one in flight: never a second
+    expect(held).toHaveLength(1);
+  });
+
+  it("back online, a read that fails again goes back to the slow cadence", async () => {
+    await open();
+    await network(false);
+    await advance(EVERY + 5_000);
+    await network(true);
+    await advance(0);
+    expect(reads()).toBe(1);
+    await answerWith(new Response(null, { status: 502 }));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
   });
 
   it("left while it waits for the next read: no timer is left behind", async () => {

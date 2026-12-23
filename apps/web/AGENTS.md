@@ -42,6 +42,16 @@ apply.
   not redirect to `/admin/session/refresh` or `/admin/session/end`: Next follows an action's
   redirect on the server and drops its Set-Cookie, so the refresh token would rotate while the
   browser kept the old cookies. `staffActionAuth()` renews or ends the session in place.
+- The panel's home board (`src/app/admin/(panel)/(home)/`, #778) is drawn on the server, then
+  kept current in the browser by one reader (`use-live-home.ts`, on `queue/poller.ts`: one
+  request at a time, never a second timer; slow while the tab is hidden, after a read that
+  failed and while offline) through `GET /admin/home/data` (`home/data/route.ts`). A route
+  handler that answers staff data to the browser follows that one: `fromThisSite` first (403
+  before the session is looked at), then `staffAuth()`, `Cache-Control: no-store`, the typed
+  answer written again (no header of the API passed on), a fixed status with no body on any
+  failure, and `unstable_rethrow` so the session's redirects still leave. No token in any
+  answer. It has no rate limit of its own: that reader is its only caller, and another caller
+  needs the Vault.
   Support tickets (#274) live in `src/app/admin/(panel)/support/`, pro approval (#41) in
   `src/app/admin/(panel)/pros/`. A pro's documents (IDs) and photo open in a new tab through
   the panel's `pros/[proId]/files/[fileId]` route: it reads the pro through the audited API
