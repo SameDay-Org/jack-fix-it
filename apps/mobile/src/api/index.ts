@@ -30,6 +30,7 @@ export {
   beforeSignOut,
   endOnboarding,
   isCurrentGeneration,
+  isLeavingGeneration,
   login,
   logout,
   onSignOut,

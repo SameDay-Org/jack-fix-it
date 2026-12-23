@@ -228,8 +228,8 @@ export const notificationsPromptStorage = {
  * - `unanswered`: a PUT of `token` left this device and no answer to it is recorded. It may still
  *   land, so an acknowledged PUT after it does not prove who holds the token.
  * - `retired`: tokens Expo replaced, each until the server confirms its removal.
- * - `toRemove`: a logout's removal of the owed and retired tokens is not confirmed (#769): the
- *   account that signed out may hold them, and they come off without a session.
+ * - `toRemove`: an account that is leaving or has left may hold the owed and retired tokens (#769),
+ *   and they come off without a session. Kept while either is marked.
  * A flag or a list that holds nothing is not written.
  */
 export type StoredPushToken = {
@@ -262,6 +262,15 @@ function parsePushToken(value: string | null): StoredPushToken | null {
   }
 }
 
+const serializePushToken = (value: StoredPushToken): string =>
+  JSON.stringify({
+    token: value.token,
+    owed: value.owed,
+    ...(value.unanswered ? { unanswered: true } : {}),
+    ...(value.retired?.length ? { retired: value.retired } : {}),
+    ...(value.toRemove ? { toRemove: true } : {}),
+  });
+
 /**
  * The push token's state, in one entry so a token and its `owed` flag are written together.
  * Nothing here is logged. An entry that cannot be parsed counts as no token (the app asks Expo
@@ -273,18 +282,22 @@ export const pushTokenStorage = {
   read: (): Promise<StoredPushToken | null> =>
     serialized(() => SecureStore.getItemAsync(PUSH_TOKEN_KEY).then(parsePushToken)),
 
-  write: (value: StoredPushToken): Promise<void> =>
-    serialized(() =>
-      SecureStore.setItemAsync(
-        PUSH_TOKEN_KEY,
-        JSON.stringify({
-          token: value.token,
-          owed: value.owed,
-          ...(value.unanswered ? { unanswered: true } : {}),
-          ...(value.retired?.length ? { retired: value.retired } : {}),
-          ...(value.toRemove ? { toRemove: true } : {}),
-        }),
-        WRITE_OPTIONS,
-      ),
-    ),
+  /**
+   * Reads the entry and writes `change`'s answer over it in one queued step, so `change` decides
+   * from what the device holds and nothing is written in between (#769): a write queued before it
+   * lands first, and one queued after it sees what it wrote. Writes nothing when `change` answers
+   * null or the entry already holds its answer. Resolves to what the entry holds after.
+   */
+  update: (
+    change: (current: StoredPushToken | null) => StoredPushToken | null,
+  ): Promise<StoredPushToken | null> =>
+    serialized(async () => {
+      const current = parsePushToken(await SecureStore.getItemAsync(PUSH_TOKEN_KEY));
+      const next = change(current);
+      if (next === null) return current;
+      const value = serializePushToken(next);
+      if (current !== null && serializePushToken(current) === value) return current;
+      await SecureStore.setItemAsync(PUSH_TOKEN_KEY, value, WRITE_OPTIONS);
+      return parsePushToken(value);
+    }),
 };

@@ -42,9 +42,9 @@ export default function RootLayout() {
     // Before the restore: a logout the app was killed in the middle of is finished there, and it
     // takes this device's push token off the account first, as every logout does (#768).
     armPushTokenRemoval();
-    // And what an earlier logout could not take off the account that signed out (#769).
-    void releasePushTokensLeftBehind();
-    void restoreSession();
+    // Then, once the restore has settled the session, what an account that left may still hold
+    // comes off without a session (#769): a logout the restore finishes leaves its mark too.
+    void restoreSession().finally(() => void releasePushTokensLeftBehind());
   }, [queryClient]);
 
   // From the first commit, before the session is known: the push that launched the app, then every

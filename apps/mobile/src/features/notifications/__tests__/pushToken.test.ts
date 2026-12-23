@@ -20,7 +20,11 @@ import {
   installFetchMock,
   jsonResponse,
   resetSecureStore,
+  restoreSecureStore,
   secureStoreMock,
+  snapshotSecureStore,
+  storedRefreshToken,
+  storedSignOutIntent,
   user as userA,
   watchConsole,
   type FetchMock,
@@ -923,8 +927,14 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     server.setOffline(true);
 
     await expect(settleOwedPushToken()).resolves.toBe(false);
-    // The PUT got no answer: it may have left the phone, and the record says so.
-    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true });
+    // The PUT got no answer: it may have left the phone, and the record says so. A may still hold
+    // the token, so it stays marked to come off without a session (#769).
+    expect(await stored()).toEqual({
+      token: MOCK_PUSH_TOKEN,
+      owed: true,
+      unanswered: true,
+      toRemove: true,
+    });
     expect(warnings()).toContain("Owed push token removal failed: NetworkError");
 
     server.setOffline(false);
@@ -1103,8 +1113,14 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     await signInAs(userB);
     await expect(syncPushToken()).resolves.toBe(true);
     expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
-    // B's PUT was answered, which says nothing about A's: the record keeps the doubt.
-    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true });
+    // B's PUT was answered, which says nothing about A's: the record keeps the doubt, and the mark
+    // with it (A's PUT can still land, #769).
+    expect(await stored()).toEqual({
+      token: MOCK_PUSH_TOKEN,
+      owed: true,
+      unanswered: true,
+      toRemove: true,
+    });
 
     landLate();
     expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-1");
@@ -1438,6 +1454,402 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
       expect(server.holders.size).toBe(0);
     });
   });
+  // The Gatekeeper's review of #840: the app is killed at a point of a logout, the device's store
+  // is put back as it was then, and a fresh process runs the root layout's start alone, with no
+  // sign-in after it. No account that left may hold a token then.
+  describe("the app killed at any step of a logout: the next start alone takes the token off (#769)", () => {
+    const INTENT_KEY = "jackfixit.session.signOutIntent";
+    const network = () => new TypeError("Network request failed");
+    // The store's own behavior comes back after each case (a kill or a failed read installs its own).
+    let storeRead: ReturnType<typeof secureStoreMock.getItemAsync.getMockImplementation>;
+    let storeWrite: ReturnType<typeof secureStoreMock.setItemAsync.getMockImplementation>;
+    beforeEach(() => {
+      storeRead = secureStoreMock.getItemAsync.getMockImplementation();
+      storeWrite = secureStoreMock.setItemAsync.getMockImplementation();
+    });
+    afterEach(() => {
+      if (storeRead) secureStoreMock.getItemAsync.mockImplementation(storeRead);
+      if (storeWrite) secureStoreMock.setItemAsync.mockImplementation(storeWrite);
+    });
+    const tokenOf = (init: RequestInit | undefined) =>
+      (JSON.parse(String(init?.body)) as { expo_push_token: string }).expo_push_token;
+
+    /**
+     * The API, by account: a bearer is its account's and a refresh keeps the account; a PUT moves a
+     * token to its caller's account, a DELETE takes it off its caller's account only, and the
+     * session-free removal off whichever holds it. `hooks` run around a device call. Once the app
+     * is killed the old process reaches nothing.
+     */
+    function accountServer() {
+      const accounts = new Map<string, string>();
+      const holders = new Map<string, string>();
+      const hooks: {
+        before?: (method: string | undefined) => void;
+        after?: (method: string | undefined) => void;
+        refresh?: () => Response | null;
+      } = {};
+      let dead = false;
+      let atDeath: ReadonlyMap<string, string> | null = null;
+      const alive =
+        (route: Route): Route =>
+        async (init) => {
+          if (dead) throw network();
+          return route(init);
+        };
+      const accountOf = (init: RequestInit | undefined) =>
+        accounts.get(
+          (new Headers(init?.headers).get("Authorization") ?? "").replace("Bearer access-", ""),
+        ) ?? "";
+      routes["/v1/auth/login"] = alive(async () => {
+        pair += 1;
+        accounts.set(String(pair), loginAs.email);
+        return jsonResponse(200, { ...authResponse(pair), user: loginAs });
+      });
+      routes["/v1/auth/refresh"] = alive(async (init) => {
+        const answer = hooks.refresh?.();
+        if (answer) return answer;
+        const { refresh_token: refresh } = JSON.parse(String(init?.body)) as {
+          refresh_token: string;
+        };
+        const account = accounts.get(refresh.replace("refresh-", ""));
+        if (!account) return jsonResponse(401, { error: { code: "invalid_refresh_token" } });
+        pair += 1;
+        accounts.set(String(pair), account);
+        const owner = account === userB.email ? userB : userA;
+        return jsonResponse(200, { ...authResponse(pair), user: owner });
+      });
+      routes["/v1/auth/logout"] = alive(async () => jsonResponse(204));
+      routes["/v1/devices"] = alive(async (init) => {
+        hooks.before?.(init?.method);
+        if (dead) throw network();
+        const [token, account] = [tokenOf(init), accountOf(init)];
+        if (init?.method === "PUT") holders.set(token, account);
+        if (init?.method === "DELETE" && holders.get(token) === account) holders.delete(token);
+        hooks.after?.(init?.method);
+        if (dead) throw network();
+        return jsonResponse(204);
+      });
+      routes["/v1/devices/unregister"] = alive(async (init) => {
+        holders.delete(tokenOf(init));
+        return jsonResponse(204);
+      });
+      return {
+        holders,
+        hooks,
+        /** The app is killed now: the device's store is kept as it is, the old process cut off. */
+        kill() {
+          atDeath ??= snapshotSecureStore();
+          dead = true;
+        },
+        /**
+         * A fresh process after the kill: the old one drained (harness isolation only, it reaches
+         * nothing), the store as it was at the kill, nothing in memory, and the root layout's start
+         * alone (`app/_layout.tsx`): arm, restore, then release.
+         */
+        async startAfterKill(oldProcess: Promise<unknown>) {
+          await oldProcess.catch(() => undefined);
+          if (!atDeath) throw new Error("the app was never killed");
+          restoreSecureStore(atDeath);
+          resetPushTokenForTests();
+          hooks.before = undefined; // the kill was the old process's
+          hooks.after = undefined;
+          dead = false;
+          armPushTokenRemoval();
+          await restoreSession();
+          await releasePushTokensLeftBehind();
+        },
+      };
+    }
+
+    /** From now on the sign-out intent cannot be read: a start then finishes no logout (#768). */
+    function unreadableIntent() {
+      const read = secureStoreMock.getItemAsync.getMockImplementation();
+      secureStoreMock.getItemAsync.mockImplementation(async (key: string) => {
+        if (key === INTENT_KEY) {
+          throw Object.assign(new Error("keystore"), { code: "E_STORE_READ" });
+        }
+        return read ? read(key) : null;
+      });
+    }
+
+    /** Kills the app right before the `nth` write of the push record from now lands. */
+    function killBeforeRecordWrite(server: ReturnType<typeof accountServer>, nth: number) {
+      const write = secureStoreMock.setItemAsync.getMockImplementation();
+      let seen = 0;
+      secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+        if (key === PUSH_TOKEN_KEY && ++seen === nth) server.kill();
+        await write?.(key, value);
+      });
+    }
+
+    async function registeredA() {
+      const server = accountServer();
+      await signInAs(userA);
+      await expect(syncPushToken()).resolves.toBe(true);
+      expect([...server.holders]).toEqual([[MOCK_PUSH_TOKEN, userA.email]]);
+      return server;
+    }
+
+    it.each([
+      [
+        "before its mark is written",
+        (server: ReturnType<typeof accountServer>) => killBeforeRecordWrite(server, 1),
+      ],
+      [
+        "after the mark, before the DELETE leaves",
+        (server: ReturnType<typeof accountServer>) => {
+          server.hooks.before = (method) => method === "DELETE" && server.kill();
+        },
+      ],
+      [
+        "as the DELETE lands, its answer lost",
+        (server: ReturnType<typeof accountServer>) => {
+          server.hooks.after = (method) => method === "DELETE" && server.kill();
+        },
+      ],
+      [
+        "after the DELETE's answer, before the record is cleared",
+        (server: ReturnType<typeof accountServer>) => killBeforeRecordWrite(server, 2),
+      ],
+    ])("killed %s", async (_point, killAt) => {
+      const server = await registeredA();
+      killAt(server);
+
+      await server.startAfterKill(logout());
+
+      expect(sessionStore.getState().status).toBe("signedOut");
+      expect(server.holders.size).toBe(0);
+    });
+
+    it("killed before the mark, and the start cannot refresh: the session still ends marked, and the token comes off", async () => {
+      const server = await registeredA();
+      killBeforeRecordWrite(server, 1);
+      server.hooks.refresh = () => jsonResponse(503, { error: { code: "unavailable" } });
+
+      await server.startAfterKill(logout());
+
+      expect(server.holders.size).toBe(0);
+      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: false });
+    });
+
+    /** A's registration whose PUT the server applied and whose answer is held. */
+    async function heldRegistration(server: ReturnType<typeof accountServer>) {
+      const answer = deferred<void>();
+      const entered = deferred<void>();
+      server.hooks.after = (method) => {
+        if (method === "PUT") entered.resolve();
+      };
+      const reachable = routes["/v1/devices"]!;
+      routes["/v1/devices"] = async (init) => {
+        const response = await reachable(init);
+        if (init?.method === "PUT") await answer.promise;
+        return response;
+      };
+      const sync = syncPushToken();
+      await entered.promise;
+      return { sync, answer };
+    }
+
+    it("Log out marks the token at once: killed while a registration holds the queue, and the next start cannot read the sign-out intent", async () => {
+      const server = await registeredA();
+      jest.useFakeTimers();
+      const { sync, answer } = await heldRegistration(server);
+      const leaving = logout();
+      await jest.advanceTimersByTimeAsync(0);
+      // Still leaving: the removal waits behind the registration, and the session has not ended.
+      expect(storedSignOutIntent()).not.toBeNull();
+      expect(await stored()).toMatchObject({ token: MOCK_PUSH_TOKEN, toRemove: true });
+      server.kill();
+      answer.resolve();
+      await jest.advanceTimersByTimeAsync(3_000);
+      jest.useRealTimers();
+      unreadableIntent();
+
+      await server.startAfterKill(Promise.all([leaving, sync]));
+
+      expect(sessionStore.getState().status).toBe("signedOut");
+      expect(server.holders.size).toBe(0);
+    });
+
+    // B1, as the Gatekeeper wrote it: the logout ends at its bound while the queue is held, then
+    // the app is killed.
+    it("killed after a logout its bound ended while a registration held the queue", async () => {
+      const server = await registeredA();
+      jest.useFakeTimers();
+      const { sync, answer } = await heldRegistration(server);
+      const leaving = logout();
+      await jest.advanceTimersByTimeAsync(3_000);
+      await leaving;
+      expect(sessionStore.getState().status).toBe("signedOut");
+      expect(storedRefreshToken()).toBeNull();
+      expect(storedSignOutIntent()).toBeNull();
+      server.kill();
+      answer.resolve();
+      jest.useRealTimers();
+
+      await server.startAfterKill(sync);
+
+      expect(server.holders.size).toBe(0);
+    });
+
+    it("the held registration answers after that logout ended, then the app is killed: its record keeps the mark", async () => {
+      const server = await registeredA();
+      jest.useFakeTimers();
+      const { sync, answer } = await heldRegistration(server);
+      const leaving = logout();
+      await jest.advanceTimersByTimeAsync(3_000);
+      await leaving;
+      answer.resolve(); // A's PUT answers for a session that is over
+      await sync;
+      jest.useRealTimers();
+      expect(await stored()).toMatchObject({ token: MOCK_PUSH_TOKEN, toRemove: true });
+      server.kill();
+
+      await server.startAfterKill(Promise.resolve());
+
+      expect(server.holders.size).toBe(0);
+    });
+
+    // B2: the session-free removal is no proof while an earlier PUT of the token is unanswered.
+    it("a registration that commits after the release: the token stays marked, and the next start takes it off again", async () => {
+      const server = accountServer();
+      await secureStoreMock.setItemAsync(
+        PUSH_TOKEN_KEY,
+        JSON.stringify({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true, toRemove: true }),
+      );
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+      expect(server.holders.size).toBe(0);
+      expect(await stored()).toEqual({
+        token: MOCK_PUSH_TOKEN,
+        owed: true,
+        unanswered: true,
+        toRemove: true,
+      });
+      server.holders.set(MOCK_PUSH_TOKEN, userA.email); // the earlier PUT lands now
+
+      restart();
+      await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+
+      expect(server.holders.size).toBe(0);
+    });
+
+    // B3: a mark that cannot be written leaves this process without the record; nothing written
+    // after it is computed from what it no longer knows.
+    it("a rotated token, and the logout's mark cannot be written: the retired one is not dropped", async () => {
+      const server = await registeredA();
+      notifications.getExpoPushTokenAsync.mockResolvedValue({ type: "expo", data: ROTATED });
+      const reachable = routes["/v1/devices"]!;
+      routes["/v1/devices"] = async (init) => {
+        if (init?.method === "DELETE") throw network();
+        return reachable(init);
+      };
+      await expect(syncPushToken()).resolves.toBe(false);
+      expect(await stored()).toMatchObject({ token: ROTATED, retired: [MOCK_PUSH_TOKEN] });
+      routes["/v1/devices"] = reachable;
+      const restore = failWrites(1);
+      try {
+        await logout();
+      } finally {
+        restore();
+      }
+      expect(warnings()).toContain(
+        "Push token removal mark failed: PushTokenStateError (E_STORE_WRITE)",
+      );
+      restart();
+      await releasePushTokensLeftBehind();
+
+      expect(server.holders.size).toBe(0);
+    });
+
+    it("the mark cannot be written while a registration is in flight: the record it writes keeps the retired token", async () => {
+      const server = await registeredA();
+      notifications.getExpoPushTokenAsync.mockResolvedValue({ type: "expo", data: ROTATED });
+      const reachable = routes["/v1/devices"]!;
+      const failingDeletes: Route = async (init) => {
+        if (init?.method === "DELETE") throw network();
+        return reachable(init);
+      };
+      routes["/v1/devices"] = failingDeletes;
+      await expect(syncPushToken()).resolves.toBe(false); // ROTATED registered, the old one retired
+      // The next try holds ROTATED's PUT, its retired token still on A.
+      const answer = deferred<void>();
+      const entered = deferred<void>();
+      routes["/v1/devices"] = async (init) => {
+        const response = await failingDeletes(init);
+        if (init?.method === "PUT" && tokenOf(init) === ROTATED) {
+          entered.resolve();
+          await answer.promise;
+        }
+        return response;
+      };
+      const sync = syncPushToken();
+      await entered.promise;
+      routes["/v1/devices"] = reachable;
+      const restore = failWrites(1); // the mark, written at the press
+      const leaving = logout();
+      await Promise.resolve();
+      answer.resolve();
+      try {
+        await Promise.all([leaving, sync]);
+      } finally {
+        restore();
+      }
+
+      expect(server.holders.size).toBe(0);
+      expect(await stored()).toEqual({ token: ROTATED, owed: false });
+    });
+
+    it("a record that cannot be parsed at the logout: the removal writes a marked one before it sends anything", async () => {
+      const server = await registeredA();
+      await secureStoreMock.setItemAsync(PUSH_TOKEN_KEY, "{not json");
+      restart(); // read again from the device
+      armPushTokenRemoval(); // as every start does
+      // Killed as the removal's PUT leaves: after its marked record, before the server has it.
+      server.hooks.before = (method) => method === "PUT" && server.kill();
+
+      await server.startAfterKill(logout());
+
+      expect(server.holders.size).toBe(0);
+    });
+
+    it("no record to read at the logout, and the next start cannot read the sign-out intent: the removal's own record carries the mark", async () => {
+      const server = await registeredA();
+      await secureStoreMock.setItemAsync(PUSH_TOKEN_KEY, "{not json");
+      restart();
+      armPushTokenRemoval();
+      // The removal registers Expo's token here before it takes it off: killed as its DELETE leaves.
+      server.hooks.before = (method) => method === "DELETE" && server.kill();
+      const leaving = logout();
+      await leaving.catch(() => undefined);
+      unreadableIntent();
+
+      await server.startAfterKill(leaving);
+
+      expect(server.holders.size).toBe(0);
+    });
+
+    it("two quick logouts while a registration holds the queue: A's, then B's right after its sign-in", async () => {
+      const server = await registeredA();
+      jest.useFakeTimers();
+      const { sync, answer } = await heldRegistration(server);
+      const leavingA = logout();
+      await jest.advanceTimersByTimeAsync(3_000);
+      await leavingA;
+      await signInAs(userB);
+      const syncB = syncPushToken();
+      const leavingB = logout();
+      await jest.advanceTimersByTimeAsync(3_000);
+      await leavingB;
+      server.kill();
+      answer.resolve();
+      jest.useRealTimers();
+
+      await server.startAfterKill(Promise.all([sync, syncB]));
+
+      expect(sessionStore.getState().status).toBe("signedOut");
+      expect(server.holders.size).toBe(0);
+    });
+  });
 });
 
 // The Gatekeeper's round-two probes (#334 B1), as written: a logout cut off by its bound, killed
@@ -1551,6 +1963,14 @@ describe("Gatekeeper334 round three storage recovery", () => {
       };
       if (init?.method === "PUT") holders.set(token, auth);
       if (init?.method === "DELETE" && holders.get(token) === auth) holders.delete(token);
+      return jsonResponse(204);
+    };
+    // Without a session (#769): holding the token is the credential, and whoever holds it loses it.
+    routes["/v1/devices/unregister"] = async (init) => {
+      const { expo_push_token: token } = JSON.parse(String(init?.body)) as {
+        expo_push_token: string;
+      };
+      holders.delete(token);
       return jsonResponse(204);
     };
     routes["/v1/auth/refresh"] = async () =>
