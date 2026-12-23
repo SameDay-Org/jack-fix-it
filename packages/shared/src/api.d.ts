@@ -8360,7 +8360,7 @@ export interface components {
         SupportChatIn: {
             /**
              * Subject
-             * @description What the conversation is about, trimmed: 1 to 80 characters. It names the conversation and is read by the team only.
+             * @description What the conversation is about, trimmed: 1 to 80 characters, at least one of them visible. No invisible format character (zero-width space, text direction control, tag) but the zero width joiner and non-joiner. It names the conversation and is read by the team only.
              */
             subject: string;
         };
