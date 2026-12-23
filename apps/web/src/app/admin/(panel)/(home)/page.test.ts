@@ -21,12 +21,20 @@ vi.mock("next/navigation", async () => {
   };
 });
 
-// The two client pieces render nothing on the server: here they show what the page gave them.
+// The client pieces that render nothing on the server: here they show what the page gave them.
 vi.mock("../queue/auto-refresh", async () => {
   const { createElement } = await import("react");
   return {
     AutoRefresh: ({ everyMs }: { everyMs: number }) =>
       createElement("i", { "data-every": everyMs }),
+  };
+});
+vi.mock("./title-count", async () => {
+  const { createElement } = await import("react");
+  type Props = { title: string; count: number | null; version: string | null };
+  return {
+    TitleCount: ({ title, count, version }: Props) =>
+      createElement("i", { "data-title": title, "data-count": count, "data-version": version }),
   };
 });
 vi.mock("@/components/panel/shell-slots", async () => {
@@ -187,6 +195,27 @@ describe("the panel's home (#778)", () => {
     const requests = sectionOf(html, "requests_waiting");
     expect(requests).toMatch(/aria-labelledby="home-card-requests_waiting"/);
     expect(requests).toMatch(/<h2 id="home-card-requests_waiting"[^>]*>New requests<\/h2>/);
+  });
+
+  it("puts the cards that hold an urgent row first, the API's order inside each group", async () => {
+    api(
+      answer([
+        card("requests_waiting", { target_seconds: 900, items: [item("r1", { badge: "new" })] }),
+        card("followups_due"),
+        card("disputes_open", { target_seconds: 86_400, items: [item("d1", { badge: "urgent" })] }),
+        // Eight tickets, newest first: the one a day and an hour old is not among the rows.
+        card("support_open", {
+          count: 8,
+          target_seconds: 86_400,
+          oldest_at: minutesAgo(25 * 60),
+          items: [item("t1", { badge: "new" })],
+        }),
+      ]),
+    );
+
+    const html = await page();
+    const keys = [...html.matchAll(/<section[^>]*data-card="([a-z_]+)"/g)].map(([, key]) => key);
+    expect(keys).toEqual(["disputes_open", "support_open", "requests_waiting", "followups_due"]);
   });
 
   it("gives each card its count, how long its oldest row waited, and the way to its list", async () => {
@@ -380,6 +409,24 @@ describe("the panel's home (#778)", () => {
 });
 
 describe("the home's tab title (#778)", () => {
+  it("gets what waits and the board's version in the browser, from the page's one read", async () => {
+    api(busy());
+    const html = await page();
+    expect(html).toContain('data-title="John Got It Operations"');
+    expect(html).toContain('data-count="12"');
+    expect(html).toContain('data-version="v1"');
+    expect(requestsTo(fetchMock.mock.calls, "/v1/admin/home")).toHaveLength(1);
+  });
+
+  it("gets no count and no version when the board cannot be read", async () => {
+    for (const board of [null, answer([failed("requests_waiting")])]) {
+      api(board);
+      const html = await page();
+      expect(html).toContain('data-title="John Got It Operations"');
+      expect(html).not.toMatch(/data-count|data-version/);
+    }
+  });
+
   it("names the panel in the reader's language", async () => {
     api(busy());
     expect((await generateMetadata()).title).toBe("John Got It Operations");
