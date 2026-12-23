@@ -36,6 +36,8 @@ const REFUSED = new Set([403, 404, 409]);
 let shared: Shared | null = null;
 let lastSentAt = Number.NEGATIVE_INFINITY;
 let sending = false;
+// The ping on its way, if any: the pro's "Stop sharing" calls it off.
+let onItsWay: AbortController | null = null;
 // Jobs the pro chose to share this session (the explanation's Continue, or the job screen's line):
 // sharing never starts without that choice, whatever the permission already allows.
 const chosen = new Set<string>();
@@ -51,13 +53,15 @@ function serially(step: () => Promise<void>): Promise<void> {
   return queue;
 }
 
+const tell = (): void => listeners.forEach((listener) => listener());
+
 function setShared(next: Shared | null): void {
   if (next === shared) return;
   shared = next;
-  listeners.forEach((listener) => listener());
+  tell();
 }
 
-/** Calls `listener` whenever the shared job changes; returns the unsubscribe. */
+/** Calls `listener` whenever the shared job or the pro's choices change; returns the unsubscribe. */
 export function subscribeSharing(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -83,10 +87,21 @@ export const mayShare = (jobId: string): boolean => chosen.has(jobId) && !ended.
 /** `jobId` left the way this session (or the API refused it): nothing can share it any more. */
 export const hasEnded = (jobId: string): boolean => ended.has(jobId);
 
+/**
+ * How many jobs besides `jobId` the pro chose to share this session that have not left the way.
+ * One task shares one job at a time and the next one takes its place by itself, so a stop
+ * (`unshare`) takes those choices back too: the job screen says so before the pro taps.
+ */
+export function otherChoices(jobId: string): number {
+  let others = 0;
+  for (const id of chosen) if (id !== jobId && !ended.has(id)) others += 1;
+  return others;
+}
+
 function endJob(jobId: string): void {
   if (ended.has(jobId)) return;
   ended.add(jobId);
-  listeners.forEach((listener) => listener());
+  tell();
 }
 
 const inRange = (value: number | null, max: number): number | null =>
@@ -123,19 +138,23 @@ async function send(fixes: readonly Location.LocationObject[]): Promise<void> {
   if (now - lastSentAt < sharingConfig.intervalMs * (1 - EARLY_SHARE)) return;
   sending = true;
   lastSentAt = now;
+  onItsWay = new AbortController();
   try {
     await apiPut("/v1/jobs/{job_id}/pro-location", pingOf(fix), {
       auth: true,
       generation: current.generation,
       params: { job_id: current.jobId },
+      signal: onItsWay.signal,
     });
   } catch (error) {
     // Refused for this session's job: done with it. The session itself ended (a sign-out, a
-    // refresh the server refused): stop, and leave the job to the next session.
+    // refresh the server refused): stop, and leave the job to the next session. Called off by
+    // the pro's stop: nothing more to do.
     if (refusal(error) && isCurrentGeneration(current.generation)) endJob(current.jobId);
     if (refusal(error) || error instanceof SessionExpiredError) await stopIf(current);
   } finally {
     sending = false;
+    onItsWay = null;
   }
 }
 
@@ -211,8 +230,26 @@ export function startSharing(jobId: string, generation: number): Promise<void> {
 /** The pro chose to share `jobId` (this session only): it starts as `startSharing` allows. */
 export function shareJob(jobId: string, generation: number): Promise<void> {
   if (!sharingConfig.enabled || !isCurrentGeneration(generation)) return Promise.resolve();
-  chosen.add(jobId);
+  if (!chosen.has(jobId)) {
+    chosen.add(jobId);
+    // Told even when nothing starts (no permission yet): the line of the job shared now counts it.
+    tell();
+  }
   return startSharing(jobId, generation);
+}
+
+/**
+ * The pro stopped sharing ("Stop sharing" on the job screen, #841). It ends at once: no fix sends
+ * from here on, the ping on its way is called off, and the task stops (Android's foreground
+ * service and its notification with it, iOS's background updates and their indicator). Every
+ * choice made this session is taken back with it, so nothing shares again, this job or another on
+ * the way, until the pro chooses to (`shareJob`). With nothing shared it changes nothing.
+ */
+export function unshare(): Promise<void> {
+  if (!sharingConfig.enabled) return Promise.resolve();
+  chosen.clear();
+  onItsWay?.abort();
+  return stopSharing();
 }
 
 /** Ends sharing whatever it was for: the pro has no job on the way. */

@@ -49,6 +49,34 @@ export const usePaymentMethods = ({ enabled = true }: { enabled?: boolean } = {}
     enabled,
   });
 
+/**
+ * What a payment about to start learns of the wallet (#565): `saved` (it holds a card), `empty`,
+ * why it could not be listed (`offline`, or `failed` for any other reason), or `ended` (the
+ * session that asked is gone: nothing more is its to do).
+ */
+export type WalletCheck = "saved" | "empty" | "offline" | "failed" | "ended";
+
+/**
+ * Whether the customer has a saved card, asked as a payment starts (#565). A wallet already listed
+ * with a card answers at once and asks nothing: that customer's payment depends on no other call
+ * than before. Any other wallet (never listed, or listed empty: a card can have been saved since)
+ * is listed again for the session that asked, and the list is kept, as the wallet's screen would
+ * keep it. A list that fails is neither "a card" nor "no card": the payment decides what a wallet
+ * it could not read means.
+ */
+export async function checkWallet(client: QueryClient, generation: number): Promise<WalletCheck> {
+  if (client.getQueryData<Wallet>(PAYMENT_METHODS_QUERY_KEY)?.length) return "saved";
+  try {
+    const wallet = await apiGet("/v1/me/payment-methods", { auth: true, generation });
+    if (!isCurrentGeneration(generation)) return "ended";
+    client.setQueryData<Wallet>(PAYMENT_METHODS_QUERY_KEY, wallet);
+    return wallet.length ? "saved" : "empty";
+  } catch (error) {
+    if (!isCurrentGeneration(generation) || error instanceof SessionExpiredError) return "ended";
+    return walletFailure(error) === "offline" ? "offline" : "failed";
+  }
+}
+
 /*
  * The wallet's changes. One runs at a time: while one is unanswered a second is not started (its
  * button is off, and the action itself refuses), so the wallet on screen is never drawn from two
@@ -233,7 +261,7 @@ const SHEET_FAILURES: Record<Extract<SetupResult, { kind: "failed" }>["reason"],
  * Stripe sheet was up. Nothing of Stripe's secrets is in it. Closing the sheet saves nothing and
  * changes no saved card: it is only the form for a new card (`openSetupSheet`).
  */
-type AddOutcome =
+export type AddOutcome =
   | { kind: "saved"; defaultFailed: boolean }
   | { kind: "failed"; failure: AddFailure }
   | { kind: "idle" };
@@ -247,6 +275,18 @@ type AddVariables = {
   merchantName: string;
   stillWanted: () => boolean;
   signal: AbortSignal;
+  /** Runs as Stripe's sheet is about to show (`openSetupSheet`). */
+  onPresent?: () => void;
+  /**
+   * Runs once Stripe has the card, for this session, before the default rule is applied to it:
+   * what the caller does next can start while the wallet settles.
+   */
+  onSaved?: () => void;
+  /**
+   * The caller took the app's one Stripe sheet already and keeps it afterwards: a payment adding
+   * its first card (#565), which shows its own sheet next.
+   */
+  sheetHeld?: boolean;
 };
 
 /**
@@ -297,10 +337,11 @@ async function settleNewCard(
  * and keeps neither secret of the SetupIntent past the call that opens the sheet.
  */
 async function addCard(client: QueryClient, variables: AddVariables): Promise<AddOutcome> {
-  const { generation, merchantName, stillWanted, signal } = variables;
+  const { generation, merchantName, stillWanted, signal, onPresent, onSaved, sheetHeld } =
+    variables;
   const current = () => isCurrentGeneration(generation);
   // One Stripe sheet at a time in the app, a payment's included.
-  const release = claimSheet();
+  const release = sheetHeld ? () => undefined : claimSheet();
   if (!release) return IDLE;
   let result: SetupResult;
   try {
@@ -313,6 +354,7 @@ async function addCard(client: QueryClient, variables: AddVariables): Promise<Ad
       merchantName,
       stillWanted: () => stillWanted() && current(),
       signal,
+      onPresent,
     });
   } catch (error) {
     if (!current() || error instanceof SessionExpiredError) return IDLE;
@@ -324,6 +366,7 @@ async function addCard(client: QueryClient, variables: AddVariables): Promise<Ad
   // Saved for another account's session: nothing of it is shown to this one.
   if (!current()) return IDLE;
   if (result.kind === "saved") {
+    onSaved?.();
     return { kind: "saved", defaultFailed: !(await settleNewCard(client, variables)) };
   }
   if (result.kind !== "failed") return IDLE;
@@ -331,6 +374,22 @@ async function addCard(client: QueryClient, variables: AddVariables): Promise<Ad
   // not come back in time): the wallet is listed again, and a new card there gets the default rule.
   if (result.reason === "timeout") await settleNewCard(client, variables);
   return { kind: "failed", failure: SHEET_FAILURES[result.reason] };
+}
+
+/** Says a card was saved, and when the default rule could not be applied to it. */
+function saySaved(
+  t: TFunction,
+  client: QueryClient,
+  outcome: Extract<AddOutcome, { kind: "saved" }>,
+  generation: number,
+): void {
+  showToast(
+    outcome.defaultFailed
+      ? { message: t("paymentMethods.add.savedNotDefault"), tone: "neutral" }
+      : { message: t("paymentMethods.add.saved"), tone: "success" },
+  );
+  // Whatever the steps after the save could draw, the wallet is listed once more.
+  refreshWallet(client, generation);
 }
 
 /**
@@ -365,14 +424,7 @@ export function useAddCard() {
         if (mounted.current) setFailure(outcome.failure);
         return;
       }
-      if (outcome.kind !== "saved") return;
-      showToast(
-        outcome.defaultFailed
-          ? { message: t("paymentMethods.add.savedNotDefault"), tone: "neutral" }
-          : { message: t("paymentMethods.add.saved"), tone: "success" },
-      );
-      // Whatever the steps after the save could draw, the wallet is listed once more.
-      refreshWallet(client, generation);
+      if (outcome.kind === "saved") saySaved(t, client, outcome, generation);
     },
   });
 
@@ -391,4 +443,45 @@ export function useAddCard() {
   }, [client, mutate, t]);
 
   return { add, adding: isPending, failure };
+}
+
+type FirstCardOptions = Pick<
+  AddVariables,
+  "generation" | "stillWanted" | "signal" | "onPresent" | "onSaved"
+>;
+
+/**
+ * The wallet's Add a card for a payment that found the wallet empty (#565): the API saves no card
+ * from a payment's own sheet, so the first card goes in here, with the default rule, and the
+ * payment's sheet then lists it. Every step is `addCard`'s, and it is a change of the wallet like
+ * the others: one at a time, so it does not start while another is unanswered (`generic`: the
+ * payment says to try again). The payment holds the app's one sheet from its tap to its end, and
+ * this add runs inside that hold. A saved card is said as the wallet says it, for the session that
+ * asked. Returns `addFirstCard(options)`, which resolves to how the add ended: a failure is the
+ * payment's to word, and `idle` (the sheet was closed, or the screen or the session went away)
+ * saved nothing.
+ */
+export function useAddFirstCard() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const { mutateAsync } = useMutation<AddOutcome, never, AddVariables>({
+    mutationKey: WALLET_CHANGE_KEY,
+    mutationFn: (variables) => addCard(client, variables),
+  });
+  return useCallback(
+    async (options: FirstCardOptions): Promise<AddOutcome> => {
+      if (changing(client)) return { kind: "failed", failure: "generic" };
+      const outcome = await mutateAsync({
+        ...options,
+        before: client.getQueryData<Wallet>(PAYMENT_METHODS_QUERY_KEY),
+        merchantName: t("brand.name"),
+        sheetHeld: true,
+      });
+      if (outcome.kind === "saved" && isCurrentGeneration(options.generation)) {
+        saySaved(t, client, outcome, options.generation);
+      }
+      return outcome;
+    },
+    [client, mutateAsync, t],
+  );
 }
