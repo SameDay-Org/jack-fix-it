@@ -3,6 +3,9 @@
  * browser's part of the board takes them as they are.
  */
 
+/** Where the open board reads its data: the panel's own route handler (home/data/route.ts). */
+export const HOME_DATA_PATH = "/admin/home/data";
+
 /** How long the count is off the tab's title when it blinks. */
 export const BLINK_MS = 1000;
 

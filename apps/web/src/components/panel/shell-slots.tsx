@@ -45,11 +45,15 @@ export function PanelCrumb({ label }: { label: string }) {
   return null;
 }
 
-/** Rendered by a page that reads its data again by itself: when it last did (ISO 8601). */
-export function PanelUpdated({ at }: { at: string }) {
+/**
+ * Rendered by a page that reads its data again by itself: when it last did (ISO 8601).
+ * `receivedAt` is when that reading reached this tab (the reader's clock, in ms) when that was
+ * not just now: the data of a page the browser brought back from its history.
+ */
+export function PanelUpdated({ at, receivedAt }: { at: string; receivedAt?: number }) {
   useEffect(() => {
-    set({ updatedAt: at, receivedAt: Date.now() });
+    set({ updatedAt: at, receivedAt: receivedAt ?? Date.now() });
     return () => set({ updatedAt: null, receivedAt: null });
-  }, [at]);
+  }, [at, receivedAt]);
   return null;
 }

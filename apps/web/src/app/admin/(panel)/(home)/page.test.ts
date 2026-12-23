@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,13 +23,6 @@ vi.mock("next/navigation", async () => {
 });
 
 // The client pieces that render nothing on the server: here they show what the page gave them.
-vi.mock("../queue/auto-refresh", async () => {
-  const { createElement } = await import("react");
-  return {
-    AutoRefresh: ({ everyMs }: { everyMs: number }) =>
-      createElement("i", { "data-every": everyMs }),
-  };
-});
 vi.mock("./title-count", async () => {
   const { createElement } = await import("react");
   type Props = { title: string; count: number | null; version: string | null };
@@ -44,6 +38,7 @@ vi.mock("@/components/panel/shell-slots", async () => {
 
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
 
+import type { HomeBoard } from "./board";
 import type { HomeAnswer } from "./home";
 import { answer, card, failed, item, minutesAgo, NOW, PLUMBING, quiet } from "./home-test-helpers";
 import PanelHome, { generateMetadata } from "./page";
@@ -78,6 +73,9 @@ function api(board: HomeAnswer | null, who: () => Response = () => me("agent")):
 }
 
 const raw = async () => renderToStaticMarkup(await PanelHome());
+/** What the page hands the open board (the client component it returns). */
+const handed = (element: Awaited<ReturnType<typeof PanelHome>>) =>
+  element.props as ComponentProps<typeof HomeBoard>;
 const page = async () => decoded(await raw());
 const words = (html: string): string => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const sectionOf = (html: string, key: string): string =>
@@ -305,13 +303,38 @@ describe("the panel's home (#778)", () => {
     );
   });
 
-  it("reads itself again every 10 s after a good read, every 60 s after a failed one", async () => {
+  it("hands the open board how it reads again: every 10 s, 60 s when slow, from the settings", async () => {
     api(busy());
-    expect(await page()).toContain('data-every="10000"');
+    expect(handed(await PanelHome()).reading).toEqual({
+      everyMs: 10_000,
+      slowMs: 60_000,
+      signInPath: "/admin/login",
+    });
+    vi.stubEnv("HOME_REFRESH_SECONDS", "5");
+    vi.stubEnv("HOME_REFRESH_MAX_SECONDS", "90");
+    expect(handed(await PanelHome()).reading).toMatchObject({ everyMs: 5000, slowMs: 90_000 });
+  });
+
+  it("hands it the board it read, or none, and only the board's sentences in the reader's language", async () => {
+    const board = busy();
+    api(board, () => me("agent", "es"));
+    const given = handed(await PanelHome());
+    expect(given.initial).toEqual(board);
+    expect(given.locale).toBe("es");
+    expect(given.words["admin.home.seeAll"]).toBe("Ver todo");
+    expect(Object.keys(given.words).every((key) => /^admin\.(home|pros|support)\./.test(key))).toBe(
+      true,
+    );
     api(null);
-    expect(await page()).toContain('data-every="60000"');
-    api(answer([failed("requests_waiting")]));
-    expect(await page()).toContain('data-every="60000"');
+    expect(handed(await PanelHome()).initial).toBeNull();
+  });
+
+  it("hands the browser no token: nothing of the sign-in is in what the board is given", async () => {
+    api(busy());
+    const given = JSON.stringify(handed(await PanelHome()));
+    for (const secret of [ACCESS_TOKEN, "rt-support-probe", "Bearer", "jfi_"]) {
+      expect(given).not.toContain(secret);
+    }
   });
 
   it("tells the top bar when the board was read, after a good read only", async () => {
