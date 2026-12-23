@@ -83,6 +83,8 @@ export type LiveHome = {
    * the board of a page the browser brought back, until a read replaces it.
    */
   arrivedAt: number | undefined;
+  /** The last read failed, or the browser is offline: the board on screen may be old. */
+  failing: boolean;
 };
 
 /** The later of two boards by the API's own clock: an answer that lands late changes nothing. */
@@ -105,6 +107,8 @@ function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
  * - A read that fails (no answer, the handler's 502, a board that cannot be drawn) keeps the
  *   last board on screen, and the next read comes `slowMs` later, shown or hidden: an API that
  *   is down is not asked every few seconds. A read with no answer after `slowMs` is given up.
+ * - Offline (the browser says so), nothing is asked: each read is one that failed. Back online,
+ *   it reads at once if the last read is older than `everyMs`, else when it is.
  * - A read that ends at the sign-in page means the session is over: the page itself is read
  *   again (`router.refresh()`), and its own check takes the reader to the sign-in.
  * - When the page is read again (the error state's "Try again", the Home link, a change of
@@ -126,10 +130,12 @@ export function useLiveHome(
   );
   // The page was read again: its board is taken as any read's is, unless it cannot be drawn.
   const [given, setGiven] = useState(initial);
+  const [failing, setFailing] = useState(() => drawable(initial) === null);
   if (initial !== given) {
     setGiven(initial);
     setBroughtBack(undefined);
     const board = drawable(initial);
+    setFailing(board === null);
     if (board !== null) setAnswer(later(answer, board));
   }
 
@@ -139,24 +145,34 @@ export function useLiveHome(
     let failed = first === null;
     let left = false;
     let request: AbortController | null = null;
+    // When the handler was last asked (the page's own read at first): an offline turn asks
+    // nothing, so it is not one.
+    let askedAt = arrivalOf(first).clock;
     const slow = Math.max(everyMs, slowMs);
     const wait = () => (failed || document.visibilityState !== "visible" ? slow : everyMs);
 
-    const read = async () => {
+    /** One request to the handler: what it brought, null when it failed or was given up. */
+    const ask = async () => {
       const mine = new AbortController();
       request = mine;
       const deadline = window.setTimeout(() => mine.abort(), slow);
-      let next: Awaited<ReturnType<typeof boardIn>>;
       try {
         const response = await fetch(HOME_DATA_PATH, { cache: "no-store", signal: mine.signal });
-        next = await boardIn(response, signInPath);
+        return await boardIn(response, signInPath);
       } catch {
-        next = null; // no answer, an answer cut short or given up, or not JSON after all
+        return null; // no answer, an answer cut short or given up, or not JSON after all
       } finally {
         window.clearTimeout(deadline);
+        askedAt = BROWSER_CLOCK.now();
       }
+    };
+
+    const read = async () => {
+      // Offline, nothing is asked: it is a read that failed, and the next try is a slow one.
+      const next = navigator.onLine ? await ask() : null;
       if (left) return;
       failed = next === null || next === "ended";
+      setFailing(failed);
       if (next === "ended") router.refresh();
       else if (next !== null) setAnswer((last) => later(last, next));
       poller.every(wait());
@@ -171,14 +187,35 @@ export function useLiveHome(
       readAt: arrivalOf(first).clock,
     });
     const onVisibility = () => poller.every(wait());
+    // Back online is a reason to ask again without waiting out the slow interval: at once when
+    // the handler was last asked an interval ago or more (the read puts the interval back when
+    // it ends), else when that interval is up. Never sooner than an interval after the last
+    // request, so going on and off over and over makes no burst.
+    const onOnline = () => {
+      failed = false;
+      poller.every(BROWSER_CLOCK.now() - askedAt >= wait() ? 0 : wait());
+    };
+    const onOffline = () => {
+      failed = true;
+      setFailing(true);
+      poller.every(wait());
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     return () => {
       left = true;
       poller.stop();
       request?.abort();
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
     };
   }, [initial, router, everyMs, slowMs, signInPath]);
 
-  return { answer, arrivedAt: answer !== null && answer === given ? broughtBack : undefined };
+  return {
+    answer,
+    arrivedAt: answer !== null && answer === given ? broughtBack : undefined,
+    failing,
+  };
 }

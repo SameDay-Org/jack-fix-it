@@ -7,8 +7,17 @@ import { ListRow } from "@/components/panel/list-row";
 import type { Locale } from "@/i18n/config";
 
 import { cardLine, itemMeta, itemTitle } from "./copy";
-import { CARD, CARD_COUNT, CARD_HEAD, CARD_LINE, CARD_TITLE_ROW, SEE_ALL } from "./frame";
-import { CARD_HREF, markerOf, type ShownCard } from "./home";
+import {
+  CARD,
+  CARD_COUNT,
+  CARD_HEAD,
+  CARD_LINE,
+  CARD_LINE_OVERDUE,
+  CARD_TITLE_ROW,
+  SEE_ALL,
+} from "./frame";
+import { CARD_HREF, markerOf, oldestOverdue, type ShownCard } from "./home";
+import { CardRows } from "./rows";
 import type { T } from "./words";
 
 /** A row opens a panel page; anything else the API might send is shown, not followed. */
@@ -21,6 +30,8 @@ function panelPath(path: string): string | undefined {
  * since when, up to five of them, each a link to its page, and the way to its list (if it has one). A
  * card with nothing waiting says so in one quiet line, in its head. A row's name is shown
  * whole, on as many lines as it takes (a first name is never cut, #790 Vault N3).
+ * On the open board a row that arrives opens tinted and one that left closes (rows.tsx). A card
+ * whose oldest row is past its target says so in its head, whichever rows it shows.
  */
 export function HomeCardView({
   card,
@@ -63,15 +74,25 @@ export function HomeCardView({
             {t(`admin.home.card.${card.key}.unit`, { count: card.count })}
           </span>
         </p>
-        {line ? <p className={CARD_LINE}>{line}</p> : null}
+        {line && oldestOverdue(card, nowMs) ? (
+          // Past its target: said in the head, where a row further down than the five cannot.
+          <p className={CARD_LINE_OVERDUE}>
+            <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-panel-danger" />
+            <span className="min-w-0">
+              {line} · {t("admin.home.card.pastTarget")}
+            </span>
+          </p>
+        ) : line ? (
+          <p className={CARD_LINE}>{line}</p>
+        ) : null}
       </div>
-      {card.count > 0 && card.items.length > 0 ? (
-        <ul className="border-t border-panel-line">
-          {card.items.map((item) => {
-            const marker = markerOf(item, card, nowMs);
-            return (
+      <CardRows
+        rows={(card.count > 0 ? card.items : []).map((item) => {
+          const marker = markerOf(item, card, nowMs);
+          return {
+            id: item.id,
+            node: (
               <ListRow
-                key={item.id}
                 href={panelPath(item.href_path)}
                 density="compact"
                 wrap
@@ -88,10 +109,10 @@ export function HomeCardView({
                   ) : null
                 }
               />
-            );
-          })}
-        </ul>
-      ) : null}
+            ),
+          };
+        })}
+      />
     </section>
   );
 }

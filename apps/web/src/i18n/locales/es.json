@@ -555,6 +555,8 @@
       "groups": { "work": "Trabajo", "people": "Personas", "insight": "Análisis" },
       "breadcrumbs": "Estás aquí",
       "updated": "Actualizado {{when}}",
+      "live": "En vivo",
+      "reconnecting": "Reconectando",
       "account": "Cuenta",
       "languageError": "El idioma no cambió. Inténtalo de nuevo.",
       "dismiss": "Descartar",
@@ -604,6 +606,7 @@
       "seeAll": "Ver todo",
       "card": {
         "oldest": "Espera más larga: {{age}}",
+        "pastTarget": "Fuera de plazo",
         "overdue": "El más atrasado: {{age}}",
         "next": "El próximo vence en {{age}}",
         "dueNow": "Vence ahora",

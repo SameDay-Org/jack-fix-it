@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { ROW_LEAVE_MS, ROW_NEW_MS } from "../app/admin/(panel)/(home)/live";
+
 // The panel's roles (panel.css) are deck tokens (tokens.json) or mixes of two of them, and the
 // design language (docs/design/panel.md) states what each computes to and how it contrasts.
 const TOKENS_PATH = new URL("../../../mobile/src/theme/tokens.json", import.meta.url);
@@ -218,6 +220,26 @@ describe("the panel's motion", () => {
     expect(sheen).not.toContain("transform");
     const block = readFileSync(new URL("skeleton.tsx", KIT_PATH), "utf8");
     expect(block).toContain("after:-translate-x-full after:animate-panel-sheen");
+  });
+
+  // The board takes a row away, and ends its mark, by its own clock: the two must agree.
+  it("opens and closes a row for as long as the board waits for it", () => {
+    const open = /--animate-panel-row-open:\s*([^;]+);/.exec(css)?.[1] ?? "";
+    const close = /--animate-panel-row-close:\s*([^;]+);/.exec(css)?.[1] ?? "";
+    expect(open.replace(/\s+/g, " ")).toBe(
+      `panel-row-open ${ROW_LEAVE_MS}ms var(--ease-panel), panel-row ${ROW_NEW_MS}ms var(--ease-panel)`,
+    );
+    expect(close).toBe(`panel-row-close ${ROW_LEAVE_MS}ms var(--ease-panel) forwards`);
+    expect(css).toContain(`--animate-panel-row: panel-row ${ROW_NEW_MS}ms var(--ease-panel);`);
+    // Both runs go between nothing and the row's own height, which the board hands over.
+    for (const run of ["panel-row-open", "panel-row-close"]) {
+      const frames = new RegExp(`@keyframes ${run} \\{([\\s\\S]*?\\})\\s*\\}`).exec(css)?.[1] ?? "";
+      // Each property on its own line: "height: 0" is not the end of "min-height: 0".
+      const lines = frames.split("\n").map((line) => line.trim());
+      expect(lines, run).toContain("height: var(--panel-row-height);");
+      expect(lines, run).toContain("height: 0;");
+      expect(lines, run).toContain("min-height: 0;");
+    }
   });
 
   it("answers an action in 200 ms at most", () => {

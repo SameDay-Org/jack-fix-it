@@ -169,7 +169,14 @@ export default async function PanelLayout({ children }: { children: ReactNode })
               label,
             }))}
           />
-          <LastUpdated locale={locale} text={t("admin.shell.updated", { when: "{when}" })} />
+          <LastUpdated
+            locale={locale}
+            text={t("admin.shell.updated", { when: "{when}" })}
+            words={{
+              live: t("admin.shell.live"),
+              reconnecting: t("admin.shell.reconnecting"),
+            }}
+          />
           <HelpButton label={t("admin.shell.shortcuts.open")} />
           <UserMenu label={t("admin.shell.account")} name={name}>
             <div className="flex flex-col gap-1 px-4 py-3">

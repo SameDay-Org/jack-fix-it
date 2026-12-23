@@ -555,6 +555,8 @@
       "groups": { "work": "Work", "people": "People", "insight": "Insight" },
       "breadcrumbs": "You are here",
       "updated": "Updated {{when}}",
+      "live": "Live",
+      "reconnecting": "Reconnecting",
       "account": "Account",
       "languageError": "The language did not change. Try again.",
       "dismiss": "Dismiss",
@@ -604,6 +606,7 @@
       "seeAll": "See all",
       "card": {
         "oldest": "Waiting longest: {{age}}",
+        "pastTarget": "Overdue",
         "overdue": "Most overdue: {{age}}",
         "next": "Next due in {{age}}",
         "dueNow": "Due now",

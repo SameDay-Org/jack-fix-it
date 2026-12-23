@@ -241,22 +241,28 @@ below 1024 px, where the pointer may be a finger.
 
 Motion says that something changed: the page, a row, a figure. Nothing moves to decorate.
 
-| What               | Run                                                                    | It says                      |
-| ------------------ | ---------------------------------------------------------------------- | ---------------------------- |
-| Route progress bar | Appears after 120 ms, creeps to 86% in 9 s, completes and fades in 300 | The next page is on its way  |
-| Page enter         | 180 ms, fade and a 4 px rise                                           | This is a new page           |
-| Skeleton sheen     | 1.6 s loop                                                             | This is loading, not empty   |
-| New row            | 1.6 s: fades in on `success-soft`, the tint drains                     | This row was not here before |
-| Count              | 320 ms, from the old figure to the new                                 | This figure changed          |
-| "Updated" dot      | 700 ms ring                                                            | The data was just read again |
-| Drawer, rail       | 200 ms                                                                 | Where the sidebar went       |
-| Menu, toast        | 180 ms, as the page enter                                              | This just appeared           |
+| What               | Run                                                                              | It says                      |
+| ------------------ | -------------------------------------------------------------------------------- | ---------------------------- |
+| Route progress bar | Appears after 120 ms, creeps to 86% in 9 s, completes and fades in 300           | The next page is on its way  |
+| Page enter         | 180 ms, fade and a 4 px rise                                                     | This is a new page           |
+| Skeleton sheen     | 1.6 s loop                                                                       | This is loading, not empty   |
+| New row            | 1.6 s: fades in on `success-soft`, the tint drains                               | This row was not here before |
+| Row opens          | 180 ms: a row that arrives on the home board makes its room, tinted as a new row | This row was not here before |
+| Row closes         | 180 ms: a row that left the home board fades and gives its room back             | This row is gone             |
+| Count              | 320 ms, from the old figure to the new                                           | This figure changed          |
+| "Updated" dot      | 700 ms ring                                                                      | The data was just read again |
+| Drawer, rail       | 200 ms                                                                           | Where the sidebar went       |
+| Menu, toast        | 180 ms, as the page enter                                                        | This just appeared           |
 
 - **Nothing waits for an animation.** A click during a run works; the bar never holds a page
   back; a page that arrives within 120 ms shows no bar at all.
 - **CSS only.** Runs are keyframes and transitions in `theme/panel.css`. The count is the one
   exception: a `requestAnimationFrame` loop that writes a text node.
-- **Transform and opacity.** A run never changes layout, so nothing reflows around it.
+- **Transform and opacity.** A run never changes layout, so nothing reflows around it. One
+  exception, on the [home board](#the-home-board): a row that arrives or leaves while the board
+  is open runs on its own height for 180 ms, so the rows under it move with it and do not jump.
+  The browser measures the row; the board hands that height to the two keyframes
+  (`--panel-row-height`).
 - **One curve** (`--ease-panel`), and 200 ms at most for whatever answers an action. Longer runs
   are ambient: the sheen, the new row's tint, the bar.
 - **Skeletons hold the layout.** A skeleton line is as tall as its text line, a skeleton row as
@@ -265,7 +271,8 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
 - **Reduce Motion turns all of it off.** One rule in `theme/panel.css` removes every animation
   and transition inside the panel, so a component cannot forget it. Keyframes define only where
   a run starts, so without it an element is simply in its final state. `Count` asks
-  `matchMedia` and writes the new figure at once.
+  `matchMedia` and writes the new figure at once. The row that closes is the one run with an
+  end (the row is gone): under Reduce Motion the board takes it away at once and keeps nothing.
 
 ## The shell
 
@@ -302,7 +309,7 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   not a zero. Follow-ups has one today; Home's slot fills when its count exists.
 - **Top bar** (56 px, stays at the top): the drawer's button below 1024 px, the breadcrumbs
   (the section, then the record when the page names one), the "updated" indicator when the page
-  says when it read its data, the keyboard button that opens the list of shortcuts, and the
+  says when it read its data (from 640 px), the keyboard button that opens the list of shortcuts, and the
   account menu (name, email, role, language, the shortcuts' switch, log out). The bar has no
   title of its own: the last breadcrumb is the page's name in the bar, and the page's
   `h1` is in `PageHeader`.
@@ -317,6 +324,13 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   `<PanelUpdated at={now.toISOString()} />` from `components/panel/shell-slots`. `PanelUpdated`
   is rendered only for a reading that succeeded. "2 minutes ago" is counted on the reader's own
   clock from when the reading arrived, so a clock that is off does not age it.
+- **A page that keeps itself current** in the browser (the home board) also says how that is
+  going, with `<PanelUpdated at={…} live="live" />` or `live="reconnecting"`. The indicator is
+  then on the bar at every width, a phone included, with a word: **Live** beside the green dot,
+  or **Reconnecting**, in ink, beside an amber dot that does not pulse, from the first read that
+  fails until one succeeds: what shows may be old. "Updated 2 minutes ago" is its tooltip and
+  what a screen reader is told; the word is a `role="status"`, so a change of it is announced.
+  The bar stays at the top, so the sign is in view wherever the page is scrolled.
 
 ### Keyboard
 
@@ -584,6 +598,34 @@ pages follow it (#781). The frame is the kit's (`components/panel/detail.tsx`).
 - **Each part is a `Section`**: its heading names it for a screen reader, then its content on
   one raised surface (`PANEL`, or `ROW`s on a `SURFACE`). Nothing is boxed inside a box; an empty
   part is one muted sentence (`Nothing`).
+
+## The home board
+
+The panel's home (`/admin`, #778) is a board of what waits: the reader's three numbers, then a
+card per work area. It is drawn on the server and then keeps itself current in the browser,
+every 10 s, without the page being read again.
+
+- **Order.** Cards that hold an urgent row come first, the API's order inside each group. The
+  order on screen holds while the pointer is over the cards or the keyboard's focus is in one:
+  nothing moves under the reader. The new order is drawn when they leave.
+- **A card past its target says so in its head.** A card can be first for a row further down
+  than the five it shows (the tickets open newest first). So when its oldest row has waited
+  past the card's target, the head's line ("Waiting longest: 2 days") is drawn in ink, behind
+  the Urgent marker's sign, and ends with "Overdue". Never by colour alone.
+- **What moves when a read brings news.** A count runs to its new figure (`Count`). A row that
+  arrives opens and is tinted as a new row; a row that left closes where it was, out of reach
+  (`inert`), and is then taken away (Motion, above). A card does not animate to a new place.
+- **Ages** ("12 min ago", "Waiting longest: 3 h") are counted from the board's own clock, and
+  go on counting every 30 s between two reads and while reads fail. A row turns `Urgent` when
+  its time comes, without waiting for the API to say so.
+- **The sign** is the top bar's indicator: Live, or Reconnecting when the last read failed or
+  the browser is offline. A read that fails never blanks the board: the last one stays.
+- **The tab's title** says what waits, `(7) John Got It Operations`, and blinks once when
+  another version arrives while the tab is hidden.
+- **A screen reader** is told what waits when the total changes ("8 things need you."), in one
+  polite live region, at most once every 10 s; never as the board opens.
+- **Reduce Motion:** no run of a count, no row opening or closing, no tint, no blink. What a
+  read brings is simply there, and a row keeps its `New` or `Urgent` marker.
 
 ## What we do not do
 
