@@ -145,6 +145,9 @@ export const isLeavingGeneration = (generation: number): boolean => isLeaving(ge
 // signs out in the same step, `abandonSignIn`).
 let applyingSignIn: number | null = null;
 const isApplyingSignIn = (): boolean => applyingSignIn === generation;
+// Settles once the sign-in being applied has ended and its session is decided (#804): a token
+// lookup the barrier refuses is answered then, so its caller sees whether its session was replaced.
+let signInEnded: Promise<void> = Promise.resolve();
 
 // A session that lost what is behind it while a sign-in was being applied over it (#804): that
 // sign-in's write replaced its stored token, or a refresh of it answered then and was not stored
@@ -395,6 +398,10 @@ async function signIn<P extends SignInPath>(
     throw new SessionExpiredError("superseded");
   }
   applyingSignIn = startedIn;
+  let endSignIn: () => void = () => undefined;
+  signInEnded = new Promise<void>((resolve) => {
+    endSignIn = resolve;
+  });
   const previous: { token?: string } = {};
   let applied: boolean;
   try {
@@ -414,7 +421,7 @@ async function signIn<P extends SignInPath>(
     // its server session goes too, best effort and without holding the sign-in back, and if this
     // sign-in failed and left it on screen, the device signs out.
     if (previous.token) void revokeReplaced(previous.token, startedIn);
-    await endIfLost(startedIn);
+    await endIfLost(startedIn).finally(endSignIn);
   }
   if (!applied) {
     // Refused once stored (a sign-out began meanwhile): its token is off the device before the
@@ -659,8 +666,15 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
  * A usable access token: the one in memory while it is fresh, otherwise a refreshed one. Refused
  * during a sign-out, so a request started then never carries the departing credentials, and while
  * a sign-in is being applied (#773), so a tap made then is sent under neither account's token.
+ * That refusal is answered once the sign-in has ended (#804): its caller then sees whether its
+ * session was replaced, and a save the replaced session left behind ends silently instead of
+ * showing its failure to the next account.
  */
 export async function getAccessToken(): Promise<string> {
+  if (isApplyingSignIn()) {
+    await signInEnded;
+    throw new SessionExpiredError("superseded");
+  }
   ensureSessionSettled();
   const { accessToken, accessTokenExpiresAt } = sessionStore.getState();
   const fresh =
