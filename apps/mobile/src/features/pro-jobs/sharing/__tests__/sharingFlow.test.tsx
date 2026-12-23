@@ -3,7 +3,7 @@ import "@/i18n";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import * as Location from "expo-location";
 import { router } from "expo-router";
-import { AppState, Linking, Platform, type AppStateStatus } from "react-native";
+import { AccessibilityInfo, AppState, Linking, Platform, type AppStateStatus } from "react-native";
 
 import { apiGet, apiPost, apiPut, useSession } from "@/api";
 
@@ -188,8 +188,8 @@ describe("the explanation (/jobs/[id]/share-location)", () => {
         "so they can see you coming.",
     );
     expect(screen.getByTestId("share-location-stops").props.children).toBe(
-      "It stops as soon as you check in, or if the job is cancelled. John Got It doesn't keep " +
-        "a history of where you've been.",
+      "You can stop sharing at any time on the job's screen. It also stops as soon as you check " +
+        "in, or if the job is cancelled. John Got It doesn't keep a history of where you've been.",
     );
     expect(screen.getByTestId("share-location-continue").props.accessibilityLabel).toBe("Continue");
     expect(screen.getByTestId("share-location-not-now").props.accessibilityLabel).toBe("Not now");
@@ -391,6 +391,117 @@ describe("the job screen on the way", () => {
     await screen.findByTestId("pro-job-title");
     await waitFor(() => expect(stops()).toBe(1));
     expect(sharedJobId()).toBeNull();
+  });
+
+  describe("shared: Stop sharing (#841)", () => {
+    const NOT_SHARED = "Your location isn't shared with Maria on the way.";
+
+    /** The screen of a job on the way, its sharing on. */
+    async function openShared() {
+      const task = await open(onTheWay(), "granted");
+      await act(() => shareJob(JOB_ID, 1));
+      await screen.findByTestId("pro-job-sharing-on");
+      return task;
+    }
+
+    it("says the location is shared; Stop sharing ends it at once and the job goes on", async () => {
+      const task = await openShared();
+      expect(screen.getByTestId("pro-job-sharing-on-message").props.children).toBe(
+        "Sharing your location with Maria on the way.",
+      );
+      expect(screen.getByTestId("pro-job-sharing-on-action").props.accessibilityLabel).toBe(
+        "Stop sharing",
+      );
+      expect(screen.queryByTestId("pro-job-sharing-note")).toBeNull();
+
+      await press("pro-job-sharing-on-action");
+
+      // The line changed with the tap, before the system had stopped anything.
+      expect(screen.queryByTestId("pro-job-sharing-on")).toBeNull();
+      expect(screen.getByTestId("pro-job-sharing-note-message").props.children).toBe(NOT_SHARED);
+      expect(screen.getByTestId("pro-job-sharing-note-action").props.accessibilityLabel).toBe(
+        "Share location",
+      );
+      await waitFor(() => expect(stops()).toBe(1));
+      expect(task.running).toBe(false);
+      expect(sharedJobId()).toBeNull();
+      expect(mayShare(JOB_ID)).toBe(false);
+      // The job itself is as it was: nothing asked of the API, nowhere to go, I've arrived there.
+      expect(apiPost).not.toHaveBeenCalled();
+      expect(router.push).not.toHaveBeenCalled();
+      expect(screen.getByTestId("pro-job-arrived")).toBeTruthy();
+    });
+
+    it("stopped, nothing shares again until the pro says so: the same button, then Continue", async () => {
+      resetLocation("granted");
+      jest
+        .mocked(apiGet)
+        .mockImplementation(async (path: string) =>
+          path === LIST ? jobPage([onTheWay()]) : onTheWay(),
+        );
+      const client = newQueryClient();
+      const jobScreen = await renderWithQuery(
+        <>
+          <LocationSharing />
+          <ProJobScreen />
+        </>,
+        client,
+      );
+      await screen.findByTestId("pro-job-title");
+      await act(() => shareJob(JOB_ID, 1));
+      await press("pro-job-sharing-on-action");
+      await waitFor(() => expect(stops()).toBe(1));
+
+      // The app left and came back, and read the pro's jobs again: the job is still on the way.
+      await act(async () => appMoves("background"));
+      await act(async () => appMoves("active"));
+      await act(async () => {
+        await client.refetchQueries();
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(starts()).toBe(1);
+      expect(apiPut).not.toHaveBeenCalled();
+      expect(screen.getByTestId("pro-job-sharing-note")).toBeTruthy();
+
+      // The line's button opens the explanation, where Continue shares again.
+      await press("pro-job-sharing-note-action");
+      expect(router.push).toHaveBeenCalledWith(EXPLANATION);
+      expect(starts()).toBe(1);
+      await renderWithQuery(<ShareLocationScreen />, client);
+      await press("share-location-continue");
+      expect(starts()).toBe(2);
+      expect(sharedJobId()).toBe(JOB_ID);
+      expect(await jobScreen.findByTestId("pro-job-sharing-on")).toBeTruthy();
+    });
+
+    it.each([
+      ["ios", 1],
+      ["android", 0],
+    ] as const)(
+      "%s: the line that takes its place is spoken (VoiceOver is told, Android reads a live region)",
+      async (os, times) => {
+        jest.replaceProperty(Platform, "OS", os);
+        const spoken = jest
+          .spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions")
+          .mockImplementation(() => undefined);
+        await openShared();
+        spoken.mockClear();
+
+        await press("pro-job-sharing-on-action");
+
+        expect(spoken.mock.calls.filter(([message]) => message === NOT_SHARED)).toHaveLength(times);
+        expect(
+          screen.getByTestId("pro-job-sharing-note-message").props.accessibilityLiveRegion,
+        ).toBe("polite");
+      },
+    );
+
+    it("a job that ends while shared has no line left", async () => {
+      await openShared();
+      await act(() => followJob(proJob({ status: "cancelled" })));
+      await waitFor(() => expect(screen.queryByTestId("pro-job-sharing-on")).toBeNull());
+      expect(screen.queryByTestId("pro-job-sharing-note")).toBeNull();
+    });
   });
 });
 

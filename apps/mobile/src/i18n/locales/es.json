@@ -1115,7 +1115,7 @@
         "title": "Comparte tu ubicación en camino",
         "body_one": "Mientras vas en camino, John Got It comparte tu ubicación con {{name}} cada {{count}} segundo, para que vea que vas llegando.",
         "body_other": "Mientras vas en camino, John Got It comparte tu ubicación con {{name}} cada {{count}} segundos, para que vea que vas llegando.",
-        "stops": "Se detiene en cuanto registras tu llegada o si se cancela el trabajo. John Got It no guarda un historial de dónde has estado.",
+        "stops": "Puedes dejar de compartir en cualquier momento en la pantalla del trabajo. También se detiene en cuanto registras tu llegada o si se cancela el trabajo. John Got It no guarda un historial de dónde has estado.",
         "continue": "Continuar",
         "notNow": "Ahora no",
         "settings": "Abrir Configuración",
@@ -1123,11 +1123,13 @@
       },
       "note": {
         "message": "Tu ubicación no se comparte con {{name}} mientras vas en camino.",
-        "share": "Compartir ubicación"
+        "share": "Compartir ubicación",
+        "shared": "Compartiendo tu ubicación con {{name}} mientras vas en camino.",
+        "stop": "Dejar de compartir"
       },
       "notification": {
         "title": "Compartiendo tu ubicación",
-        "body": "Solo mientras vas en camino. Se detiene al registrar tu llegada."
+        "body": "Solo mientras vas en camino. Puedes detenerlo en la pantalla del trabajo."
       }
     }
   },

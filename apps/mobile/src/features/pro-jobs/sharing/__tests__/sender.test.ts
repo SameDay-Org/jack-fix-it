@@ -11,7 +11,17 @@ import { tokens } from "@/theme";
 import { deferred } from "../../../../api/__tests__/helpers";
 import { arrived, JOB_ID, jobN, NOW, onTheWay, proJob, working } from "../../__tests__/helpers";
 import type { ProJob } from "../../phase";
-import { followJob, mayShare, shareJob, SHARING_TASK, sharedJobId, startSharing } from "../sender";
+import {
+  followJob,
+  hasEnded,
+  mayShare,
+  shareJob,
+  SHARING_TASK,
+  sharedJobId,
+  startSharing,
+  subscribeSharing,
+  unshare,
+} from "../sender";
 
 import {
   consoleText,
@@ -98,7 +108,7 @@ describe("the location task", () => {
       pausesUpdatesAutomatically: false,
       foregroundService: {
         notificationTitle: "Sharing your location",
-        notificationBody: "Only while you're on the way. It stops when you check in.",
+        notificationBody: "Only while you're on the way. You can stop it on the job's screen.",
         notificationColor: tokens.colors["navy-900"],
         killServiceOnDestroy: true,
       },
@@ -122,7 +132,7 @@ describe("the location task", () => {
           heading_deg: 90,
           recorded_at: new Date(NOW - SECOND).toISOString(),
         },
-        { auth: true, generation: 1, params: { job_id: JOB_ID } },
+        { auth: true, generation: 1, params: { job_id: JOB_ID }, signal: expect.any(AbortSignal) },
       ],
     ]);
   });
@@ -444,6 +454,167 @@ describe("followJob: the app saw the job as it is now", () => {
     await shareJob(JOB_ID, 1);
     await followJob(jobN(7, { status: "cancelled" }));
     expect(stops()).toBe(0);
+  });
+});
+
+describe("unshare: the pro stopped sharing (#841)", () => {
+  /** The signal the nth ping was sent with: the way to call it off. */
+  const signalOf = (index: number) => (pings()[index]?.[2] as { signal: AbortSignal }).signal;
+  const cancelled = () =>
+    Object.assign(new Error("The request was cancelled"), { name: "AbortError" });
+
+  it("ends sharing at once: the task stops, the choice is gone, a fix after it sends nothing", async () => {
+    await shareJob(JOB_ID, 1);
+    await deliver([fix(NOW)]);
+    expect(pings()).toHaveLength(1);
+
+    const stopped = unshare();
+    // Before the system has stopped anything, nothing is shared any more.
+    expect(sharedJobId()).toBeNull();
+    expect(mayShare(JOB_ID)).toBe(false);
+    await stopped;
+
+    expect(stops()).toBe(1);
+    expect(task.running).toBe(false);
+    at(60 * SECOND);
+    await deliver([fix(now)]);
+    expect(pings()).toHaveLength(1);
+    // Stopped by the pro, not ended by the job: it can be shared again.
+    expect(hasEnded(JOB_ID)).toBe(false);
+  });
+
+  it("a second stop is a no-op", async () => {
+    await shareJob(JOB_ID, 1);
+    await unshare();
+    const changed = jest.fn();
+    const unsubscribe = subscribeSharing(changed);
+
+    await unshare();
+
+    expect(stops()).toBe(1);
+    expect(changed).not.toHaveBeenCalled();
+    expect(sharedJobId()).toBeNull();
+    unsubscribe();
+  });
+
+  it("calls off the ping on its way", async () => {
+    const answer = deferred<undefined>();
+    jest.mocked(apiPut).mockReturnValueOnce(answer.promise);
+    await shareJob(JOB_ID, 1);
+    const ping = deliver([fix(NOW)]);
+    await waitFor(() => expect(pings()).toHaveLength(1));
+    expect(signalOf(0).aborted).toBe(false);
+
+    const stopped = unshare();
+    expect(signalOf(0).aborted).toBe(true);
+
+    // The API layer ends a cancelled request this way; nothing else follows from it.
+    answer.reject(cancelled());
+    await ping;
+    await stopped;
+    expect(stops()).toBe(1);
+    expect(hasEnded(JOB_ID)).toBe(false);
+  });
+
+  it("takes back every choice: another job on the way does not start in its place", async () => {
+    await shareJob(OTHER_JOB, 1);
+    await shareJob(JOB_ID, 1);
+    expect(sharedJobId()).toBe(JOB_ID);
+
+    await unshare();
+
+    expect(mayShare(JOB_ID)).toBe(false);
+    expect(mayShare(OTHER_JOB)).toBe(false);
+    // The app back in front reads the jobs again: neither starts.
+    await startSharing(OTHER_JOB, 1);
+    await startSharing(JOB_ID, 1);
+    expect(starts()).toBe(2);
+    expect(task.running).toBe(false);
+  });
+
+  it("a stop while the start is still under way ends the task once it has started", async () => {
+    const started = deferred<undefined>();
+    jest.mocked(Location.startLocationUpdatesAsync).mockImplementationOnce(async () => {
+      await started.promise;
+      task.running = true;
+    });
+    const sharing = shareJob(JOB_ID, 1);
+    await waitFor(() => expect(sharedJobId()).toBe(JOB_ID));
+
+    const stopped = unshare();
+    expect(sharedJobId()).toBeNull();
+    started.resolve(undefined);
+    await sharing;
+    await stopped;
+
+    expect(task.running).toBe(false);
+    expect(stops()).toBe(1);
+    expect(sharedJobId()).toBeNull();
+  });
+
+  it("stopped, nothing starts it again but the pro's own choice", async () => {
+    await shareJob(JOB_ID, 1);
+    await unshare();
+    // The app back in front, the jobs list read again: they start only what the pro chose.
+    await startSharing(JOB_ID, 1);
+    expect(starts()).toBe(1);
+
+    await shareJob(JOB_ID, 1);
+
+    expect(starts()).toBe(2);
+    expect(sharedJobId()).toBe(JOB_ID);
+    await deliver([fix(NOW)]);
+    expect(pings()).toHaveLength(1);
+  });
+
+  it("killed and relaunched after a stop: nothing resumes", async () => {
+    await shareJob(JOB_ID, 1);
+    await unshare();
+    // What the system keeps across a kill is the task, and the stop ended it.
+    expect(task.running).toBe(false);
+
+    // The relaunched app: this module again, from nothing. Jest hands a module loaded in
+    // isolation the mocks made outside it, so the system is as the stop left it (the permission
+    // granted, no task), and what the new module registers with it is taken back at the end.
+    const api = jest.requireMock<{ onSignOut: (listener: () => void) => () => void }>("@/api");
+    const registered = jest.spyOn(api, "onSignOut");
+    const defined = jest.mocked(TaskManager.defineTask).mock.calls;
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const relaunched = jest.requireActual<typeof import("../sender")>("../sender");
+        expect(relaunched.shareJob).not.toBe(shareJob);
+        expect(defined).toHaveLength(2);
+
+        expect(relaunched.sharedJobId()).toBeNull();
+        expect(relaunched.mayShare(JOB_ID)).toBe(false);
+        // In front again with the job still on the way: only what the pro chose starts.
+        await relaunched.startSharing(JOB_ID, 1);
+        expect(starts()).toBe(1);
+        // And a fix the system delivered all the same would send nothing.
+        await defined[1]?.[1]({
+          data: { locations: [fix(NOW)] },
+          error: null,
+          executionInfo: { eventId: "event", taskName: SHARING_TASK },
+        });
+        expect(pings()).toHaveLength(0);
+      });
+    } finally {
+      registered.mock.results.forEach(({ value }) => (value as () => void)());
+      defined.length = 1;
+    }
+  });
+
+  it("a sign-out still stops what the pro shared again after a stop", async () => {
+    await shareJob(JOB_ID, 1);
+    await unshare();
+    await shareJob(JOB_ID, 1);
+    expect(task.running).toBe(true);
+
+    mockSignOut();
+
+    await waitFor(() => expect(stops()).toBe(2));
+    expect(task.running).toBe(false);
+    expect(mayShare(JOB_ID)).toBe(false);
   });
 });
 
