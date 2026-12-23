@@ -279,6 +279,57 @@ describe("the open home board (#778)", () => {
     expect(host.querySelectorAll("[data-new], [data-leaving], [inert]")).toHaveLength(0);
   });
 
+  /** The tickets (eight, the oldest further down than the one row shown) and one pro waiting. */
+  const buried = (oldestMs: number): HomeAnswer => ({
+    ...answer([
+      card("pros_pending", {
+        target_seconds: 172_800,
+        items: [item("Ana", { label: { first_name: "Ana" } })],
+      }),
+      card("support_open", {
+        count: 8,
+        target_seconds: 86_400,
+        oldest_at: new Date(Date.parse(readAt(0)) - oldestMs).toISOString(),
+        items: [item("t1", { badge: "new", label: { topic: "app_problem" } })],
+      }),
+    ]),
+    generated_at: readAt(0),
+  });
+  const headLine = (key: string) =>
+    host.querySelector(`[data-card="${key}"] > div > p:last-of-type`);
+
+  it("says in a card's head when its oldest row is past the target, though none of its rows is", async () => {
+    vi.setSystemTime(new Date("2026-12-21T15:00:00Z"));
+    await open(buried(86_400_000 - 45_000)); // 45 s short of its day
+    expect(cards()).toEqual(["pros_pending", "support_open"]);
+    expect(headLine("support_open")?.textContent).toBe("Waiting longest: 23 h");
+    expect(headLine("support_open")?.className).toBe("text-xs text-panel-muted");
+    expect(headLine("support_open")?.querySelector("svg")).toBeNull();
+
+    // Its time comes while the board is open: the card goes first, and its head says why.
+    await read(EVERY, () => new Response(null, { status: 502 }));
+    await advance(2 * AGE_TICK_MS - EVERY);
+    expect(cards()).toEqual(["support_open", "pros_pending"]);
+    expect(rows("support_open")).toEqual(["App problem6 min agoNew"]);
+    expect(headLine("support_open")?.textContent).toBe("Waiting longest: 1 day · Overdue");
+    expect(headLine("support_open")?.className).toContain("text-panel-ink");
+    expect(headLine("support_open")?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+    // A card within its target keeps its quiet line.
+    expect(headLine("pros_pending")?.textContent).toBe("Waiting longest: 6 min");
+    expect(headLine("pros_pending")?.querySelector("svg")).toBeNull();
+  });
+
+  it("says it in Spanish too, and never on a card with nothing waiting", async () => {
+    const board = buried(2 * 86_400_000);
+    const empty = card("requests_waiting", { target_seconds: 900 });
+    await open({ ...board, cards: [...board.cards, empty] }, "es");
+    expect(headLine("support_open")?.textContent).toBe("Espera más larga: 2 días · Fuera de plazo");
+    expect(headLine("requests_waiting")?.querySelector("svg")).toBeNull();
+    expect(headLine("requests_waiting")?.textContent).not.toContain("Fuera de plazo");
+  });
+
   it("tells a screen reader what waits when it changes, not when the board opens", async () => {
     await open(board("v1", ["Ana", "Luis"]));
     expect(host.querySelectorAll('p[role="status"]')).toHaveLength(1);

@@ -608,6 +608,10 @@ every 10 s, without the page being read again.
 - **Order.** Cards that hold an urgent row come first, the API's order inside each group. The
   order on screen holds while the pointer is over the cards or the keyboard's focus is in one:
   nothing moves under the reader. The new order is drawn when they leave.
+- **A card past its target says so in its head.** A card can be first for a row further down
+  than the five it shows (the tickets open newest first). So when its oldest row has waited
+  past the card's target, the head's line ("Waiting longest: 2 days") is drawn in ink, behind
+  the Urgent marker's sign, and ends with "Overdue". Never by colour alone.
 - **What moves when a read brings news.** A count runs to its new figure (`Count`). A row that
   arrives opens and is tinted as a new row; a row that left closes where it was, out of reach
   (`inert`), and is then taken away (Motion, above). A card does not animate to a new place.

@@ -606,6 +606,7 @@
       "seeAll": "See all",
       "card": {
         "oldest": "Waiting longest: {{age}}",
+        "pastTarget": "Overdue",
         "overdue": "Most overdue: {{age}}",
         "next": "Next due in {{age}}",
         "dueNow": "Due now",

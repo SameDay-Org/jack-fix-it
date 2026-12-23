@@ -87,6 +87,14 @@ export function markerOf(item: HomeItem, card: HomeCard, nowMs: number): Marker 
  */
 export function holdsUrgent(card: HomeCard, nowMs: number): boolean {
   if (card.items.some((item) => markerOf(item, card, nowMs) === "urgent")) return true;
+  return oldestOverdue(card, nowMs);
+}
+
+/**
+ * Whether the card's oldest row, shown or not, has waited past the card's target: what the
+ * card's head says, so a card that is first for a row further down than its five shows why.
+ */
+export function oldestOverdue(card: HomeCard, nowMs: number): boolean {
   if (card.target_seconds === null || card.oldest_at === null) return false;
   return nowMs - Date.parse(card.oldest_at) > card.target_seconds * 1000;
 }

@@ -606,6 +606,7 @@
       "seeAll": "Ver todo",
       "card": {
         "oldest": "Espera más larga: {{age}}",
+        "pastTarget": "Fuera de plazo",
         "overdue": "El más atrasado: {{age}}",
         "next": "El próximo vence en {{age}}",
         "dueNow": "Vence ahora",

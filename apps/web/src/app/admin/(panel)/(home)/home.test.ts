@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CARD_HREF,
   holdsUrgent,
+  oldestOverdue,
   markerOf,
   readBoard,
   SHOWN_KEYS,
@@ -176,6 +177,9 @@ describe("the board's order (#778 AC1)", () => {
     });
     expect(holdsUrgent(tickets, now)).toBe(true);
     expect(holdsUrgent({ ...tickets, oldest_at: minutesAgo(23 * 60) }, now)).toBe(false);
+    // What the card's head says: its oldest row, shown or not, is past the target.
+    expect(oldestOverdue(tickets, now)).toBe(true);
+    expect(oldestOverdue({ ...tickets, oldest_at: minutesAgo(23 * 60) }, now)).toBe(false);
   });
 
   it("never counts a card with no target, however overdue, or an empty one", () => {
@@ -184,7 +188,9 @@ describe("the board's order (#778 AC1)", () => {
       items: [item("f1", { due_at: minutesAgo(600) })],
     });
     expect(holdsUrgent(followups, now)).toBe(false);
+    expect(oldestOverdue(followups, now)).toBe(false);
     expect(holdsUrgent(card("requests_waiting", { target_seconds: 900 }), now)).toBe(false);
+    expect(oldestOverdue(card("requests_waiting", { target_seconds: 900 }), now)).toBe(false);
   });
 });
 
