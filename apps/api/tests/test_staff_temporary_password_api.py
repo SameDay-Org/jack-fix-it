@@ -55,6 +55,16 @@ from tests.test_staff_invites_api import (
 CREATE: Final = f"{PATH}/temporary"
 CHANGE: Final = "/v1/auth/password/change"
 ME: Final = "/v1/auth/me"
+STAFF_ME: Final = "/v1/admin/me"
+# The five permissions a new agent starts with (#723), named here and not read from the
+# code's own list.
+DEFAULT_PERMISSIONS: Final = [
+    "approve_pros",
+    "edit_pro_fee",
+    "manage_requests",
+    "review_documents",
+    "support_chat",
+]
 # Fixture values only: what the admin types, twice, and what the agent then chooses.
 TEMPORARY: Final = "temporary phrase one 856"
 NEXT_TEMPORARY: Final = "temporary phrase two 856"
@@ -258,6 +268,28 @@ async def test_admin_creates_an_agent_with_a_temporary_password(
         "password_expires_at": agent.temp_password_expires_at.isoformat(),
     }
     assert audit.reason is None
+
+
+async def test_the_new_agent_starts_with_the_five_default_permissions(
+    db_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    """As an invited agent and one made by the staff script do (#723): everything except
+    the two that move money or decide a dispute, which stay an admin's to grant. Stored
+    in the account's own transaction, so no agent exists without them."""
+    headers, agent_id = await created_agent(db_client, db_session)
+
+    rows = list(
+        await db_session.scalars(select(StaffPermission).where(StaffPermission.user_id == agent_id))
+    )
+    assert sorted(row.permission.value for row in rows) == DEFAULT_PERMISSIONS
+    # A default has no one who granted it.
+    assert all(row.granted_by is None for row in rows)
+    assert (await team(db_client, headers))[EMAIL]["permissions"] == DEFAULT_PERMISSIONS
+    # The agent's own view says the same, once they chose their password.
+    session = await signed_in(db_client, EMAIL, TEMPORARY)
+    own = await choose_own(db_client, session, TEMPORARY)
+    me = await db_client.get(STAFF_ME, headers=bearer(own))
+    assert (me.status_code, me.json()["permissions"]) == (200, DEFAULT_PERMISSIONS)
 
 
 async def test_the_new_agent_signs_in_with_it_and_is_told_to_change_it(
