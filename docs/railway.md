@@ -489,7 +489,7 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `APP_STORE_URL`                 | optional, https: the app's App Store page for the request flow's "sent" screen; set it and `PLAY_STORE_URL` once the app is in the stores (unset: the screen links to `/app`)                                                                                                                                       | no     | #86             |
 | `PLAY_STORE_URL`                | optional, https: the app's Google Play page, as `APP_STORE_URL`                                                                                                                                                                                                                                                     | no     | #86             |
 | `SUPPORT_FORM_ENABLED`          | `true` turns on the support page and form, `/support` and `/es/support`, once the staging check of `CLIENT_IP_HEADER` passes; read when the site is built, so a change needs a deploy; needs `WEB_SERVICE_KEY` to send (unset: off, a 404, and its server action sends nothing)                                     | no     | #644            |
-| `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10) cap the replies, each one a real email on the shared Resend account                                       | no     | #775            |
+| `SUPPORT_REPLY_TO`              | the mailbox a person's answer to a staff reply reaches (the email's `Reply-To`; default `support@johngotit.com`); also `SUPPORT_REPLY_MAX_PER_TICKET` (20) and `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (5) cap the replies, each one a real email on the shared Resend account                                        | no     | #775            |
 
 `SUPPORT_REPLY_TO` (api, #818, #823) must be exactly ONE plain ASCII email address with a local part
 of at most 64 characters: a list, a display name, a quoted part, whitespace, a line break or a
@@ -501,8 +501,11 @@ one member, or a stolen staff session, uses at most their own limit and the othe
 several members together can still reach the cap, which is what the cap is for. Raise both with the
 paid Resend plan. `SUPPORT_REPLY_MAX_ATTEMPTS` (api, 3 by default, #829) is the most provider
 attempts ONE reply gets, the first send included: past it a resend answers 409
-`reply_attempt_limit` and the answer is a new reply. None of the `SUPPORT_REPLY_*` variables is set
-on any Railway service today, so the defaults apply. `SUPPORT_REPLY_DAILY_CAP` (api, 20 by default, #818) caps the reply EMAILS of all staff
+`reply_attempt_limit` and the answer is a new reply. Four of these limits are set on Railway, on
+api and worker, in production and in staging (Cesar, 2026-12-22): `SUPPORT_REPLY_DAILY_CAP=20`,
+`SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF=5`, `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP=15` and
+`SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP=5`, each equal to the code's default; a variable that is
+not set uses its default. `SUPPORT_REPLY_DAILY_CAP` (api, 20 by default, #818) caps the reply EMAILS of all staff
 together per rolling day: every new attempt that calls the provider (a first send, a resend, a
 confirmed resend) takes a slot, counted from the append-only audit log, so deleting a reply or an
 account gives none back; past it the api answers 429 `support_reply_daily_cap`. The free Resend plan
