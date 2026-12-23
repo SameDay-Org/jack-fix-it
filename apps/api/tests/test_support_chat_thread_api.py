@@ -29,7 +29,7 @@ from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
 from app.observability import JsonFormatter
-from tests.conftest import make_settings
+from tests.conftest import make_settings, quiet_support_chat_notifier
 from tests.job_world import JobWorld, Party
 from tests.test_chat_originals import _app, _client
 from tests.test_chat_receipts import writes
@@ -552,7 +552,9 @@ async def test_the_service_refuses_other_roles_too(
     calls it next."""
     chat = await open_chat(db_session, world)
     team = await say(db_session, chat, world.agent, 1, team=True)
-    service = SupportChatService(db_session, SupportChatConfig.from_settings(make_settings()))
+    service = SupportChatService(
+        db_session, SupportChatConfig.from_settings(make_settings()), quiet_support_chat_notifier()
+    )
     caller = await account_of(db_session, getattr(world, who))
 
     with pytest.raises(ForbiddenError):
@@ -707,7 +709,9 @@ async def test_a_body_the_database_refuses_is_a_422_not_a_500(
     Postgres (whose whitespace is the database locale's), the CHECK's refusal is the same
     validation error, and the request's transaction goes on."""
     chat = await open_chat(db_session, world)
-    service = SupportChatService(db_session, SupportChatConfig.from_settings(make_settings()))
+    service = SupportChatService(
+        db_session, SupportChatConfig.from_settings(make_settings()), quiet_support_chat_notifier()
+    )
     pro = await account_of(db_session, world.pro)
 
     with pytest.raises(InvalidSupportChatInputError):

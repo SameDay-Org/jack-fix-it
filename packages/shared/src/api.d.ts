@@ -1766,7 +1766,8 @@ export interface paths {
          * Start a conversation with the team (live chat)
          * @description Opens a conversation named by `subject`. It starts `requested`: the pro waits until
          *     someone on the team accepts it, and writes only then. One conversation at a time: a new
-         *     one can start once the team has closed the last.
+         *     one can start once the team has closed the last. Once stored, the team's mailbox
+         *     (BDC_ALERT_EMAIL) gets one email saying a pro waits: fixed words, never the subject.
          */
         post: operations["start_chat_v1_support_chats_post"];
         delete?: never;
@@ -1786,7 +1787,9 @@ export interface paths {
          * Read one of my conversations with the team (live chat)
          * @description The conversation and its messages, newest first, each named `me` or `team`, with the
          *     caller's unread count. Readable in every status: a requested conversation has no messages
-         *     yet. It never moves the read position (POST .../read does) and writes nothing.
+         *     yet. It never moves the read position (POST .../read does) and writes nothing. A read (a
+         *     poll too) counts as having the conversation open: the team's new messages send the pro no push
+         *     meanwhile (CHAT_PRESENCE_SECONDS).
          *
          *     The poll: pass the last page's `newest_cursor` as `after` to get only the messages stored
          *     since, newest first; nothing new answers an empty `items`. A page holds at most `limit` of
@@ -1819,7 +1822,8 @@ export interface paths {
         /**
          * Mark one of my conversations read up to a message (live chat)
          * @description Moves the caller's read position to the message, only forward: an older one, or the
-         *     same again, changes nothing. Allowed in every status.
+         *     same again, changes nothing. Allowed in every status. Counts as having the conversation open,
+         *     as a read does: no push meanwhile.
          */
         post: operations["mark_my_chat_read_v1_support_chats__chat_id__read_post"];
         delete?: never;
@@ -1891,7 +1895,8 @@ export interface paths {
         /**
          * Write in a live chat conversation assigned to me (staff)
          * @description Stores the assignee's message, trimmed, while the conversation is open, and answers it
-         *     as stored. Audited (the message's id only).
+         *     as stored. Audited (the message's id only). The pro gets a push unless they have the
+         *     conversation open or got one for it within CHAT_PUSH_COOLDOWN_SECONDS.
          */
         post: operations["staff_write_in_chat_v1_admin_support_chats__chat_id__messages_post"];
         delete?: never;
@@ -1934,7 +1939,8 @@ export interface paths {
         /**
          * Accept a live chat conversation with the first message (staff)
          * @description Takes a waiting conversation: it becomes open and assigned to the caller, with the
-         *     caller's first message (required). The first accept wins. Audited.
+         *     caller's first message (required). The first accept wins. Audited. The pro gets a push
+         *     unless they have the conversation open.
          */
         post: operations["staff_accept_chat_v1_admin_support_chats__chat_id__accept_post"];
         delete?: never;

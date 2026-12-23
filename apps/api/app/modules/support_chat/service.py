@@ -21,6 +21,8 @@ support_chat.models.
   that row first too (FOR UPDATE), so either the chat commits before the deletion's erasure
   runs and is erased and closed by it, or the create waits and is refused. No chat is left
   waiting for a deleted pro.
+- After a create commits, the BDC's email goes (support_chat.notify, #737): one per chat, fixed
+  words, never the subject. A send that fails is logged with the chat id; the create stands.
 - The thread (#734): one chat of the caller's, found in one statement that names the caller
   (another pro's chat is the same 404 as an unknown id), with its messages newest first by
   (created_at, id), each named by its side only (me or team), and the caller's unread count.
@@ -28,8 +30,9 @@ support_chat.models.
   what was stored strictly after it, the oldest page-size of them, newest first, with
   `more_after` when more wait. A chat's messages commit in (created_at, id) order (the send's
   lock), so a poll never skips one. Readable in every status: a requested chat answers its
-  status and no messages. A read never writes: a poll with nothing new costs three statements,
-  whatever the thread's length.
+  status and no messages. A read never writes to the database: a poll with nothing new costs
+  three statements, whatever the thread's length. It marks the pro present in the chat
+  (support_chat.notify, #737, Redis): no push of the team's messages while they read it.
 - A send (#734): only while the chat is open (409 support_chat_not_accepted while requested,
   409 support_chat_closed once closed). The pro's users row is read first, FOR KEY SHARE, then
   the chat's row FOR NO KEY UPDATE: the account deletion's order (the user FOR UPDATE, then
@@ -40,7 +43,8 @@ support_chat.models.
   team's, piece 5) and a send run one after the other, and a send that waited reads the chat
   closed. Rate-limited per user per chat (the router).
 - The read position (#734): the caller's own marker in their chat, moved to a message of that
-  chat, only forward; a message of any other chat is a 422. Allowed in every status.
+  chat, only forward; a message of any other chat is a 422. Allowed in every status. It marks
+  the pro present, as a read does.
 
 Never logged: the subject, a body or a cursor. Logs carry the chat's, the message's and the
 user's ids, and a body's length.
@@ -73,6 +77,7 @@ from app.modules.support_chat.models import (
     SupportChatMessage,
     SupportChatStatus,
 )
+from app.modules.support_chat.notify import SupportChatNotifier
 from app.modules.support_chat.repository import SupportChatRepository
 from app.modules.support_chat.schemas import (
     SupportChatIn,
@@ -114,9 +119,12 @@ class SupportChatConfig:
 
 
 class SupportChatService:
-    def __init__(self, session: AsyncSession, config: SupportChatConfig) -> None:
+    def __init__(
+        self, session: AsyncSession, config: SupportChatConfig, notifier: SupportChatNotifier
+    ) -> None:
         self._session = session
         self._config = config
+        self._notifier = notifier
         self._chats = SupportChatRepository(session)
         self._users = UserService(session)
 
@@ -138,8 +146,9 @@ class SupportChatService:
         )
 
     async def create(self, pro: UserAccount, data: SupportChatIn) -> SupportChatOut:
-        """Stores the chat, `requested`, and commits. 409 when the pro already has one
-        requested or open: the unique index decides, so two creates racing write one chat."""
+        """Stores the chat, `requested`, commits, then tells the BDC by email. 409 when the
+        pro already has one requested or open: the unique index decides, so two creates racing
+        write one chat (and one email)."""
         _ensure_pro(pro)
         # The account as last committed, share-locked until this transaction ends: an account
         # deletion (FOR UPDATE on the same row, taken before its erasure) either waits for
@@ -162,6 +171,7 @@ class SupportChatService:
         await savepoint.commit()
         await self._session.commit()
         logger.info("support_chat_created", extra={"chat_id": str(chat.id), "user_id": str(pro.id)})
+        await self._notifier.requested(chat.id)
         return _out(chat, 0)
 
     async def thread(
@@ -174,7 +184,7 @@ class SupportChatService:
         after: str | None,
     ) -> SupportChatThread:
         """One of the caller's chats with a page of its messages; 404 for any other. Writes
-        nothing."""
+        nothing to the database; marks the caller present in the chat."""
         _ensure_pro(pro)
         # Supplied, not truthy (as the job chat's poll, #747 B1): `after` beside any `cursor`,
         # an empty one too, is a 422, and an empty `after` is no position (a 422). An empty
@@ -186,6 +196,9 @@ class SupportChatService:
         chat = await self._chats.get_of_pro(chat_id, pro.id)
         if chat is None:
             raise NotFoundError
+        # The app reads the thread only while the chat is on screen: no push to them meanwhile.
+        # A poll (`after`) is a read too.
+        await self._notifier.seen(chat.id, pro.id)
         size = self._size(limit)
         more_after = False
         next_cursor: str | None = None
@@ -267,6 +280,7 @@ class SupportChatService:
         chat = await self._chats.get_of_pro(chat_id, pro.id)
         if chat is None:
             raise NotFoundError
+        await self._notifier.seen(chat.id, pro.id)
         message = await self._chats.message_in_chat(chat.id, up_to)
         if message is None:
             raise InvalidSupportChatMessageError

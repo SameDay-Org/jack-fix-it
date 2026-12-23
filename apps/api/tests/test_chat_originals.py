@@ -37,11 +37,19 @@ from app.modules.chat.notify import get_chat_notifier
 from app.modules.chat.repository import ChatRepository
 from app.modules.chat.service import original_associated_data
 from app.modules.chat.tasks import purge_expired_originals
+from app.modules.support_chat.notify import get_support_chat_presence
 from app.observability import JsonFormatter
+from app.queue import get_job_queue
 from app.rate_limit import get_rate_limiter
 from app.redaction import MASK
 from tests.audit_helpers import audit_rows
-from tests.conftest import InMemoryRateLimiter, make_settings, quiet_chat_notifier
+from tests.conftest import (
+    QUIET_QUEUE,
+    InMemoryChatPresence,
+    InMemoryRateLimiter,
+    make_settings,
+    quiet_chat_notifier,
+)
 from tests.job_world import JobWorld, build_world, make_job
 from tests.test_sentry_scrubbing import TEST_DSN, MemoryTransport, _payloads
 
@@ -714,6 +722,10 @@ def _app(settings: Settings, session: AsyncSession) -> FastAPI:
     app.dependency_overrides[get_rate_limiter] = lambda: limiter
     notifier = quiet_chat_notifier()
     app.dependency_overrides[get_chat_notifier] = lambda: notifier
+    # The support chat's presence and push queue (#737), as make_app's: Redis is not started.
+    support_presence = InMemoryChatPresence()
+    app.dependency_overrides[get_support_chat_presence] = lambda: support_presence
+    app.dependency_overrides[get_job_queue] = lambda: QUIET_QUEUE
 
     async def session_override() -> AsyncIterator[AsyncSession]:
         yield session
