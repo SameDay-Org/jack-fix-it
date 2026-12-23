@@ -2149,7 +2149,8 @@ async def test_a_deleted_pros_fee_override_stays_on_the_old_profile_only(world: 
     world.users.append(again.id)
 
     async with world.sessions() as session:
-        # The new account's profile, empty as its first GET /v1/pros/me makes it.
+        # The new account's profile: an empty row, which is what its first GET
+        # /v1/pros/me inserts (built here, the route needs storage).
         new_profile = ProProfile(user_id=again.id)
         session.add(new_profile)
         await session.commit()

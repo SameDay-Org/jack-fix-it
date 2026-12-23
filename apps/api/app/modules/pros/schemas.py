@@ -15,8 +15,6 @@ from pydantic import (
 from app.modules.addresses.schemas import NO_NUL
 from app.modules.categories.schemas import CategorySummary
 from app.modules.pros.fee_override import (
-    ADMIN_FEE_OVERRIDE,
-    AGENT_FEE_OVERRIDE,
     FEE_OVERRIDE_MAX_BPS,
     FEE_OVERRIDE_MIN_BPS,
     FEE_OVERRIDE_REASON_MAX_LENGTH,
@@ -337,9 +335,7 @@ class ProFeeOverrideIn(BaseModel):
         description=(
             "The pro's platform fee in basis points (1250 is 12.5%), a whole number in steps of"
             f" {FEE_OVERRIDE_STEP_BPS}; null clears the override. Always sent: there is no"
-            f" default. An agent sets {AGENT_FEE_OVERRIDE.min_bps} to"
-            f" {AGENT_FEE_OVERRIDE.max_bps}, an admin {ADMIN_FEE_OVERRIDE.min_bps} to"
-            f" {ADMIN_FEE_OVERRIDE.max_bps}."
+            " default. What the caller's role may set is checked after the body (403)."
         )
     )
     reason: FeeOverrideReason = Field(

@@ -14,7 +14,6 @@ from app.modules.categories.service import CategoryService
 from app.modules.dispatch.kicks import RedispatchKick
 from app.modules.pros.documents import ProDocumentService
 from app.modules.pros.fee_override import (
-    AGENT_FEE_OVERRIDE,
     FEE_OVERRIDE_MAX_BPS,
     FEE_OVERRIDE_MIN_BPS,
     FEE_OVERRIDE_REASON_MAX_LENGTH,
@@ -314,9 +313,9 @@ def get_fee_override_service(
         status.HTTP_401_UNAUTHORIZED: _STAFF_ACCESS[status.HTTP_401_UNAUTHORIZED],
         status.HTTP_403_FORBIDDEN: _error(
             "forbidden: only agents and admins, as their account is now. "
-            "fee_override_not_allowed: the caller's role may not make this change: an agent "
-            f"sets {AGENT_FEE_OVERRIDE.min_bps} to {AGENT_FEE_OVERRIDE.max_bps}, and changes or "
-            "clears only an override that is empty or already in that range."
+            "fee_override_not_allowed: the caller's role may not make this change: the value "
+            "is outside what the role sets, or the stored override is outside what the role may "
+            "change or clear."
         ),
         status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
         status.HTTP_409_CONFLICT: _error(
@@ -342,7 +341,7 @@ async def staff_set_fee_override(
     """Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes
     before the pro's tier and the default rate, and applies to quotes created after the
     change: a quote already made keeps the rate it was created with. Each role has its own
-    range (the 403 and the body say which); an admin changes or clears any override. The same
-    value again changes nothing. Each change is recorded in the audit log with the staff
-    member, the old and the new rate and the reason. The pro is not told."""
+    range, and an agent changes or clears only an override inside theirs. The same value again
+    changes nothing. Each change is recorded in the audit log with the staff member, the old
+    and the new rate and the reason. The pro is not told."""
     return await overrides.set(user, pro_id, data)

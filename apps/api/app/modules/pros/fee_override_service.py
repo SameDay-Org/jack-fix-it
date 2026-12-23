@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 # The audited state's one key, before and after: the rate in basis points, null for none.
 AUDITED_FIELD = "fee_override_bps"
+PRO_DELETED_MESSAGE = "This pro deleted their account: their platform fee cannot be changed."
 
 
 class ProFeeOverrideService:
@@ -87,7 +88,7 @@ class ProFeeOverrideService:
                 "pro_fee_override_refused",
                 extra={"pro_id": str(pro_id), "staff_id": str(actor.id), "why": "pro_deleted"},
             )
-            raise ProDeletedError
+            raise ProDeletedError(PRO_DELETED_MESSAGE)
         if new == current:
             await self._session.commit()  # a repeat: nothing changed, only the locks go
             return ProFeeOverrideOut(pro_id=pro_id, fee_override_bps=current)

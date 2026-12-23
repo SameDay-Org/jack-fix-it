@@ -7,6 +7,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Final
 
 import httpx
@@ -64,7 +65,7 @@ PRO_NOT_FOUND = {"error": {"code": "pro_not_found", "message": "Pro not found."}
 PRO_DELETED = {
     "error": {
         "code": "pro_deleted",
-        "message": "This pro deleted their account: there is nothing to review.",
+        "message": "This pro deleted their account: their platform fee cannot be changed.",
     }
 }
 
@@ -485,9 +486,16 @@ async def test_the_same_value_again_is_200_and_writes_nothing(
     pro = await a_pro(db_session)
     first = await post(db_client, world.agent, pro, value)
     before = await audit_rows(db_session)
-    written_at = await db_session.scalar(
-        select(ProProfile.updated_at).where(ProProfile.id == pro.profile_id)
+    # A stamp no write leaves: the test's transaction freezes now(), so the first write's
+    # own updated_at would equal a second write's.
+    stamp = datetime(2000, 1, 1, tzinfo=UTC)
+    await db_session.execute(
+        update(ProProfile)
+        .where(ProProfile.id == pro.profile_id)
+        .values(updated_at=stamp)
+        .execution_options(synchronize_session=False)
     )
+    await db_session.commit()
 
     again = [
         await post(db_client, world.agent, pro, value, "Another reason, the same rate."),
@@ -499,7 +507,7 @@ async def test_the_same_value_again_is_200_and_writes_nothing(
     assert before == ([] if value is None else [row(world.agent, pro, None, 1000)])
     assert await audit_rows(db_session) == before
     assert await stored(db_session, pro) == value
-    assert written_at == await db_session.scalar(
+    assert stamp == await db_session.scalar(
         select(ProProfile.updated_at).where(ProProfile.id == pro.profile_id)
     )
 
@@ -511,6 +519,7 @@ async def test_every_change_writes_its_exact_audit_row(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
     pro, other = await a_pro(db_session), await a_pro(db_session)
+    await put(db_session, other, 700)
 
     responses = [
         await post(db_client, world.agent, pro, 1000),
@@ -531,7 +540,8 @@ async def test_every_change_writes_its_exact_audit_row(
             row(world.admin, pro, 0, None, "Back to the default rate."),
         ]
     )
-    assert (await stored(db_session, pro), await stored(db_session, other)) == (None, None)
+    # Only this pro's: every write above would have shown on the other.
+    assert (await stored(db_session, pro), await stored(db_session, other)) == (None, 700)
 
 
 @pytest.mark.parametrize("failure", ["audit_write_fails", "audit_refuses_the_actor"])
@@ -607,6 +617,22 @@ async def test_a_deleted_pros_override_is_never_changed_again(
     assert (response.status_code, response.json()) == (409, PRO_DELETED)
     assert await stored(db_session, pro) == 1200  # it stays, as the erasure left it
     assert await audit_rows(db_session) == []
+
+
+async def test_the_role_rule_is_answered_before_the_deleted_pro(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """An agent's value outside their range is 403 whatever the pro's account is: the 409 is
+    for a change the role could otherwise make."""
+    pro = await a_pro(db_session)
+    await put(db_session, pro, 1200)
+    await delete_pro(db_session, pro)
+    await db_session.commit()
+
+    response = await post(db_client, world.agent, pro, 2000)
+
+    assert (response.status_code, response.json()) == (403, NOT_ALLOWED)
+    assert await stored(db_session, pro) == 1200
 
 
 # --- The caller's account as it is now ---------------------------------------------------------
