@@ -278,6 +278,11 @@ type AddVariables = {
   /** Runs as Stripe's sheet is about to show (`openSetupSheet`). */
   onPresent?: () => void;
   /**
+   * Runs once Stripe has the card, for this session, before the default rule is applied to it:
+   * what the caller does next can start while the wallet settles.
+   */
+  onSaved?: () => void;
+  /**
    * The caller took the app's one Stripe sheet already and keeps it afterwards: a payment adding
    * its first card (#565), which shows its own sheet next.
    */
@@ -332,7 +337,8 @@ async function settleNewCard(
  * and keeps neither secret of the SetupIntent past the call that opens the sheet.
  */
 async function addCard(client: QueryClient, variables: AddVariables): Promise<AddOutcome> {
-  const { generation, merchantName, stillWanted, signal, onPresent, sheetHeld } = variables;
+  const { generation, merchantName, stillWanted, signal, onPresent, onSaved, sheetHeld } =
+    variables;
   const current = () => isCurrentGeneration(generation);
   // One Stripe sheet at a time in the app, a payment's included.
   const release = sheetHeld ? () => undefined : claimSheet();
@@ -360,6 +366,7 @@ async function addCard(client: QueryClient, variables: AddVariables): Promise<Ad
   // Saved for another account's session: nothing of it is shown to this one.
   if (!current()) return IDLE;
   if (result.kind === "saved") {
+    onSaved?.();
     return { kind: "saved", defaultFailed: !(await settleNewCard(client, variables)) };
   }
   if (result.kind !== "failed") return IDLE;
@@ -438,7 +445,10 @@ export function useAddCard() {
   return { add, adding: isPending, failure };
 }
 
-type FirstCardOptions = Pick<AddVariables, "generation" | "stillWanted" | "signal" | "onPresent">;
+type FirstCardOptions = Pick<
+  AddVariables,
+  "generation" | "stillWanted" | "signal" | "onPresent" | "onSaved"
+>;
 
 /**
  * The wallet's Add a card for a payment that found the wallet empty (#565): the API saves no card

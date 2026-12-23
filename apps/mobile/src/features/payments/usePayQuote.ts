@@ -21,7 +21,7 @@ import { formatMoney } from "@/features/quotes/format";
 import { quotesQueryKey } from "@/features/quotes/useRequestQuotes";
 
 import { openPaymentSheet, type SheetResult } from "./paymentSheet";
-import { rememberSummary, startConfirming } from "./paymentStore";
+import { rememberSummary, startConfirming, type PaymentSheetOut } from "./paymentStore";
 import { claimSheet } from "./sheetLock";
 import { jobQueryKey } from "./useRequestJob";
 
@@ -59,6 +59,9 @@ const SHEET_FAILURES: Record<Extract<SheetResult, { kind: "failed" }>["reason"],
   unavailable: "sheetUnavailable",
 };
 
+/** What the API answered when asked for the payment's sheet: the sheet, or what it threw. */
+type Prepared = { sheet: PaymentSheetOut } | { error: unknown };
+
 /** Why the first card was not saved, in the payment's words: the wallet's reasons, fewer. */
 const CARD_FAILURES: Record<AddFailure, PayFailure> = {
   offline: "offline",
@@ -95,10 +98,11 @@ function refreshQuotes(queryClient: QueryClient, requestId: string): void {
  * again by the tip. Whether a card is saved is asked as the payment is (`checkWallet`: a wallet
  * already listed with a card asks nothing). With one, the payment is the one above, unchanged.
  * With none, the wallet's Add a card runs first (`useAddFirstCard`: its SetupIntent, its sheet,
- * its default rule), then the API is asked for the sheet again, and the payment's sheet lists
- * the card. Closing the card's sheet ends the attempt with nothing charged and nothing said; a
- * card that could not be saved says why, and Pay stays. A wallet that could not be listed opens
- * no sheet at all: the payment's sheet without the step would take a card it cannot keep.
+ * its default rule); the API is asked for the sheet again as soon as Stripe has the card, and
+ * once the wallet has applied its rule the payment's sheet opens and lists the card. Closing the
+ * card's sheet ends the attempt with nothing charged and nothing said; a card that could not be
+ * saved says why, and Pay stays. A wallet that could not be listed opens no sheet at all: the
+ * payment's sheet without the step would take a card it cannot keep.
  */
 export function usePayQuote(requestId: string, quoteId: string) {
   const { t } = useTranslation();
@@ -179,49 +183,60 @@ export function usePayQuote(requestId: string, quoteId: string) {
       const announce = (message: string) => {
         if (focused.current) AccessibilityInfo.announceForAccessibility(message);
       };
-      /** The sheet as the API prepares it now; undefined once it refused or the session ended. */
-      const askForSheet = async () => {
-        try {
-          const sheet = await apiPost(
-            "/v1/requests/{request_id}/quotes/{quote_id}/payment",
-            undefined,
-            { auth: true, generation, params: { request_id: requestId, quote_id: quoteId } },
-          );
-          if (!current()) return undefined;
-          rememberSummary(quoteId, sheet);
-          return sheet;
-        } catch (error) {
-          if (current()) failFromApi(error);
+      /** Asks the API for the sheet as it prepares it now. Never rejects: `take` reads the answer. */
+      const prepare = (): Promise<Prepared> =>
+        apiPost("/v1/requests/{request_id}/quotes/{quote_id}/payment", undefined, {
+          auth: true,
+          generation,
+          params: { request_id: requestId, quote_id: quoteId },
+        }).then(
+          (sheet) => ({ sheet }),
+          (error: unknown) => ({ error }),
+        );
+      /** An answer's sheet; undefined once the API refused (said here) or the session ended. */
+      const take = (answer: Prepared) => {
+        if (!current()) return undefined;
+        if ("error" in answer) {
+          failFromApi(answer.error);
           return undefined;
         }
+        rememberSummary(quoteId, answer.sheet);
+        return answer.sheet;
       };
       try {
         // Asked together: a customer with a saved card waits for the payment's answer, as before.
         const walletAsked = checkWallet(queryClient, generation);
-        let sheet = await askForSheet();
+        let sheet = take(await prepare());
         if (!sheet) return;
 
         const wallet = await walletAsked;
-        if (!current()) return;
-        if (wallet === "ended") return show(IDLE); // the session's screens take over
+        // The session ended meanwhile, as the wallet's read says it: its screens take over.
+        if (wallet === "ended") return show(IDLE);
         if (wallet === "offline") return show({ busy: false, failure: "offline" });
         if (wallet === "failed") return show({ busy: false, failure: "walletUnknown" });
         if (wallet === "empty") {
           // No card form is asked for once the card went away or another screen is in front (#801).
           if (!stillWanted()) return show(IDLE);
+          // Asked again, as the card took the customer a while and the API says what can be paid:
+          // once Stripe has the card, while the wallet applies its rule to it, so the customer
+          // waits for one answer less. Read after the wallet is done, so what it says of the
+          // payment comes after "Card saved". Not for a screen that left meanwhile (#801).
+          const next: { asked?: Promise<Prepared> } = {};
           const added = await addFirstCard({
             generation,
             stillWanted,
             signal: controller.signal,
             onPresent: () => announce(t("payment.cardFirstAnnouncement")),
+            onSaved: () => {
+              if (stillWanted()) next.asked = prepare();
+            },
           });
-          if (!current()) return;
           if (added.kind === "failed") {
             return show({ busy: false, failure: CARD_FAILURES[added.failure] });
           }
-          if (added.kind !== "saved") return show(IDLE); // closed, or the card went away
-          // Asked again: the card took the customer a while, and the API says what can be paid.
-          sheet = await askForSheet();
+          // Not saved (closed, or the card went away), or saved for a screen no longer in front.
+          if (!next.asked) return show(IDLE);
+          sheet = take(await next.asked);
           if (!sheet) return;
         }
 
