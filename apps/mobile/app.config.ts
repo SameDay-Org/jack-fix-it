@@ -98,6 +98,13 @@ const LIVE_ACTIVITY: LiveActivityOptions = {
   colors,
 };
 
+// Android's small icon for every notification the app shows (#842; a change here needs a new dev
+// build): the mark alone, white on transparent, built from the app icon by
+// scripts/generate-notification-icon.mjs. Android draws a small icon from its opacity only, so
+// without one it took the app icon and drew a plain square. expo-notifications makes it the
+// `notification_icon` drawable, which expo-location's foreground service shows too.
+const NOTIFICATION_ICON = "./assets/notification-icon.png";
+
 const BOOT_COMPLETED = "android.permission.RECEIVE_BOOT_COMPLETED";
 
 /**
@@ -229,7 +236,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           // phone locked: iOS through the location background mode (the system shows its location
           // indicator), Android through a foreground service with its notification (no
           // ACCESS_BACKGROUND_LOCATION). Never "always", and no temporary full-accuracy prompt. Motion
-          // activity stays off on Android; the iOS motion string is the ID card's, set above.
+          // activity stays off on Android; the iOS motion string is the ID card's, set above. No
+          // `androidForegroundServiceIcon`: the service's notification then shows NOTIFICATION_ICON,
+          // the very drawable a push shows. An icon of its own would be a second resource, and
+          // Android gives a group of notifications whose icons differ a generic icon (#842).
           [
             "expo-location",
             {
@@ -255,11 +265,16 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             { merchantIdentifier: APPLE_MERCHANT_ID, enableGooglePay: true, disableSPM: true },
           ],
           // Notifications (#323; a change here needs a new dev build): the app opens a tapped push on
-          // its screen. The tray icon is tinted navy until the logo (#8) brings a monochrome icon.
+          // its screen. On Android a push shows the app's small icon in the brand's lime (#842).
+          // Android adapts that accent to the drawer's theme: it stays lime on dark and turns a
+          // darker green on light, where navy came out bright blue on dark.
           // iOS uses production APNs: every device build is ad hoc (internal distribution: the dev
           // client, preview) or the store's; only a simulator would use development. Registration and
           // the credentials come in #334 and #335 (`googleServicesFile` above).
-          ["expo-notifications", { color: colors["navy-900"], mode: "production" }],
+          [
+            "expo-notifications",
+            { icon: NOTIFICATION_ICON, color: colors["green-500"], mode: "production" },
+          ],
           // The live map of the pro on the way (#353; a change here needs a new dev build): Mapbox
           // Maps SDK v11, at the version @rnmapbox/maps pins. Mapbox's Maven and pods download
           // without a secret token now; the public `pk.` token is read at runtime
