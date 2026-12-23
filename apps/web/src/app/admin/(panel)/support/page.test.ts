@@ -193,7 +193,7 @@ describe("support list page", () => {
     expect(page).not.toContain("No name on file");
   });
 
-  it("marks a ticket the team answered, beside its status, and only that one (#776)", async () => {
+  it("marks a ticket the team answered, and only that one (#776)", async () => {
     api(() =>
       Response.json({
         items: [
@@ -205,11 +205,20 @@ describe("support list page", () => {
     );
     const page = await render();
 
-    expect(page.split("Answered")).toHaveLength(2);
-    // In the status cell, after the badge.
-    expect(page).toMatch(
-      /<span class="[^"]*\bflex-wrap\b[^"]*\bmd:order-last\b[^"]*"><span[^>]*>In progress<\/span><span[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>Answered<\/span><\/span>/,
-    );
+    // Twice in the markup, once on any screen: each copy is hidden where the other shows.
+    expect(page.split("Answered")).toHaveLength(3);
+    // From md up: in the status cell, after the badge.
+    const beside =
+      /<span class="[^"]*\bflex-wrap\b[^"]*\bmd:order-last\b[^"]*"><span[^>]*>In progress<\/span><span class="([^"]*)"><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>Answered<\/span><\/span>/;
+    expect(beside.exec(page)?.[1]?.split(" ")).toContain("max-md:hidden");
+    // On a phone: at the end of the date's line (B2 of #862). Beside the status it took the
+    // first line's room from the writer's name, the only thing there that gives way.
+    const below =
+      /<time[^>]*>[^<]*<\/time><\/span><span class="([^"]*)"><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Answered<\/span><\/span><\/span><\/a>/;
+    const classes = below.exec(page)?.[1]?.split(" ") ?? [];
+    expect(classes).toContain("md:hidden");
+    // One line high at any width: the word wraps out of sight before the row grows.
+    expect(classes).toEqual(expect.arrayContaining(["h-[1lh]", "flex-wrap", "overflow-hidden"]));
   });
 
   it("keeps a visitor's contact and message off the list (#710)", async () => {

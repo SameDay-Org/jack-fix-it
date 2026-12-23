@@ -27,6 +27,7 @@ type TicketPage = { items: TicketItem[]; next_cursor: string | null };
 // One row: who, what about, when, status. Stacked on a phone, columns from md up; the header
 // row uses the same columns. The last one holds the status and the "Answered" marker side by
 // side, in both languages, so an answered ticket's row is as tall as the others (#776).
+// On a phone the marker is on the date's line, so the first line's room stays the name's.
 const COLUMNS =
   "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_--spacing(48)] md:items-center md:gap-4";
 const PILL_LINK =
@@ -143,7 +144,7 @@ export default async function SupportPage({
                       </StatusBadge>
                       {/* The team wrote back at least once (#776): beside the status. */}
                       {ticket.reply_count > 0 ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-500">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-500 max-md:hidden">
                           <Check aria-hidden className="size-3.5 shrink-0" />
                           {t("admin.support.answered")}
                         </span>
@@ -160,8 +161,20 @@ export default async function SupportPage({
                       </Badge>
                     ) : null}
                   </span>
-                  <span className="text-sm text-gray-500">
-                    <LocalTime iso={ticket.created_at} locale={locale} />
+                  <span className="text-sm text-gray-500 max-md:flex max-md:items-center max-md:justify-between max-md:gap-3">
+                    <span className="max-md:shrink-0">
+                      <LocalTime iso={ticket.created_at} locale={locale} />
+                    </span>
+                    {/* On a phone the marker is here, at the line's end: beside the status it
+                        took the name's room. One line high whatever the width: where the date
+                        leaves no room for the word (320 px), the word wraps out of sight and
+                        the check stays; a screen reader still reads it. */}
+                    {ticket.reply_count > 0 ? (
+                      <span className="flex h-[1lh] min-w-0 flex-wrap content-start justify-end gap-x-1 overflow-hidden text-xs font-semibold md:hidden">
+                        <Check aria-hidden className="h-[1lh] w-3.5 shrink-0" />
+                        <span>{t("admin.support.answered")}</span>
+                      </span>
+                    ) : null}
                   </span>
                 </Link>
               </li>
