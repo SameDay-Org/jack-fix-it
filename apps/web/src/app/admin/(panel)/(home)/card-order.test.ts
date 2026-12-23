@@ -69,7 +69,7 @@ describe("the board's cards, placed (#778)", () => {
   it("are drawn in the order the page wants, and moved, never drawn again, when it changes", async () => {
     await draw("a", "b", "c");
     expect(order()).toEqual(["a", "b", "c"]);
-    expect(grid()?.className).toBe("grid");
+    expect(grid()?.className).toBe("grid [overflow-anchor:none]");
     const b = link("b");
 
     await draw("c", "a", "b");

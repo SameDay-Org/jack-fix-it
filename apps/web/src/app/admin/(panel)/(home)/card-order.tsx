@@ -9,6 +9,14 @@ export type CardSlot = { id: string; node: ReactNode };
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, at) => id === b[at]);
 
+/**
+ * The cards' box takes no part in the browser's scroll anchoring. A card that changes place is
+ * moved, not drawn again, so the browser took the card the reader was on as its anchor and
+ * scrolled the page after it: by a row of cards, or to the top (measured in Edge: scrollY
+ * 420 -> 25 at 1280 px, 1300 -> 0 at 390 px). The page stays where the reader left it.
+ */
+export const NO_SCROLL_ANCHOR = "[overflow-anchor:none]";
+
 /** Whether `target` is the cards' own box or something in it. */
 const inside = (board: Element, target: EventTarget | null) =>
   target instanceof Node && board.contains(target);
@@ -45,7 +53,7 @@ export function CardOrder({ cards, className }: { cards: readonly CardSlot[]; cl
   return (
     <div
       ref={grid}
-      className={className}
+      className={`${className} ${NO_SCROLL_ANCHOR}`}
       onPointerOver={() => setOver(true)}
       onPointerOut={(event) => {
         if (!inside(event.currentTarget, event.relatedTarget)) setOver(false);
