@@ -291,6 +291,16 @@ describe("the open home board (#778)", () => {
     expect(host.querySelectorAll("[data-new]")).toHaveLength(0);
   });
 
+  it("draws no row for a card that counts nothing, whatever rows it still carries", async () => {
+    const counted = card("requests_waiting", { items: [item("r1")] });
+    const stale = card("support_open", { count: 0, items: [item("t1")] });
+    await open(answer([counted, stale]));
+
+    expect(rows("requests_waiting")).toHaveLength(1);
+    expect(rows("support_open")).toEqual([]);
+    expect(text()).toContain("No ticket is open.");
+  });
+
   it("the first row of an empty card arrives marked new, and the last one to leave closes", async () => {
     await open(board("v1", [], ["Hollywood"]));
     expect(rows("pros_pending")).toEqual([]);
