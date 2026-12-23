@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -13,7 +15,9 @@ import { requireStaff, staffAuth } from "@/lib/session";
 import { LocalTime } from "../../local-time";
 import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
-import { isUuid, SUPPORT_PATH, type Ticket } from "../tickets";
+import { isUuid, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
+import { Conversation } from "./conversation";
+import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
 const REQUEST_LINK =
@@ -37,10 +41,11 @@ async function loadTicket(
 }
 
 /**
- * One support ticket: who wrote it, about what, the message as they typed it, and the status
+ * One support ticket: who wrote it and about what, the conversation (their message, then the
+ * replies the team sent by email, #776) with the form that answers them, and the status
  * control. A visitor's ticket (the public form, #643) has no account: it names the contact the
- * visitor gave, with an email link to answer at (no phone: the form asks for none). An id that
- * is not a UUID never reaches the API.
+ * visitor gave, with an email link to answer at (no phone: the form asks for none), and says
+ * that nobody verified that address. An id that is not a UUID never reaches the API.
  */
 export default async function TicketPage({ params }: { params: Promise<{ ticketId: string }> }) {
   // Cached per request: the layout already asked the API who this is.
@@ -54,6 +59,24 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   const visitor = ticket !== "error" && ticket.role === "visitor";
   const email = visitor ? ticket.contact_email : null;
   const mailto = email ? contactLinks({ phone: null, email }).mailto : null;
+  const writer =
+    ticket === "error"
+      ? ""
+      : visitor
+        ? (ticket.contact_name ?? t("admin.support.noName"))
+        : ticket.user_deleted
+          ? t("admin.deletedUser")
+          : (ticket.user_first_name ?? t("admin.support.noName"));
+  // An account's reply goes to its own email, which the panel never prints; a visitor's goes
+  // to the address they typed. With neither there is nobody to answer.
+  const noReply =
+    ticket === "error"
+      ? null
+      : ticket.user_deleted
+        ? t("admin.support.reply.deleted")
+        : visitor && !email
+          ? t("admin.support.reply.noAddress")
+          : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -83,13 +106,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
               <dd className="flex min-w-0 flex-wrap items-center gap-2">
                 {/* A name may be one unbroken word (a visitor types up to 80 characters): it
                     shrinks and wraps anywhere, and the badge keeps its size (#743). */}
-                <span className="min-w-0 font-semibold wrap-anywhere">
-                  {visitor
-                    ? (ticket.contact_name ?? t("admin.support.noName"))
-                    : ticket.user_deleted
-                      ? t("admin.deletedUser")
-                      : (ticket.user_first_name ?? t("admin.support.noName"))}
-                </span>
+                <span className="min-w-0 font-semibold wrap-anywhere">{writer}</span>
                 <Badge variant="muted" className="shrink-0">
                   {t(`admin.support.role.${ticket.role}`)}
                 </Badge>
@@ -105,6 +122,10 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                     ) : (
                       <span className="break-all">{email}</span>
                     )}
+                    {/* Anyone can type any address in the public form: it proves nothing. */}
+                    <span className="block text-xs text-gray-500">
+                      {t("admin.support.detail.unverified")}
+                    </span>
                   </dd>
                 </>
               ) : null}
@@ -146,15 +167,79 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 </>
               ) : null}
             </dl>
-            <section aria-labelledby="ticket-message" className="flex flex-col gap-2">
-              <h2 id="ticket-message" className="text-sm font-semibold text-gray-500">
-                {t("admin.support.detail.message")}
-              </h2>
-              <p className="rounded-md bg-gray-50 p-4 break-words whitespace-pre-wrap xl:max-w-prose">
-                {ticket.message}
-              </p>
-            </section>
           </Card>
+          <Conversation
+            ticket={ticket}
+            writer={writer}
+            locale={locale}
+            text={{
+              title: t("admin.support.conversation.title"),
+              team: t("admin.support.conversation.team"),
+              staff: t("admin.support.conversation.staff"),
+              status: {
+                sent: t("admin.support.conversation.status.sent"),
+                sending: t("admin.support.conversation.status.sending"),
+                unconfirmed: t("admin.support.conversation.status.unconfirmed"),
+              },
+              resend: {
+                failed: t("admin.support.conversation.failed"),
+                retry: t("admin.support.conversation.retry"),
+                sending: t("admin.support.conversation.resending"),
+                stillFailed: t("admin.support.conversation.stillFailed"),
+                errors: {
+                  attempt_limit: t("admin.support.conversation.errors.attempt_limit"),
+                  already_sent: t("admin.support.conversation.errors.already_sent"),
+                  sending: t("admin.support.conversation.errors.sending"),
+                  unconfirmed: t("admin.support.conversation.errors.unconfirmed"),
+                  no_recipient: t("admin.support.conversation.errors.no_recipient"),
+                  staff_limit: t("admin.support.conversation.errors.staff_limit"),
+                  daily_cap: t("admin.support.conversation.errors.daily_cap"),
+                  not_found: t("admin.support.conversation.errors.not_found"),
+                  forbidden: t("admin.support.conversation.errors.forbidden"),
+                  unavailable: t("admin.support.conversation.errors.unavailable"),
+                },
+              },
+            }}
+          >
+            {noReply ? (
+              <p className="text-sm text-gray-500">{noReply}</p>
+            ) : (
+              <ReplyForm
+                ticketId={ticket.id}
+                nonce={randomUUID()}
+                text={{
+                  label: t("admin.support.reply.label"),
+                  to: email
+                    ? t("admin.support.reply.toVisitor", { email })
+                    : t("admin.support.reply.toAccount"),
+                  unverified: email ? t("admin.support.detail.unverified") : null,
+                  characters: t("admin.support.reply.characters"),
+                  send: t("admin.support.reply.send"),
+                  sending: t("admin.support.reply.sending"),
+                  closedNote:
+                    ticket.status === "closed" ? t("admin.support.reply.closedNote") : null,
+                  done: {
+                    sent: t("admin.support.reply.done.sent"),
+                    failed: t("admin.support.reply.done.failed"),
+                    sending: t("admin.support.reply.done.sending"),
+                    unconfirmed: t("admin.support.reply.done.unconfirmed"),
+                  },
+                  errors: {
+                    blank: t("admin.support.reply.errors.blank"),
+                    too_long: t("admin.support.reply.errors.too_long", { max: REPLY_MAX_LENGTH }),
+                    invalid: t("admin.support.reply.errors.invalid"),
+                    no_recipient: t("admin.support.reply.errors.no_recipient"),
+                    ticket_limit: t("admin.support.reply.errors.ticket_limit"),
+                    staff_limit: t("admin.support.reply.errors.staff_limit"),
+                    daily_cap: t("admin.support.reply.errors.daily_cap"),
+                    not_found: t("admin.support.reply.errors.not_found"),
+                    forbidden: t("admin.support.reply.errors.forbidden"),
+                    unavailable: t("admin.support.reply.errors.unavailable"),
+                  },
+                }}
+              />
+            )}
+          </Conversation>
           <Card className="flex flex-col gap-4">
             <CardTitle>{t("admin.support.detail.statusLabel")}</CardTitle>
             <StatusControl

@@ -750,10 +750,67 @@
       "newest": "Back to the newest",
       "loadError": "We couldn't load the tickets. Try again in a moment.",
       "retry": "Try again",
+      "answered": "Answered",
+      "conversation": {
+        "title": "Conversation",
+        "team": "Team",
+        "staff": "Staff",
+        "status": {
+          "sent": "Sent by email",
+          "sending": "Being sent. Reload in a few minutes to see how it went.",
+          "unconfirmed": "Delivery not confirmed: it may have arrived. If the person did not get it, write a new reply."
+        },
+        "failed": "Not delivered",
+        "retry": "Try again",
+        "resending": "Sending…",
+        "stillFailed": "It was not delivered this time either.",
+        "errors": {
+          "attempt_limit": "This reply has been sent as many times as allowed. Ask an admin or write a new reply.",
+          "already_sent": "This reply was delivered already.",
+          "sending": "This reply's email is being sent. Try again in a few minutes.",
+          "unconfirmed": "Its delivery could not be confirmed and it may have arrived. Write a new reply if the person did not get it.",
+          "no_recipient": "This person deleted their account: there is no address left to answer.",
+          "staff_limit": "You have reached today's limit of reply emails. Try again later.",
+          "daily_cap": "The team has reached today's limit of reply emails. Try again later.",
+          "not_found": "This reply no longer exists.",
+          "forbidden": "Your account can't answer tickets.",
+          "unavailable": "We couldn't send it. Try again in a moment."
+        }
+      },
+      "reply": {
+        "label": "Your reply",
+        "toVisitor": "Sent by email to {{email}}.",
+        "toAccount": "Sent by email to the account's email.",
+        "characters": "characters",
+        "send": "Send reply",
+        "sending": "Sending…",
+        "closedNote": "This ticket is closed; replying keeps it closed.",
+        "deleted": "This person deleted their account: there is no address left to answer.",
+        "noAddress": "This ticket has no address to answer.",
+        "done": {
+          "sent": "Reply sent.",
+          "failed": "The reply was saved, but its email was not delivered. Use Try again on the reply.",
+          "sending": "The reply was saved. Its email is still being sent.",
+          "unconfirmed": "The reply was saved. Its email is still being sent."
+        },
+        "errors": {
+          "blank": "Write a reply first.",
+          "too_long": "The reply is too long: {{max}} characters at most.",
+          "invalid": "The reply could not be sent as written. Check the text and try again.",
+          "no_recipient": "This person deleted their account: there is no address left to answer.",
+          "ticket_limit": "This ticket has reached its limit of replies.",
+          "staff_limit": "You have reached today's limit of reply emails. Try again later.",
+          "daily_cap": "The team has reached today's limit of reply emails. Try again later.",
+          "not_found": "This ticket no longer exists.",
+          "forbidden": "Your account can't answer tickets.",
+          "unavailable": "We couldn't send your reply. Your text is still here: try again in a moment."
+        }
+      },
       "detail": {
         "back": "All tickets",
         "from": "From",
         "email": "Email",
+        "unverified": "Address typed by the visitor, not verified.",
         "sent": "Sent",
         "closed": "Closed",
         "job": "Job",

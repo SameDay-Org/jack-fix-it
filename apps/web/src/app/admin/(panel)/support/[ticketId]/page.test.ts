@@ -28,6 +28,7 @@ import {
   decoded,
   JOB_ID,
   me,
+  reply,
   requestsTo,
   signIn,
   ticket,
@@ -116,7 +117,9 @@ describe("support ticket page", () => {
     expect(pressed(page)).toEqual({ Open: "false", "In progress": "true", Closed: "false" });
     // No button is disabled (the focus never lands on a dead control): the pressed one
     // submits nothing, the others submit their status.
-    const buttons = page.match(/<button[^>]*>/g) ?? [];
+    const buttons = (page.match(/<button[^>]*>/g) ?? []).filter((button) =>
+      button.includes("aria-pressed"),
+    );
     expect(buttons).toHaveLength(3);
     for (const button of buttons) {
       expect(button).not.toContain('disabled=""');
@@ -269,7 +272,15 @@ describe("support ticket page", () => {
 
     const page = await render();
 
-    for (const text of ["Pago", "Sin nombre registrado", "Mensaje", "Todos los tickets"]) {
+    for (const text of [
+      "Pago",
+      "Sin nombre registrado",
+      "Conversación",
+      "Tu respuesta",
+      "Enviar respuesta",
+      "Se envía por correo al correo de la cuenta.",
+      "Todos los tickets",
+    ]) {
       expect(page).toContain(text);
     }
     expect(pressed(page)).toEqual({ Abierto: "true", "En curso": "false", Cerrado: "false" });
@@ -281,5 +292,226 @@ describe("support ticket page", () => {
     await expect(render()).rejects.toBeInstanceOf(RedirectSignal);
 
     expect(requestsTo(fetchMock.mock.calls, TICKET)).toEqual([]);
+  });
+});
+
+/** The entries of the conversation, in the order of the page: who wrote each, and its text. */
+function entries(page: string): string[] {
+  const list =
+    /<ol aria-labelledby="ticket-conversation"[^>]*>([\s\S]*?)<\/ol>/.exec(page)?.[1] ?? "";
+  return [...list.matchAll(/<li aria-labelledby="([^"]+)"[^>]*>([\s\S]*?)<\/li>/g)].map(
+    ([, label, entry]) =>
+      `${label}: ${entry
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()}`,
+  );
+}
+
+describe("support ticket page: the conversation and the reply (#776)", () => {
+  const OTHER = "1b2c3d4e-1111-4222-8333-944455556666";
+
+  it("lists the person's message first, then each reply, oldest first, each named by who wrote it", async () => {
+    api(() =>
+      Response.json(
+        ticket({
+          status: "in_progress",
+          replies: [
+            reply(),
+            reply({
+              id: OTHER,
+              body: "Any news?",
+              staff_first_name: null,
+              created_at: "2026-11-08T09:00:00Z",
+            }),
+          ],
+        }),
+      ),
+    );
+
+    const html = await markup();
+    const page = decoded(html);
+
+    expect(page).toMatch(/<h2 [^>]*id="ticket-conversation"[^>]*>Conversation<\/h2>/);
+    const [message, first, second, ...more] = entries(html);
+    expect(more).toEqual([]);
+    expect(message).toMatch(/^ticket-message: Ana Nov 7, 2026, 2:30 PM UTC The app froze/);
+    // A staff member's first name, or "Staff" when there is none to show; each marked Team.
+    expect(first).toBe(
+      "reply-9a8b7c6d-1111-4222-8333-944455556666: Sam Team Nov 7, 2026, 3:00 PM UTC We fixed it. Try the payment again. Sent by email",
+    );
+    expect(second).toBe(
+      `reply-${OTHER}: Staff Team Nov 8, 2026, 9:00 AM UTC Any news? Sent by email`,
+    );
+    // The label each entry points at exists, once.
+    for (const id of ["ticket-message", `reply-${OTHER}`]) {
+      expect(html.split(`id="${id}"`)).toHaveLength(2);
+    }
+    // The message is on the page once: in the conversation, as it was typed.
+    expect(page.split("The app froze on the payment step.")).toHaveLength(2);
+    expect(html).toMatch(
+      /<p class="[^"]*\bwhitespace-pre-wrap\b[^"]*">We fixed it\.\nTry the payment again\.<\/p>/,
+    );
+  });
+
+  it("draws a reply that looks like HTML as text", async () => {
+    api(() =>
+      Response.json(
+        ticket({ replies: [reply({ body: '<img src=x onerror="alert(1)"><b>bold</b> & more' })] }),
+      ),
+    );
+
+    const html = await markup();
+
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<b>bold</b>");
+    expect(html).toContain(
+      "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&lt;b&gt;bold&lt;/b&gt; &amp; more",
+    );
+  });
+
+  it("says what became of each reply's email, and offers Try again only where it can work", async () => {
+    const ids = ["sent", "failed", "sending", "unconfirmed"] as const;
+    api(() =>
+      Response.json(
+        ticket({
+          replies: ids.map((email_status, at) =>
+            reply({ id: `${at}b2c3d4e-1111-4222-8333-944455556666`, email_status }),
+          ),
+        }),
+      ),
+    );
+
+    const html = await markup();
+    const [, sent, failed, sending, unconfirmed] = entries(html);
+
+    expect(sent).toMatch(/Sent by email$/);
+    expect(failed).toMatch(/Not delivered Try again$/);
+    expect(sending).toMatch(/Being sent\. Reload in a few minutes to see how it went\.$/);
+    expect(unconfirmed).toMatch(
+      /Delivery not confirmed: it may have arrived\. If the person did not get it, write a new reply\.$/,
+    );
+    // One button that tries again, on the reply that was refused; none that could not work.
+    expect(decoded(html).split(">Try again</button>")).toHaveLength(2);
+    for (const entry of [sent, sending, unconfirmed]) expect(entry).not.toContain("Try again");
+  });
+
+  it("shows the form that answers: a text of 2000 at most, where it goes, and a button that is never disabled", async () => {
+    api(() => Response.json(ticket()));
+
+    const html = await markup();
+    const page = decoded(html);
+
+    const field = /<textarea[^>]*>/.exec(html)?.[0] ?? "";
+    for (const part of ['name="body"', 'maxLength="2000"', "required", 'rows="2"']) {
+      expect(field).toContain(part);
+    }
+    expect(field).toContain("field-sizing-content");
+    expect(page).toMatch(/<label[^>]*>Your reply<\/label>/);
+    expect(page).toMatch(/0 \/ 2000\s*<span class="sr-only"> characters<\/span>/);
+    // An account's own email: said, never printed, and nothing to verify.
+    expect(page).toContain("Sent by email to the account's email.");
+    expect(page).not.toContain("not verified");
+    expect(page).not.toContain("@");
+    const send = /<button[^>]*>Send reply<\/button>/.exec(page)?.[0] ?? "";
+    expect(send).toContain('type="submit"');
+    expect(send).toContain('aria-disabled="true"'); // blank
+    expect(send).not.toContain('disabled=""');
+    // The nonce the reply's key is made from: a UUID, new with each page.
+    const nonce = /<input type="hidden" name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? "";
+    expect(nonce).toMatch(/^[0-9a-f-]{36}$/);
+    expect(/<input type="hidden" name="nonce" value="([^"]+)"/.exec(await markup())?.[1]).not.toBe(
+      nonce,
+    );
+    expect(page).not.toContain("This ticket is closed");
+  });
+
+  it("says a visitor's address was typed by them and verified by nobody, by the address and by the form", async () => {
+    api(() =>
+      Response.json(
+        ticket({
+          role: "visitor",
+          user_id: null,
+          user_first_name: null,
+          contact_name: "Rosa",
+          contact_email: "rosa@example.com",
+        }),
+      ),
+    );
+
+    const page = await render();
+
+    expect(page.split("Address typed by the visitor, not verified.")).toHaveLength(3);
+    expect(page).toContain(
+      "Sent by email to rosa@example.com. Address typed by the visitor, not verified.",
+    );
+    expect(entries(page)[0]).toMatch(/^ticket-message: Rosa /);
+  });
+
+  it("keeps the form on a closed ticket, with a note that replying keeps it closed", async () => {
+    api(() => Response.json(ticket({ status: "closed", closed_at: "2026-11-09T10:00:00Z" })));
+
+    const page = await render();
+
+    expect(page).toContain("This ticket is closed; replying keeps it closed.");
+    expect(page).toContain("<textarea");
+    expect(pressed(page)).toEqual({ Open: "false", "In progress": "false", Closed: "true" });
+  });
+
+  it("has no form for a deleted account's ticket, and says why", async () => {
+    api(() =>
+      Response.json(
+        ticket({
+          user_deleted: true,
+          user_first_name: null,
+          replies: [reply({ email_status: "failed" })],
+        }),
+      ),
+    );
+
+    const page = await render();
+
+    expect(page).toContain(
+      "This person deleted their account: there is no address left to answer.",
+    );
+    expect(page).not.toContain("<textarea");
+    expect(page).not.toContain("Send reply");
+    // The thread stays readable.
+    expect(entries(page)).toHaveLength(2);
+  });
+
+  it("has no form for a visitor's ticket with no address", async () => {
+    api(() =>
+      Response.json(
+        ticket({ role: "visitor", user_id: null, contact_name: "Rosa", contact_email: null }),
+      ),
+    );
+
+    const page = await render();
+
+    expect(page).toContain("This ticket has no address to answer.");
+    expect(page).not.toContain("<textarea");
+  });
+
+  it("lets a 2000-character reply with no space and an 80-character name wrap", async () => {
+    api(() =>
+      Response.json(
+        ticket({
+          role: "visitor",
+          user_id: null,
+          contact_name: "N".repeat(80),
+          contact_email: "rosa@example.com",
+          replies: [reply({ body: "x".repeat(2000), staff_first_name: "S".repeat(60) })],
+        }),
+      ),
+    );
+
+    const html = await markup();
+
+    expect(html).toMatch(new RegExp(`<p class="[^"]*\\bwrap-anywhere\\b[^"]*">x{2000}</p>`));
+    expect(html).toMatch(
+      new RegExp(`<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">N{80}</span>`),
+    );
+    expect(html).toMatch(new RegExp(`<span class="[^"]*\\bwrap-anywhere\\b[^"]*">S{60}</span>`));
   });
 });
