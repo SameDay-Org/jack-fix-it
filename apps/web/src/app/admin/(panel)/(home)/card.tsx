@@ -5,13 +5,11 @@ import { Badge } from "@/components/panel/badge";
 import { Count } from "@/components/panel/count";
 import { ListRow } from "@/components/panel/list-row";
 import type { Locale } from "@/i18n/config";
-import type { getT } from "@/i18n/server";
 
 import { cardLine, itemMeta, itemTitle } from "./copy";
 import { CARD, CARD_COUNT, CARD_HEAD, CARD_LINE, CARD_TITLE_ROW, SEE_ALL } from "./frame";
 import { CARD_HREF, markerOf, type ShownCard } from "./home";
-
-type T = Awaited<ReturnType<typeof getT>>;
+import type { T } from "./words";
 
 /** A row opens a panel page; anything else the API might send is shown, not followed. */
 function panelPath(path: string): string | undefined {

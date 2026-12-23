@@ -1,0 +1,118 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+
+import { BROWSER_CLOCK, startPoller } from "../queue/poller";
+
+import { type HomeAnswer, readBoard } from "./home";
+import { HOME_DATA_PATH } from "./live";
+
+/** How the open board reads itself (the page gives it: config.ts, lib/session.ts). */
+export type Reading = {
+  /** Between two reads while the tab is shown and its reads succeed (HOME_REFRESH_SECONDS). */
+  everyMs: number;
+  /**
+   * After a read that failed, and while the tab is hidden: the slowest the board reads
+   * (HOME_REFRESH_MAX_SECONDS). Also how long a read may take before it is given up.
+   */
+  slowMs: number;
+  /** The sign-in page: a read that ends there means the session is over. */
+  signInPath: string;
+};
+
+/** A board to draw: one where at least one card the board knows answered. */
+function drawable(answer: HomeAnswer | null): HomeAnswer | null {
+  return answer !== null && readBoard(answer).state !== "unreadable" ? answer : null;
+}
+
+/** The handler writes the board as the API typed it; this only tells it from any other JSON. */
+function isBoard(body: unknown): body is HomeAnswer {
+  if (typeof body !== "object" || body === null) return false;
+  return "version" in body && "me" in body && "cards" in body && Array.isArray(body.cards);
+}
+
+/**
+ * What one read brought: the board; "ended" when the read was sent to the sign-in page (the
+ * session is over); null when it failed: the handler's fixed status, any other page (the
+ * panel's "busy" page, when the session could not be renewed just now), or a board no card of
+ * which could be read.
+ */
+async function boardIn(
+  response: Response,
+  signInPath: string,
+): Promise<HomeAnswer | "ended" | null> {
+  if (!response.ok) return null;
+  if (!response.headers.get("Content-Type")?.includes("application/json")) {
+    const { pathname } = new URL(response.url, window.location.href);
+    return pathname === signInPath ? "ended" : null;
+  }
+  const body: unknown = await response.json();
+  return isBoard(body) ? drawable(body) : null;
+}
+
+/**
+ * The home board, kept current in the browser (#778): the board the page read on the server,
+ * then the board as `GET /admin/home/data` answers it. This is the board's only reader, on the
+ * panel's one poller (`queue/poller.ts`): one request at a time, the next one only after the
+ * last has settled, never a second timer (#790 Vault N4). The page is not read again for it.
+ *
+ * - Shown: every `everyMs`. Hidden: every `slowMs`, so the tab's title can say what waits in a
+ *   tab left in the background. Shown again: at once if the last read is older than `everyMs`,
+ *   else when it is, so a tab shown and hidden over and over reads no more often than one
+ *   left open.
+ * - A read that fails (no answer, the handler's 502, a board that cannot be drawn) keeps the
+ *   last board on screen, and the next read comes `slowMs` later, shown or hidden: an API that
+ *   is down is not asked every few seconds. A read with no answer after `slowMs` is given up.
+ * - A read that ends at the sign-in page means the session is over: the page itself is read
+ *   again (`router.refresh()`), and its own check takes the reader to the sign-in.
+ */
+export function useLiveHome(
+  initial: HomeAnswer | null,
+  { everyMs, slowMs, signInPath }: Reading,
+): HomeAnswer | null {
+  const router = useRouter();
+  const [answer, setAnswer] = useState(() => drawable(initial));
+  // Whether the last read failed: the page's own, then each read here.
+  const failed = useRef(answer === null);
+
+  useEffect(() => {
+    let left = false;
+    let request: AbortController | null = null;
+    const slow = Math.max(everyMs, slowMs);
+    const wait = () => (failed.current || document.visibilityState !== "visible" ? slow : everyMs);
+
+    const read = async () => {
+      const mine = new AbortController();
+      request = mine;
+      const deadline = window.setTimeout(() => mine.abort(), slow);
+      let next: Awaited<ReturnType<typeof boardIn>>;
+      try {
+        const response = await fetch(HOME_DATA_PATH, { cache: "no-store", signal: mine.signal });
+        next = await boardIn(response, signInPath);
+      } catch {
+        next = null; // no answer, an answer cut short or given up, or not JSON after all
+      } finally {
+        window.clearTimeout(deadline);
+      }
+      if (left) return;
+      failed.current = next === null || next === "ended";
+      if (next === "ended") router.refresh();
+      else if (next !== null) setAnswer(next);
+      poller.every(wait());
+    };
+
+    // The poller is never told the tab is hidden: a hidden tab reads too, only slower.
+    const poller = startPoller({ read, everyMs: wait(), visible: true, clock: BROWSER_CLOCK });
+    const onVisibility = () => poller.every(wait());
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      left = true;
+      poller.stop();
+      request?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [router, everyMs, slowMs, signInPath]);
+
+  return answer;
+}

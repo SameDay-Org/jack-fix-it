@@ -5,6 +5,16 @@ export type PollerClock = {
   clearTimeout: (id: number) => void;
 };
 
+/**
+ * The browser's own clock. performance.now(), not Date.now(): the wait is not stretched when
+ * the system clock is set back (a time sync, a change by hand).
+ */
+export const BROWSER_CLOCK: PollerClock = {
+  now: () => performance.now(),
+  setTimeout: (run, ms) => window.setTimeout(run, ms),
+  clearTimeout: (id) => window.clearTimeout(id),
+};
+
 export type Poller = {
   /** The page was shown or hidden: a hidden page starts no read. */
   visibility: (visible: boolean) => void;

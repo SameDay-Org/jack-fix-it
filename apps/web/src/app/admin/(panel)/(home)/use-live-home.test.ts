@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// React's act() expects to be told it runs in a test.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const router = vi.hoisted(() => ({ refresh: vi.fn<() => void>() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
+import type { HomeAnswer } from "./home";
+import { answer, card, failed, item } from "./home-test-helpers";
+import { type Reading, useLiveHome } from "./use-live-home";
+
+const EVERY = 10_000;
+const SLOW = 60_000;
+const READING: Reading = { everyMs: EVERY, slowMs: SLOW, signInPath: "/admin/login" };
+
+/** A request the test holds until it answers it: what the reader sent, and its way out. */
+type Held = {
+  answer: (response: Response) => void;
+  fail: (error: Error) => void;
+  signal: AbortSignal;
+};
+const fetchMock = vi.fn<typeof fetch>();
+let held: Held[] = [];
+let root: Root | null = null;
+let host: HTMLDivElement;
+
+/** The board at a version, one ticket waiting. */
+const board = (version: string): HomeAnswer => ({
+  ...answer([card("support_open", { items: [item("t1")] })]),
+  version,
+});
+const data = (version: string) => Response.json(board(version));
+/** A page the read was sent on to, as fetch reports one: its address, and no JSON. */
+function pageAt(path: string): Response {
+  const page = new Response("<!doctype html>", {
+    headers: { "Content-Type": "text/html; charset=utf-8" },
+  });
+  Object.defineProperty(page, "url", { value: `${window.location.origin}${path}` });
+  return page;
+}
+
+function Probe({ initial }: { initial: HomeAnswer | null }) {
+  const shown = useLiveHome(initial, READING);
+  return createElement("p", null, shown ? shown.version : "no board");
+}
+
+const open = (initial: HomeAnswer | null = board("v1")) =>
+  act(async () => root?.render(createElement(Probe, { initial })));
+const leave = () =>
+  act(async () => {
+    root?.unmount();
+    root = null;
+  });
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const reads = () => fetchMock.mock.calls.length;
+const shown = () => host.textContent;
+/** Answers the request in flight, and lets the reader take the answer in. */
+const answerWith = (response: Response) =>
+  act(async () => {
+    held.shift()?.answer(response);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+const failWith = (error: Error) =>
+  act(async () => {
+    held.shift()?.fail(error);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+const visibility = (state: "visible" | "hidden") =>
+  act(async () => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+/** Hidden and shown again, `times` over, 200 ms each time. */
+async function flap(times: number): Promise<void> {
+  for (let turn = 0; turn < times; turn += 1) {
+    await visibility("hidden");
+    await advance(100);
+    await visibility("visible");
+    await advance(100);
+  }
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  held = [];
+  fetchMock.mockImplementation(
+    (_input, init) =>
+      new Promise<Response>((resolve, reject) => {
+        const signal = init?.signal ?? new AbortController().signal;
+        // A request given up fails, as a browser's does.
+        signal.addEventListener("abort", () => reject(new DOMException("given up", "AbortError")));
+        held.push({ answer: resolve, fail: reject, signal });
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  await visibility("visible");
+  host = document.createElement("div");
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await leave();
+  vi.unstubAllGlobals();
+  fetchMock.mockReset();
+  router.refresh.mockReset();
+  vi.useRealTimers();
+});
+
+describe("the open board's reader (#778)", () => {
+  it("reads every 10 s while the tab is shown: one request to the panel's own handler, never the page", async () => {
+    await open();
+    expect(shown()).toBe("v1");
+    await advance(EVERY - 1);
+    expect(reads()).toBe(0);
+    await advance(1);
+    expect(reads()).toBe(1);
+    expect(fetchMock.mock.calls[0]).toEqual([
+      "/admin/home/data",
+      { cache: "no-store", signal: expect.any(AbortSignal) },
+    ]);
+
+    await answerWith(data("v2"));
+    expect(shown()).toBe("v2");
+    await advance(EVERY - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("never starts a read while one is in flight, shown or hidden", async () => {
+    await open();
+    await advance(EVERY);
+    await advance(4 * EVERY);
+    expect(reads()).toBe(1);
+    await answerWith(data("v2"));
+    await advance(EVERY);
+    expect(reads()).toBe(2);
+
+    await visibility("hidden");
+    await advance(SLOW - 1000);
+    expect(reads()).toBe(2);
+  });
+
+  it("hidden: one read per 60 s on the same poller, and the board it brings is taken", async () => {
+    await open();
+    await visibility("hidden");
+    await advance(SLOW - 1);
+    expect(reads()).toBe(0);
+    await advance(1);
+    expect(reads()).toBe(1);
+
+    await answerWith(data("v2"));
+    expect(shown()).toBe("v2");
+    await advance(SLOW - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("shown again: reads at once when the last read is older than 10 s, then every 10 s", async () => {
+    await open();
+    await visibility("hidden");
+    await advance(25_000);
+    expect(reads()).toBe(0);
+
+    await visibility("visible");
+    await advance(0);
+    expect(reads()).toBe(1);
+    await answerWith(data("v2"));
+    await advance(EVERY - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+  });
+
+  it("shown again sooner than 10 s after the last read: waits for the 10 s, never sooner", async () => {
+    await open();
+    await visibility("hidden");
+    await advance(4000);
+    await visibility("visible");
+    await advance(5999);
+    expect(reads()).toBe(0);
+    await advance(1);
+    expect(reads()).toBe(1);
+  });
+
+  it("a tab hidden and shown over and over makes no burst: the reads of a tab left open", async () => {
+    await open();
+    await flap(45); // 9 s
+    expect(reads()).toBe(0);
+    await flap(10); // the read that was due at 10 s, once
+    expect(reads()).toBe(1);
+    await flap(20); // 4 s with its answer held: never a second request
+    expect(reads()).toBe(1);
+
+    await answerWith(data("v2"));
+    await flap(45);
+    expect(reads()).toBe(1);
+    await flap(10);
+    expect(reads()).toBe(2);
+  });
+
+  it.each<[string, () => Response]>([
+    ["the handler's fixed status", () => new Response(null, { status: 502 })],
+    ["a refusal", () => new Response(null, { status: 403 })],
+    ["JSON that is not a board", () => Response.json({ error: { code: "internal" } })],
+    [
+      "a board no card of which could be read",
+      () => Response.json(answer([failed("support_open")])),
+    ],
+    ["the busy page", () => pageAt("/admin/session/busy?next=%2Fadmin%2Fhome%2Fdata")],
+  ])("a failed read (%s) keeps the last board, and the next read is 60 s later", async (_, bad) => {
+    await open();
+    await advance(EVERY);
+    await answerWith(bad());
+    expect(shown()).toBe("v1");
+    await advance(SLOW - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+    expect(router.refresh).not.toHaveBeenCalled();
+
+    // A read that succeeds brings the board and the 10 s back.
+    await answerWith(data("v2"));
+    expect(shown()).toBe("v2");
+    await advance(EVERY);
+    expect(reads()).toBe(3);
+  });
+
+  it("a read with no answer at all keeps the last board, and backs off the same", async () => {
+    await open();
+    await advance(EVERY);
+    await failWith(new TypeError("Failed to fetch"));
+    expect(shown()).toBe("v1");
+    await advance(SLOW - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+  });
+
+  it("gives up a read that has no answer after 60 s, then reads again 60 s later", async () => {
+    await open();
+    await advance(EVERY);
+    const signal = held[0]?.signal;
+    await advance(SLOW - 1);
+    expect(signal?.aborted).toBe(false);
+    await advance(1);
+    expect(signal?.aborted).toBe(true);
+    expect(shown()).toBe("v1");
+
+    await advance(SLOW - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+  });
+
+  it("with no board yet (the page's own read failed): reads 60 s later, and shows the board by itself", async () => {
+    for (const none of [null, answer([failed("support_open")])]) {
+      await open(none);
+      expect(shown()).toBe("no board");
+      await advance(SLOW - 1);
+      expect(reads()).toBe(0);
+      await advance(1);
+      expect(reads()).toBe(1);
+
+      await answerWith(data("v5"));
+      expect(shown()).toBe("v5");
+      await advance(EVERY);
+      expect(reads()).toBe(2);
+
+      await leave();
+      fetchMock.mockClear();
+      held = [];
+      root = createRoot(host);
+    }
+  });
+
+  it("a read sent to the sign-in page means the session is over: the page is read again, once", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(pageAt("/admin/login?next=%2Fadmin%2Fhome%2Fdata"));
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+    expect(shown()).toBe("v1");
+    // If the page stays (the sign-in was still good), the reader goes on, slowly.
+    await advance(SLOW - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops when the page is left: the request in flight is given up, and nothing reads again", async () => {
+    await open();
+    await advance(EVERY);
+    const signal = held[0]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    await leave();
+    expect(signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await visibility("hidden");
+    await visibility("visible");
+    await advance(10 * SLOW);
+    expect(reads()).toBe(1);
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("left while it waits for the next read: no timer is left behind", async () => {
+    await open();
+    await advance(EVERY / 2);
+    await leave();
+    expect(vi.getTimerCount()).toBe(0);
+    await advance(10 * SLOW);
+    expect(reads()).toBe(0);
+  });
+});
