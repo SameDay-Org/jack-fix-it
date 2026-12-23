@@ -28,6 +28,11 @@ let next: (() => Response)[] = [];
 let root: Root;
 let host: HTMLDivElement;
 
+/** Each test's boards have times of their own (a millisecond apart): the reader remembers arrivals. */
+let test = 0;
+/** When a board says it was read: `later` seconds after the test's own start. */
+const readAt = (later: number) => new Date(NOW.getTime() + test + later * 1000).toISOString();
+
 /** The top bar's side of `PanelUpdated`: when the board says it was read. */
 function Updated() {
   return createElement("time", null, useShellSlots().updatedAt ?? "never");
@@ -49,7 +54,7 @@ function board(version: string, pros: string[], requests: string[] = [], later =
       { claimed_open: pros.length },
     ),
     version,
-    generated_at: new Date(NOW.getTime() + later * 1000).toISOString(),
+    generated_at: readAt(later),
   };
 }
 
@@ -91,6 +96,7 @@ const rows = (key: string) =>
 
 beforeEach(async () => {
   vi.useFakeTimers();
+  test += 1;
   next = [];
   fetchMock.mockImplementation(async () => {
     const response = next.shift();
@@ -118,7 +124,7 @@ describe("the open home board (#778)", () => {
     expect(rows("pros_pending")).toHaveLength(1);
     expect(text()).toContain("1 thing needs you.");
     expect(document.title).toBe(`(1) ${PLAIN}`);
-    expect(host.querySelector("time")?.textContent).toBe(NOW.toISOString());
+    expect(host.querySelector("time")?.textContent).toBe(readAt(0));
 
     await read(EVERY, () => Response.json(board("v2", ["Ana", "Luis"], ["Doral"], 10)));
     expect(rows("pros_pending")).toHaveLength(2);
@@ -126,9 +132,7 @@ describe("the open home board (#778)", () => {
     expect(rows("requests_waiting").join(" ")).toContain("Request in Doral");
     expect(text()).toContain("3 things need you.");
     expect(document.title).toBe(`(3) ${PLAIN}`);
-    expect(host.querySelector("time")?.textContent).toBe(
-      new Date(NOW.getTime() + 10_000).toISOString(),
-    );
+    expect(host.querySelector("time")?.textContent).toBe(readAt(10));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(router.refresh).not.toHaveBeenCalled();
   });

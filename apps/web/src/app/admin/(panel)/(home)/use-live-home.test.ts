@@ -28,11 +28,13 @@ let held: Held[] = [];
 let root: Root | null = null;
 let host: HTMLDivElement;
 
+/** Each test's boards have times of their own: the reader remembers when a board first arrived. */
+let epoch = NOW.getTime();
 /** The board at a version, one ticket waiting, read `later` seconds on. */
 const board = (version: string, later = 0): HomeAnswer => ({
   ...answer([card("support_open", { items: [item("t1")] })]),
   version,
-  generated_at: new Date(NOW.getTime() + later * 1000).toISOString(),
+  generated_at: new Date(epoch + later * 1000).toISOString(),
 });
 const data = (version: string) => Response.json(board(version));
 /** A page the read was sent on to, as fetch reports one: its address, and no JSON. */
@@ -87,6 +89,7 @@ async function flap(times: number): Promise<void> {
 
 beforeEach(async () => {
   vi.useFakeTimers();
+  epoch += 3_600_000;
   held = [];
   fetchMock.mockImplementation(
     (_input, init) =>
@@ -336,6 +339,42 @@ describe("the open board's reader (#778)", () => {
     await open(null);
     expect(shown()).toBe("v1");
     await advance(SLOW - 1);
+    expect(reads()).toBe(0);
+    await advance(1);
+    expect(reads()).toBe(1);
+  });
+
+  it("brought back by the browser's Back as it first arrived: that old board is read again at once", async () => {
+    const first = board("v1");
+    await open(first);
+    await advance(EVERY);
+    await answerWith(data("v2"));
+    await leave();
+    await advance(5 * 60_000);
+
+    // The same board the page brought five minutes ago, not the one the reader had last.
+    root = createRoot(host);
+    await open(first);
+    expect(shown()).toBe("v1");
+    await advance(0);
+    expect(reads()).toBe(2);
+    await answerWith(Response.json(board("v3", 310)));
+    expect(shown()).toBe("v3");
+    await advance(EVERY - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+  });
+
+  it("brought back within the 10 s of its arrival: the read comes when the 10 s are over", async () => {
+    const first = board("v1");
+    await open(first);
+    await advance(3000);
+    await leave();
+    await advance(2000);
+    root = createRoot(host);
+    await open(first);
+    await advance(4999);
     expect(reads()).toBe(0);
     await advance(1);
     expect(reads()).toBe(1);

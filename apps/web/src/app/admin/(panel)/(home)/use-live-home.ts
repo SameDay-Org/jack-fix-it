@@ -51,6 +51,24 @@ async function boardIn(
   return isBoard(body) ? drawable(body) : null;
 }
 
+/**
+ * When each board the page handed over first reached this tab, on the poller's clock, by the
+ * board's own time stamp (no board is kept). The browser's Back brings the page back as it
+ * first arrived, however long ago: the reader must not take that board for one just read.
+ */
+const arrivals = new Map<string, number>();
+const ARRIVALS_KEPT = 20;
+
+function arrivedAt(board: HomeAnswer | null, now: number): number {
+  if (board === null) return now;
+  const known = arrivals.get(board.generated_at);
+  if (known !== undefined) return known;
+  arrivals.set(board.generated_at, now);
+  const oldest = arrivals.keys().next();
+  if (arrivals.size > ARRIVALS_KEPT && !oldest.done) arrivals.delete(oldest.value);
+  return now;
+}
+
 /** The later of two boards by the API's own clock: an answer that lands late changes nothing. */
 function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
   return last !== null && Date.parse(last.generated_at) > Date.parse(next.generated_at)
@@ -76,6 +94,8 @@ function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
  * - When the page is read again (the error state's "Try again", the Home link, a change of
  *   language), its board is a read like any other: it is taken, and the reader starts over
  *   from it, a whole interval before its next read.
+ * - When the browser's Back brings the page back as it first arrived, that board is as old as
+ *   its first arrival: the first read is counted from then, so it comes at once.
  */
 export function useLiveHome(
   initial: HomeAnswer | null,
@@ -93,7 +113,8 @@ export function useLiveHome(
 
   useEffect(() => {
     // The reader starts (over) from the page's own read: a whole interval before its next one.
-    let failed = drawable(initial) === null;
+    const given = drawable(initial);
+    let failed = given === null;
     let left = false;
     let request: AbortController | null = null;
     const slow = Math.max(everyMs, slowMs);
@@ -120,7 +141,13 @@ export function useLiveHome(
     };
 
     // The poller is never told the tab is hidden: a hidden tab reads too, only slower.
-    const poller = startPoller({ read, everyMs: wait(), visible: true, clock: BROWSER_CLOCK });
+    const poller = startPoller({
+      read,
+      everyMs: wait(),
+      visible: true,
+      clock: BROWSER_CLOCK,
+      readAt: arrivedAt(given, BROWSER_CLOCK.now()),
+    });
     const onVisibility = () => poller.every(wait());
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
