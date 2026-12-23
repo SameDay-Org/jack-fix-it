@@ -2,10 +2,21 @@ import uuid
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import CompoundSelect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.staff.models import StaffInvite
+
+
+def _never_accepted(user_ids: Collection[uuid.UUID] | None = None) -> CompoundSelect[uuid.UUID]:
+    """The ids of the accounts that were invited and never accepted an invite, among `user_ids`
+    (every account when None): the invited ones less those with an accepted invite."""
+    invited = select(StaffInvite.user_id)
+    accepted = select(StaffInvite.user_id).where(StaffInvite.accepted_at.is_not(None))
+    if user_ids is not None:
+        invited = invited.where(StaffInvite.user_id.in_(user_ids))
+        accepted = accepted.where(StaffInvite.user_id.in_(user_ids))
+    return invited.except_(accepted)
 
 
 class StaffInviteRepository:
@@ -120,8 +131,10 @@ class StaffInviteRepository:
         accepted one is not among them."""
         if not user_ids:
             return set()
-        invited = select(StaffInvite.user_id).where(StaffInvite.user_id.in_(user_ids))
-        accepted = select(StaffInvite.user_id).where(
-            StaffInvite.user_id.in_(user_ids), StaffInvite.accepted_at.is_not(None)
-        )
-        return set((await self._session.scalars(invited.except_(accepted))).all())
+        return set((await self._session.scalars(_never_accepted(user_ids))).all())
+
+    @staticmethod
+    def never_accepted_ids() -> CompoundSelect[uuid.UUID]:
+        """`never_accepted` over every account, as a statement for another module's query
+        (#736: the support chat's badge counts in one statement)."""
+        return _never_accepted()
