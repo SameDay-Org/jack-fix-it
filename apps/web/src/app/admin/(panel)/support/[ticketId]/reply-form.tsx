@@ -24,8 +24,10 @@ export type ReplyFormText = {
   errors: Record<ReplyError, string>;
 };
 
+// Two to six lines of text, plus the padding and border around them (6.5 spacing steps): in
+// steps, not rem, so the field grows with the page from 1440 px as its text does.
 const FIELD =
-  "field-sizing-content max-h-[calc(6lh+1.625rem)] min-h-[calc(2lh+1.625rem)] w-full resize-none rounded-md border border-gray-500/30 bg-white px-4 py-3 text-base text-navy-900 outline-none focus-visible:border-green-700 focus-visible:ring-2 focus-visible:ring-green-700/30 aria-invalid:border-danger";
+  "field-sizing-content max-h-[calc(6lh+--spacing(6.5))] min-h-[calc(2lh+--spacing(6.5))] w-full resize-none rounded-md border border-gray-500/30 bg-white px-4 py-3 text-base text-navy-900 outline-none focus-visible:border-green-700 focus-visible:ring-2 focus-visible:ring-green-700/30 aria-invalid:border-danger";
 
 type ReplyFormProps = {
   ticketId: string;
