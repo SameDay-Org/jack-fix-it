@@ -24,7 +24,7 @@ from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import OperatorNotAdminError
 from app.modules.auth.models import RefreshToken
-from app.modules.staff.models import StaffInvite
+from app.modules.staff.models import StaffInvite, StaffPermission
 from app.modules.users.models import User
 from app.modules.users.types import UserRole, UserStatus
 from app.observability import JsonFormatter
@@ -761,6 +761,7 @@ async def test_the_team_list(
         "status",
         "created_at",
         "invite",
+        "permissions",
     }
     created_at = [member["created_at"] for member in response.json()["staff"]]
     assert created_at == sorted(created_at)
@@ -846,6 +847,9 @@ async def committed_admin(
             agents = select(User.id).where(User.email.like("%.721.concurrent@example.com"))
             await session.execute(delete(RefreshToken).where(RefreshToken.user_id.in_(agents)))
             await session.execute(delete(StaffInvite).where(StaffInvite.user_id.in_(agents)))
+            await session.execute(
+                delete(StaffPermission).where(StaffPermission.user_id.in_(agents))
+            )
             await session.execute(delete(User).where(User.id.in_(agents)))
             await session.execute(delete(AuditLog).where(AuditLog.actor_user_id == admin_id))
             await session.execute(delete(User).where(User.id == admin_id))

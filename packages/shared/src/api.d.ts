@@ -2047,6 +2047,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/agents/{user_id}/permissions/{permission}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn one of an agent's permissions on or off
+         * @description Sets the permission to `granted` for this agent, audited (`staff.set_permission`, with
+         *     the agent's sorted permission set before and after). Asking for the state the agent is
+         *     already in changes nothing and writes nothing. The new state is in force on the agent's
+         *     next request: permissions are read from the database every time.
+         */
+        put: operations["set_agent_permission_v1_admin_agents__user_id__permissions__permission__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My role and permissions
+         * @description The caller's id, role (`agent` or `admin`) and permissions, sorted by name: every
+         *     permission for an admin, the stored ones for an agent. The panel shows its menus by it;
+         *     the server checks the permission again on every route.
+         */
+        get: operations["staff_me_v1_admin_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff-invites/accept": {
         parameters: {
             query?: never;
@@ -5660,6 +5705,19 @@ export interface components {
              */
             percent: number;
         };
+        /**
+         * Permission
+         * @enum {string}
+         */
+        Permission: "approve_pros" | "review_documents" | "resolve_disputes" | "financial_actions" | "edit_pro_fee" | "manage_requests" | "support_chat";
+        /**
+         * PermissionSetIn
+         * @description Turn one permission on or off (#723).
+         */
+        PermissionSetIn: {
+            /** Granted */
+            granted: boolean;
+        };
         /** PhoneSendRequest */
         PhoneSendRequest: {
             /**
@@ -7907,6 +7965,27 @@ export interface components {
             staff: components["schemas"]["StaffMemberOut"][];
         };
         /**
+         * StaffMeOut
+         * @description Who is asking and what they may do, for the panel's menus (#723).
+         */
+        StaffMeOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "agent" | "admin";
+            /**
+             * Permissions
+             * @description Sorted by name; every permission for an admin. Read from the database on every call.
+             */
+            permissions: components["schemas"]["Permission"][];
+        };
+        /**
          * StaffMemberOut
          * @description An active agent or admin, as the panel's assignee pickers list them (#82): no contact.
          */
@@ -8741,6 +8820,11 @@ export interface components {
             created_at: string;
             /** @description The latest invite, or null for an account that never had one. */
             invite: components["schemas"]["InviteOut"] | null;
+            /**
+             * Permissions
+             * @description What the account may do in the panel, sorted by name: an agent's stored permissions (#723), every permission for an admin.
+             */
+            permissions: components["schemas"]["Permission"][];
         };
         /** TermsAcceptanceIn */
         TermsAcceptanceIn: {
@@ -15645,6 +15729,116 @@ export interface operations {
                 };
             };
             /** @description validation_error: a reason that is empty or longer than 500 characters, or any other field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_agent_permission_v1_admin_agents__user_id__permissions__permission__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+                permission: components["schemas"]["Permission"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PermissionSetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent with this id (an admin is not one). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a permission that does not exist, a body without `granted`, or any other field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_me_v1_admin_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMeOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only staff. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
             422: {
                 headers: {
                     [name: string]: unknown;

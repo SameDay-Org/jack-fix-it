@@ -1,10 +1,11 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CHAR, CheckConstraint, DateTime, ForeignKey, Index, text
+from sqlalchemy import CHAR, CheckConstraint, DateTime, ForeignKey, Index, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db import Base, IdTimestampsMixin
+from app.db import Base, IdTimestampsMixin, str_enum
+from app.modules.staff.types import Permission
 
 # One open invite per agent (#721): the index decides between two sends racing for one agent.
 OPEN_INVITE_INDEX = "uq_staff_invites_open_user"
@@ -39,3 +40,17 @@ class StaffInvite(IdTimestampsMixin, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StaffPermission(IdTimestampsMixin, Base):
+    """One permission an agent has (#723): the row IS the grant, and taking it away deletes it
+    (the audit log keeps the history). An admin has every permission and needs no row. Read from
+    the database on every use, never cached. No personal data lives here."""
+
+    __tablename__ = "staff_permissions"
+    __table_args__ = (UniqueConstraint("user_id", "permission"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    permission: Mapped[Permission] = mapped_column(str_enum(Permission, "permission"))
+    # The admin who turned it on; NULL for a default (a new agent's, or the migration's).
+    granted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
