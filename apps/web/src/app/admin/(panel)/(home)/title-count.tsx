@@ -4,8 +4,7 @@ import { useEffect, useRef } from "react";
 
 import { prefersReducedMotion } from "@/components/panel/count";
 
-/** How long the count is off the tab's title when it blinks. */
-export const BLINK_MS = 1000;
+import { BLINK_MS } from "./live";
 
 /** What this wrote in the tab last, and the last version of the board it showed. */
 type Own = { wrote: string | null; version: string | null };
@@ -57,8 +56,8 @@ export function TitleCount({
     // A read that failed (null) is not a version: the board that comes back is compared with
     // the last one that was shown.
     if (version !== null) mine.version = version;
-    const blinks =
-      news && wanted !== title && document.visibilityState === "hidden" && !prefersReducedMotion();
+    // The title is not CSS: the kit's own check stands in for panel.css's Reduce Motion rule.
+    const blinks = news && document.visibilityState === "hidden" && !prefersReducedMotion();
     // What the tab says now: during a blink, the plain title for a second.
     let text = blinks ? title : wanted;
     const put = () => write(text, title, mine);

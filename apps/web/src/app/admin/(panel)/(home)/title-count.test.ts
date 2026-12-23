@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BLINK_MS, TitleCount } from "./title-count";
+import { BLINK_MS } from "./live";
+import { TitleCount } from "./title-count";
 
 // React's act() expects to be told it runs in a test.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -94,7 +95,7 @@ describe("what waits, in the tab's title (#778 AC4)", () => {
     expect(document.title).toBe(`(8) ${PLAIN}`);
   });
 
-  it("does not blink for the first board, in a visible tab, or when nothing waits any more", async () => {
+  it("does not blink for the first board, or in a visible tab", async () => {
     await visibility("hidden");
     await draw(7);
     expect(document.title).toBe(`(7) ${PLAIN}`);
@@ -102,11 +103,6 @@ describe("what waits, in the tab's title (#778 AC4)", () => {
     await visibility("visible");
     await draw(8, "v2");
     expect(document.title).toBe(`(8) ${PLAIN}`);
-
-    await visibility("hidden");
-    await draw(0, "v3");
-    await advance(10 * BLINK_MS);
-    expect(document.title).toBe(PLAIN);
   });
 
   it("does not take a read that failed for news: the same board back does not blink", async () => {

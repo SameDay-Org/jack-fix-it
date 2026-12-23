@@ -3,9 +3,12 @@
  * browser's part of the board takes them as they are.
  */
 
+/** How long the count is off the tab's title when it blinks. */
+export const BLINK_MS = 1000;
+
 /**
- * The order the cards are drawn in. While the reader is on a card (`held`: the pointer over
- * one, or the focus inside one) the cards already on screen keep their places, so nothing moves
+ * The order the cards are drawn in. While the reader is on the cards (`held`: the pointer over
+ * them, or the focus inside one) the cards already on screen keep their places, so nothing moves
  * under the cursor: a card that left is gone, a new one joins at the end. Otherwise it is the
  * order the board wants.
  */

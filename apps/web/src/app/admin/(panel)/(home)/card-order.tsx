@@ -9,17 +9,20 @@ export type CardSlot = { id: string; node: ReactNode };
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, at) => id === b[at]);
 
-/** Whether the pointer is on a card, not in the room between two of them or off the board. */
-function onCard(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-card]") !== null;
-}
+/** Whether `target` is the cards' own box or something in it. */
+const inside = (board: Element, target: EventTarget | null) =>
+  target instanceof Node && board.contains(target);
 
 /**
  * The board's cards in the order the page asks for (the urgent ones first), except that the
- * order on screen holds while the reader is on a card: the pointer over one, or the focus
- * inside one. A card never moves under the cursor, or away from the key about to open it (#778
- * AC3); the new order is drawn once the reader has left the cards. The cards come drawn from
- * the page: this only places them, in the document's order, so Tab follows what is seen.
+ * order on screen holds while the reader is on the cards (#778 AC3):
+ * - the pointer is over one, or in the room between two, on its way to the next (a card must
+ *   not jump away just before the pointer reaches it);
+ * - or the focus is inside one and the browser shows it: a key put it there. A click leaves the
+ *   focus on a row too (Ctrl+click opens it in another tab), with no ring: that one holds
+ *   nothing, or the board would keep its order until the next click somewhere else.
+ * The new order is drawn once the reader has left the cards. The cards come drawn from the
+ * page: this only places them, in the document's order, so Tab follows what is seen.
  */
 export function CardOrder({ cards, className }: { cards: readonly CardSlot[]; className: string }) {
   const wanted = cards.map((card) => card.id);
@@ -43,13 +46,17 @@ export function CardOrder({ cards, className }: { cards: readonly CardSlot[]; cl
     <div
       ref={grid}
       className={className}
-      onPointerOver={(event) => setOver(onCard(event.target))}
+      onPointerOver={() => setOver(true)}
       onPointerOut={(event) => {
-        if (!onCard(event.relatedTarget)) setOver(false);
+        if (!inside(event.currentTarget, event.relatedTarget)) setOver(false);
       }}
-      onFocus={() => setWithin(true)}
+      onFocus={(event) => setWithin(event.target.matches(":focus-visible"))}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setWithin(false);
+        const board = event.currentTarget;
+        // The focus went to another card, or the window lost it and the reader's place is
+        // still here (the document's focus has not moved): the hold goes on.
+        if (inside(board, event.relatedTarget) || inside(board, document.activeElement)) return;
+        setWithin(false);
       }}
     >
       {order.map((id) => (
