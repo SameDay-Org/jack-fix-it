@@ -788,6 +788,7 @@
     "total": "Total {{total}}",
     "breakdown": "{{price}} más {{tax}} de impuestos",
     "summaryAnnouncement": "Total {{total}}. Abriendo el pago.",
+    "cardFirstAnnouncement": "Primero, agrega una tarjeta. Después confirmarás el pago.",
     "notAvailable": "Este presupuesto no se puede pagar ahora. Tus presupuestos están al día.",
     "confirming": {
       "title": "Confirmando tu pago…",
@@ -833,6 +834,22 @@
       "sheetUnavailable": {
         "title": "No pudimos abrir el pago",
         "body": "Inténtalo de nuevo en un momento."
+      },
+      "walletUnknown": {
+        "title": "No pudimos comprobar tus tarjetas guardadas",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
+      },
+      "cardUnavailable": {
+        "title": "No pudimos abrir el formulario de la tarjeta",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo en un momento."
+      },
+      "cardFailed": {
+        "title": "Tu tarjeta no se guardó",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo o usa otra tarjeta."
+      },
+      "cardTimeout": {
+        "title": "Guardar tu tarjeta tardó demasiado",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
       }
     }
   },

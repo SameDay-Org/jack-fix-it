@@ -7,7 +7,17 @@ import { AcceptQuoteSheet } from "@/features/quotes/AcceptQuoteSheet";
 import { QuoteCompareScreen } from "@/features/quotes/QuoteCompareScreen";
 import type { CustomerQuote, CustomerQuoteList } from "@/features/quotes/useRequestQuotes";
 
+import type { SavedCard, Wallet } from "../../payment-methods/cards";
+import {
+  DEFAULT_PATH,
+  NEW,
+  SETUP,
+  SETUP_PATH,
+  VISA,
+  WALLET_PATH,
+} from "../../payment-methods/__tests__/helpers";
 import { navigation, NOW, quote } from "../../quotes/__tests__/helpers";
+import type { SetupIntentOut } from "../paymentSheet";
 import { paymentStore, type PaymentSheetOut } from "../paymentStore";
 import type { CustomerJob } from "../useRequestJob";
 
@@ -71,20 +81,36 @@ export const api = {
   job: (() => Promise.reject(notFound())) as Answer<CustomerJob>,
   accept: (() => Promise.resolve(ACCEPTED)) as Answer<CustomerQuote>,
   payment: (() => Promise.resolve(SHEET)) as Answer<PaymentSheetOut>,
+  // The wallet (#565). A card is saved unless a test says otherwise: the payment as it always was.
+  wallet: (() => Promise.resolve([VISA])) as Answer<Wallet>,
+  setup: (() => Promise.resolve(SETUP)) as Answer<SetupIntentOut>,
+  makeDefault: (() => Promise.resolve({ ...NEW, is_default: true })) as Answer<SavedCard>,
 };
+
+/** The wallet's answers as a suite starts each test with: one saved card, and an add that works. */
+export function resetWalletApi(): void {
+  api.wallet = () => Promise.resolve([VISA]);
+  api.setup = () => Promise.resolve(SETUP);
+  api.makeDefault = () => Promise.resolve({ ...NEW, is_default: true });
+}
 
 /** Routes the mocked `apiGet` and `apiPost` to `api`'s answers by path. */
 export function routeApi(): void {
   jest
     .mocked(apiGet)
     .mockReset()
-    .mockImplementation(((path: string) =>
-      path === JOB_PATH ? api.job() : api.quotes()) as unknown as typeof apiGet);
+    .mockImplementation(((path: string) => {
+      if (path === JOB_PATH) return api.job();
+      return path === WALLET_PATH ? api.wallet() : api.quotes();
+    }) as unknown as typeof apiGet);
   jest
     .mocked(apiPost)
     .mockReset()
-    .mockImplementation(((path: string) =>
-      path === PAYMENT_PATH ? api.payment() : api.accept()) as unknown as typeof apiPost);
+    .mockImplementation(((path: string) => {
+      if (path === PAYMENT_PATH) return api.payment();
+      if (path === SETUP_PATH) return api.setup();
+      return path === DEFAULT_PATH ? api.makeDefault() : api.accept();
+    }) as unknown as typeof apiPost);
 }
 
 export const callsTo = (mock: jest.Mock | typeof apiGet | typeof apiPost, path: string) =>
