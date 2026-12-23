@@ -227,6 +227,22 @@ describe("a start the API refuses", () => {
     expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
   });
 
+  it("after a start that failed, Start sends again: the form is not left locked", async () => {
+    postAnswers(new ApiError(429, "rate_limited"));
+    await openForm();
+    await type("Payout question");
+    await start();
+    await waitFor(() => expect(toast()).not.toBeNull());
+
+    postAnswers(WAITING);
+    await start();
+
+    expect(mockApiPost).toHaveBeenCalledTimes(2);
+    expect(
+      await screen.findByLabelText("Payout question, Waiting for the team, Today"),
+    ).toBeTruthy();
+  });
+
   it("anything else is a toast that names nothing of the API's", async () => {
     postAnswers(new ApiError(500, "internal_error"));
     await openForm();
