@@ -88,6 +88,22 @@ export function readSession(): ReturnType<typeof useSession> {
   return { status, user, cleanupPending, restoreFailure, onboardingUserId };
 }
 
+/**
+ * Whether a session is stored on the device and not signed in (#769): a start did not restore it,
+ * whatever kept it from that (no answer, a 429, an intent that cannot be read, a refusal that
+ * ended nothing), so it is not known to be over. One whose sign-out could not delete its token
+ * (`cleanupPending`) is over. A store that cannot be read counts as holding one. Nothing of the
+ * token leaves this module.
+ */
+export async function keepsUnrestoredSession(): Promise<boolean> {
+  const { status, cleanupPending } = sessionStore.getState();
+  if (status === "signedIn" || cleanupPending) return false;
+  return refreshTokenStorage.read().then(
+    (token) => token !== null,
+    () => true,
+  );
+}
+
 let queryClient: QueryClient | null = null;
 
 /** Lets a sign-out drop every cached server response. Called once by the root layout. */

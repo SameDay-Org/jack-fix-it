@@ -31,6 +31,7 @@ export {
   endOnboarding,
   isCurrentGeneration,
   isLeavingGeneration,
+  keepsUnrestoredSession,
   login,
   logout,
   onSignOut,

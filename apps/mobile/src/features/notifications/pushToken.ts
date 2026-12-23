@@ -9,11 +9,12 @@ import {
   beforeSignOut,
   isCurrentGeneration,
   isLeavingGeneration,
+  keepsUnrestoredSession,
   onSignOut,
   readSession,
   sessionGeneration,
 } from "@/api";
-import { pushTokenStorage, type StoredPushToken } from "@/api/tokenStorage";
+import { pushTokenOwnerStorage, pushTokenStorage, type StoredPushToken } from "@/api/tokenStorage";
 
 import { notificationsConfig } from "./config";
 import { receivesPushes } from "./eligibility";
@@ -69,8 +70,11 @@ type DevicePlatform = "ios" | "android";
 //   so it is on the device before the logout can end, whatever the push queue holds. Every write
 //   decides it from what the device holds (`keepsMark`). It goes once nothing is owed or retired,
 //   and as soon as the signed-in session's own PUT of the token is answered (that session holds
-//   it now). The start and the registration release only what no session on the device can hold
-//   (`releasable`): never the token of a signed-in account, which its own logout removes.
+//   it now). The start and the registration release the record's own token only when no session
+//   on the device claims it (`claimedOnDevice`): never an account's own token, which its own
+//   logout removes, nor one a stored session may hold.
+// Whose the token is lives next to the record (`pushTokenOwnerStorage`): the account whose PUT of
+// it last left this device, written before that PUT goes out.
 // So whatever ends a session (a logout cut off by its bound, an expired refresh token, the process
 // killed at any step), an account may still hold a token only while the record says so, and it
 // comes off at the next start. Here: what the last read or write that succeeded established.
@@ -238,12 +242,12 @@ const pinnedTo = (startedIn: number, cleanup: boolean) =>
   ({ auth: true, generation: startedIn, signOutCleanup: cleanup }) as const;
 
 /**
- * Registers `token` for the session's account. Recorded first, on the device, as owed and
- * unanswered: from that write on this account may hold the token, whatever becomes of the request
- * (a mark that cannot be written stops it). The server's answer clears `unanswered`, unless an
- * earlier PUT of the token (`earlier`) is still without its own: this answer says nothing about
- * when that one lands. It always clears the mark (`keepsMark`, #769): the token is on this
- * session's account. `cleanup`: the logout's removal (`pinnedTo`).
+ * Registers `token` for the session's account. Recorded first, on the device, as this account's
+ * (`pushTokenOwnerStorage`, #769), then as owed and unanswered: from those writes on this account
+ * may hold the token, whatever becomes of the request (a write that fails stops it). The server's
+ * answer clears `unanswered`, unless an earlier PUT of the token (`earlier`) is still without its
+ * own: this answer says nothing about when that one lands. It always clears the mark (`keepsMark`,
+ * #769): the token is on this session's account. `cleanup`: the logout's removal (`pinnedTo`).
  */
 async function put(
   token: string,
@@ -252,6 +256,8 @@ async function put(
   earlier: boolean,
   cleanup: boolean,
 ): Promise<void> {
+  const account = isCurrentGeneration(startedIn) ? (readSession().user?.id ?? null) : null;
+  await pushTokenOwnerStorage.write({ token, account }).catch(stateFailure);
   await remember(recordOf(token, true, true, (await lastSent())?.retired), startedIn);
   await apiPut("/v1/devices", { expo_push_token: token, platform }, pinnedTo(startedIn, cleanup));
   registered = { token, generation: startedIn };
@@ -332,22 +338,32 @@ async function removeRetired(
 }
 
 /**
- * Whether no session on the device can hold the record's own token (#769), as the session is now:
- * none is signed in, or the one signed in gets no pushes (the API refuses its devices). One that
- * a start could not restore (offline) is still the device's, and the next start restores it.
+ * Whether a session on the device claims the record's own `token` (#769): the one rule of whether
+ * a session-free release may take it. Decided by whose the token is and whose session is on the
+ * device, never by why a session is or is not signed in:
+ * - a signed-in account that gets pushes and is in the app claims it, whoever's it is: its
+ *   registration or its settle runs next and moves the token onto it;
+ * - one in its sign-up flow (the app's hooks are not mounted) or one that gets no pushes claims
+ *   only its own token: the one `pushTokenOwnerStorage` names it for, or one whose owner the
+ *   device does not know (no entry, none to read, or one written for another token);
+ * - with none signed in, a session still stored on the device claims it, whatever kept the start
+ *   from restoring it: whose that session is is not known before it is restored;
+ * - with no session stored, nothing does.
  */
-function releasable(): boolean {
-  const { status, user, restoreFailure } = readSession();
-  if (status === "signedIn") return user !== null && !receivesPushes(user.role);
-  return restoreFailure !== "offline";
+async function claimedOnDevice(token: string): Promise<boolean> {
+  const { status, user, onboardingUserId } = readSession();
+  if (status !== "signedIn" || user === null) return keepsUnrestoredSession();
+  if (receivesPushes(user.role) && onboardingUserId !== user.id) return true;
+  const owner = await pushTokenOwnerStorage.read().catch(() => null);
+  return owner?.token !== token || owner.account === user.id;
 }
 
 /**
  * Takes off, without a session, the tokens an account that left may hold (the record's
  * `toRemove`, #769): `POST /v1/devices/unregister`, where holding the token is the credential.
- * Retired ones first (no session holds them), then the owed one, only while no session on the
- * device can hold it (`releasable`): a signed-in account's own token is moved by its registration
- * and removed by its logout, never taken off at a start. Each leaves the record once the server
+ * Retired ones first (no session holds them), then the owed one, only when no session on the
+ * device claims it (`claimedOnDevice`): an account's own token is removed by its own logout, and
+ * one a registration will move is left to it. Each leaves the record once the server
  * confirms. A token whose PUT is unanswered stays owed, and marked: that PUT can still land after
  * this removal, so every signed-out start takes it off again, until a session's own PUT of it is
  * answered. Rejects at the first failure: the rest stay marked, for the next try.
@@ -355,7 +371,7 @@ function releasable(): boolean {
 async function releaseLeftBehind(): Promise<void> {
   const last = await lastSent();
   if (!last?.toRemove) return;
-  const owed = last.owed && releasable() ? [last.token] : [];
+  const owed = last.owed && !(await claimedOnDevice(last.token)) ? [last.token] : [];
   for (const token of [...(last.retired ?? []), ...owed]) {
     await apiPost("/v1/devices/unregister", { expo_push_token: token });
     const now = await lastSent();
@@ -368,7 +384,7 @@ async function releaseLeftBehind(): Promise<void> {
 
 /**
  * `releaseLeftBehind` before a registration (or a settle) of the signed-in account: the retired
- * tokens, and the owed one only for an account that gets no pushes. A failure to reach the server
+ * tokens (the owed one is this account's to move, `claimedOnDevice`). A failure to reach the server
  * does not hold the registration back: moving the owed token onto the signed-in account takes it
  * off the one that signed out, and its answer clears the mark. A record that cannot be read or
  * written stops it.

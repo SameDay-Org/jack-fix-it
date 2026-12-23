@@ -13,6 +13,9 @@ const DISMISSED = "1";
 // The push token this device last sent the API, and whether an account may still hold it after a
 // removal that never completed (#334). The device's, not an account's: it stays across sign-outs.
 const PUSH_TOKEN_KEY = "jackfixit.notifications.pushToken";
+// The account whose PUT of the push token last left this device (#769): the token is that
+// account's, until another one registers it. An account id, not a secret.
+const PUSH_TOKEN_OWNER_KEY = "jackfixit.notifications.pushTokenOwner";
 // The saved language of the account signed in on this device (#378), for the next launch to start
 // in. Not a secret, and an account's: it is removed once nobody is signed in.
 const LANGUAGE_HINT_KEY = "jackfixit.session.languageHint";
@@ -300,4 +303,38 @@ export const pushTokenStorage = {
       await SecureStore.setItemAsync(PUSH_TOKEN_KEY, value, WRITE_OPTIONS);
       return parsePushToken(value);
     }),
+};
+
+/**
+ * Whose the push token is (#769): the account whose PUT of `token` last left this device, or
+ * null when that account was not known. It says nothing of another token. Its own entry, next to
+ * the record.
+ */
+export type PushTokenOwner = { token: string; account: string | null };
+
+/**
+ * The push token's owner. Nothing here is logged. An entry that cannot be parsed counts as none;
+ * a read or a write that fails rejects, for the caller to decide.
+ */
+export const pushTokenOwnerStorage = {
+  read: (): Promise<PushTokenOwner | null> =>
+    serialized(async () => {
+      try {
+        const parsed: unknown = JSON.parse(
+          (await SecureStore.getItemAsync(PUSH_TOKEN_OWNER_KEY)) ?? "null",
+        );
+        if (typeof parsed !== "object" || parsed === null) return null;
+        const { token, account } = parsed as Record<string, unknown>;
+        if (typeof token !== "string" || token === "") return null;
+        return { token, account: typeof account === "string" ? account : null };
+      } catch (error) {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      }
+    }),
+
+  write: (owner: PushTokenOwner): Promise<void> =>
+    serialized(() =>
+      SecureStore.setItemAsync(PUSH_TOKEN_OWNER_KEY, JSON.stringify(owner), WRITE_OPTIONS),
+    ),
 };
