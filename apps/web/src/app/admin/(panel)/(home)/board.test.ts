@@ -232,6 +232,12 @@ describe("the open home board (#778)", () => {
     // A read 40 s after the first says 5 min by its own clock; the 30 s counted here are not added.
     await read(SLOW - AGE_TICK_MS + EVERY, () => Response.json(at(40)));
     expect(rows("pros_pending")).toEqual(["Ana5 min ago"]);
+    // And that board's ages go on from there, in their turn.
+    await read(EVERY, () => new Response(null, { status: 502 }));
+    await advance(AGE_TICK_MS - 1);
+    expect(rows("pros_pending")).toEqual(["Ana5 min ago"]);
+    await advance(EVERY + 1);
+    expect(rows("pros_pending")).toEqual(["Ana6 min ago"]);
   });
 
   it("a row a read brings arrives marked new, and one that left closes in its place, then goes", async () => {
@@ -323,7 +329,8 @@ describe("the open home board (#778)", () => {
     await open(first);
     await advance(0);
     expect(fetchMock).toHaveBeenCalledTimes(1); // read again at once, and that read failed
-    expect(rows("pros_pending")).toHaveLength(1);
+    // Its ages count the time away too: Ana had waited 5 minutes when the board was read.
+    expect(rows("pros_pending")).toEqual(["Ana2 h ago"]);
     expect(received()).toBe(arrival); // two hours ago, not now
 
     await read(SLOW, () => Response.json(board("v2", ["Ana", "Luis"], [], 7300)));

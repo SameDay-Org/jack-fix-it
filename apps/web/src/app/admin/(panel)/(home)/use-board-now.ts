@@ -31,7 +31,7 @@ export function useBoardNow(answer: HomeAnswer | null, arrivedAt: number | undef
 
   if (answer === null) return 0;
   const read = Date.parse(answer.generated_at);
-  if (tick === null || from.tick === null || from.answer !== answer) return read;
+  if (tick === null || from.tick === null) return read;
   const away = arrivedAt === undefined ? 0 : Math.max(0, from.tick * AGE_TICK_MS - arrivedAt);
   return read + away + (tick - from.tick) * AGE_TICK_MS;
 }
