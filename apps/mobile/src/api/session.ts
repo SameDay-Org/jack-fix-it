@@ -702,10 +702,19 @@ async function retryCleanup(startedIn: number): Promise<void> {
  * them (the push token's removal), and the session ends as a logout ends it: token deleted,
  * revoked with what is stored, intent cleared. Without credentials (offline, or the server ended
  * the session) the tasks are skipped and the device still forgets the session, as a logout does.
+ * `stored`: the token the start found. A refresh rotates it, so it leaves the revoke list (#804):
+ * the logout takes and revokes the token that replaced it, which ends the same session, and a kill
+ * before then leaves that token and the intent for the next start.
  */
-async function finishLostLogout(startedIn: number, stored: boolean): Promise<void> {
+async function finishLostLogout(startedIn: number, stored: string | null): Promise<void> {
   leavingIn = startedIn;
-  if (stored) await refreshSession().catch(() => undefined);
+  if (stored !== null) {
+    const rotated = await refreshSession().then(
+      () => true,
+      () => false,
+    );
+    if (rotated) await revocationStorage.remove(stored);
+  }
   // The server rejected the session: that sign-out already took the token and the intent.
   if (!isCurrent(startedIn)) return;
   // A failed delete is already recorded (`cleanupPending`); the intent stays for the next start.
@@ -744,7 +753,7 @@ async function restore(): Promise<void> {
   ]);
   if (!isCurrent(startedIn)) return;
   if (intent === "pending") {
-    await finishLostLogout(startedIn, refreshToken !== null);
+    await finishLostLogout(startedIn, refreshToken);
     return;
   }
   if (intent === "unreadable") {

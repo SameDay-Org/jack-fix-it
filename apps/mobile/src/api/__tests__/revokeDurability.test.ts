@@ -327,6 +327,24 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
     expect(server.live(user)).toBe(0);
   });
 
+  it("killed inside the logout's take, its intent recorded: the start ends the logout and revokes that session once", async () => {
+    const server = await signedInAsA();
+    // The logout recorded its intent and put the token on the list; the app died before the delete.
+    await signOutIntentStorage.record();
+    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(["refresh-a1"]));
+
+    const next = freshProcess();
+    await next.restoreSession();
+    await settle();
+
+    expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    // The start's refresh rotated A's token for the logout's tasks: the rotated one is revoked,
+    // which ends A's session, and the one it replaced is not sent again.
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1.2" }]);
+    expect(server.live(user)).toBe(0);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
   it.each([429, 503])(
     "a revoke answered %i stays on the list, and the next start sends it again",
     async (status) => {
