@@ -272,12 +272,14 @@ async function applyAuth(
   }: { signIn?: boolean; onboarding?: boolean; replaced?: (token: string | null) => void } = {},
 ): Promise<boolean> {
   // A refresh is not stored while a sign-in replaces its session; the sign-in's own write is. Its
-  // answer rotated the stored token out, so the session has nothing left behind it (#804).
+  // answer rotated the stored token out, so the session has nothing left behind it (#804). Nor
+  // once a sign-in's write replaced that token and the sign-in failed: no account was on screen
+  // to sign out (a start that kept the token), and its late answer would show it (#854 review).
   const wanted = (): boolean => {
     if (!isCurrent(startedIn)) return false;
-    if (signIn || applyingSignIn !== startedIn) return true;
-    lostIn = startedIn;
-    return false;
+    if (signIn) return true;
+    if (applyingSignIn === startedIn) lostIn = startedIn;
+    return lostIn !== startedIn;
   };
   let written: boolean;
   try {

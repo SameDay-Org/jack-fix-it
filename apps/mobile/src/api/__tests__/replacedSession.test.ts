@@ -312,6 +312,47 @@ describe("an account is not left on screen with nothing behind it (N2)", () => {
     expect(server.liveSessions(user)).toBe(0);
   });
 
+  it("nobody on screen (a start kept A's token: its refresh got 429), and A's refresh answers after B's failed sign-in: A is never shown", async () => {
+    const server = await signedInAsA();
+    // The app started again with A's token stored, and the start's refresh was rate limited.
+    sessionStore.setState({ status: "restoring" });
+    fetchMock.mockImplementationOnce(async () => errorResponse(429, "rate_limited"));
+    await restoreSession();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(storedRefreshToken()).toBe("refresh-a1");
+    // A background request refreshes A: the server rotates it, and its answer comes back late.
+    const serveNow = fetchMock.getMockImplementation();
+    let answerRefresh: () => void = () => undefined;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!serveNow) throw new Error("no server");
+      const answered = await serveNow(url, init);
+      if (new URL(url).pathname === REFRESH) {
+        await new Promise<void>((resolve) => {
+          answerRefresh = resolve;
+        });
+      }
+      return answered;
+    });
+    const shown: string[] = [];
+    const stopWatching = sessionStore.subscribe(({ status, user: account }) => {
+      shown.push(account ? `${status} ${account.email}` : status);
+    });
+    const background = refreshSession();
+    await settle();
+    failNextWrite(SESSION_GENERATION_KEY); // B's commit fails after its token write replaced A's
+    await expect(signIn(ACCOUNT_B)).rejects.toThrow("keychain busy");
+    answerRefresh();
+    await expect(background).rejects.toMatchObject(SUPERSEDED);
+    await settle();
+    stopWatching();
+
+    expect(shown.filter((state) => state.startsWith("signedIn"))).toEqual([]);
+    expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(storedRefreshToken()).toBeNull();
+    expect(server.liveSessions(user)).toBe(0);
+    expect(server.liveSessions(ACCOUNT_B)).toBe(0);
+  });
+
   it("A's token cannot be read as B's write replaces it, and B's commit fails: A is signed out at once (fail closed)", async () => {
     const server = await signedInAsA();
     failNextRead(REFRESH_TOKEN_KEY);
