@@ -145,6 +145,8 @@ describe("the reply form (#776)", () => {
 
     await type("  \n ");
     expect(send().getAttribute("aria-disabled")).toBe("true");
+    // The count is the field's own length, the one its `maxLength` stops at: spaces count.
+    expect(count()).toBe(`4 / ${REPLY_MAX_LENGTH} characters`);
     // Never `disabled`: the button keeps the keyboard's focus.
     expect(send().disabled).toBe(false);
   });

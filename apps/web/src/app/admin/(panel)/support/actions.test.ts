@@ -288,6 +288,22 @@ describe("sendReply (#776)", () => {
     expect(keys).not.toContain(NONCE);
   });
 
+  it("makes the same words on another ticket another reply (the key holds the ticket)", async () => {
+    const elsewhere = "1f3a5c1e-1111-4222-8333-944455556666";
+    const there = `/v1/admin/support/tickets/${elsewhere}/replies`;
+    fetchMock.mockImplementation(
+      routeFetch({ "/v1/auth/me": () => me("agent"), [REPLIES]: stored, [there]: stored }),
+    );
+
+    await sendReply(TICKET_ID, START, replyForm("Hello"));
+    await sendReply(elsewhere, START, replyForm("Hello"));
+
+    const key = (path: string) =>
+      new Headers(requestsTo(fetchMock.mock.calls, path)[0]?.init?.headers).get("Idempotency-Key");
+    expect(isUuid(key(there) ?? "")).toBe(true);
+    expect(key(there)).not.toBe(key(REPLIES));
+  });
+
   it.each([
     [429, "ticket_reply_limit", "ticket_limit"],
     [429, "staff_reply_limit", "staff_limit"],
