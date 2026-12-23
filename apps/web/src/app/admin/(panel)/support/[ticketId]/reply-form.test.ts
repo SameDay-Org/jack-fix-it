@@ -14,12 +14,23 @@ const { sendReply } = vi.hoisted(() => ({
 }));
 vi.mock("../actions", () => ({ sendReply }));
 
-import { REPLY_MAX_LENGTH } from "../tickets";
+import { REPLY_MAX_LENGTH, type ReplyEmailStatus } from "../tickets";
 import { ReplyForm, type ReplyFormText } from "./reply-form";
 
 const TICKET_ID = "0f3a5c1e-1111-4222-8333-944455556666";
 const NONCE = "11111111-2222-4333-8444-555555555555";
 const NEXT = "99999999-2222-4333-8444-555555555555";
+const REPLY_ID = "9a8b7c6d-1111-4222-8333-944455556666";
+const OTHER_REPLY = "7a8b7c6d-1111-4222-8333-944455556666";
+/** No reply stored yet: what the form starts from. */
+const IDLE: ReplyState = {
+  error: null,
+  sent: 0,
+  email: null,
+  replyId: null,
+  nonce: NONCE,
+  text: "",
+};
 const ERRORS: readonly ReplyError[] = [
   "blank",
   "too_long",
@@ -72,16 +83,23 @@ beforeEach(() => {
 afterEach(async () => {
   // A request a test left waiting is ended: React queues actions one after another, across
   // roots, so one that never ends would hold back every action of the tests after it.
-  await act(async () => finish?.({ error: null, sent: 0, email: null, nonce: NONCE, text: "" }));
+  await act(async () => finish?.(IDLE));
   act(() => root.unmount());
   container.remove();
   sendReply.mockReset();
 });
 
-const mount = (text: Partial<ReplyFormText> = {}) =>
+type Thread = { id: string; email_status: ReplyEmailStatus }[];
+/** Draws the form; again with another `thread`, it is the page read again (the same form). */
+const mount = (text: Partial<ReplyFormText> = {}, thread: Thread = []) =>
   act(async () =>
     root.render(
-      createElement(ReplyForm, { ticketId: TICKET_ID, nonce: NONCE, text: { ...TEXT, ...text } }),
+      createElement(ReplyForm, {
+        ticketId: TICKET_ID,
+        nonce: NONCE,
+        thread,
+        text: { ...TEXT, ...text },
+      }),
     ),
   );
 const field = () => container.querySelector("textarea") as HTMLTextAreaElement;
@@ -101,10 +119,7 @@ async function type(text: string): Promise<void> {
   });
 }
 const click = () => act(async () => send().click());
-const answer = (state: Partial<ReplyState>) =>
-  act(async () =>
-    finish?.({ error: null, sent: 0, email: null, nonce: NONCE, text: "", ...state }),
-  );
+const answer = (state: Partial<ReplyState>) => act(async () => finish?.({ ...IDLE, ...state }));
 
 describe("the reply form (#776)", () => {
   it("counts what is typed and lets a text go only when there is one", async () => {
@@ -242,6 +257,7 @@ describe("the reply form (#776)", () => {
           createElement(ReplyForm, {
             ticketId: TICKET_ID,
             nonce: NONCE,
+            thread: [],
             text: null as unknown as ReplyFormText,
           }),
         ),
@@ -275,6 +291,75 @@ describe("the reply form (#776)", () => {
       expect(field().value).toBe("");
     },
   );
+
+  // B1 of #862: the line is the form's last answer, and the thread above is read again after
+  // it. Left alone it went on saying "not delivered" beside a reply that says "Sent by email".
+  it("takes its line about a reply's email away once a new try delivered it", async () => {
+    await mount();
+    await type("Hello");
+    await click();
+    await answer({ sent: 1, email: "failed", replyId: REPLY_ID, nonce: NEXT });
+    expect(said()).toBe("DONE:failed");
+
+    // The page read again after the send: the thread says the same, so the line stays.
+    await mount({}, [{ id: REPLY_ID, email_status: "failed" }]);
+    expect(said()).toBe("DONE:failed");
+    // Another reply's email is not this line's business, before it in the thread or after.
+    await mount({}, [
+      { id: OTHER_REPLY, email_status: "sent" },
+      { id: REPLY_ID, email_status: "failed" },
+    ]);
+    expect(said()).toBe("DONE:failed");
+    await mount({}, [
+      { id: REPLY_ID, email_status: "failed" },
+      { id: OTHER_REPLY, email_status: "sending" },
+    ]);
+    expect(said()).toBe("DONE:failed");
+
+    // Try again delivered it and the page was read again: the thread says "sent" of it.
+    await mount({}, [
+      { id: OTHER_REPLY, email_status: "sent" },
+      { id: REPLY_ID, email_status: "sent" },
+    ]);
+    expect(said()).toBe("");
+    // Nothing else of the form moved: a text being typed is still there.
+    expect(alert()).toBeNull();
+    expect(nonce()).toBe(NEXT);
+  });
+
+  it.each([
+    ["sending", "sent"],
+    ["sending", "failed"],
+    ["unconfirmed", "sent"],
+    ["failed", "sending"],
+  ] as const)(
+    "no longer says a reply's email is %s once the thread says %s",
+    async (email, later) => {
+      await mount();
+      await type("Hello");
+      await click();
+      await answer({ sent: 1, email, replyId: REPLY_ID, nonce: NEXT });
+      await mount({}, [{ id: REPLY_ID, email_status: email }]);
+      expect(said()).toBe(`DONE:${email}`);
+
+      await type("The next one");
+      await mount({}, [{ id: REPLY_ID, email_status: later }]);
+
+      expect(said()).toBe("");
+      expect(field().value).toBe("The next one");
+    },
+  );
+
+  it("goes on saying a reply was sent while the thread says so", async () => {
+    await mount();
+    await type("Hello");
+    await click();
+    await answer({ sent: 1, email: "sent", replyId: REPLY_ID, nonce: NEXT });
+
+    await mount({}, [{ id: REPLY_ID, email_status: "sent" }]);
+
+    expect(said()).toBe("DONE:sent");
+  });
 
   it("says the ticket is closed, and that a visitor's address is not verified, when told so", async () => {
     await mount({

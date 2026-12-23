@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/input";
 
 import { type ReplyError, type ReplyState, sendReply } from "../actions";
-import { REPLY_MAX_LENGTH, type ReplyEmailStatus } from "../tickets";
+import { REPLY_MAX_LENGTH, type Reply, type ReplyEmailStatus } from "../tickets";
 
 export type ReplyFormText = {
   label: string;
@@ -33,6 +33,8 @@ type ReplyFormProps = {
   ticketId: string;
   /** Made by the page for this form: with the text it is the reply's Idempotency-Key. */
   nonce: string;
+  /** What the thread above says became of each reply's email, as the page last read it. */
+  thread: readonly Pick<Reply, "id" | "email_status">[];
   text: ReplyFormText;
 };
 
@@ -90,7 +92,9 @@ class KeepReply extends Component<KeepReplyProps, { error: unknown }> {
  * focus, as the status control does): blank or while sending, a click sends nothing. A reply
  * that was not stored keeps its text and says why, even when the browser could not reach the
  * server at all (`KeepReply`); one that was clears the field, and the page reads the ticket
- * again, so the thread shows it with no full reload.
+ * again, so the thread shows it with no full reload. The line under the button says what
+ * became of that reply's email only while the thread says the same: a new try that delivers
+ * it takes the line away, so the page never says two things of one email.
  */
 export function ReplyForm(props: ReplyFormProps) {
   return (
@@ -103,6 +107,7 @@ export function ReplyForm(props: ReplyFormProps) {
 function ReplyFields({
   ticketId,
   nonce,
+  thread,
   text,
   kept,
   keep,
@@ -117,6 +122,7 @@ function ReplyFields({
     error: kept ? "unavailable" : null,
     sent: 0,
     email: null,
+    replyId: null,
     nonce: kept?.nonce ?? nonce,
     text: kept?.text ?? "",
   } satisfies ReplyState);
@@ -131,6 +137,10 @@ function ReplyFields({
     setCleared(state.sent);
     setBody("");
   }
+  // The form's last answer, held against the thread as it reads now: the email of a reply
+  // that "was not delivered" may since have gone out (Try again), and one "being sent" ends.
+  const shown = thread.find((reply) => reply.id === state.replyId)?.email_status ?? state.email;
+  const done = state.email !== null && shown === state.email ? text.done[state.email] : "";
   const idle = pending || body.trim() === "";
   // Not while a new try is on its way: the same refusal again is then said again.
   const error = state.error && !pending ? text.errors[state.error] : null;
@@ -176,7 +186,7 @@ function ReplyFields({
           {text.send}
         </Button>
         <p role="status" className="text-sm text-gray-500">
-          {pending ? text.sending : state.email ? text.done[state.email] : ""}
+          {pending ? text.sending : done}
         </p>
       </div>
       {error ? (

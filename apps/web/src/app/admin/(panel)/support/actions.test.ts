@@ -190,7 +190,14 @@ describe("setTicketStatus", () => {
 const REPLIES = `${TICKET}/replies`;
 const RESEND = `${REPLIES}/${REPLY_ID}/resend`;
 const NONCE = "11111111-2222-4333-8444-555555555555";
-const START: ReplyState = { error: null, sent: 0, email: null, nonce: NONCE, text: "" };
+const START: ReplyState = {
+  error: null,
+  sent: 0,
+  email: null,
+  replyId: null,
+  nonce: NONCE,
+  text: "",
+};
 
 function replyApi(post: () => Response): void {
   fetchMock.mockImplementation(
@@ -229,8 +236,16 @@ describe("sendReply (#776)", () => {
     const headers = new Headers(request?.init?.headers);
     expect(headers.get("Authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
     expect(isUuid(headers.get("Idempotency-Key") ?? "")).toBe(true);
-    // One more reply stored, its email's outcome, an empty field and a nonce of the next one.
-    expect(state).toEqual({ error: null, sent: 1, email: "sent", nonce: state.nonce, text: "" });
+    // One more reply stored, its email's outcome and which reply that is (the form holds its
+    // line against the thread, B1 of #862), an empty field and a nonce of the next one.
+    expect(state).toEqual({
+      error: null,
+      sent: 1,
+      email: "sent",
+      replyId: REPLY_ID,
+      nonce: state.nonce,
+      text: "",
+    });
     expect(isUuid(state.nonce)).toBe(true);
     expect(state.nonce).not.toBe(NONCE);
     // The thread and the ticket's status are read again, and the list marks it as answered.
@@ -245,7 +260,13 @@ describe("sendReply (#776)", () => {
 
     const state = await sendReply(TICKET_ID, { ...START, sent: 2 }, replyForm("Hello"));
 
-    expect(state).toMatchObject({ error: null, sent: 3, email: "failed", text: "" });
+    expect(state).toMatchObject({
+      error: null,
+      sent: 3,
+      email: "failed",
+      replyId: REPLY_ID,
+      text: "",
+    });
     expect(revalidatePath).toHaveBeenCalledTimes(2);
   });
 
@@ -286,7 +307,14 @@ describe("sendReply (#776)", () => {
       const state = await sendReply(TICKET_ID, { ...START, sent: 1 }, replyForm("  as typed "));
 
       // The same nonce: the same text sent again is the same reply to the API.
-      expect(state).toEqual({ error, sent: 1, email: null, nonce: NONCE, text: "  as typed " });
+      expect(state).toEqual({
+        error,
+        sent: 1,
+        email: null,
+        replyId: null,
+        nonce: NONCE,
+        text: "  as typed ",
+      });
       // A refusal that says why stored nothing. One that does not may have stored the reply:
       // the thread is read again (not the list: nothing is known to have changed). So is it
       // when nobody is left to answer: the page then has no form and says why.

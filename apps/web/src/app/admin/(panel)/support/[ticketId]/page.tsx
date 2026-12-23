@@ -208,6 +208,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
               <ReplyForm
                 ticketId={ticket.id}
                 nonce={randomUUID()}
+                thread={ticket.replies.map(({ id, email_status }) => ({ id, email_status }))}
                 text={{
                   label: t("admin.support.reply.label"),
                   to: email

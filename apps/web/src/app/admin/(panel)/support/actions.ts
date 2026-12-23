@@ -11,6 +11,7 @@ import {
   isTicketStatus,
   isUuid,
   REPLY_MAX_LENGTH,
+  type Reply,
   type ReplyEmailStatus,
   SUPPORT_PATH,
   ticketHref,
@@ -78,6 +79,8 @@ export type ReplyState = {
   sent: number;
   /** What became of the email of the reply just stored; null when none was. */
   email: ReplyEmailStatus | null;
+  /** That reply's id: the form says `email` only while the thread says the same of it. */
+  replyId: string | null;
   /** With the text, what makes a reply's Idempotency-Key; a new one after each reply stored. */
   nonce: string;
   /** The text that was not sent: a form with no script shows it again. */
@@ -164,6 +167,7 @@ export async function sendReply(
     error,
     sent: previous.sent,
     email: null,
+    replyId: null,
     nonce,
     text,
   });
@@ -173,14 +177,13 @@ export async function sendReply(
   const auth = await staffActionAuth();
   const headers = new Headers(auth.headers);
   headers.set("Idempotency-Key", replyKey(ticketId, nonce, body));
-  let email: ReplyEmailStatus;
+  let stored: Pick<Reply, "id" | "email_status">;
   try {
-    const stored = await apiPost(
+    stored = await apiPost(
       "/v1/admin/support/tickets/{ticket_id}/replies",
       { body },
       { ...auth, headers, params: { ticket_id: ticketId } },
     );
-    email = stored.email_status;
   } catch (failure) {
     const error = replyErrorOf(failure);
     // No answer, or one that says nothing of the reply: it may have been stored all the same.
@@ -194,7 +197,14 @@ export async function sendReply(
   // ticket is in progress after its first reply), and the list marks the ticket as answered.
   revalidatePath(ticketHref(ticketId));
   revalidatePath(SUPPORT_PATH);
-  return { error: null, sent: previous.sent + 1, email, nonce: randomUUID(), text: "" };
+  return {
+    error: null,
+    sent: previous.sent + 1,
+    email: stored.email_status,
+    replyId: stored.id,
+    nonce: randomUUID(),
+    text: "",
+  };
 }
 
 /**
