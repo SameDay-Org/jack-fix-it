@@ -700,6 +700,23 @@
         "now": "Vence ahora",
         "past": "Venció hace {{age}}",
         "future": "Vence en {{age}}"
+      },
+      "nav": {
+        "home_one": "{{count}} cosa te necesita",
+        "home_other": "{{count}} cosas te necesitan",
+        "home_many": "{{count}} cosas te necesitan",
+        "queue_one": "{{count}} solicitud en espera",
+        "queue_other": "{{count}} solicitudes en espera",
+        "queue_many": "{{count}} solicitudes en espera",
+        "pros_one": "{{count}} profesional en espera",
+        "pros_other": "{{count}} profesionales en espera",
+        "pros_many": "{{count}} profesionales en espera",
+        "disputes_one": "{{count}} disputa abierta",
+        "disputes_other": "{{count}} disputas abiertas",
+        "disputes_many": "{{count}} disputas abiertas",
+        "support_one": "{{count}} ticket abierto",
+        "support_other": "{{count}} tickets abiertos",
+        "support_many": "{{count}} tickets abiertos"
       }
     },
     "support": {

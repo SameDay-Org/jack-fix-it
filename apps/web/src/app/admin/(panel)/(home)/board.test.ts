@@ -14,6 +14,7 @@ vi.mock("next/link", () => ({
 
 import { useShellSlots } from "@/components/panel/shell-slots";
 
+import { LiveNavBadge } from "../nav-counts";
 import { HomeBoard } from "./board";
 import type { HomeAnswer } from "./home";
 import { answer, card, failed, item, minutesAgo, NOW } from "./home-test-helpers";
@@ -40,6 +41,22 @@ function Updated() {
     "time",
     { "data-received": receivedAt, "data-live": live },
     updatedAt ?? "never",
+  );
+}
+
+/** The sidebar's side of `PanelCounts`: each section's badge, as the layout places them. */
+const SECTIONS = ["home", "queue", "followups", "pros", "support", "disputes", "kpis"] as const;
+function Sidebar() {
+  return createElement(
+    "nav",
+    null,
+    ...SECTIONS.map((section) =>
+      createElement(
+        "span",
+        { key: section, "data-section": section },
+        createElement(LiveNavBadge, { section, locale: "en" }),
+      ),
+    ),
   );
 }
 
@@ -70,6 +87,7 @@ const open = (initial: HomeAnswer | null, locale: "en" | "es" = "en") =>
         Fragment,
         null,
         createElement(Updated),
+        createElement(Sidebar),
         createElement(HomeBoard, {
           initial,
           words: boardWords(locale),
@@ -107,6 +125,16 @@ const drawn = () => (host.lastElementChild?.innerHTML ?? "").replace(/\d+ min/g,
 const announced = () => host.querySelector('p[role="status"]')?.textContent;
 const cards = () =>
   [...host.querySelectorAll("[data-card]")].map((node) => node.getAttribute("data-card"));
+/** The sidebar's badges: each section that has one, with its figure and its sentence. */
+const badges = () =>
+  Object.fromEntries(
+    [...host.querySelectorAll("nav [data-section]")]
+      .filter((slot) => slot.querySelector("[data-count]"))
+      .map((slot) => [
+        slot.getAttribute("data-section"),
+        `${slot.querySelector("[data-count]")?.getAttribute("data-count")}: ${slot.querySelector(".sr-only")?.textContent}`,
+      ]),
+  );
 const rows = (key: string) =>
   [...host.querySelectorAll(`[data-card="${key}"] li`)].map((row) => row.textContent);
 
@@ -289,6 +317,49 @@ describe("the open home board (#778)", () => {
     expect(rows("pros_pending")).toEqual(["Eva5 min ago", "Luis5 min ago"]);
     await advance(ROW_NEW_MS);
     expect(host.querySelectorAll("[data-new]")).toHaveLength(0);
+  });
+
+  it("gives the sidebar its badges while it is open: Home's total and each section's own count", async () => {
+    await open(board("v1", ["Ana", "Luis"], ["Doral"]));
+    expect(badges()).toEqual({
+      home: "3: 3 things need you",
+      queue: "1: 1 request waiting",
+      pros: "2: 2 pros waiting",
+    });
+
+    // A read brings other counts: the badges follow, with no read of their own.
+    await read(EVERY, () => Response.json(board("v2", ["Ana"], [], 10)));
+    expect(badges()).toEqual({ home: "1: 1 thing needs you", pros: "1: 1 pro waiting" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // A read that fails leaves the last board, and so its badges.
+    await read(EVERY, () => new Response(null, { status: 502 }));
+    expect(badges()).toEqual({ home: "1: 1 thing needs you", pros: "1: 1 pro waiting" });
+  });
+
+  it("words the badges in the reader's language", async () => {
+    const tickets = card("support_open", { items: [item("t1"), item("t2")] });
+    const dispute = card("disputes_open", { items: [item("d1")] });
+    await open(answer([tickets, dispute]), "es");
+    expect(badges()).toEqual({
+      home: "3: 3 cosas te necesitan",
+      support: "2: 2 tickets abiertos",
+      disputes: "1: 1 disputa abierta",
+    });
+  });
+
+  it("gives the sidebar no badge when nothing waits or no board could be read, and takes them back when it leaves", async () => {
+    await open(null);
+    expect(badges()).toEqual({});
+    await act(async () => root.render(createElement(Sidebar)));
+    await open(answer([card("support_open"), card("pros_pending")]));
+    expect(badges()).toEqual({});
+
+    await open(board("v1", ["Ana"]));
+    expect(badges()).toEqual({ home: "1: 1 thing needs you", pros: "1: 1 pro waiting" });
+    // The reader goes to another page: the sidebar stays, the board does not.
+    await act(async () => root.render(createElement(Sidebar)));
+    expect(badges()).toEqual({});
   });
 
   it("draws no row for a card that counts nothing, whatever rows it still carries", async () => {
