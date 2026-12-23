@@ -648,7 +648,12 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
     });
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      await signOutIfCurrent(startedIn);
+      try {
+        await signOutIfCurrent(startedIn);
+      } finally {
+        // The server refused the token: its session is over, there is nothing to revoke (#804).
+        await revocationStorage.remove(refreshToken);
+      }
       throw new SessionExpiredError();
     }
     // A network failure, a timeout or a 5xx: the session and the stored token stay.
@@ -656,7 +661,11 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
   }
 
   if (!(await applyAuth(auth, startedIn))) {
-    await revokeRemote(auth.refresh_token);
+    // The successor's revoke ends the session, so the token it rotated leaves the revoke list
+    // (#804): queued after the successor's add, which `revokeRemote` queues as it is called.
+    const revoking = revokeRemote(auth.refresh_token);
+    void revocationStorage.remove(refreshToken);
+    await revoking;
     throw new SessionExpiredError("superseded");
   }
   return auth.access_token;

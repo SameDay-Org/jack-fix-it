@@ -423,6 +423,57 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
     expect(fetchMock.mock.calls.map(callPath)).toEqual([REFRESH, LOGOUT]);
   });
 
+  it("a refresh the server refuses (401): its token is not kept for a revoke, and no start sends one", async () => {
+    await signedInAsA();
+    await refreshSession(); // rotates A to "refresh-a1.2"
+    seedRefreshToken("refresh-a1"); // a token the server no longer takes
+    await expect(refreshSession()).rejects.toMatchObject({ name: "SessionExpiredError" });
+    await settle();
+    expect(storedRefreshToken()).toBeNull();
+    expect(storedRevocations()).toEqual([]);
+
+    const next = freshProcess();
+    await next.restoreSession();
+    await settle();
+
+    expect(revoked()).toEqual([]);
+  });
+
+  it("a refresh answered after B replaced A, killed with the revokes in flight: the next start revokes A once, by its rotated token", async () => {
+    const server = await signedInAsA();
+    server.dropLogouts = true;
+    let answerRefresh: () => void = () => undefined;
+    const serveNow = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!serveNow) throw new Error("no server");
+      const answered = await serveNow(url, init);
+      if (new URL(url).pathname !== REFRESH) return answered;
+      // The server rotated A's token; its answer comes back once B has replaced A.
+      await new Promise<void>((resolve) => {
+        answerRefresh = resolve;
+      });
+      return answered;
+    });
+    void refreshSession().catch(() => undefined);
+    await settle();
+    await signIn(ACCOUNT_B); // B's write puts A's "refresh-a1" on the list
+    answerRefresh();
+    await settle();
+    // The rotated token ends A's session: the one it rotated is no longer kept for a revoke.
+    expect(storedRevocations()).toEqual(["refresh-a1.2"]);
+    server.dropLogouts = false;
+    fetchMock.mockImplementation(serveNow); // refreshes are answered at once again
+
+    const next = freshProcess();
+    await next.restoreSession();
+    await settle();
+
+    expect(next.sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1.2" }]);
+    expect(server.live(user)).toBe(0);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
   it("the list keeps the newest 20 tokens", async () => {
     for (let n = 1; n <= 21; n += 1) await revocationStorage.add(`refresh-old-${n}`);
 
