@@ -287,7 +287,11 @@ describe("sendReply (#776)", () => {
 
       // The same nonce: the same text sent again is the same reply to the API.
       expect(state).toEqual({ error, sent: 1, email: null, nonce: NONCE, text: "  as typed " });
-      expect(revalidatePath).not.toHaveBeenCalled();
+      // A refusal that says why stored nothing. One that does not may have stored the reply:
+      // the thread is read again (not the list: nothing is known to have changed).
+      expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(
+        error === "unavailable" ? [`/admin/support/${TICKET_ID}`] : [],
+      );
     },
   );
 
@@ -299,6 +303,10 @@ describe("sendReply (#776)", () => {
     const state = await sendReply(TICKET_ID, START, replyForm("Hello"));
 
     expect(state).toEqual({ ...START, error: "unavailable", text: "Hello" });
+    // The reply may have been stored before the answer was lost: the thread is read again.
+    expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
+      `/admin/support/${TICKET_ID}`,
+    ]);
   });
 
   it.each([

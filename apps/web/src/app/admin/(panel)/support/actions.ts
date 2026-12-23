@@ -180,7 +180,12 @@ export async function sendReply(
     );
     email = stored.email_status;
   } catch (failure) {
-    return refused(replyErrorOf(failure));
+    const error = replyErrorOf(failure);
+    // No answer, or one that says nothing of the reply: it may have been stored all the same.
+    // The thread is read again, so a reply that did go shows, and the same text sent again
+    // is that reply to the API (its key), not a second one.
+    if (error === "unavailable") revalidatePath(ticketHref(ticketId));
+    return refused(error);
   }
   // The page shows the thread and the ticket's status as the API has them now (an open
   // ticket is in progress after its first reply), and the list marks the ticket as answered.

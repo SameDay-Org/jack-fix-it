@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -26,11 +26,13 @@ const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
  * The ticket's conversation (#776): the person's message as they typed it, then each reply the
  * team sent, oldest first, as a list a screen reader can walk (each entry is named by who wrote
  * it and when). A reply says what became of its email; one that was not delivered carries the
- * button that tries again. Every text here is the writer's own, drawn as text: never as HTML.
+ * button that tries again, unless nobody can be answered any more (`answerable`): a try that
+ * cannot work is not offered. Every text here is the writer's own, drawn as text: never as HTML.
  */
 export function Conversation({
   ticket,
   writer,
+  answerable,
   locale,
   text,
   children,
@@ -38,6 +40,8 @@ export function Conversation({
   ticket: Ticket;
   /** The person who wrote the ticket, as the card names them. */
   writer: string;
+  /** False when there is no address left to answer (a deleted account, a visitor with none). */
+  answerable: boolean;
   locale: string;
   text: ConversationText;
   /** Under the thread: the form that answers, or why there is none. */
@@ -74,14 +78,19 @@ export function Conversation({
               </span>
             </p>
             <p className={`${BODY} border border-gray-500/30 bg-white`}>{reply.body}</p>
-            {reply.email_status === "failed" ? (
-              <Resend ticketId={ticket.id} replyId={reply.id} text={text.resend} />
-            ) : (
+            {reply.email_status !== "failed" ? (
               <p className="flex items-start gap-1 text-sm text-gray-500">
                 {reply.email_status === "sent" ? (
                   <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-green-700" />
                 ) : null}
                 {text.status[reply.email_status]}
+              </p>
+            ) : answerable ? (
+              <Resend ticketId={ticket.id} replyId={reply.id} text={text.resend} />
+            ) : (
+              <p className="flex items-center gap-1 text-sm font-semibold text-danger">
+                <TriangleAlert aria-hidden className="size-4 shrink-0" />
+                {text.resend.failed}
               </p>
             )}
           </li>

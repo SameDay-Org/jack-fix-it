@@ -476,8 +476,11 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
     );
     expect(page).not.toContain("<textarea");
     expect(page).not.toContain("Send reply");
-    // The thread stays readable.
+    // The thread stays readable, and a reply that was not delivered says so with no button:
+    // a new try has nowhere to go.
     expect(entries(page)).toHaveLength(2);
+    expect(entries(page)[1]).toMatch(/Not delivered$/);
+    expect(page).not.toContain("Try again");
   });
 
   it("has no form for a visitor's ticket with no address", async () => {

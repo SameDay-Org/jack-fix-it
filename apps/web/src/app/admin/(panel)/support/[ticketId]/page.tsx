@@ -171,6 +171,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
           <Conversation
             ticket={ticket}
             writer={writer}
+            answerable={noReply === null}
             locale={locale}
             text={{
               title: t("admin.support.conversation.title"),
