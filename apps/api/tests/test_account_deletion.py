@@ -55,6 +55,7 @@ from app.modules.disputes.models import (
     DisputeResolution,
     DisputeStatus,
 )
+from app.modules.fees.service import PlatformFeeService
 from app.modules.interest.models import InterestSource, LaunchInterest
 from app.modules.jobs.models import Job, JobEvent, JobStatus
 from app.modules.ops.models import RequestFollowup, RequestNote
@@ -88,6 +89,7 @@ from app.modules.requests.models import (
 )
 from app.modules.reviews.models import Review, ReviewAuthorRole
 from app.modules.service_areas.models import ServiceArea
+from app.modules.settings.service import SettingsService
 from app.modules.support.models import SupportTicket, TicketRole, TicketTopic
 from app.modules.support_chat.erasure import SupportChatErasure, erase_support_chats
 from app.modules.support_chat.models import (
@@ -2129,6 +2131,37 @@ async def test_a_pros_service_areas_go(world: World) -> None:
             )
             await session.execute(text("DELETE FROM service_areas WHERE id = :id"), {"id": area_id})
             await session.commit()
+
+
+async def test_a_deleted_pros_fee_override_stays_on_the_old_profile_only(world: World) -> None:
+    """The override is a number, not personal data: it stays on the anonymised account's
+    profile, and the same email signing up again starts with none (#716; #837 Vault N2)."""
+    async with world.sessions() as session:
+        await session.execute(
+            update(ProProfile)
+            .where(ProProfile.id == world.pro_profile_id)
+            .values(fee_override_bps=1_000)
+        )
+        await session.commit()
+
+    assert (await delete_account(world.client, world.pro)).status_code == 204
+    again = await sign_up(world.client, "pro", world.pro.email)
+    world.users.append(again.id)
+
+    async with world.sessions() as session:
+        # The new account's profile, empty as its first GET /v1/pros/me makes it.
+        new_profile = ProProfile(user_id=again.id)
+        session.add(new_profile)
+        await session.commit()
+        kept = await row_values(session, ProProfile, world.pro_profile_id)
+        fees = PlatformFeeService(session)
+        rates = (await fees.rate_for(world.pro_profile_id), await fees.rate_for(new_profile.id))
+        base = await SettingsService(session).platform_take_rate_bps()
+    assert again.id != world.pro.id
+    assert (kept["user_id"], kept["fee_override_bps"]) == (world.pro.id, 1_000)
+    assert new_profile.fee_override_bps is None
+    assert base != 1_000
+    assert rates == (1_000, base)
 
 
 async def test_a_signed_out_waitlist_entry_with_the_accounts_phone_goes(world: World) -> None:
