@@ -10,7 +10,7 @@ const router = vi.hoisted(() => ({ refresh: vi.fn<() => void>() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 import type { HomeAnswer } from "./home";
-import { answer, card, failed, item } from "./home-test-helpers";
+import { answer, card, failed, item, NOW } from "./home-test-helpers";
 import { type Reading, useLiveHome } from "./use-live-home";
 
 const EVERY = 10_000;
@@ -28,10 +28,11 @@ let held: Held[] = [];
 let root: Root | null = null;
 let host: HTMLDivElement;
 
-/** The board at a version, one ticket waiting. */
-const board = (version: string): HomeAnswer => ({
+/** The board at a version, one ticket waiting, read `later` seconds on. */
+const board = (version: string, later = 0): HomeAnswer => ({
   ...answer([card("support_open", { items: [item("t1")] })]),
   version,
+  generated_at: new Date(NOW.getTime() + later * 1000).toISOString(),
 });
 const data = (version: string) => Response.json(board(version));
 /** A page the read was sent on to, as fetch reports one: its address, and no JSON. */
@@ -209,6 +210,7 @@ describe("the open board's reader (#778)", () => {
   it.each<[string, () => Response]>([
     ["the handler's fixed status", () => new Response(null, { status: 502 })],
     ["a refusal", () => new Response(null, { status: 403 })],
+    ["an error status, whatever it carries", () => Response.json(board("v9"), { status: 500 })],
     ["JSON that is not a board", () => Response.json({ error: { code: "internal" } })],
     [
       "a board no card of which could be read",
@@ -281,6 +283,64 @@ describe("the open board's reader (#778)", () => {
     }
   });
 
+  it("the page read again: its board is taken at once, and the reader starts over from it", async () => {
+    await open();
+    await advance(EVERY - 1000);
+    await open(board("v2", 9));
+    expect(shown()).toBe("v2");
+    // A whole interval from the page's read, not the second left of the old one.
+    await advance(EVERY - 1);
+    expect(reads()).toBe(0);
+    await advance(1);
+    expect(reads()).toBe(1);
+  });
+
+  it("the page read again after failed reads: its board shows, and the 10 s are back", async () => {
+    await open(null);
+    await advance(SLOW);
+    await answerWith(new Response(null, { status: 502 }));
+    expect(shown()).toBe("no board");
+
+    await open(board("v2"));
+    expect(shown()).toBe("v2");
+    await advance(EVERY);
+    expect(reads()).toBe(2);
+  });
+
+  it("the page read again while a request is in flight: that request is given up, one stays", async () => {
+    await open();
+    await advance(EVERY);
+    const signal = held[0]?.signal;
+    await open(board("v2", 10));
+    expect(signal?.aborted).toBe(true);
+    expect(shown()).toBe("v2");
+    await advance(EVERY);
+    expect(reads()).toBe(2);
+    expect(held.filter((request) => !request.signal.aborted)).toHaveLength(1);
+  });
+
+  it("never goes back in time: an older board, from the page or from a read, is not taken", async () => {
+    await open(board("v5", 30));
+    await open(board("v4", 20));
+    expect(shown()).toBe("v5");
+    await advance(EVERY);
+    await answerWith(Response.json(board("v3", 10)));
+    expect(shown()).toBe("v5");
+    // That read did not fail: the next one is 10 s later.
+    await advance(EVERY);
+    expect(reads()).toBe(2);
+  });
+
+  it("the page read again with no board: the last board stays, and the reader slows down", async () => {
+    await open();
+    await open(null);
+    expect(shown()).toBe("v1");
+    await advance(SLOW - 1);
+    expect(reads()).toBe(0);
+    await advance(1);
+    expect(reads()).toBe(1);
+  });
+
   it("a read sent to the sign-in page means the session is over: the page is read again, once", async () => {
     await open();
     await advance(EVERY);
@@ -309,6 +369,34 @@ describe("the open board's reader (#778)", () => {
     await advance(10 * SLOW);
     expect(reads()).toBe(1);
     expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("left with a request in flight: an answer that lands late changes nothing, and reads no page", async () => {
+    // A request that cannot be given up: its answer comes after the page is left.
+    let late: (response: Response) => void = () => undefined;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (late = resolve)));
+    await open();
+    await advance(EVERY);
+    await leave();
+    await act(async () => {
+      late(pageAt("/admin/login?next=%2Fadmin%2Fhome%2Fdata"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(router.refresh).not.toHaveBeenCalled();
+    await advance(10 * SLOW);
+    expect(reads()).toBe(1);
+  });
+
+  it("listens for the tab being hidden only while the page is open", async () => {
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    await open();
+    const listeners = add.mock.calls.filter(([type]) => type === "visibilitychange");
+    expect(listeners).toHaveLength(1);
+    await leave();
+    expect(remove).toHaveBeenCalledWith("visibilitychange", listeners[0]?.[1]);
+    add.mockRestore();
+    remove.mockRestore();
   });
 
   it("left while it waits for the next read: no timer is left behind", async () => {

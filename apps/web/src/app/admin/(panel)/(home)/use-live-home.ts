@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { BROWSER_CLOCK, startPoller } from "../queue/poller";
 
@@ -51,6 +51,13 @@ async function boardIn(
   return isBoard(body) ? drawable(body) : null;
 }
 
+/** The later of two boards by the API's own clock: an answer that lands late changes nothing. */
+function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
+  return last !== null && Date.parse(last.generated_at) > Date.parse(next.generated_at)
+    ? last
+    : next;
+}
+
 /**
  * The home board, kept current in the browser (#778): the board the page read on the server,
  * then the board as `GET /admin/home/data` answers it. This is the board's only reader, on the
@@ -66,6 +73,9 @@ async function boardIn(
  *   is down is not asked every few seconds. A read with no answer after `slowMs` is given up.
  * - A read that ends at the sign-in page means the session is over: the page itself is read
  *   again (`router.refresh()`), and its own check takes the reader to the sign-in.
+ * - When the page is read again (the error state's "Try again", the Home link, a change of
+ *   language), its board is a read like any other: it is taken, and the reader starts over
+ *   from it, a whole interval before its next read.
  */
 export function useLiveHome(
   initial: HomeAnswer | null,
@@ -73,14 +83,21 @@ export function useLiveHome(
 ): HomeAnswer | null {
   const router = useRouter();
   const [answer, setAnswer] = useState(() => drawable(initial));
-  // Whether the last read failed: the page's own, then each read here.
-  const failed = useRef(answer === null);
+  // The page was read again: its board is taken as any read's is, unless it cannot be drawn.
+  const [given, setGiven] = useState(initial);
+  if (initial !== given) {
+    setGiven(initial);
+    const board = drawable(initial);
+    if (board !== null) setAnswer(later(answer, board));
+  }
 
   useEffect(() => {
+    // The reader starts (over) from the page's own read: a whole interval before its next one.
+    let failed = drawable(initial) === null;
     let left = false;
     let request: AbortController | null = null;
     const slow = Math.max(everyMs, slowMs);
-    const wait = () => (failed.current || document.visibilityState !== "visible" ? slow : everyMs);
+    const wait = () => (failed || document.visibilityState !== "visible" ? slow : everyMs);
 
     const read = async () => {
       const mine = new AbortController();
@@ -96,9 +113,9 @@ export function useLiveHome(
         window.clearTimeout(deadline);
       }
       if (left) return;
-      failed.current = next === null || next === "ended";
+      failed = next === null || next === "ended";
       if (next === "ended") router.refresh();
-      else if (next !== null) setAnswer(next);
+      else if (next !== null) setAnswer((last) => later(last, next));
       poller.every(wait());
     };
 
@@ -112,7 +129,7 @@ export function useLiveHome(
       request?.abort();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [router, everyMs, slowMs, signInPath]);
+  }, [initial, router, everyMs, slowMs, signInPath]);
 
   return answer;
 }

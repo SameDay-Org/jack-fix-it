@@ -159,6 +159,16 @@ describe("the open home board (#778)", () => {
     expect(document.title).toBe(`(1) ${PLAIN}`);
   });
 
+  it('"Try again" reads the page again: the board the page brings takes the error state\'s place', async () => {
+    await open(null);
+    expect(text()).toContain("The board could not be read.");
+    await open(board("v1", ["Ana", "Luis"], [], 5));
+    expect(text()).not.toContain("could not be read");
+    expect(rows("pros_pending")).toHaveLength(2);
+    expect(document.title).toBe(`(2) ${PLAIN}`);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("moves a card that turns urgent in a later read to the front", async () => {
     await open(board("v1", ["Ana"], ["Doral"]));
     expect(cards()).toEqual(["requests_waiting", "pros_pending"]);
