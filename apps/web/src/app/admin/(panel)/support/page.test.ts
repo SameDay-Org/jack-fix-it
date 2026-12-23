@@ -206,7 +206,7 @@ describe("support list page", () => {
     const page = await render();
 
     expect(page.split("Answered")).toHaveLength(2);
-    // In the status cell, after the badge: under it where the column is narrow.
+    // In the status cell, after the badge.
     expect(page).toMatch(
       /<span class="[^"]*\bflex-wrap\b[^"]*\bmd:order-last\b[^"]*"><span[^>]*>In progress<\/span><span[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>Answered<\/span><\/span>/,
     );

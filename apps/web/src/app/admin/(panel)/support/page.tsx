@@ -25,9 +25,10 @@ import {
 type TicketPage = { items: TicketItem[]; next_cursor: string | null };
 
 // One row: who, what about, when, status. Stacked on a phone, columns from md up; the header
-// row uses the same columns.
+// row uses the same columns. The last one holds the status and the "Answered" marker side by
+// side, in both languages, so an answered ticket's row is as tall as the others (#776).
 const COLUMNS =
-  "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_--spacing(32)] md:items-center md:gap-4";
+  "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_--spacing(48)] md:items-center md:gap-4";
 const PILL_LINK =
   "inline-flex h-9 items-center rounded-pill bg-white px-4 text-sm font-semibold text-navy-900 shadow-sm outline-none hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
@@ -140,8 +141,7 @@ export default async function SupportPage({
                       <StatusBadge status={ticket.status}>
                         {t(`admin.support.status.${ticket.status}`)}
                       </StatusBadge>
-                      {/* The team wrote back at least once (#776): beside the status, under it
-                          where the column is narrow. */}
+                      {/* The team wrote back at least once (#776): beside the status. */}
                       {ticket.reply_count > 0 ? (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-500">
                           <Check aria-hidden className="size-3.5 shrink-0" />
