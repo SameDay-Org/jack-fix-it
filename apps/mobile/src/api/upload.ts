@@ -6,7 +6,7 @@ import { apiConfig } from "./config";
 import { ApiError, SessionExpiredError, UploadFailedError, UploadRejectedError } from "./errors";
 import { abortError, throwIfAborted } from "./http";
 import { createNativeUploadTask } from "./nativeUploadTask";
-import { isCurrentGeneration, sessionGeneration } from "./session";
+import { isCurrentGeneration, isLeavingGeneration, sessionGeneration } from "./session";
 
 export type UploadPurpose = ApiSchema<"UploadPurpose">;
 type UploadTicket = ApiSchema<"UploadResponse">;
@@ -79,9 +79,13 @@ export async function uploadMedia({
   generation = sessionGeneration(),
 }: UploadMediaOptions): Promise<{ key: string }> {
   if (!LOCAL_FILE.test(file.uri)) throw new Error("uploadMedia reads files on this device only");
-  // Every step of the upload, the second URL and the second PUT too, is the starting session's.
+  // Every step of the upload, the second URL and the second PUT too, is the starting session's,
+  // and none starts once a logout was asked for it (#769): the storage PUT carries no token, so
+  // the client's own refusal of a leaving session's calls does not reach it.
   const ensureCurrent = () => {
-    if (!isCurrentGeneration(generation)) throw new SessionExpiredError("superseded");
+    if (!isCurrentGeneration(generation) || isLeavingGeneration(generation)) {
+      throw new SessionExpiredError("superseded");
+    }
   };
   ensureCurrent();
   throwIfAborted(signal);
