@@ -1,6 +1,16 @@
 from types import MappingProxyType
 
-from app.errors import AppError, BadRequestError, ForbiddenError, UnauthorizedError
+from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
+
+from app.config import PASSWORD_MAX_LENGTH
+from app.errors import (
+    AppError,
+    BadRequestError,
+    ErrorDetail,
+    ForbiddenError,
+    UnauthorizedError,
+)
 
 
 class InvalidCredentialsError(UnauthorizedError):
@@ -37,6 +47,65 @@ class PasswordTooShortError(AppError):
     status_code = 422
     code = "validation_error"
     message = "The request is invalid."
+
+
+class PasswordLengthDetail(ErrorDetail):
+    """The `error` of a 422 for a NEW password outside the length rule (#856): the code
+    and the message of every invalid request, and the limit that was broken, so an app
+    can say it. One of the two, never both; no other 422 carries either. A limit that does
+    not apply is absent from the body, never null: the schema says so too."""
+
+    min_length: int | SkipJsonSchema[None] = Field(
+        default=None,
+        description="Only when the new password is shorter than the server's minimum "
+        "(setting PASSWORD_MIN_LENGTH): that minimum.",
+    )
+    max_length: int | SkipJsonSchema[None] = Field(
+        default=None,
+        description="Only when the new password is longer than the maximum: that maximum "
+        f"({PASSWORD_MAX_LENGTH}).",
+    )
+
+
+class PasswordLengthErrorResponse(BaseModel):
+    error: PasswordLengthDetail
+
+
+class PasswordLengthError(AppError):
+    """A new password shorter than the minimum or longer than the maximum, on the routes
+    of #856: the change of password, and an admin's temporary password (created or set).
+    The 422 validation_error of PasswordTooShortError, unchanged in its code and its
+    message, with the broken limit beside them (`error.min_length` or
+    `error.max_length`). Registration, the emailed reset and the invite keep the plain
+    PasswordTooShortError: their bodies are what the apps in use already read."""
+
+    status_code = 422
+    code = "validation_error"
+    message = "The request is invalid."
+
+    def __init__(self, *, min_length: int | None = None, max_length: int | None = None) -> None:
+        super().__init__()
+        self.min_length = min_length
+        self.max_length = max_length
+
+    def detail(self) -> ErrorDetail:
+        return PasswordLengthDetail(
+            code=self.code,
+            message=self.message,
+            min_length=self.min_length,
+            max_length=self.max_length,
+        )
+
+
+def check_new_password_length(password: str, min_length: int) -> None:
+    """The registration's length rule, for a new password on the routes of #856:
+    `min_length` (the setting, read by the caller) to PASSWORD_MAX_LENGTH characters.
+    Checked by the service, not the schema, so that the refusal can name the limit; it
+    runs before the password is hashed or compared with anything."""
+    if len(password) < min_length:
+        raise PasswordLengthError(min_length=min_length)
+    if len(password) > PASSWORD_MAX_LENGTH:
+        raise PasswordLengthError(max_length=PASSWORD_MAX_LENGTH)
 
 
 class PasswordChangeRequiredError(ForbiddenError):

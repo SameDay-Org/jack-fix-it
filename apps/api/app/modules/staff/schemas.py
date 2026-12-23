@@ -35,16 +35,18 @@ class AgentIn(BaseModel):
     locale: Locale = "en"
 
 
-# A temporary password as an admin types it (#856): the registration's rule, the minimum
-# checked by the service (PASSWORD_MIN_LENGTH is a setting).
+# A temporary password as an admin types it (#856): the registration's rule. Its length is
+# the service's to check (auth.errors.check_new_password_length), so that the 422 names
+# the limit; the maximum is documented here, not enforced here.
 TemporaryPassword = Annotated[
     str,
     Field(
-        max_length=PASSWORD_MAX_LENGTH,
+        json_schema_extra={"maxLength": PASSWORD_MAX_LENGTH},
         description=(
             "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and "
             f"{PASSWORD_MAX_LENGTH} characters, as at registration. It works for 7 days, and "
-            "the agent must replace it at their first sign-in."
+            "the agent must replace it at their first sign-in. Outside that length the 422 "
+            "says the limit: `error.min_length` or `error.max_length`."
         ),
     ),
 ]

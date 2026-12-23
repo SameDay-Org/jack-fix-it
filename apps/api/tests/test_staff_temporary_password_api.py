@@ -76,9 +76,27 @@ VALIDATION_ERROR: Final = {
 FORBIDDEN: Final = {
     "error": {"code": "forbidden", "message": "You do not have access to this resource."}
 }
-# The password length rule of the settings below, and the schema's cap.
+# The password length rule of the settings below, and the rule's cap.
 MIN_LENGTH: Final = 12
 MAX_LENGTH: Final = 128
+# A new password outside the length rule: the same code and message, and the limit it broke.
+TOO_SHORT: Final = {
+    "error": {
+        "code": "validation_error",
+        "message": "The request is invalid.",
+        "min_length": MIN_LENGTH,
+    }
+}
+TOO_LONG: Final = {
+    "error": {
+        "code": "validation_error",
+        "message": "The request is invalid.",
+        "max_length": MAX_LENGTH,
+    }
+}
+# The minimum of the settings when none is given, and one that is neither it nor MIN_LENGTH.
+DEFAULT_MIN_LENGTH: Final = 10
+ANOTHER_MIN_LENGTH: Final = 17
 
 
 @pytest.fixture
@@ -339,8 +357,6 @@ async def test_creating_needs_no_invite_url(
         {"temporary_password": ...},
         {"temporary_password": None},
         {"temporary_password": 123456789012},
-        {"temporary_password": "x" * (MIN_LENGTH - 1)},
-        {"temporary_password": "x" * (MAX_LENGTH + 1)},
         {"email": "not-an-email"},
         {"email": ...},
         {"locale": "pt"},
@@ -362,10 +378,76 @@ async def test_an_invalid_body_creates_nothing(
     await db_session.rollback()
 
     assert response.status_code == 422, response.text
+    # The plain body: only the password's length adds a member to it (below).
     assert response.json() == VALIDATION_ERROR
     assert await count_users(db_session) == before
     assert await audit_rows(db_session) == []
     assert sender.sent == []
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("x" * (MIN_LENGTH - 1), TOO_SHORT),
+        ("", TOO_SHORT),
+        ("x" * (MAX_LENGTH + 1), TOO_LONG),
+    ],
+    ids=["short", "empty", "long"],
+)
+async def test_a_password_outside_the_length_rule_creates_nothing_and_is_told_the_limit(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    typed: str,
+    expected: dict[str, Any],
+) -> None:
+    """The 422 an app already reads, with the limit beside the code and the message:
+    `min_length` under the minimum, `max_length` over the maximum, one and never both."""
+    headers = await admin(db_session)
+    before = await count_users(db_session)
+
+    response = await create(db_client, headers, temporary_password=typed)
+    await db_session.rollback()
+
+    assert (response.status_code, response.json()) == (422, expected)
+    assert await count_users(db_session) == before
+    assert await audit_rows(db_session) == []
+    assert sender.sent == []
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        make_settings(password_min_length=DEFAULT_MIN_LENGTH),
+        make_settings(password_min_length=ANOTHER_MIN_LENGTH),
+    ],
+    ids=["default", "another"],
+)
+async def test_the_minimum_both_routes_tell_is_the_one_of_the_settings(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
+) -> None:
+    minimum = settings.password_min_length
+    assert minimum != MIN_LENGTH
+    assert Settings.model_fields["password_min_length"].default == DEFAULT_MIN_LENGTH
+    told = {
+        "error": {
+            "code": "validation_error",
+            "message": "The request is invalid.",
+            "min_length": minimum,
+        }
+    }
+    headers = await admin(db_session)
+
+    short = await create(db_client, headers, temporary_password="x" * (minimum - 1))
+    created = await create(db_client, headers, temporary_password="x" * minimum)
+
+    assert (short.status_code, short.json()) == (422, told)
+    assert created.status_code == 201, created.text
+    agent_id = uuid.UUID(created.json()["id"])
+    short_again = await set_temporary(db_client, headers, agent_id, "y" * (minimum - 1))
+    replaced = await set_temporary(db_client, headers, agent_id, "y" * minimum)
+    assert (short_again.status_code, short_again.json()) == (422, told)
+    assert replaced.status_code == 204, replaced.text
 
 
 @pytest.mark.parametrize("length", [MIN_LENGTH, MAX_LENGTH])
@@ -625,23 +707,26 @@ async def test_an_inactive_agent_gets_one_and_stays_inactive(
 
 
 @pytest.mark.parametrize(
-    ("password", "extra"),
+    ("password", "extra", "expected"),
     [
-        (..., {}),
-        (None, {}),
-        (123456789012, {}),
-        ("x" * (MIN_LENGTH - 1), {}),
-        ("x" * (MAX_LENGTH + 1), {}),
-        (NEXT_TEMPORARY, {"must_change_password": False}),
-        (NEXT_TEMPORARY, {"expires_at": "2030-01-01T00:00:00Z"}),
+        (..., {}, VALIDATION_ERROR),
+        (None, {}, VALIDATION_ERROR),
+        (123456789012, {}, VALIDATION_ERROR),
+        # Only the password's length adds a member to the body: the limit it broke.
+        ("x" * (MIN_LENGTH - 1), {}, TOO_SHORT),
+        ("", {}, TOO_SHORT),
+        ("x" * (MAX_LENGTH + 1), {}, TOO_LONG),
+        (NEXT_TEMPORARY, {"must_change_password": False}, VALIDATION_ERROR),
+        (NEXT_TEMPORARY, {"expires_at": "2030-01-01T00:00:00Z"}, VALIDATION_ERROR),
     ],
-    ids=["missing", "null", "number", "short", "long", "flag", "expiry"],
+    ids=["missing", "null", "number", "short", "empty", "long", "flag", "expiry"],
 )
 async def test_an_invalid_body_sets_nothing(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     password: object,
     extra: dict[str, Any],
+    expected: dict[str, Any],
 ) -> None:
     headers, agent_id = await created_agent(db_client, db_session)
     session = await signed_in(db_client, EMAIL, TEMPORARY)
@@ -653,7 +738,7 @@ async def test_an_invalid_body_sets_nothing(
     await db_session.rollback()
 
     assert response.status_code == 422, response.text
-    assert response.json() == VALIDATION_ERROR
+    assert response.json() == expected
     after = await account(db_session, agent_id)
     assert (after.password_hash, after.temp_password_expires_at) == stored
     assert len(await audit_rows(db_session)) == audited

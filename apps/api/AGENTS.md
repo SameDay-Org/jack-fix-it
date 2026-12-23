@@ -501,6 +501,14 @@ them idempotent: they can run twice.
     `staff.set_temporary_password` (`record`: the admin), `user.change_password` (the account):
     the role, the password's state, its expiry and the removed invites' count and open id.
     Never a password or a hash, in a row, a log, a response or an error.
+  - **A password outside the length rule says the limit, on these three routes only.** The
+    change's `new_password` and the two `temporary_password` fields are checked by the service
+    (`auth.errors.check_new_password_length`), not the schema: the 422 keeps `validation_error`
+    and its message and adds `error.min_length` (the `PASSWORD_MIN_LENGTH` in force) or
+    `error.max_length` (128), one and never both, absent from every other 422
+    (`PasswordLengthError`, whose `detail()` answers a subclass of `ErrorDetail`; a member that
+    is None is left out). Registration, the emailed reset and the invite keep the plain
+    `PasswordTooShortError`: their bodies are what the apps in use read.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the

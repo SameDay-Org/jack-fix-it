@@ -20,6 +20,7 @@ from app.modules.auth.dependencies import (
     limit_refresh,
     limit_register,
 )
+from app.modules.auth.errors import PasswordLengthErrorResponse
 from app.modules.auth.password_reset import PasswordResetService
 from app.modules.auth.phone_service import PhoneVerificationService
 from app.modules.auth.schemas import (
@@ -288,10 +289,15 @@ async def verify_phone(
             "invalid_credentials: the current password is wrong, or it is a temporary "
             "password that has expired (the same answer)."
         ),
-        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
-            "validation_error: a missing or extra field, or the new password's length. "
-            "same_password: the new password is the current one."
-        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": PasswordLengthErrorResponse,
+            "description": (
+                "validation_error: a missing or extra field, or the new password's length. For "
+                "the length alone the error also says the limit: `min_length` (the server's "
+                "minimum) when it is shorter, `max_length` (128) when it is longer. "
+                "same_password: the new password is the current one."
+            ),
+        },
         **_RATE_LIMITED,
     },
 )

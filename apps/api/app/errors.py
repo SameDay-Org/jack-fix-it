@@ -1,4 +1,6 @@
 """Error contract: every error response body is {"error": {"code": ..., "message": ...}}.
+An error whose contract names more answers its own ErrorDetail subclass (AppError.detail):
+members added beside the two, never a change to them.
 
 Raise an AppError subclass for expected failures. Anything else becomes a generic 500 that
 reveals nothing about the cause; the details go to the logs and Sentry. A database error's
@@ -43,6 +45,12 @@ class AppError(Exception):
     def __init__(self, message: str | None = None) -> None:
         self.message = message or type(self).message
         super().__init__(self.message)
+
+    def detail(self) -> ErrorDetail:
+        """The `error` member of the response body: the code and the message. A subclass
+        whose contract adds a member answers a subclass of ErrorDetail; a member that is
+        None is left out of the body, so an addition shows only where it applies."""
+        return ErrorDetail(code=self.code, message=self.message)
 
 
 class BadRequestError(AppError):
@@ -95,7 +103,8 @@ def error_response(
 
 async def _handle_app_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)  # noqa: S101 - registered for AppError only
-    return error_response(exc.status_code, exc.code, exc.message, headers=exc.headers)
+    body = {"error": exc.detail().model_dump(exclude_none=True)}
+    return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
 
 
 async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:

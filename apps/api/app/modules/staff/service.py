@@ -64,7 +64,7 @@ from app.modules.audit.types import (
     timestamp,
 )
 from app.modules.auth import security
-from app.modules.auth.errors import PasswordTooShortError
+from app.modules.auth.errors import PasswordTooShortError, check_new_password_length
 from app.modules.auth.service import revoke_all_sessions
 from app.modules.staff.email_copy import staff_invite_email
 from app.modules.staff.errors import (
@@ -368,8 +368,7 @@ class StaffInviteService:
         its audit row (#856). No invite and no email: the admin hands the password over. It
         is hashed as every password is, works for TEMPORARY_PASSWORD_TTL, and must be replaced
         at the first sign-in."""
-        if len(data.temporary_password) < self._config.password_min_length:
-            raise PasswordTooShortError
+        check_new_password_length(data.temporary_password, self._config.password_min_length)
         # Hashed before the transaction that writes: Argon2 never runs while a row is held.
         password_hash = await asyncio.to_thread(security.hash_password, data.temporary_password)
         await self._require_active_admin(admin)
@@ -431,8 +430,7 @@ class StaffInviteService:
         UPDATE, then their token families, then their invite rows. The agent's access tokens
         stop at their next request (their session is revoked) and a login in flight on the old
         password finds the hash changed and is refused."""
-        if len(temporary_password) < self._config.password_min_length:
-            raise PasswordTooShortError
+        check_new_password_length(temporary_password, self._config.password_min_length)
         # Hashed before any row is held.
         password_hash = await asyncio.to_thread(security.hash_password, temporary_password)
         await self._require_active_admin(admin)

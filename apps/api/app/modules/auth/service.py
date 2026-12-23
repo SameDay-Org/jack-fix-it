@@ -35,6 +35,7 @@ from app.modules.auth.errors import (
     InvalidTokenError,
     PasswordTooShortError,
     SamePasswordError,
+    check_new_password_length,
 )
 from app.modules.auth.models import RefreshToken
 from app.modules.auth.repository import RefreshTokenRepository
@@ -237,7 +238,8 @@ class AuthService:
         """Replaces the caller's password with one they chose, ends every session of theirs
         and starts a new one (#856). The one way out of a temporary password.
 
-        - The new password passes the registration's rule first (PasswordTooShortError).
+        - The new password passes the registration's length rule first; outside it the 422
+          names the limit (PasswordLengthError).
         - The current one is checked as a login checks it: one Argon2 verify, before any
           lock, and a wrong one and an expired temporary one both answer the login's own 401
           invalid_credentials.
@@ -250,8 +252,7 @@ class AuthService:
         Logs and the audit row carry the user id, the role and the kind of password: never a
         password or a hash.
         """
-        if len(data.new_password) < self._config.password_min_length:
-            raise PasswordTooShortError
+        check_new_password_length(data.new_password, self._config.password_min_length)
         credentials = await self._users.credentials(user.id)
         if credentials is None:
             self._refuse_change(user, "unknown_user")

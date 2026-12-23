@@ -5606,7 +5606,7 @@ export interface components {
             current_password: string;
             /**
              * New Password
-             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration, and not the current one.
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration, and not the current one. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
              */
             new_password: string;
         };
@@ -5617,6 +5617,33 @@ export interface components {
              * Format: email
              */
             email: string;
+        };
+        /**
+         * PasswordLengthDetail
+         * @description The `error` of a 422 for a NEW password outside the length rule (#856): the code
+         *     and the message of every invalid request, and the limit that was broken, so an app
+         *     can say it. One of the two, never both; no other 422 carries either. A limit that does
+         *     not apply is absent from the body, never null: the schema says so too.
+         */
+        PasswordLengthDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /**
+             * Min Length
+             * @description Only when the new password is shorter than the server's minimum (setting PASSWORD_MIN_LENGTH): that minimum.
+             */
+            min_length?: number;
+            /**
+             * Max Length
+             * @description Only when the new password is longer than the maximum: that maximum (128).
+             */
+            max_length?: number;
+        };
+        /** PasswordLengthErrorResponse */
+        PasswordLengthErrorResponse: {
+            error: components["schemas"]["PasswordLengthDetail"];
         };
         /** PasswordResetRequest */
         PasswordResetRequest: {
@@ -8952,7 +8979,7 @@ export interface components {
             locale: "en" | "es";
             /**
              * Temporary Password
-             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in.
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
              */
             temporary_password: string;
         };
@@ -8963,7 +8990,7 @@ export interface components {
         TemporaryPasswordIn: {
             /**
              * Temporary Password
-             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in.
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
              */
             temporary_password: string;
         };
@@ -10033,13 +10060,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description validation_error: a missing or extra field, or the new password's length. same_password: the new password is the current one. */
+            /** @description validation_error: a missing or extra field, or the new password's length. For the length alone the error also says the limit: `min_length` (the server's minimum) when it is shorter, `max_length` (128) when it is longer. same_password: the new password is the current one. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
                 };
             };
             /** @description rate_limited: too many requests from this client; retry later. */
@@ -15760,13 +15787,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description validation_error: a name or email that is invalid, an unknown locale, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field (the role cannot be chosen). */
+            /** @description validation_error: a name or email that is invalid, an unknown locale, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field (the role cannot be chosen). For the password's length alone the error also says the limit: `min_length` or `max_length`. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
                 };
             };
         };
@@ -15820,13 +15847,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description validation_error: a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field. */
+            /** @description validation_error: a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field. For the password's length alone the error also says the limit: `min_length` or `max_length`. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
                 };
             };
         };

@@ -144,11 +144,15 @@ class PasswordChangeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     current_password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+    # Its length is the service's to check (auth.errors.check_new_password_length): the
+    # 422 then names the limit. The maximum is documented here, not enforced here.
     new_password: str = Field(
-        max_length=PASSWORD_MAX_LENGTH,
+        json_schema_extra={"maxLength": PASSWORD_MAX_LENGTH},
         description=(
             "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and "
-            f"{PASSWORD_MAX_LENGTH} characters, as at registration, and not the current one."
+            f"{PASSWORD_MAX_LENGTH} characters, as at registration, and not the current one. "
+            "Outside that length the 422 says the limit: `error.min_length` or "
+            "`error.max_length`."
         ),
     )
 

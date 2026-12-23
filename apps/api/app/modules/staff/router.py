@@ -9,6 +9,7 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.email import EmailSender, get_email_sender
 from app.middleware import NoStoreRoute
+from app.modules.auth.errors import PasswordLengthErrorResponse
 from app.modules.auth.permissions import AdminUser, PanelUser
 from app.modules.staff.schemas import (
     AgentCreatedOut,
@@ -92,11 +93,15 @@ async def invite_agent(
     responses={
         **_ADMIN_ACCESS,
         status.HTTP_409_CONFLICT: _error("email_already_registered: the email has an account."),
-        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
-            "validation_error: a name or email that is invalid, an unknown locale, a password "
-            "shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other "
-            "field (the role cannot be chosen)."
-        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": PasswordLengthErrorResponse,
+            "description": (
+                "validation_error: a name or email that is invalid, an unknown locale, a "
+                "password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or "
+                "any other field (the role cannot be chosen). For the password's length alone "
+                "the error also says the limit: `min_length` or `max_length`."
+            ),
+        },
     },
 )
 async def create_agent_with_temporary_password(
@@ -124,10 +129,14 @@ async def create_agent_with_temporary_password(
         status.HTTP_404_NOT_FOUND: _error(
             "not_found: no agent with this id (an admin, the caller included, is not one)."
         ),
-        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
-            "validation_error: a password shorter than PASSWORD_MIN_LENGTH or longer than 128 "
-            "characters, or any other field."
-        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": PasswordLengthErrorResponse,
+            "description": (
+                "validation_error: a password shorter than PASSWORD_MIN_LENGTH or longer than "
+                "128 characters, or any other field. For the password's length alone the error "
+                "also says the limit: `min_length` or `max_length`."
+            ),
+        },
     },
 )
 async def set_agent_temporary_password(

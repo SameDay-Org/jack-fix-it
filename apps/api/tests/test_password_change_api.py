@@ -63,6 +63,24 @@ INVALID_CREDENTIALS: Final = {
 VALIDATION_ERROR: Final = {
     "error": {"code": "validation_error", "message": "The request is invalid."}
 }
+# A new password outside the length rule: the same code and message, and the limit it broke.
+TOO_SHORT: Final = {
+    "error": {
+        "code": "validation_error",
+        "message": "The request is invalid.",
+        "min_length": MIN_LENGTH,
+    }
+}
+TOO_LONG: Final = {
+    "error": {
+        "code": "validation_error",
+        "message": "The request is invalid.",
+        "max_length": MAX_LENGTH,
+    }
+}
+# The minimum of the settings when none is given, and one that is neither it nor MIN_LENGTH.
+DEFAULT_MIN_LENGTH: Final = 10
+ANOTHER_MIN_LENGTH: Final = 17
 SAME_PASSWORD: Final = {
     "error": {
         "code": "same_password",
@@ -579,9 +597,6 @@ async def test_the_same_password_is_told_only_to_who_knows_it(
 @pytest.mark.parametrize(
     ("current", "new", "extra"),
     [
-        (TEMPORARY, "n" * (MIN_LENGTH - 1), {}),
-        (TEMPORARY, "n" * (MAX_LENGTH + 1), {}),
-        (TEMPORARY, "", {}),
         (TEMPORARY, ..., {}),
         (TEMPORARY, None, {}),
         (TEMPORARY, 123456789012, {}),
@@ -593,9 +608,6 @@ async def test_the_same_password_is_told_only_to_who_knows_it(
         (TEMPORARY, OWN, {"user_id": str(uuid.uuid4())}),
     ],
     ids=[
-        "short",
-        "long",
-        "empty",
         "no_new",
         "null_new",
         "number",
@@ -622,9 +634,87 @@ async def test_an_invalid_body_changes_nothing(
     response = await change(db_client, bearer(session), current=current, new=new, **extra)
 
     assert response.status_code == 422, response.text
+    # The plain body: only a new password's length adds a member to it (below).
     assert response.json() == VALIDATION_ERROR
     assert verifies == []  # refused before the password was looked at
     await nothing_changed(db_client, db_session, user_id, session)
+
+
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        ("n" * (MIN_LENGTH - 1), TOO_SHORT),
+        ("", TOO_SHORT),
+        ("n" * (MAX_LENGTH + 1), TOO_LONG),
+    ],
+    ids=["short", "empty", "long"],
+)
+async def test_a_new_password_outside_the_length_rule_is_told_the_limit(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    verifies: list[str],
+    new: str,
+    expected: dict[str, Any],
+) -> None:
+    """The 422 an app already reads (the same code, the same message) with the limit
+    beside them: `min_length` under the minimum, `max_length` over the maximum, one and
+    never both. Nothing was looked at or changed."""
+    user_id = await make_account(db_session)
+    session = await signed_in(db_client)
+    verifies.clear()
+
+    response = await change(db_client, bearer(session), new=new)
+
+    assert (response.status_code, response.json()) == (422, expected)
+    assert verifies == []
+    await nothing_changed(db_client, db_session, user_id, session)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        settings_with(password_min_length=DEFAULT_MIN_LENGTH),
+        settings_with(password_min_length=ANOTHER_MIN_LENGTH),
+    ],
+    ids=["default", "another"],
+)
+async def test_the_minimum_it_tells_is_the_one_of_the_settings(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
+) -> None:
+    minimum = settings.password_min_length
+    assert minimum != MIN_LENGTH
+    assert Settings.model_fields["password_min_length"].default == DEFAULT_MIN_LENGTH
+    await make_account(db_session)
+    session = await signed_in(db_client)
+
+    short = await change(db_client, bearer(session), new="n" * (minimum - 1))
+    enough = await change(db_client, bearer(session), new="n" * minimum)
+
+    assert short.status_code == 422
+    assert short.json() == {
+        "error": {
+            "code": "validation_error",
+            "message": "The request is invalid.",
+            "min_length": minimum,
+        }
+    }
+    assert enough.status_code == 200, enough.text
+
+
+async def test_registration_keeps_the_body_it_had(db_client: httpx.AsyncClient) -> None:
+    """The limit is told on the routes of #856 only: a short password at registration is
+    answered with the code and the message alone, as the apps in use read it. (The
+    emailed reset and the invite have the same check in their own files.)"""
+    response = await db_client.post(
+        "/v1/auth/register",
+        json={
+            "email": "short.856@example.com",
+            "password": "s" * (MIN_LENGTH - 1),
+            "role": "customer",
+        },
+    )
+
+    assert (response.status_code, response.json()) == (422, VALIDATION_ERROR)
 
 
 @pytest.mark.parametrize("length", [MIN_LENGTH, MAX_LENGTH])
