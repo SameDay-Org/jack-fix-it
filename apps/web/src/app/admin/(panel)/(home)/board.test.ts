@@ -106,7 +106,9 @@ const rows = (key: string) =>
   [...host.querySelectorAll(`[data-card="${key}"] li`)].map((row) => row.textContent);
 
 beforeEach(async () => {
-  vi.useFakeTimers();
+  // A clock of the tests' own: the greeting follows the reader's hour, and a run that crosses
+  // noon or midnight would see it change under a board that did not.
+  vi.useFakeTimers({ now: NOW });
   test += 1;
   next = [];
   fetchMock.mockImplementation(async () => {
@@ -175,7 +177,6 @@ describe("the open home board (#778)", () => {
   });
 
   it("goes on counting the ages between two reads, and a row turns urgent when its time comes", async () => {
-    vi.setSystemTime(new Date("2026-12-21T15:00:00Z")); // on a step of the ages' clock
     const waiting: HomeAnswer = {
       ...answer([
         card("requests_waiting", {
@@ -209,7 +210,6 @@ describe("the open home board (#778)", () => {
   });
 
   it("counts a board's ages from that board: a new read starts from its own clock again", async () => {
-    vi.setSystemTime(new Date("2026-12-21T15:00:00Z"));
     const at = (later: number): HomeAnswer => ({
       ...answer([
         card("pros_pending", {
@@ -232,12 +232,43 @@ describe("the open home board (#778)", () => {
     // A read 40 s after the first says 5 min by its own clock; the 30 s counted here are not added.
     await read(SLOW - AGE_TICK_MS + EVERY, () => Response.json(at(40)));
     expect(rows("pros_pending")).toEqual(["Ana5 min ago"]);
-    // And that board's ages go on from there, in their turn.
+    // And that board's ages go on from there, in their turn: a step each 30 s it is on screen.
     await read(EVERY, () => new Response(null, { status: 502 }));
-    await advance(AGE_TICK_MS - 1);
+    await advance(2 * AGE_TICK_MS - EVERY - 1);
     expect(rows("pros_pending")).toEqual(["Ana5 min ago"]);
-    await advance(EVERY + 1);
+    await advance(1);
     expect(rows("pros_pending")).toEqual(["Ana6 min ago"]);
+  });
+
+  it("counts its steps from when the board was drawn, not from the clock's half minutes: an age never runs ahead of the time", async () => {
+    vi.setSystemTime(new Date("2026-12-21T15:00:25Z")); // 5 s before a half minute
+    const aged = (later: number): HomeAnswer => ({
+      ...answer([
+        card("pros_pending", {
+          items: [
+            item("Ana", {
+              label: { first_name: "Ana" },
+              created_at: new Date(Date.parse(readAt(0)) - 280_000).toISOString(),
+            }),
+          ],
+        }),
+      ]),
+      version: `v${later}`,
+      generated_at: readAt(later),
+    });
+    await open(aged(0));
+    expect(rows("pros_pending")).toEqual(["Ana4 min ago"]);
+    // Past the half minute, 10 s after the draw: 4 min 50 s, whatever draws the board again.
+    await read(EVERY, () => new Response(null, { status: 502 }));
+    expect(sign()).toBe("reconnecting");
+    expect(rows("pros_pending")).toEqual(["Ana4 min ago"]);
+    await advance(AGE_TICK_MS - EVERY - 1);
+    expect(rows("pros_pending")).toEqual(["Ana4 min ago"]);
+    await advance(1);
+    expect(rows("pros_pending")).toEqual(["Ana5 min ago"]); // 5 min 10 s
+    // The next board says 5 min 20 s by its own clock: never back to 4.
+    await read(SLOW - AGE_TICK_MS + EVERY, () => Response.json(aged(40)));
+    expect(rows("pros_pending")).toEqual(["Ana5 min ago"]);
   });
 
   it("a row a read brings arrives marked new, and one that left closes in its place, then goes", async () => {
@@ -299,7 +330,6 @@ describe("the open home board (#778)", () => {
     host.querySelector(`[data-card="${key}"] > div > p:last-of-type`);
 
   it("says in a card's head when its oldest row is past the target, though none of its rows is", async () => {
-    vi.setSystemTime(new Date("2026-12-21T15:00:00Z"));
     await open(buried(86_400_000 - 45_000)); // 45 s short of its day
     expect(cards()).toEqual(["pros_pending", "support_open"]);
     expect(headLine("support_open")?.textContent).toBe("Waiting longest: 23 h");

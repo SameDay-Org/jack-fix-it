@@ -28,16 +28,21 @@ export function CardRows({ rows }: { rows: readonly RowSlot[] }) {
     entered: [],
     leaving: [],
   }));
-  // The rows as the card last held them: a row on its way out is drawn from here.
-  const [kept, setKept] = useState(rows);
+  // What the card last gave, and the rows on their way out as the card last drew them: its
+  // rows are a new list each time the card is drawn, never when only a row's run ends here.
+  const [last, setLast] = useState<{ given: readonly RowSlot[]; gone: readonly RowSlot[] }>({
+    given: rows,
+    gone: [],
+  });
   const next = rowsAfter(
     drawn,
     rows.map((row) => row.id),
     !prefersReducedMotion(),
   );
-  if (next !== drawn) {
-    setDrawn(next);
-    setKept([...rows, ...kept.filter((row) => next.leaving.includes(row.id))]);
+  if (next !== drawn) setDrawn(next);
+  if (last.given !== rows) {
+    const gone = [...last.gone, ...last.given].filter((row) => next.leaving.includes(row.id));
+    setLast({ given: rows, gone });
   }
 
   useEffect(() => {
@@ -70,7 +75,7 @@ export function CardRows({ rows }: { rows: readonly RowSlot[] }) {
   }, [drawn]);
 
   if (next.order.length === 0) return null;
-  const nodes = new Map([...kept, ...rows].map((row) => [row.id, row.node]));
+  const nodes = new Map([...last.gone, ...rows].map((row) => [row.id, row.node]));
   return (
     <ul
       ref={list}

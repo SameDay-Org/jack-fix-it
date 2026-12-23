@@ -608,6 +608,47 @@ describe("the open board's reader (#778)", () => {
     expect(reads()).toBe(1);
   });
 
+  it("an offline turn is not a read: back online after one, the next read comes at once", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(data("v2"));
+    await network(false);
+    await advance(SLOW + 2_000); // the turn 60 s on asked nothing
+    expect(reads()).toBe(1);
+    await network(true);
+    await advance(0);
+    expect(reads()).toBe(2); // the last request is 62 s old: not another 8 s of waiting
+    await answerWith(data("v3"));
+    expect(failing()).toBe(false);
+    // And the interval is back: no second read on its heels.
+    await advance(EVERY - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+  });
+
+  it("back online while the API fails: a read sooner than the slow interval, never within 10 s of the last request", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(new Response(null, { status: 502 }));
+    expect(failing()).toBe(true);
+    await advance(4_000);
+    await network(false);
+    await network(true);
+    await advance(0);
+    expect(reads()).toBe(1);
+    await advance(EVERY - 4_000 - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+    // It fails again, and nothing says the network changed: the slow interval, as before.
+    await answerWith(new Response(null, { status: 502 }));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+  });
+
   it("offline and online over and over makes no burst: one read, then one per 10 s at most", async () => {
     await open();
     await advance(EVERY);

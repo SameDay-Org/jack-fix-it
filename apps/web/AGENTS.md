@@ -76,7 +76,10 @@ apply.
     one `sr-only` `role="status"` sentence; the page's test compares the two
     (`loading-test-helpers.ts`).
   - Motion is CSS from `panel.css` (`animate-panel-*`), and one rule there turns all of it off
-    under Reduce Motion: no `motion-safe:` variant and no per-component check.
+    under Reduce Motion: no `motion-safe:` variant and no per-component check. The one
+    exception keeps a node for its run to play on (the home board's rows, `(home)/rows.tsx`,
+    hold a row that left until it has closed): it asks `prefersReducedMotion()` so nothing is
+    held when nothing plays.
   - The shell (`src/app/admin/(panel)/layout.tsx`) is a server component with small client
     parts. Its state is data attributes on the frame, read with the `rail:`, `drawer:` and
     `chord:` variants. A constant or a function exported from a `"use client"` file reaches a

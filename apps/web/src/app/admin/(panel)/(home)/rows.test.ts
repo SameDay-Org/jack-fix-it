@@ -94,6 +94,41 @@ describe("a card's rows on the open board (#778 AC3)", () => {
     expect(marked("inert")).toEqual([]);
   });
 
+  it("draws a row that leaves as the card last drew it, not as it was when the rows last changed", async () => {
+    await draw(["a", "b", "c"], " (5 min)");
+    await draw(["a", "b", "c"], " (6 min)"); // the same rows, 1 min on
+    await draw(["a", "c"], " (7 min)");
+    expect(names()).toEqual(["a (7 min)", "b (6 min)", "c (7 min)"]);
+    // Drawn again while it closes (the board's ages tick): it stays as it left.
+    await draw(["a", "c"], " (8 min)");
+    expect(names()).toEqual(["a (8 min)", "b (6 min)", "c (8 min)"]);
+    await advance(ROW_LEAVE_MS);
+    expect(names()).toEqual(["a (8 min)", "c (8 min)"]);
+
+    // It comes back, changes, and leaves again: the row that closes is the later one.
+    await draw(["a", "b", "c"], " (9 min)");
+    await advance(ROW_NEW_MS);
+    await draw(["a", "c"], " (10 min)");
+    expect(names()).toEqual(["a (10 min)", "b (9 min)", "c (10 min)"]);
+  });
+
+  it("takes a second change while a row closes: both close, each for its whole run at most", async () => {
+    await draw(["a", "b", "c"]);
+    await draw(["a", "c"]);
+    await advance(ROW_LEAVE_MS - 60);
+    await draw(["a"]);
+    expect(names()).toEqual(["a", "b", "c"]);
+    expect(marked("data-leaving")).toEqual(["b", "c"]);
+    expect(marked("inert")).toEqual(["b", "c"]);
+    // The wait starts over with the second row: neither is taken away before its run ends.
+    await advance(ROW_LEAVE_MS - 1);
+    expect(names()).toEqual(["a", "b", "c"]);
+    await advance(1);
+    expect(names()).toEqual(["a"]);
+    expect(marked("data-leaving")).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("closes the last row of a card, then draws nothing", async () => {
     await draw(["a"]);
     await draw([]);

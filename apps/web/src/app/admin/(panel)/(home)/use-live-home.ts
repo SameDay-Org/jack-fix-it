@@ -145,6 +145,9 @@ export function useLiveHome(
     let failed = first === null;
     let left = false;
     let request: AbortController | null = null;
+    // When the handler was last asked (the page's own read at first): an offline turn asks
+    // nothing, so it is not one.
+    let askedAt = arrivalOf(first).clock;
     const slow = Math.max(everyMs, slowMs);
     const wait = () => (failed || document.visibilityState !== "visible" ? slow : everyMs);
 
@@ -160,6 +163,7 @@ export function useLiveHome(
         return null; // no answer, an answer cut short or given up, or not JSON after all
       } finally {
         window.clearTimeout(deadline);
+        askedAt = BROWSER_CLOCK.now();
       }
     };
 
@@ -183,11 +187,13 @@ export function useLiveHome(
       readAt: arrivalOf(first).clock,
     });
     const onVisibility = () => poller.every(wait());
-    // Back online is a reason to ask again without waiting out the slow interval; the poller
-    // still counts from its last read, so going on and off over and over makes no burst.
+    // Back online is a reason to ask again without waiting out the slow interval: at once when
+    // the handler was last asked an interval ago or more (the read puts the interval back when
+    // it ends), else when that interval is up. Never sooner than an interval after the last
+    // request, so going on and off over and over makes no burst.
     const onOnline = () => {
       failed = false;
-      poller.every(wait());
+      poller.every(BROWSER_CLOCK.now() - askedAt >= wait() ? 0 : wait());
     };
     const onOffline = () => {
       failed = true;

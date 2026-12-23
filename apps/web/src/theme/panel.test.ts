@@ -234,9 +234,11 @@ describe("the panel's motion", () => {
     // Both runs go between nothing and the row's own height, which the board hands over.
     for (const run of ["panel-row-open", "panel-row-close"]) {
       const frames = new RegExp(`@keyframes ${run} \\{([\\s\\S]*?\\})\\s*\\}`).exec(css)?.[1] ?? "";
-      expect(frames, run).toContain("height: var(--panel-row-height);");
-      expect(frames, run).toContain("height: 0;");
-      expect(frames, run).toContain("min-height: 0;");
+      // Each property on its own line: "height: 0" is not the end of "min-height: 0".
+      const lines = frames.split("\n").map((line) => line.trim());
+      expect(lines, run).toContain("height: var(--panel-row-height);");
+      expect(lines, run).toContain("height: 0;");
+      expect(lines, run).toContain("min-height: 0;");
     }
   });
 
