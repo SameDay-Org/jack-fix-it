@@ -1,0 +1,122 @@
+import "@/i18n";
+
+import { act, fireEvent, screen } from "@testing-library/react-native";
+import { router } from "expo-router";
+import { AppState, type AppStateStatus } from "react-native";
+
+import { apiGet, NetworkError, useSession } from "@/api";
+
+import { deferred } from "../../../api/__tests__/helpers";
+import { supportChatsQueryKey, type SupportChatPage } from "../api";
+import { LiveChatRow } from "../LiveChatRow";
+import {
+  chat,
+  chatCursors,
+  chatsPage,
+  navigation,
+  newQueryClient,
+  OPEN,
+  renderWithQuery,
+  routeChats,
+  signedIn,
+  type Answers,
+} from "./helpers";
+
+jest.mock("@/api", () => jest.requireActual("./helpers").apiMock());
+jest.mock("expo-router", () => jest.requireActual("./helpers").routerMock);
+
+const mockApiGet = jest.mocked(apiGet);
+const rowLabel = () => screen.getByTestId("account-live-chat").props.accessibilityLabel as string;
+
+let answers: Answers;
+
+/** Tells the AppState listeners still subscribed that the app moved to `state`. */
+function appMoves(state: AppStateStatus): void {
+  const { calls, results } = jest.mocked(AppState.addEventListener).mock;
+  calls.forEach(([type, listener], index) => {
+    const subscription = results[index]?.value as { remove: jest.Mock } | undefined;
+    if (type !== "change" || subscription?.remove.mock.calls.length) return;
+    (listener as (next: AppStateStatus) => void)(state);
+  });
+}
+
+beforeEach(() => {
+  navigation.reset();
+  answers = new Map([[undefined, chatsPage([chat(1)])]]);
+  jest.mocked(useSession).mockReturnValue(signedIn({ role: "pro" }));
+  mockApiGet.mockReset();
+  routeChats(mockApiGet, answers);
+  jest.mocked(router.push).mockClear();
+});
+
+describe("LiveChatRow", () => {
+  it("opens the conversations", async () => {
+    await renderWithQuery(<LiveChatRow />);
+    await fireEvent.press(screen.getByTestId("account-live-chat"));
+    expect(router.push).toHaveBeenCalledWith("/support/chats");
+  });
+
+  it.each([
+    [1, "Live chat, 1 unread message"],
+    [12, "Live chat, 12 unread messages"],
+  ])("says the %i unread of every conversation, the API's total", async (total, label) => {
+    // The total counts conversations on later pages too: it is not the sum of this page's rows.
+    answers.set(undefined, chatsPage([OPEN], "c1", total));
+    await renderWithQuery(<LiveChatRow />);
+
+    expect(await screen.findByLabelText(label)).toBeTruthy();
+    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+  });
+
+  it("says nothing under its name with nothing unread, while it loads, or when the read failed", async () => {
+    const first = deferred<SupportChatPage>();
+    mockApiGet.mockImplementation((() => first.promise) as unknown as typeof apiGet);
+    const view = await renderWithQuery(<LiveChatRow />);
+    expect(rowLabel()).toBe("Live chat");
+
+    await act(async () => first.resolve(chatsPage([chat(1)])));
+    expect(rowLabel()).toBe("Live chat");
+    await view.unmount();
+
+    answers.set(undefined, new NetworkError(false, new Error("down")));
+    routeChats(mockApiGet, answers);
+    await renderWithQuery(<LiveChatRow />);
+    await act(async () => undefined);
+    expect(rowLabel()).toBe("Live chat");
+    // Still the way in: the screen it opens says what went wrong.
+    await fireEvent.press(screen.getByTestId("account-live-chat"));
+    expect(router.push).toHaveBeenCalledWith("/support/chats");
+  });
+
+  it("back on the tab, it reads the first page again and alone, however deep the list went", async () => {
+    const client = newQueryClient();
+    // The conversations screen loaded two pages before the pro came back.
+    client.setQueryData(supportChatsQueryKey(1), {
+      pages: [chatsPage([chat(1)], "c1", 0), chatsPage([chat(2)], null, 0)],
+      pageParams: [undefined, "c1"],
+    });
+    await renderWithQuery(<LiveChatRow />, client);
+    await act(async () => undefined);
+    mockApiGet.mockClear();
+
+    // The team answered while the pro was elsewhere.
+    answers.set(undefined, chatsPage([{ ...OPEN, unread_count: 3 }, chat(1)], "c1"));
+    await act(async () => navigation.setFocused(false));
+    await act(async () => navigation.setFocused(true));
+
+    expect(await screen.findByLabelText("Live chat, 3 unread messages")).toBeTruthy();
+    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+  });
+
+  it("back in the app, it reads again too", async () => {
+    await renderWithQuery(<LiveChatRow />);
+    await act(async () => undefined);
+    mockApiGet.mockClear();
+
+    answers.set(undefined, chatsPage([{ ...OPEN, unread_count: 1 }]));
+    await act(async () => appMoves("active"));
+
+    expect(await screen.findByLabelText("Live chat, 1 unread message")).toBeTruthy();
+    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+  });
+});
