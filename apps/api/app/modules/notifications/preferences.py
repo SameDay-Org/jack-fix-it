@@ -19,7 +19,7 @@ from typing import Final
 
 class PreferenceGroup(StrEnum):
     JOB_UPDATES = "job_updates"
-    MESSAGES = "messages"  # a job's chat (#73): mutable apart from the job's steps
+    MESSAGES = "messages"  # a job's chat (#73), the team's live chat (#737): apart from steps
     QUOTES_AND_OPPORTUNITIES = "quotes_and_opportunities"
     REMINDERS = "reminders"
     MARKETING = "marketing"
@@ -98,6 +98,8 @@ KIND_GROUP: Final[Mapping[str, PreferenceGroup]] = MappingProxyType(
         # A new chat message (#73), to either side: its own group, so a user can mute the chat
         # and keep the job's steps (Foreman 2026-11-20).
         "chat_message": PreferenceGroup.MESSAGES,
+        # A new message of the team in a pro's live support chat (#737): a chat, so messages.
+        "support_chat_message": PreferenceGroup.MESSAGES,  # to a pro
         # A tip the customer paid on a confirmed job (#273): about the job.
         "tip_received": PreferenceGroup.JOB_UPDATES,  # to a pro
     }

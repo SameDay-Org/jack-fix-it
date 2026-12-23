@@ -19,12 +19,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.config import Settings
 from app.db import Base, get_session
+from app.email_layout import NO_IDENTITY
+from app.integrations.email import EmailSender
 from app.main import create_app
 from app.modules.auth.models import RefreshToken
 from app.modules.chat.notify import ChatNotifier, get_chat_notifier
 from app.modules.chat.presence import PushClaim
 from app.modules.jobs.location import Position, get_job_location_store
 from app.modules.jobs.route import CachedRoute, Turn, get_job_route_cache
+from app.modules.support_chat.notify import (
+    ChatRequestAlert,
+    SupportChatNotifier,
+    get_support_chat_presence,
+)
 from app.modules.uploads.router import get_upload_grants
 from app.modules.users.models import User
 from app.queue import get_job_queue
@@ -167,6 +174,22 @@ def quiet_chat_notifier() -> ChatNotifier:
     return ChatNotifier(InMemoryChatPresence(), DroppingQueue(), enqueue_timeout_seconds=1.0)
 
 
+def quiet_support_chat_notifier() -> SupportChatNotifier:
+    """The support chat's notifier (#737) for tests that build its services themselves and do
+    not look at its email or pushes: no BDC address, nothing queued."""
+    return SupportChatNotifier(
+        InMemoryChatPresence(),
+        DroppingQueue(),
+        email=_no_email_account,
+        alert=ChatRequestAlert(address=None, locale="en", sender=NO_IDENTITY),
+        enqueue_timeout_seconds=1.0,
+    )
+
+
+def _no_email_account() -> EmailSender:
+    raise AssertionError("no test without a BDC address builds an email account")
+
+
 class InMemoryJobLocationStore:
     """Test-only JobLocationStore: RedisJobLocationStore's rules in a dict, with no expiry."""
 
@@ -248,6 +271,10 @@ def make_app(settings: Settings) -> FastAPI:
     # their own (tests/test_chat_push.py).
     notifier = quiet_chat_notifier()
     app.dependency_overrides[get_chat_notifier] = lambda: notifier
+    # The support chat's presence (#737) is Redis too; its pushes go to the queue below and its
+    # email only with a BDC_ALERT_EMAIL (tests/test_support_chat_alerts.py).
+    support_presence = InMemoryChatPresence()
+    app.dependency_overrides[get_support_chat_presence] = lambda: support_presence
     grants = InMemoryUploadGrants(
         ttl=timedelta(
             seconds=settings.upload_url_ttl_seconds + settings.upload_grant_grace_seconds

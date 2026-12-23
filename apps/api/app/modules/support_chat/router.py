@@ -16,6 +16,7 @@ from app.modules.support_chat.models import (
     SUBJECT_MAX_LENGTH,
     SupportChatStatus,
 )
+from app.modules.support_chat.notify import SupportChatNotifier, get_support_chat_notifier
 from app.modules.support_chat.schemas import (
     SupportChatAcceptOut,
     SupportChatAssigneeIn,
@@ -48,11 +49,15 @@ def _error(description: str) -> dict[str, Any]:
     return {"model": ErrorResponse, "description": description}
 
 
+Notifier = Annotated[SupportChatNotifier, Depends(get_support_chat_notifier)]
+
+
 def get_support_chat_service(
     session: Annotated[AsyncSession, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    notifier: Notifier,
 ) -> SupportChatService:
-    return SupportChatService(session, SupportChatConfig.from_settings(settings))
+    return SupportChatService(session, SupportChatConfig.from_settings(settings), notifier)
 
 
 Chats = Annotated[SupportChatService, Depends(get_support_chat_service)]
@@ -69,9 +74,9 @@ Inbox = Annotated[SupportChatInboxService, Depends(get_support_chat_inbox_servic
 
 
 def get_support_chat_action_service(
-    session: Annotated[AsyncSession, Depends(get_session)],
+    session: Annotated[AsyncSession, Depends(get_session)], notifier: Notifier
 ) -> SupportChatActionService:
-    return SupportChatActionService(session)
+    return SupportChatActionService(session, notifier)
 
 
 Actions = Annotated[SupportChatActionService, Depends(get_support_chat_action_service)]
@@ -210,7 +215,8 @@ async def list_my_chats(
 async def start_chat(data: SupportChatIn, user: ProUser, chats: Chats) -> SupportChatOut:
     """Opens a conversation named by `subject`. It starts `requested`: the pro waits until
     someone on the team accepts it, and writes only then. One conversation at a time: a new
-    one can start once the team has closed the last."""
+    one can start once the team has closed the last. Once stored, the team's mailbox
+    (BDC_ALERT_EMAIL) gets one email saying a pro waits: fixed words, never the subject."""
     return await chats.create(user, data)
 
 
@@ -235,7 +241,9 @@ async def read_my_chat(
 ) -> SupportChatThread:
     """The conversation and its messages, newest first, each named `me` or `team`, with the
     caller's unread count. Readable in every status: a requested conversation has no messages
-    yet. It never moves the read position (POST .../read does) and writes nothing.
+    yet. It never moves the read position (POST .../read does) and writes nothing. A read (a
+    poll too) counts as having the conversation open: the team's new messages send the pro no push
+    meanwhile (CHAT_PRESENCE_SECONDS).
 
     The poll: pass the last page's `newest_cursor` as `after` to get only the messages stored
     since, newest first; nothing new answers an empty `items`. A page holds at most `limit` of
@@ -287,7 +295,8 @@ async def mark_my_chat_read(
     chat_id: uuid.UUID, data: SupportChatReadIn, user: ProUser, chats: Chats
 ) -> SupportChatReadOut:
     """Moves the caller's read position to the message, only forward: an older one, or the
-    same again, changes nothing. Allowed in every status."""
+    same again, changes nothing. Allowed in every status. Counts as having the conversation open,
+    as a read does: no push meanwhile."""
     return SupportChatReadOut(unread_count=await chats.mark_read(user, chat_id, data.up_to))
 
 
@@ -421,7 +430,8 @@ async def staff_accept_chat(
     chat_id: uuid.UUID, data: SupportChatMessageIn, user: PanelUser, actions: Actions
 ) -> SupportChatAcceptOut:
     """Takes a waiting conversation: it becomes open and assigned to the caller, with the
-    caller's first message (required). The first accept wins. Audited."""
+    caller's first message (required). The first accept wins. Audited. The pro gets a push
+    unless they have the conversation open."""
     return await actions.accept(user, chat_id, data)
 
 
@@ -449,7 +459,8 @@ async def staff_write_in_chat(
     chat_id: uuid.UUID, data: SupportChatMessageIn, user: PanelUser, actions: Actions
 ) -> SupportChatStaffMessageOut:
     """Stores the assignee's message, trimmed, while the conversation is open, and answers it
-    as stored. Audited (the message's id only)."""
+    as stored. Audited (the message's id only). The pro gets a push unless they have the
+    conversation open or got one for it within CHAT_PUSH_COOLDOWN_SECONDS."""
     return await actions.send(user, chat_id, data)
 
 

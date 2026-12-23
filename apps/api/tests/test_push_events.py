@@ -124,6 +124,13 @@ CALLERS = (
     ),
     # A tip succeeds once (#273 PR A2): one message per tip, opening the pro's job.
     Caller("push_tip_received", "pro_user_id", "tip_received:{tip_id}", "/jobs/{job_id}"),
+    # A team message in the pro's live support chat (#737): one push per message, no code.
+    Caller(
+        "push_support_chat_message",
+        "pro_user_id",
+        "support_chat_message:{chat_message_id}",
+        "/support/chats/{chat_id}",
+    ),
 )
 
 
