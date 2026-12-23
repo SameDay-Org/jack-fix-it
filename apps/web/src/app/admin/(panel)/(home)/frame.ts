@@ -15,8 +15,14 @@ export const NUMBERS = "grid gap-2 sm:grid-cols-3 sm:gap-4";
 export const STAT =
   "flex-row items-center justify-between gap-3 p-3 sm:flex-col sm:items-stretch sm:justify-start sm:gap-1 sm:p-4";
 
-/** The cards, in the API's order, each as tall as what it holds (an empty one is its head). */
-export const CARDS = "grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3";
+/**
+ * The cards, each as tall as what it holds (an empty one is its head). Their box takes no part
+ * in the browser's scroll anchoring: a card that changes place is moved, not drawn again, so
+ * the browser took the card the reader was on as its anchor and scrolled the page after it, by
+ * a row of cards or to the top (measured in Edge: scrollY 420 -> 25 at 1280 px, 1300 -> 0 at
+ * 390 px). The page stays where the reader left it.
+ */
+export const CARDS = "grid items-start gap-4 [overflow-anchor:none] md:grid-cols-2 xl:grid-cols-3";
 
 /** One card: a raised surface, its head, then its rows. */
 export const CARD =
