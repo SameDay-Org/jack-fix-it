@@ -61,7 +61,7 @@ export function SupportChatsScreen() {
     try {
       await refreshFirstPage();
     } catch (failed) {
-      // A read dropped for a newer one (a start settling) failed nothing.
+      // A read dropped with the cache (the session ended) failed nothing.
       if (shown && !(failed instanceof SessionExpiredError) && !isCancelledError(failed)) {
         showToast({
           message: t(`supportChat.refreshFailed.${chatsFailure(failed)}`),

@@ -114,13 +114,12 @@ export type StartedChat = {
   created: boolean;
 };
 
-/** The first page with `chat` on top, wherever a page listed it before. */
+/** The first page with `chat` on top. One a page lists already still shows once (`flattenChats`). */
 function withStarted(data: SupportChatPages | undefined, chat: SupportChat) {
   if (data === undefined) return undefined;
-  const pages = data.pages.map((page, index) => {
-    const items = page.items.filter(({ id }) => id !== chat.id);
-    return { ...page, items: index === 0 ? [chat, ...items] : items };
-  });
+  const pages = data.pages.map((page, index) =>
+    index === 0 ? { ...page, items: [chat, ...page.items] } : page,
+  );
   return { ...data, pages };
 }
 

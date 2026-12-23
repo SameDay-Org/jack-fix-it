@@ -68,6 +68,20 @@ describe("LiveChatRow", () => {
     expect(chatCursors(mockApiGet)).toEqual([undefined]);
   });
 
+  it("with more pages loaded, the count is the newest answer's: the last page's", async () => {
+    // The team wrote after the first page was read; the pro then scrolled to the second.
+    answers.set(undefined, chatsPage([chat(1)], "c1", 1));
+    answers.set("c1", chatsPage([chat(2)], null, 4));
+    const client = newQueryClient();
+    client.setQueryData(supportChatsQueryKey(1), {
+      pages: [chatsPage([chat(1)], "c1", 1), chatsPage([chat(2)], null, 4)],
+      pageParams: [undefined, "c1"],
+    });
+    await renderWithQuery(<LiveChatRow />, client);
+
+    expect(await screen.findByLabelText("Live chat, 4 unread messages")).toBeTruthy();
+  });
+
   it("says nothing under its name with nothing unread, while it loads, or when the read failed", async () => {
     const first = deferred<SupportChatPage>();
     mockApiGet.mockImplementation((() => first.promise) as unknown as typeof apiGet);

@@ -16,6 +16,7 @@ import {
   chatsPage,
   freezeClock,
   navigation,
+  newQueryClient,
   OPEN,
   renderWithQuery,
   routeChats,
@@ -246,6 +247,41 @@ describe("SupportChatsScreen: pages, pulls and returns", () => {
       }),
     );
     expect(rowIds()).toEqual([row(1), row(2)]);
+  });
+
+  it("nearing the end while a pull is on its way asks for no page: the pull is not dropped for it", async () => {
+    answers.set(undefined, chatsPage([chat(1)], "c1"));
+    answers.set("c1", chatsPage([chat(2)]));
+    await renderWithQuery(<SupportChatsScreen />);
+    await screen.findByTestId(row(1));
+
+    const pulled = deferred<SupportChatPage>();
+    mockApiGet.mockImplementationOnce((() => pulled.promise) as unknown as typeof apiGet);
+    await act(async () => pullToRefresh());
+    await act(async () => nearEnd());
+    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined]);
+
+    await act(async () => pulled.resolve(chatsPage([WAITING, chat(1)], "c1")));
+    await screen.findByTestId(row(0));
+    // With the pull in, the end asks for the next page as before.
+    await act(async () => nearEnd());
+    await screen.findByTestId(row(2));
+    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined, "c1"]);
+  });
+
+  it("a pull dropped as the session ends says nothing", async () => {
+    const client = newQueryClient();
+    await renderWithQuery(<SupportChatsScreen />, client);
+    await screen.findByTestId(row(1));
+
+    const pulled = deferred<SupportChatPage>();
+    mockApiGet.mockImplementationOnce((() => pulled.promise) as unknown as typeof apiGet);
+    await act(async () => pullToRefresh());
+    // A sign-out clears the cache, and the read under way goes with it.
+    await act(async () => client.clear());
+
+    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined]);
+    expect(toast()).toBeNull();
   });
 
   it("back in focus, the list is read again: the team may have answered meanwhile", async () => {
