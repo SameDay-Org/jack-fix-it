@@ -2125,6 +2125,105 @@
         }
       }
     },
+    "/v1/admin/pros/{pro_id}/fee-override": {
+      "post": {
+        "tags": [
+          "pros"
+        ],
+        "summary": "Set or clear a pro's platform fee override (staff)",
+        "description": "Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes\nbefore the pro's tier and the default rate, and applies to quotes created after the\nchange: a quote already made keeps the rate it was created with. Each role has its own\nrange (the 403 and the body say which); an admin changes or clears any override. The same\nvalue again changes nothing. Each change is recorded in the audit log with the staff\nmember, the old and the new rate and the reason. The pro is not told.",
+        "operationId": "staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "pro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Pro Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProFeeOverrideIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProFeeOverrideOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: fee_override_bps missing, not a whole number or null, outside 0 to 2500 or not a multiple of 10; a reason missing, or shorter than 10 or longer than 300 characters once its contact details are masked; another field; an id that is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only agents and admins, as their account is now. fee_override_not_allowed: the caller's role may not make this change: an agent sets 500 to 1500, and changes or clears only an override that is empty or already in that range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "pro_not_found: no pro profile with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "pro_deleted: the pro deleted their account; their override is never changed again, the same value again included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/pros/me/payouts/onboarding-link": {
       "post": {
         "tags": [
@@ -18854,6 +18953,70 @@
           "background_check"
         ],
         "title": "ProDocumentType"
+      },
+      "ProFeeOverrideIn": {
+        "properties": {
+          "fee_override_bps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "multipleOf": 10.0,
+                "maximum": 2500.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Override Bps",
+            "description": "The pro's platform fee in basis points (1250 is 12.5%), a whole number in steps of 10; null clears the override. Always sent: there is no default. An agent sets 500 to 1500, an admin 0 to 2500."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "pattern": "^[^\\x00]*$",
+            "title": "Reason",
+            "description": "Why, as plain text: 10 to 300 characters once contact details are masked. Kept in the audit log; the pro never reads it."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fee_override_bps",
+          "reason"
+        ],
+        "title": "ProFeeOverrideIn",
+        "description": "Staff set, change or clear one pro's platform fee."
+      },
+      "ProFeeOverrideOut": {
+        "properties": {
+          "pro_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Pro Id",
+            "description": "The pro profile's id."
+          },
+          "fee_override_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Override Bps",
+            "description": "In basis points; null when the pro has none. It applies to new quotes."
+          }
+        },
+        "type": "object",
+        "required": [
+          "pro_id",
+          "fee_override_bps"
+        ],
+        "title": "ProFeeOverrideOut",
+        "description": "The pro's fee override as stored now."
       },
       "ProJob": {
         "properties": {

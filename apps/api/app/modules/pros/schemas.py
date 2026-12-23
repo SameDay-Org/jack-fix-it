@@ -14,6 +14,15 @@ from pydantic import (
 
 from app.modules.addresses.schemas import NO_NUL
 from app.modules.categories.schemas import CategorySummary
+from app.modules.pros.fee_override import (
+    ADMIN_FEE_OVERRIDE,
+    AGENT_FEE_OVERRIDE,
+    FEE_OVERRIDE_MAX_BPS,
+    FEE_OVERRIDE_MIN_BPS,
+    FEE_OVERRIDE_REASON_MAX_LENGTH,
+    FEE_OVERRIDE_REASON_MIN_LENGTH,
+    FEE_OVERRIDE_STEP_BPS,
+)
 from app.modules.pros.models import (
     REVIEW_REASON_MAX_LENGTH,
     UNDATED_DOCUMENT_TYPES,
@@ -280,3 +289,72 @@ class StaffProOut(StaffProDecisionOut):
         description="What an approval still needs; empty when the pro can be approved."
     )
     created_at: datetime
+
+
+# --- Staff fee override (#716) -----------------------------------------------------------------
+
+
+def _fee_reason_masked(value: str) -> str:
+    """The reason as it is kept: every contact detail app.redaction recognizes masked, as in a
+    review's reason (_contacts_masked), so a contact pasted by staff reaches neither the audit
+    log nor the staff who read the history. Its length is counted on this text: a reason that
+    is mostly a contact is too short once masked. No original is kept."""
+    text = redact_contacts(value).text.strip()
+    if not FEE_OVERRIDE_REASON_MIN_LENGTH <= len(text) <= FEE_OVERRIDE_REASON_MAX_LENGTH:
+        raise ValueError("a reason is too short or too long once its contacts are masked")
+    return text
+
+
+FeeOverrideReason = Annotated[
+    str,
+    # The cap bounds what the redactor reads; the lower bound is checked on the masked text.
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=FEE_OVERRIDE_REASON_MAX_LENGTH,
+        pattern=NO_NUL,
+    ),
+    AfterValidator(_fee_reason_masked),
+]
+# Strict: a string, a float or a boolean is never read as a rate.
+FeeOverrideBps = Annotated[
+    int,
+    Field(
+        strict=True,
+        ge=FEE_OVERRIDE_MIN_BPS,
+        le=FEE_OVERRIDE_MAX_BPS,
+        multiple_of=FEE_OVERRIDE_STEP_BPS,
+    ),
+]
+
+
+class ProFeeOverrideIn(BaseModel):
+    """Staff set, change or clear one pro's platform fee."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fee_override_bps: FeeOverrideBps | None = Field(
+        description=(
+            "The pro's platform fee in basis points (1250 is 12.5%), a whole number in steps of"
+            f" {FEE_OVERRIDE_STEP_BPS}; null clears the override. Always sent: there is no"
+            f" default. An agent sets {AGENT_FEE_OVERRIDE.min_bps} to"
+            f" {AGENT_FEE_OVERRIDE.max_bps}, an admin {ADMIN_FEE_OVERRIDE.min_bps} to"
+            f" {ADMIN_FEE_OVERRIDE.max_bps}."
+        )
+    )
+    reason: FeeOverrideReason = Field(
+        description=(
+            f"Why, as plain text: {FEE_OVERRIDE_REASON_MIN_LENGTH} to"
+            f" {FEE_OVERRIDE_REASON_MAX_LENGTH} characters once contact details are masked."
+            " Kept in the audit log; the pro never reads it."
+        )
+    )
+
+
+class ProFeeOverrideOut(BaseModel):
+    """The pro's fee override as stored now."""
+
+    pro_id: uuid.UUID = Field(description="The pro profile's id.")
+    fee_override_bps: int | None = Field(
+        description="In basis points; null when the pro has none. It applies to new quotes."
+    )
