@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { CARD_HREF, markerOf, readBoard, SHOWN_KEYS, spanOf } from "./home";
+import {
+  CARD_HREF,
+  holdsUrgent,
+  markerOf,
+  readBoard,
+  SHOWN_KEYS,
+  spanOf,
+  urgentFirst,
+} from "./home";
 import { answer, card, failed, item, minutesAgo, NOW, quiet } from "./home-test-helpers";
 
 const busy = (count: number) => card("requests_waiting", { count, items: [item("r1")] });
@@ -122,6 +130,61 @@ describe("a row's marker (#778)", () => {
     expect(markerOf(item("a", { badge: null }), target, now)).toBeNull();
     const noTarget = card("documents_review");
     expect(markerOf(item("a", { badge: "urgent" }), noTarget, now)).toBeNull();
+  });
+});
+
+describe("the board's order (#778 AC1)", () => {
+  const now = NOW.getTime();
+  const DAY = 86_400;
+
+  it("puts the cards that hold an urgent row first, the API's order inside each group", () => {
+    const cards = [
+      card("requests_waiting", { target_seconds: 900, items: [item("r1", { badge: "new" })] }),
+      card("followups_due", { items: [item("f1", { due_at: minutesAgo(600) })] }),
+      card("pros_pending", { target_seconds: 2 * DAY, items: [item("p1", { badge: "urgent" })] }),
+      card("documents_review"),
+      // A day and an hour: the API's badge said new when it answered, the clock says urgent.
+      card("disputes_open", {
+        target_seconds: DAY,
+        items: [item("d1", { badge: "new", created_at: minutesAgo(25 * 60) })],
+      }),
+      card("support_open", { target_seconds: DAY, items: [item("t1", { badge: "new" })] }),
+    ];
+
+    expect(urgentFirst(cards, now).map((shown) => shown.key)).toEqual([
+      "pros_pending",
+      "disputes_open",
+      "requests_waiting",
+      "followups_due",
+      "documents_review",
+      "support_open",
+    ]);
+  });
+
+  it("keeps the API's order when no card holds an urgent row", () => {
+    const cards = [card("support_open", { count: 1 }), card("requests_waiting", { count: 2 })];
+    expect(urgentFirst(cards, now)).toEqual(cards);
+  });
+
+  it("counts a row past its target further down than the five rows a card shows", () => {
+    // The tickets open newest first: the one that has waited longest is not among the rows.
+    const tickets = card("support_open", {
+      count: 8,
+      target_seconds: DAY,
+      oldest_at: minutesAgo(25 * 60),
+      items: [item("t1", { badge: "new" })],
+    });
+    expect(holdsUrgent(tickets, now)).toBe(true);
+    expect(holdsUrgent({ ...tickets, oldest_at: minutesAgo(23 * 60) }, now)).toBe(false);
+  });
+
+  it("never counts a card with no target, however overdue, or an empty one", () => {
+    const followups = card("followups_due", {
+      oldest_at: minutesAgo(600),
+      items: [item("f1", { due_at: minutesAgo(600) })],
+    });
+    expect(holdsUrgent(followups, now)).toBe(false);
+    expect(holdsUrgent(card("requests_waiting", { target_seconds: 900 }), now)).toBe(false);
   });
 });
 
