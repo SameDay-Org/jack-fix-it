@@ -2,13 +2,14 @@ import type { ApiSchema } from "@jack/shared";
 import { File } from "expo-file-system";
 
 import { SessionExpiredError, UploadFailedError, UploadRejectedError } from "../errors";
-import { logout, sessionGeneration, sessionStore } from "../session";
+import { beforeSignOut, logout, sessionGeneration, sessionStore } from "../session";
 import { localFileSize, uploadMedia, type UploadMediaOptions } from "../upload";
 import {
   callBody,
   callHeader,
   callsTo,
   configMock,
+  deferred,
   errorResponse,
   installFetchMock,
   jsonResponse,
@@ -788,6 +789,37 @@ describe("uploadMedia", () => {
         }
       },
     );
+
+    // #769: the storage PUT carries no token, so the client's refusal of a leaving session's calls
+    // does not reach it: the upload checks for a logout itself before it starts one.
+    it("a Log out pressed while the PUT waits at the native queue barrier starts no PUT, with the session still current", async () => {
+      jest.useFakeTimers();
+      const tasks = deferred<void>();
+      const stop = beforeSignOut(() => tasks.promise, { timeoutMs: 60_000 });
+      let leaving: Promise<void> | undefined;
+      try {
+        routeLogout();
+        const generation = sessionGeneration();
+        const upload = start({ generation }).catch((error: unknown) => error);
+        await untilNativeCall();
+        expect(nativeQueue).toHaveLength(1);
+        leaving = logout(); // its task holds the session current
+        // A PUT that did start would send the whole file and be kept.
+        network = "completes";
+        await runNativeQueue();
+
+        expect(sessionGeneration()).toBe(generation);
+        expect(await upload).toMatchObject({ name: "SessionExpiredError", reason: "superseded" });
+        expect(requests).toEqual([]);
+        expect(nativeLog).not.toContain("start");
+      } finally {
+        // The logout ends whatever happened, so the next test starts signed out, not leaving.
+        tasks.resolve();
+        await leaving;
+        stop();
+        jest.useRealTimers();
+      }
+    });
 
     it("a sign-out from inside the first progress callback starts no PUT", async () => {
       routeLogout();
