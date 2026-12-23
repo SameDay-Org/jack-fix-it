@@ -7349,7 +7349,7 @@
             }
           },
           "409": {
-            "description": "reply_already_sent: the reply was delivered already; reply_sending: its email is in flight or its outcome is not known yet (retry after SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); reply_unconfirmed: its delivery could not be confirmed past the provider's retention and it may have been delivered (send again only with confirm_may_duplicate); no_recipient: the writer deleted their account.",
+            "description": "reply_already_sent: the reply was delivered already; reply_sending: its email is in flight or its outcome is not known yet (retry after SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); reply_unconfirmed: its delivery could not be confirmed past the provider's retention and it may have been delivered (send again only with confirm_may_duplicate); reply_attempt_limit: the reply has had its most provider attempts (SUPPORT_REPLY_MAX_ATTEMPTS), write a new reply; no_recipient: the writer deleted their account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9141,6 +9141,160 @@
             }
           }
         }
+      }
+    },
+    "/v1/admin/agents/{user_id}/permissions/{permission}": {
+      "put": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Turn one of an agent's permissions on or off",
+        "description": "Sets the permission to `granted` for this agent, audited (`staff.set_permission`, with\nthe agent's sorted permission set before and after). Asking for the state the agent is\nalready in changes nothing and writes nothing. The new state is in force on the agent's\nnext request: permissions are read from the database every time.",
+        "operationId": "set_agent_permission_v1_admin_agents__user_id__permissions__permission__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "permission",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Permission"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionSetIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMemberOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a permission that does not exist, a body without `granted`, or any other field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no agent with this id (an admin is not one).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/me": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "My role and permissions",
+        "description": "The caller's id, role (`agent` or `admin`) and permissions, sorted by name: every\npermission for an admin, the stored ones for an agent. The panel shows its menus by it;\nthe server checks the permission again on every route.",
+        "operationId": "staff_me_v1_admin_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only staff.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/staff-invites/accept": {
@@ -18610,6 +18764,34 @@
         ],
         "title": "PercentTipIn"
       },
+      "Permission": {
+        "type": "string",
+        "enum": [
+          "approve_pros",
+          "review_documents",
+          "resolve_disputes",
+          "financial_actions",
+          "edit_pro_fee",
+          "manage_requests",
+          "support_chat"
+        ],
+        "title": "Permission"
+      },
+      "PermissionSetIn": {
+        "properties": {
+          "granted": {
+            "type": "boolean",
+            "title": "Granted"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "granted"
+        ],
+        "title": "PermissionSetIn",
+        "description": "Turn one permission on or off (#723)."
+      },
       "PhoneSendRequest": {
         "properties": {
           "phone": {
@@ -23642,6 +23824,39 @@
         ],
         "title": "StaffList"
       },
+      "StaffMeOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "admin"
+            ],
+            "title": "Role"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Sorted by name; every permission for an admin. Read from the database on every call."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "permissions"
+        ],
+        "title": "StaffMeOut",
+        "description": "Who is asking and what they may do, for the panel's menus (#723)."
+      },
       "StaffMemberOut": {
         "properties": {
           "id": {
@@ -25408,6 +25623,14 @@
               }
             ],
             "description": "The latest invite, or null for an account that never had one."
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "What the account may do in the panel, sorted by name: an agent's stored permissions (#723), every permission for an admin."
           }
         },
         "type": "object",
@@ -25419,7 +25642,8 @@
           "role",
           "status",
           "created_at",
-          "invite"
+          "invite",
+          "permissions"
         ],
         "title": "TeamMemberOut"
       },

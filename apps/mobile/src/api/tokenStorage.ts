@@ -13,6 +13,9 @@ const DISMISSED = "1";
 // The push token this device last sent the API, and whether an account may still hold it after a
 // removal that never completed (#334). The device's, not an account's: it stays across sign-outs.
 const PUSH_TOKEN_KEY = "jackfixit.notifications.pushToken";
+// The account whose PUT of the push token last left this device (#769): the token is that
+// account's, until another one registers it. An account id, not a secret.
+const PUSH_TOKEN_OWNER_KEY = "jackfixit.notifications.pushTokenOwner";
 // The saved language of the account signed in on this device (#378), for the next launch to start
 // in. Not a secret, and an account's: it is removed once nobody is signed in.
 const LANGUAGE_HINT_KEY = "jackfixit.session.languageHint";
@@ -63,16 +66,23 @@ export const refreshTokenStorage = {
    * stored until then: the earlier token while the new one is not written, the new one once it is.
    * After the commit, the intent names no stored session and goes, best effort. So a write that
    * fails or is cut off at any step never leaves the earlier token without its intent. A failed
-   * commit rejects and takes the new token off the device, best effort.
+   * commit rejects and takes the new token off the device, best effort. `replaced` hears the token
+   * the new one overwrote, as soon as it is overwritten (#804): that session has no copy left on
+   * the device, whatever becomes of the new one.
    */
   write: (
     token: string,
     stillWanted: () => boolean = () => true,
     newSession = false,
+    replaced?: (token: string) => void,
   ): Promise<boolean> =>
     serialized(async () => {
       if (!stillWanted()) return false;
+      const previous = replaced
+        ? await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null)
+        : null;
       await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
+      if (previous !== null && previous !== token) replaced?.(previous);
       if (!newSession) return true;
       try {
         await SecureStore.setItemAsync(SESSION_GENERATION_KEY, newGeneration(), WRITE_OPTIONS);
@@ -86,6 +96,18 @@ export const refreshTokenStorage = {
     }),
 
   clear: (): Promise<void> => serialized(() => SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY)),
+
+  /**
+   * Takes `token` off the device if it is still the stored one, in one queued step (#804): what a
+   * refused sign-in stored is gone before the refusal is answered, and a newer session's token is
+   * left alone. Never throws: a failed read or delete leaves the token to the server's revoke.
+   */
+  discard: (token: string): Promise<void> =>
+    serialized(async () => {
+      if ((await SecureStore.getItemAsync(REFRESH_TOKEN_KEY)) === token) {
+        await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+      }
+    }).catch(() => undefined),
 
   /**
    * Reads the entry and deletes it in one queued step, so nothing reads it in between. Neither
@@ -228,6 +250,8 @@ export const notificationsPromptStorage = {
  * - `unanswered`: a PUT of `token` left this device and no answer to it is recorded. It may still
  *   land, so an acknowledged PUT after it does not prove who holds the token.
  * - `retired`: tokens Expo replaced, each until the server confirms its removal.
+ * - `toRemove`: an account that is leaving or has left may hold the owed and retired tokens (#769),
+ *   and they come off without a session. Kept while either is marked.
  * A flag or a list that holds nothing is not written.
  */
 export type StoredPushToken = {
@@ -235,6 +259,7 @@ export type StoredPushToken = {
   owed: boolean;
   unanswered?: true;
   retired?: string[];
+  toRemove?: true;
 };
 
 function parsePushToken(value: string | null): StoredPushToken | null {
@@ -242,7 +267,7 @@ function parsePushToken(value: string | null): StoredPushToken | null {
   try {
     const parsed: unknown = JSON.parse(value);
     if (typeof parsed !== "object" || parsed === null) return null;
-    const { token, owed, unanswered, retired } = parsed as Record<string, unknown>;
+    const { token, owed, unanswered, retired, toRemove } = parsed as Record<string, unknown>;
     if (typeof token !== "string" || token === "" || typeof owed !== "boolean") return null;
     const tokens = Array.isArray(retired)
       ? retired.filter((item): item is string => typeof item === "string" && item !== "")
@@ -252,11 +277,21 @@ function parsePushToken(value: string | null): StoredPushToken | null {
       owed,
       ...(unanswered === true ? { unanswered: true as const } : {}),
       ...(tokens.length > 0 ? { retired: tokens } : {}),
+      ...(toRemove === true ? { toRemove: true as const } : {}),
     };
   } catch {
     return null;
   }
 }
+
+const serializePushToken = (value: StoredPushToken): string =>
+  JSON.stringify({
+    token: value.token,
+    owed: value.owed,
+    ...(value.unanswered ? { unanswered: true } : {}),
+    ...(value.retired?.length ? { retired: value.retired } : {}),
+    ...(value.toRemove ? { toRemove: true } : {}),
+  });
 
 /**
  * The push token's state, in one entry so a token and its `owed` flag are written together.
@@ -269,17 +304,56 @@ export const pushTokenStorage = {
   read: (): Promise<StoredPushToken | null> =>
     serialized(() => SecureStore.getItemAsync(PUSH_TOKEN_KEY).then(parsePushToken)),
 
-  write: (value: StoredPushToken): Promise<void> =>
+  /**
+   * Reads the entry and writes `change`'s answer over it in one queued step, so `change` decides
+   * from what the device holds and nothing is written in between (#769): a write queued before it
+   * lands first, and one queued after it sees what it wrote. Writes nothing when `change` answers
+   * null or the entry already holds its answer. Resolves to what the entry holds after.
+   */
+  update: (
+    change: (current: StoredPushToken | null) => StoredPushToken | null,
+  ): Promise<StoredPushToken | null> =>
+    serialized(async () => {
+      const current = parsePushToken(await SecureStore.getItemAsync(PUSH_TOKEN_KEY));
+      const next = change(current);
+      if (next === null) return current;
+      const value = serializePushToken(next);
+      if (current !== null && serializePushToken(current) === value) return current;
+      await SecureStore.setItemAsync(PUSH_TOKEN_KEY, value, WRITE_OPTIONS);
+      return parsePushToken(value);
+    }),
+};
+
+/**
+ * Whose the push token is (#769): the account whose PUT of `token` last left this device, or
+ * null when that account was not known. It says nothing of another token. Its own entry, next to
+ * the record.
+ */
+export type PushTokenOwner = { token: string; account: string | null };
+
+/**
+ * The push token's owner. Nothing here is logged. An entry that cannot be parsed counts as none;
+ * a read or a write that fails rejects, for the caller to decide.
+ */
+export const pushTokenOwnerStorage = {
+  read: (): Promise<PushTokenOwner | null> =>
+    serialized(async () => {
+      try {
+        const parsed: unknown = JSON.parse(
+          (await SecureStore.getItemAsync(PUSH_TOKEN_OWNER_KEY)) ?? "null",
+        );
+        if (typeof parsed !== "object" || parsed === null) return null;
+        const { token, account } = parsed as Record<string, unknown>;
+        if (typeof token !== "string" || token === "") return null;
+        return { token, account: typeof account === "string" ? account : null };
+      } catch (error) {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      }
+    }),
+
+  write: (owner: PushTokenOwner): Promise<void> =>
     serialized(() =>
-      SecureStore.setItemAsync(
-        PUSH_TOKEN_KEY,
-        JSON.stringify({
-          token: value.token,
-          owed: value.owed,
-          ...(value.unanswered ? { unanswered: true } : {}),
-          ...(value.retired?.length ? { retired: value.retired } : {}),
-        }),
-        WRITE_OPTIONS,
-      ),
+      SecureStore.setItemAsync(PUSH_TOKEN_OWNER_KEY, JSON.stringify(owner), WRITE_OPTIONS),
     ),
 };

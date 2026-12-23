@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   CARD_HREF,
   holdsUrgent,
+  oldestOverdue,
   markerOf,
   readBoard,
+  sectionCounts,
   SHOWN_KEYS,
   spanOf,
   urgentFirst,
@@ -95,6 +97,44 @@ describe("what waits (#778)", () => {
   });
 });
 
+describe("what the board gives the sidebar's badges (#778)", () => {
+  const counts = (board: Parameters<typeof readBoard>[0]) =>
+    Object.fromEntries(sectionCounts(readBoard(board)));
+
+  it("gives Home everything that waits, and each section what its own card counts", () => {
+    const board = answer([
+      busy(4),
+      card("followups_due", { count: 2 }),
+      card("pros_pending", { count: 5 }),
+      card("documents_review", { count: 1 }),
+      card("disputes_open", { count: 6 }),
+      card("support_open", { count: 3 }),
+    ]);
+    // Follow-ups has the layout's own badge, and documents have no list of their own.
+    expect(counts(board)).toEqual({ home: 21, queue: 4, pros: 5, disputes: 6, support: 3 });
+  });
+
+  it("gives none to a section with nothing waiting, or whose card did not answer", () => {
+    const board = answer([
+      busy(4),
+      card("pros_pending"),
+      { ...failed("disputes_open"), count: 9 },
+      card("chats_waiting", { count: 2 }),
+    ]);
+    // Home's is the summary's count: every card that answered, drawn or not.
+    expect(counts(board)).toEqual({ home: 6, queue: 4 });
+  });
+
+  it("gives none at all when nothing waits, or when the board could not be read", () => {
+    expect(sectionCounts(readBoard(quiet()))).toEqual([]);
+    expect(sectionCounts(readBoard(null))).toEqual([]);
+    // No card the board knows answered: what a card it does not know counts is no badge.
+    const unknownOnly = answer([failed("support_open"), card("chats_waiting", { count: 2 })]);
+    expect(readBoard(unknownOnly)).toMatchObject({ state: "unreadable", waiting: 2 });
+    expect(sectionCounts(readBoard(unknownOnly))).toEqual([]);
+  });
+});
+
 describe("a row's marker (#778)", () => {
   const target = card("requests_waiting", { target_seconds: 900 });
   const now = NOW.getTime();
@@ -176,6 +216,9 @@ describe("the board's order (#778 AC1)", () => {
     });
     expect(holdsUrgent(tickets, now)).toBe(true);
     expect(holdsUrgent({ ...tickets, oldest_at: minutesAgo(23 * 60) }, now)).toBe(false);
+    // What the card's head says: its oldest row, shown or not, is past the target.
+    expect(oldestOverdue(tickets, now)).toBe(true);
+    expect(oldestOverdue({ ...tickets, oldest_at: minutesAgo(23 * 60) }, now)).toBe(false);
   });
 
   it("never counts a card with no target, however overdue, or an empty one", () => {
@@ -184,7 +227,9 @@ describe("the board's order (#778 AC1)", () => {
       items: [item("f1", { due_at: minutesAgo(600) })],
     });
     expect(holdsUrgent(followups, now)).toBe(false);
+    expect(oldestOverdue(followups, now)).toBe(false);
     expect(holdsUrgent(card("requests_waiting", { target_seconds: 900 }), now)).toBe(false);
+    expect(oldestOverdue(card("requests_waiting", { target_seconds: 900 }), now)).toBe(false);
   });
 });
 

@@ -437,6 +437,25 @@ them idempotent: they can run twice.
   too (409 `assignee_invite_not_accepted`, nothing written). A
   reactivated agent who never accepted gets a new link from the invite re-send, which accepts a
   revoked latest invite for that reason.
+- **Agent permissions (#723).** Seven permissions (`staff/types.py::Permission`): `approve_pros`,
+  `review_documents`, `resolve_disputes`, `financial_actions`, `edit_pro_fee`,
+  `manage_requests`, `support_chat`. Table `staff_permissions`: a row IS a grant (unique
+  user+permission, `granted_by` null for a default), taking one away deletes the row; the audit
+  log keeps the history. An admin has all seven and needs no row. A new agent gets
+  `DEFAULT_AGENT_PERMISSIONS` (everything but `financial_actions` and `resolve_disputes`) in the
+  same transaction as the account: the invite (`POST /v1/admin/agents`), `scripts/create_staff_user.py`
+  (a new agent, or a customer or pro promoted to agent, through `AgentPermissions.grant_defaults`),
+  and the migration, which backfilled every agent that existed (any status; it keeps its own
+  copy of both lists, and a test pins them to the code's). Always read from the database,
+  never cached or put in the token: `AgentPermissions.of(account)` is the one reader other
+  modules use (enforcement on the routes is #724). `PUT /v1/admin/agents/{id}/permissions/{perm}`
+  (`AdminUser`, body `{granted}`): the target must be an agent (404 otherwise), an unknown
+  permission is 422, the agent's users row is locked FOR NO KEY UPDATE first (as a status change:
+  two toggles, and a toggle and a deactivation, run one after the other), a request for the
+  state the agent is already in writes no row and no audit row, otherwise one audit row
+  `staff.set_permission` whose before and after hold `permissions`, the sorted names joined by
+  commas. `GET /v1/admin/agents` items carry `permissions`; `GET /v1/admin/me` (`PanelUser`)
+  answers `{id, role, permissions}`.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the
@@ -546,14 +565,15 @@ them idempotent: they can run twice.
   than `RATE_LIMIT_TIMEOUT_SECONDS` answers 503 `support_unavailable`, nothing stored or sent),
   unlike the callers of the unchanged `enforce_limit` (`app/rate_limit.py`, the auth limits
   among them), which fail open: each ticket costs a confirmation email on the account
-  the password reset codes share. `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP` (default 10) and
-  `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default 30, #753) cap the confirmations across all
+  the password reset codes share. `SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP` (default 5) and
+  `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` (default 15, #753) cap the confirmations across all
   visitors per hour and per day (`ConfirmationBudget`, taken after the ticket is stored, the
   hour first: one slot per cap per email, and the day is not counted once the hour refused):
   past either the ticket stays, no email goes, and `support_confirmation_cap_reached` is logged
   (ticket id and the window, `hour` or `day`); a count that cannot be taken sends no email
   either. The defaults fit the free Resend plan (100 emails a day, shared with the password
-  reset codes); raise both with the plan.
+  reset codes and the BDC alert: 20 replies + 15 confirmations leave ~65); raise both with the
+  plan.
 - **Staff replies to a ticket (#775, `support/replies.py`).** `POST /v1/admin/support/tickets/{id}/replies`
   (`PanelUser`, `{body}` 1 to 2000 characters, plain text) stores the reply and emails it to the
   ticket's writer (a visitor's `contact_email`, an app user's account email; a deleted account is
@@ -583,7 +603,7 @@ them idempotent: they can run twice.
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
-  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (10; startup refuses one above the cap on all staff, #829):
+  `SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF` (5; startup refuses one above the cap on all staff, #829):
   429 `ticket_reply_limit` / `staff_reply_limit`. The per-staff limit counts EMAILS (a first send
   and every resend, from the audit rows of that actor, `AuditService.count_by_actor_since`), in
   the resend path too (#829): a resend that only checked the shared cap let one member spend the
@@ -595,7 +615,7 @@ them idempotent: they can run twice.
   say that refused requests are not counted against the quota, so none is assumed. The public form
   refuses an address whose part before the @ is not ASCII (new tickets only), the rule
   `SUPPORT_REPLY_TO` follows. All staff
-  together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (30, #818): 429
+  together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (20, #818): 429
   `support_reply_daily_cap`, counted under a third advisory lock taken after the other two (the
   free Resend plan's 100 a day is shared with the reset codes and the public form's
   confirmations; raise it with the plan). EVERY new attempt that calls the provider takes a slot,

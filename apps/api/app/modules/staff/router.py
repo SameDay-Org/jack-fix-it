@@ -9,21 +9,26 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.email import EmailSender, get_email_sender
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import AdminUser
+from app.modules.auth.permissions import AdminUser, PanelUser
 from app.modules.staff.schemas import (
     AgentCreatedOut,
     AgentIn,
     AgentStatusChangeIn,
     InviteAcceptIn,
     InviteResentOut,
+    PermissionSetIn,
+    StaffMeOut,
     TeamListOut,
     TeamMemberOut,
 )
 from app.modules.staff.service import StaffConfig, StaffInviteService
+from app.modules.staff.types import Permission
 from app.web_service import limit_per_caller_ip
 
 # The admin manages the team's accounts in the panel (#721).
 router = APIRouter(prefix="/admin/agents", tags=["staff"], route_class=NoStoreRoute)
+# Who is asking and what they may do (#723): any active staff member.
+me_router = APIRouter(prefix="/admin/me", tags=["staff"], route_class=NoStoreRoute)
 # The invited agent has no password yet: the emailed token is the credential.
 public_router = APIRouter(prefix="/staff-invites", tags=["staff"], route_class=NoStoreRoute)
 
@@ -145,6 +150,35 @@ async def reactivate_agent(
     return await invites.reactivate(admin, user_id, data.reason if data else None)
 
 
+@router.put(
+    "/{user_id}/permissions/{permission}",
+    response_model=TeamMemberOut,
+    summary="Turn one of an agent's permissions on or off",
+    responses={
+        **_ADMIN_ACCESS,
+        status.HTTP_404_NOT_FOUND: _error(
+            "not_found: no agent with this id (an admin is not one)."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a permission that does not exist, a body without `granted`, or "
+            "any other field."
+        ),
+    },
+)
+async def set_agent_permission(
+    user_id: uuid.UUID,
+    permission: Permission,
+    data: PermissionSetIn,
+    admin: AdminUser,
+    invites: Invites,
+) -> TeamMemberOut:
+    """Sets the permission to `granted` for this agent, audited (`staff.set_permission`, with
+    the agent's sorted permission set before and after). Asking for the state the agent is
+    already in changes nothing and writes nothing. The new state is in force on the agent's
+    next request: permissions are read from the database every time."""
+    return await invites.set_permission(admin, user_id, permission, data.granted)
+
+
 @router.get(
     "",
     response_model=TeamListOut,
@@ -154,6 +188,22 @@ async def reactivate_agent(
 async def list_staff(admin: AdminUser, invites: Invites) -> TeamListOut:
     """Every agent and admin, any status, oldest first (at most 500)."""
     return await invites.team()
+
+
+@me_router.get(
+    "",
+    response_model=StaffMeOut,
+    summary="My role and permissions",
+    responses={
+        status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
+        status.HTTP_403_FORBIDDEN: _error("forbidden: only staff."),
+    },
+)
+async def staff_me(user: PanelUser, invites: Invites) -> StaffMeOut:
+    """The caller's id, role (`agent` or `admin`) and permissions, sorted by name: every
+    permission for an admin, the stored ones for an agent. The panel shows its menus by it;
+    the server checks the permission again on every route."""
+    return await invites.me(user)
 
 
 @public_router.post(

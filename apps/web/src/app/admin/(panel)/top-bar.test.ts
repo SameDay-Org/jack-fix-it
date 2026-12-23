@@ -115,8 +115,9 @@ describe("LastUpdated", () => {
     expect(ago(since, locale)).toBe(words);
   });
 
+  const WORDS = { live: "Live", reconnecting: "Reconnecting" };
   const indicator = () =>
-    createElement(LastUpdated, { key: "u", locale: "en", text: "Updated {when}" });
+    createElement(LastUpdated, { key: "u", locale: "en", text: "Updated {when}", words: WORDS });
 
   it("shows nothing on a page that does not say when it read its data", async () => {
     await render(indicator());
@@ -151,6 +152,16 @@ describe("LastUpdated", () => {
     expect(container.querySelector("time")?.textContent).toBe("Updated now");
   });
 
+  it("counts from when the reading reached the tab, when the page says it was not just now", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-20T14:00:00Z") });
+    const receivedAt = new Date("2026-12-20T12:00:00Z").getTime();
+    await render(
+      indicator(),
+      createElement(PanelUpdated, { key: "p", at: "2026-12-20T12:00:00Z", receivedAt }),
+    );
+    expect(container.querySelector("time")?.textContent).toBe("Updated 2 hours ago");
+  });
+
   it("starts again from now at each new reading, and the dot with it", async () => {
     vi.useFakeTimers({ now: new Date("2026-12-20T12:00:00Z") });
     await render(
@@ -167,6 +178,78 @@ describe("LastUpdated", () => {
     );
     expect(container.querySelector("time")?.textContent).toBe("Updated now");
     expect(container.querySelector("p > span")).not.toBe(dot); // made again: it pulses once more
+  });
+
+  it("stays as it was for a page that only says when it read: no word, hidden under 640 px", async () => {
+    await render(
+      indicator(),
+      createElement(PanelUpdated, { key: "p", at: "2026-12-20T12:00:00Z" }),
+    );
+    const label = container.querySelector("p");
+    expect(label?.className).toBe(
+      "hidden shrink-0 items-center gap-2 text-xs text-panel-muted sm:flex",
+    );
+    expect(label?.hasAttribute("title")).toBe(false);
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(container.querySelector("time")?.className).toBe("");
+    expect(container.textContent).toBe("Updated now");
+  });
+
+  it("says Live at every width for a page that keeps itself current, with when it read as tooltip", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-20T12:00:00Z") });
+    const at = "2026-12-20T12:00:00Z";
+    await render(indicator(), createElement(PanelUpdated, { key: "p", at, live: "live" }));
+    const label = container.querySelector("p");
+    // No `hidden`: a phone sees it too, in the bar that stays at the top.
+    expect(label?.className.split(" ")).toContain("flex");
+    expect(label?.className.split(" ")).not.toContain("hidden");
+    expect(label?.getAttribute("title")).toBe("Updated now");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Live");
+    const dot = container.querySelector("p > span[aria-hidden]");
+    expect(dot?.className).toContain("animate-panel-ping");
+    expect(dot?.className).toContain("bg-panel-success");
+    // For a screen reader the time is still said, in words.
+    const time = container.querySelector("time");
+    expect(time?.className).toBe("sr-only");
+    expect(time?.getAttribute("datetime")).toBe(at);
+    expect(time?.textContent).toBe("Updated now");
+  });
+
+  it("says Reconnecting when the page's reads fail: an amber dot that does not pulse, the data as old as it is", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-20T12:00:00Z") });
+    const at = "2026-12-20T12:00:00Z";
+    await render(indicator(), createElement(PanelUpdated, { key: "p", at, live: "live" }));
+    await act(async () => vi.advanceTimersByTime(3 * 60_000));
+
+    await render(indicator(), createElement(PanelUpdated, { key: "p", at, live: "reconnecting" }));
+    const label = container.querySelector("p");
+    expect(label?.className.split(" ")).toContain("flex");
+    expect(label?.className.split(" ")).not.toContain("hidden");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Reconnecting");
+    const dot = container.querySelector("p > span[aria-hidden]");
+    expect(dot?.className).toContain("bg-panel-warning");
+    expect(dot?.className).not.toContain("animate-panel-ping");
+    // The state changed, not when the data was read: it is still three minutes old.
+    expect(label?.getAttribute("title")).toBe("Updated 3 minutes ago");
+    expect(container.querySelector("time")?.textContent).toBe("Updated 3 minutes ago");
+
+    await render(indicator(), createElement(PanelUpdated, { key: "p", at, live: "live" }));
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Live");
+    expect(label?.getAttribute("title")).toBe("Updated 3 minutes ago");
+  });
+
+  it("drops the word when the page that keeps itself current leaves", async () => {
+    await render(
+      indicator(),
+      createElement(PanelUpdated, { key: "p", at: "2026-12-20T12:00:00Z", live: "live" }),
+    );
+    await render(indicator());
+    expect(container.textContent).toBe("");
+    await render(
+      indicator(),
+      createElement(PanelUpdated, { key: "q", at: "2026-12-20T12:00:00Z" }),
+    );
+    expect(container.querySelector('[role="status"]')).toBeNull();
   });
 
   it("goes when the page that filled it leaves", async () => {

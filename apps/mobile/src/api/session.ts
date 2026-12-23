@@ -81,6 +81,29 @@ export function useSession(): Pick<
   );
 }
 
+/** The session as `useSession` gives it, read once, outside React (#769). */
+export function readSession(): ReturnType<typeof useSession> {
+  const { status, user, cleanupPending, restoreFailure, onboardingUserId } =
+    sessionStore.getState();
+  return { status, user, cleanupPending, restoreFailure, onboardingUserId };
+}
+
+/**
+ * Whether a session is stored on the device and not signed in (#769): a start did not restore it,
+ * whatever kept it from that (no answer, a 429, an intent that cannot be read, a refusal that
+ * ended nothing), so it is not known to be over. One whose sign-out could not delete its token
+ * (`cleanupPending`) is over. A store that cannot be read counts as holding one. Nothing of the
+ * token leaves this module.
+ */
+export async function keepsUnrestoredSession(): Promise<boolean> {
+  const { status, cleanupPending } = sessionStore.getState();
+  if (status === "signedIn" || cleanupPending) return false;
+  return refreshTokenStorage.read().then(
+    (token) => token !== null,
+    () => true,
+  );
+}
+
 let queryClient: QueryClient | null = null;
 
 /** Lets a sign-out drop every cached server response. Called once by the root layout. */
@@ -144,6 +167,13 @@ export const isLeavingGeneration = (generation: number): boolean => isLeaving(ge
 // signs out in the same step, `abandonSignIn`).
 let applyingSignIn: number | null = null;
 const isApplyingSignIn = (): boolean => applyingSignIn === generation;
+
+// A session that lost what is behind it while a sign-in was being applied over it (#804): that
+// sign-in's write replaced its stored token, or a refresh of it answered then and was not stored
+// (the stored token is rotated out, and the answer is revoked). Set only while that sign-in is
+// applied, read as it ends: if it failed, the session is still the one on the device, with nothing
+// a refresh could use. Keyed by generation, like the barrier.
+let lostIn: number | null = null;
 
 /** Refuses auth work started while the current session is signing out, or being replaced. */
 function ensureSessionSettled(): void {
@@ -238,18 +268,28 @@ async function abandonSignIn(refreshToken: string): Promise<void> {
  * A `signIn` stores a new session (`refreshTokenStorage.write`). With `onboarding`, the account
  * enters its sign-up flow in the same update that signs it in, so no render sees it signed in and
  * off the flow. Otherwise the marker follows the account: the one being restored (or signing in
- * again) keeps its own, and another account ends it.
+ * again) keeps its own, and another account ends it. `replaced`: as `refreshTokenStorage.write`.
  */
 async function applyAuth(
   auth: AuthResponse,
   startedIn: number,
-  { signIn = false, onboarding = false } = {},
+  {
+    signIn = false,
+    onboarding = false,
+    replaced,
+  }: { signIn?: boolean; onboarding?: boolean; replaced?: (token: string) => void } = {},
 ): Promise<boolean> {
-  // A refresh is not stored while a sign-in replaces its session; the sign-in's own write is.
-  const wanted = (): boolean => isCurrent(startedIn) && (signIn || applyingSignIn !== startedIn);
+  // A refresh is not stored while a sign-in replaces its session; the sign-in's own write is. Its
+  // answer rotated the stored token out, so the session has nothing left behind it (#804).
+  const wanted = (): boolean => {
+    if (!isCurrent(startedIn)) return false;
+    if (signIn || applyingSignIn !== startedIn) return true;
+    lostIn = startedIn;
+    return false;
+  };
   let written: boolean;
   try {
-    written = await refreshTokenStorage.write(auth.refresh_token, wanted, signIn);
+    written = await refreshTokenStorage.write(auth.refresh_token, wanted, signIn, replaced);
   } catch (error) {
     // A store that cannot take a sign-in's session (its token's or its generation's write failed,
     // #768) keeps none of it: the server session is revoked too.
@@ -325,13 +365,29 @@ async function signIn<P extends SignInPath>(
     throw new SessionExpiredError("superseded");
   }
   applyingSignIn = startedIn;
+  const previous: { token?: string } = {};
   let applied: boolean;
   try {
-    applied = await applyAuth(auth, startedIn, { signIn: true, onboarding });
+    applied = await applyAuth(auth, startedIn, {
+      signIn: true,
+      onboarding,
+      replaced: (token) => {
+        previous.token = token;
+        lostIn = startedIn;
+      },
+    });
   } finally {
     if (applyingSignIn === startedIn) applyingSignIn = null;
+    // The session whose token this sign-in's write replaced has no copy left on the device (#804):
+    // its server session goes too, best effort and without holding the sign-in back, and if this
+    // sign-in failed and left it on screen, the device signs out.
+    if (previous.token) void revokeRemote(previous.token);
+    await endIfLost(startedIn);
   }
   if (!applied) {
+    // Refused once stored (a sign-out began meanwhile): its token is off the device before the
+    // refusal is answered (#804), so no start after it restores the session refused here.
+    await refreshTokenStorage.discard(auth.refresh_token);
     await revokeRemote(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
@@ -490,6 +546,17 @@ async function signOutIfCurrent(startedIn: number): Promise<void> {
   } finally {
     endSignOut(signingOutIn);
   }
+}
+
+/**
+ * As a sign-in over the session of `startedIn` ends: signs that session out if it is still on
+ * screen with nothing behind it (`lostIn`, #804), so its account is not shown until its next
+ * refresh fails. One that is leaving is left to its logout, which ends it with its cleanup done.
+ */
+async function endIfLost(startedIn: number): Promise<void> {
+  if (lostIn !== startedIn || isLeaving(startedIn)) return;
+  if (sessionStore.getState().status !== "signedIn") return;
+  await signOutIfCurrent(startedIn);
 }
 
 type RefreshInFlight = { generation: number; promise: Promise<string> };

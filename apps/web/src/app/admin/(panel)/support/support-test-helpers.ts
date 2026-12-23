@@ -2,7 +2,7 @@
 import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 import { bound, type FakeCookieJar, MARKER, user } from "@/lib/test-helpers";
 
-import type { Ticket, TicketItem } from "./tickets";
+import type { Reply, Ticket, TicketItem } from "./tickets";
 
 export const ACCESS_TOKEN = "at-support-probe";
 export const TICKET_ID = "0f3a5c1e-1111-4222-8333-944455556666";
@@ -36,6 +36,21 @@ export function item(extra: Partial<TicketItem> = {}): TicketItem {
     status: "open",
     created_at: "2026-11-07T14:30:00Z",
     reply_count: 0,
+    ...extra,
+  };
+}
+
+export const REPLY_ID = "9a8b7c6d-1111-4222-8333-944455556666";
+
+/** A reply the team sent, as the ticket carries it. */
+export function reply(extra: Partial<Reply> = {}): Reply {
+  return {
+    id: REPLY_ID,
+    body: "We fixed it.\nTry the payment again.",
+    staff_first_name: "Sam",
+    staff_role: "agent",
+    created_at: "2026-11-07T15:00:00Z",
+    email_status: "sent",
     ...extra,
   };
 }

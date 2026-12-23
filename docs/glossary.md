@@ -138,7 +138,10 @@ locale files with the first screen that shows them (live chat piece 9).
 **pro**: a professional who quotes and performs services. Only approved pros with an active
 Stripe account (`payouts_enabled`) receive requests.
 
-**agent**: a BDC team member. Uses the admin/BDC panel only.
+**agent**: a BDC team member. Uses the admin/BDC panel only. What an agent may do is a set of
+permissions an admin turns on or off one by one (`approve_pros`, `review_documents`,
+`resolve_disputes`, `financial_actions`, `edit_pro_fee`, `manage_requests`, `support_chat`); an admin
+always has all of them.
 
 **admin**: approves pros, resolves disputes and takes financial actions. Uses the panel only.
 
