@@ -63,16 +63,23 @@ export const refreshTokenStorage = {
    * stored until then: the earlier token while the new one is not written, the new one once it is.
    * After the commit, the intent names no stored session and goes, best effort. So a write that
    * fails or is cut off at any step never leaves the earlier token without its intent. A failed
-   * commit rejects and takes the new token off the device, best effort.
+   * commit rejects and takes the new token off the device, best effort. `replaced` hears the token
+   * the new one overwrote, as soon as it is overwritten (#804): that session has no copy left on
+   * the device, whatever becomes of the new one.
    */
   write: (
     token: string,
     stillWanted: () => boolean = () => true,
     newSession = false,
+    replaced?: (token: string) => void,
   ): Promise<boolean> =>
     serialized(async () => {
       if (!stillWanted()) return false;
+      const previous = replaced
+        ? await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null)
+        : null;
       await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
+      if (previous !== null && previous !== token) replaced?.(previous);
       if (!newSession) return true;
       try {
         await SecureStore.setItemAsync(SESSION_GENERATION_KEY, newGeneration(), WRITE_OPTIONS);
@@ -86,6 +93,18 @@ export const refreshTokenStorage = {
     }),
 
   clear: (): Promise<void> => serialized(() => SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY)),
+
+  /**
+   * Takes `token` off the device if it is still the stored one, in one queued step (#804): what a
+   * refused sign-in stored is gone before the refusal is answered, and a newer session's token is
+   * left alone. Never throws: a failed read or delete leaves the token to the server's revoke.
+   */
+  discard: (token: string): Promise<void> =>
+    serialized(async () => {
+      if ((await SecureStore.getItemAsync(REFRESH_TOKEN_KEY)) === token) {
+        await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+      }
+    }).catch(() => undefined),
 
   /**
    * Reads the entry and deletes it in one queued step, so nothing reads it in between. Neither
