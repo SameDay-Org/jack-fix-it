@@ -77,7 +77,12 @@ const open = (initial: HomeAnswer | null, locale: "en" | "es" = "en") =>
           title: PLAIN,
           name: "Sam",
           homePath: "/admin",
-          reading: { everyMs: EVERY, slowMs: SLOW, signInPath: "/admin/login" },
+          reading: {
+            everyMs: EVERY,
+            slowMs: SLOW,
+            signInPath: "/admin/login",
+            busyPath: "/admin/session/busy",
+          },
         }),
       ),
     ),

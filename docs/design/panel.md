@@ -620,6 +620,10 @@ every 10 s, without the page being read again.
   its time comes, without waiting for the API to say so.
 - **The sign** is the top bar's indicator: Live, or Reconnecting when the last read failed or
   the browser is offline. A read that fails never blanks the board: the last one stays.
+- **After a read that fails** the next one comes a minute later, not ten seconds. One exception:
+  a read that met the session's "busy" page (its renewal did not answer in time) is tried
+  again once at the usual pace, inside the API's reuse grace for the old token; a minute later
+  that token would end the session (#844).
 - **The tab's title** says what waits, `(7) John Got It Operations`, and blinks once when
   another version arrives while the tab is hidden.
 - **A screen reader** is told what waits when the total changes ("8 things need you."), in one

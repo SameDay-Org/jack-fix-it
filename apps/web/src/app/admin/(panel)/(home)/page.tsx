@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { apiGet } from "@/lib/api";
-import { LOGIN_PATH, PANEL_PATH, requireStaff, staffAuth } from "@/lib/session";
+import { BUSY_PATH, LOGIN_PATH, PANEL_PATH, requireStaff, staffAuth } from "@/lib/session";
 
 import { HomeBoard } from "./board";
 import { homeRefreshMs } from "./config";
@@ -63,6 +63,7 @@ export default async function PanelHome() {
         everyMs: homeRefreshMs("ok"),
         slowMs: homeRefreshMs("failed"),
         signInPath: LOGIN_PATH,
+        busyPath: BUSY_PATH,
       }}
     />
   );

@@ -19,6 +19,8 @@ export type Reading = {
   slowMs: number;
   /** The sign-in page: a read that ends there means the session is over. */
   signInPath: string;
+  /** The panel's "busy" page: a read that ends there met a renewal that did not answer in time. */
+  busyPath: string;
 };
 
 /** A board to draw: one where at least one card the board knows answered. */
@@ -34,18 +36,19 @@ function isBoard(body: unknown): body is HomeAnswer {
 
 /**
  * What one read brought: the board; "ended" when the read was sent to the sign-in page (the
- * session is over); null when it failed: the handler's fixed status, any other page (the
- * panel's "busy" page, when the session could not be renewed just now), or a board no card of
- * which could be read.
+ * session is over); "busy" when it was sent to the panel's "busy" page (the session could not
+ * be renewed just now); null when it failed otherwise: the handler's fixed status, any other
+ * page, or a board no card of which could be read.
  */
 async function boardIn(
   response: Response,
-  signInPath: string,
-): Promise<HomeAnswer | "ended" | null> {
+  { signInPath, busyPath }: Pick<Reading, "signInPath" | "busyPath">,
+): Promise<HomeAnswer | "ended" | "busy" | null> {
   if (!response.ok) return null;
   if (!response.headers.get("Content-Type")?.includes("application/json")) {
     const { pathname } = new URL(response.url, window.location.href);
-    return pathname === signInPath ? "ended" : null;
+    if (pathname === signInPath) return "ended";
+    return pathname === busyPath ? "busy" : null;
   }
   const body: unknown = await response.json();
   return isBoard(body) ? drawable(body) : null;
@@ -107,6 +110,11 @@ function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
  * - A read that fails (no answer, the handler's 502, a board that cannot be drawn) keeps the
  *   last board on screen, and the next read comes `slowMs` later, shown or hidden: an API that
  *   is down is not asked every few seconds. A read with no answer after `slowMs` is given up.
+ * - A read that ends at the panel's "busy" page fails like any other, but the next one comes
+ *   `everyMs` later, shown or hidden, once: the session's renewal did not answer in time, and
+ *   if the API did take it, the old token is only good for its short reuse grace (#152). A try
+ *   at the slow pace would come after it and end the session (#844, Vault N1). A second busy
+ *   answer in a row waits `slowMs` like any failure.
  * - Offline (the browser says so), nothing is asked: each read is one that failed. Back online,
  *   it reads at once if the last read is older than `everyMs`, else when it is.
  * - A read that ends at the sign-in page means the session is over: the page itself is read
@@ -120,7 +128,7 @@ function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
  */
 export function useLiveHome(
   initial: HomeAnswer | null,
-  { everyMs, slowMs, signInPath }: Reading,
+  { everyMs, slowMs, signInPath, busyPath }: Reading,
 ): LiveHome {
   const router = useRouter();
   const [answer, setAnswer] = useState(() => drawable(initial));
@@ -149,7 +157,12 @@ export function useLiveHome(
     // nothing, so it is not one.
     let askedAt = arrivalOf(first).clock;
     const slow = Math.max(everyMs, slowMs);
-    const wait = () => (failed || document.visibilityState !== "visible" ? slow : everyMs);
+    // How many reads in a row ended at the busy page: after the first, one quick new try.
+    let busy = 0;
+    const wait = () => {
+      if (busy === 1) return everyMs;
+      return failed || document.visibilityState !== "visible" ? slow : everyMs;
+    };
 
     /** One request to the handler: what it brought, null when it failed or was given up. */
     const ask = async () => {
@@ -158,7 +171,7 @@ export function useLiveHome(
       const deadline = window.setTimeout(() => mine.abort(), slow);
       try {
         const response = await fetch(HOME_DATA_PATH, { cache: "no-store", signal: mine.signal });
-        return await boardIn(response, signInPath);
+        return await boardIn(response, { signInPath, busyPath });
       } catch {
         return null; // no answer, an answer cut short or given up, or not JSON after all
       } finally {
@@ -171,10 +184,11 @@ export function useLiveHome(
       // Offline, nothing is asked: it is a read that failed, and the next try is a slow one.
       const next = navigator.onLine ? await ask() : null;
       if (left) return;
-      failed = next === null || next === "ended";
+      busy = next === "busy" ? busy + 1 : 0;
+      failed = next === null || next === "ended" || next === "busy";
       setFailing(failed);
       if (next === "ended") router.refresh();
-      else if (next !== null) setAnswer((last) => later(last, next));
+      else if (next !== null && next !== "busy") setAnswer((last) => later(last, next));
       poller.every(wait());
     };
 
@@ -195,11 +209,9 @@ export function useLiveHome(
       failed = false;
       poller.every(BROWSER_CLOCK.now() - askedAt >= wait() ? 0 : wait());
     };
-    const onOffline = () => {
-      failed = true;
-      setFailing(true);
-      poller.every(wait());
-    };
+    // Offline is said at once. The pace is left alone: the next turn asks nothing, and slows
+    // the reader as any failed read does.
+    const onOffline = () => setFailing(true);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -211,7 +223,7 @@ export function useLiveHome(
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, [initial, router, everyMs, slowMs, signInPath]);
+  }, [initial, router, everyMs, slowMs, signInPath, busyPath]);
 
   return {
     answer,
