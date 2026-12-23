@@ -15,6 +15,8 @@ import {
 import { showToast } from "@/components/ui";
 import { invalidateMyRequests } from "@/features/history/useMyRequests";
 import { refreshCustomerJob } from "@/features/jobs/api";
+// The module alone: the wallet's barrel brings its screens with it.
+import { checkWallet, useAddFirstCard, type AddFailure } from "@/features/payment-methods/api";
 import { formatMoney } from "@/features/quotes/format";
 import { quotesQueryKey } from "@/features/quotes/useRequestQuotes";
 
@@ -28,7 +30,10 @@ import { jobQueryKey } from "./useRequestJob";
  * From the API: `offline` (no answer), `notConfigured` (503 not_configured), `needsReview` (409
  * payment_needs_review: support resolves it), `proNotHireable` (409 pro_not_hireable), `generic`
  * (any other failure: 502, 503, 5xx). From the sheet: `sheetFailed`, `sheetTimeout`,
- * `sheetUnavailable` (it could not open).
+ * `sheetUnavailable` (it could not open). From the first card's step (#565), where nothing is
+ * charged yet: `walletUnknown` (the saved cards could not be listed, so whether the step is owed
+ * is not known), `cardUnavailable` (the card form could not open), `cardFailed` (Stripe could not
+ * save the card), `cardTimeout`.
  */
 export type PayFailure =
   | "offline"
@@ -38,7 +43,11 @@ export type PayFailure =
   | "generic"
   | "sheetFailed"
   | "sheetTimeout"
-  | "sheetUnavailable";
+  | "sheetUnavailable"
+  | "walletUnknown"
+  | "cardUnavailable"
+  | "cardFailed"
+  | "cardTimeout";
 
 export type PayState = { busy: boolean; failure: PayFailure | null };
 
@@ -48,6 +57,17 @@ const SHEET_FAILURES: Record<Extract<SheetResult, { kind: "failed" }>["reason"],
   failed: "sheetFailed",
   timeout: "sheetTimeout",
   unavailable: "sheetUnavailable",
+};
+
+/** Why the first card was not saved, in the payment's words: the wallet's reasons, fewer. */
+const CARD_FAILURES: Record<AddFailure, PayFailure> = {
+  offline: "offline",
+  unavailable: "cardUnavailable",
+  rateLimited: "cardUnavailable",
+  generic: "cardUnavailable",
+  sheetUnavailable: "cardUnavailable",
+  sheetFailed: "cardFailed",
+  sheetTimeout: "cardTimeout",
 };
 
 function refreshQuotes(queryClient: QueryClient, requestId: string): void {
@@ -69,10 +89,21 @@ function refreshQuotes(queryClient: QueryClient, requestId: string): void {
  * sheet opens (#487): never after the screen left, nor for a sheet that does not open. A 409 that
  * means the quote changed (`payment_not_available`, or a 404: the quote is gone) refreshes the
  * quotes and says so in a toast; canceling the sheet says nothing.
+ *
+ * A customer with no saved card adds one first (#565). The API saves no card from the payment's
+ * own sheet (`payment_method_save: "disabled"`, #253c), so a card typed there would be asked for
+ * again by the tip. Whether a card is saved is asked as the payment is (`checkWallet`: a wallet
+ * already listed with a card asks nothing). With one, the payment is the one above, unchanged.
+ * With none, the wallet's Add a card runs first (`useAddFirstCard`: its SetupIntent, its sheet,
+ * its default rule), then the API is asked for the sheet again, and the payment's sheet lists
+ * the card. Closing the card's sheet ends the attempt with nothing charged and nothing said; a
+ * card that could not be saved says why, and Pay stays. A wallet that could not be listed opens
+ * no sheet at all: the payment's sheet without the step would take a card it cannot keep.
  */
 export function usePayQuote(requestId: string, quoteId: string) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const addFirstCard = useAddFirstCard();
   const [state, setState] = useState<PayState>(IDLE);
   const mounted = useRef(true);
   // Ends a payment still waiting for Stripe's reset when the card goes away (`openPaymentSheet`).
@@ -141,33 +172,65 @@ export function usePayQuote(requestId: string, quoteId: string) {
       const current = () => isCurrentGeneration(generation);
       const controller = new AbortController();
       leaving.current = controller;
-      try {
-        let sheet;
+      // Not over another screen (#801): an answer that lands with the request screen behind
+      // another ends the attempt (Pay is offered again on the way back).
+      const stillWanted = () => mounted.current && focused.current && current();
+      // Said only over the protected screen (#487).
+      const announce = (message: string) => {
+        if (focused.current) AccessibilityInfo.announceForAccessibility(message);
+      };
+      /** The sheet as the API prepares it now; undefined once it refused or the session ended. */
+      const askForSheet = async () => {
         try {
-          sheet = await apiPost("/v1/requests/{request_id}/quotes/{quote_id}/payment", undefined, {
-            auth: true,
-            generation,
-            params: { request_id: requestId, quote_id: quoteId },
-          });
+          const sheet = await apiPost(
+            "/v1/requests/{request_id}/quotes/{quote_id}/payment",
+            undefined,
+            { auth: true, generation, params: { request_id: requestId, quote_id: quoteId } },
+          );
+          if (!current()) return undefined;
+          rememberSummary(quoteId, sheet);
+          return sheet;
         } catch (error) {
           if (current()) failFromApi(error);
-          return;
+          return undefined;
         }
-        if (!current()) return;
-        rememberSummary(quoteId, sheet);
+      };
+      try {
+        // Asked together: a customer with a saved card waits for the payment's answer, as before.
+        const walletAsked = checkWallet(queryClient, generation);
+        let sheet = await askForSheet();
+        if (!sheet) return;
 
+        const wallet = await walletAsked;
+        if (!current()) return;
+        if (wallet === "ended") return show(IDLE); // the session's screens take over
+        if (wallet === "offline") return show({ busy: false, failure: "offline" });
+        if (wallet === "failed") return show({ busy: false, failure: "walletUnknown" });
+        if (wallet === "empty") {
+          // No card form is asked for once the card went away or another screen is in front (#801).
+          if (!stillWanted()) return show(IDLE);
+          const added = await addFirstCard({
+            generation,
+            stillWanted,
+            signal: controller.signal,
+            onPresent: () => announce(t("payment.cardFirstAnnouncement")),
+          });
+          if (!current()) return;
+          if (added.kind === "failed") {
+            return show({ busy: false, failure: CARD_FAILURES[added.failure] });
+          }
+          if (added.kind !== "saved") return show(IDLE); // closed, or the card went away
+          // Asked again: the card took the customer a while, and the API says what can be paid.
+          sheet = await askForSheet();
+          if (!sheet) return;
+        }
+
+        const total = formatMoney(sheet.customer_total_cents);
         const result = await openPaymentSheet(sheet, {
           merchantName: t("brand.name"),
-          // Not over another screen (#801): an answer that lands with the request screen behind
-          // another ends the attempt (Pay is offered again on the way back).
-          stillWanted: () => mounted.current && focused.current && current(),
+          stillWanted,
           signal: controller.signal,
-          onPresent: () => {
-            if (!focused.current) return;
-            AccessibilityInfo.announceForAccessibility(
-              t("payment.summaryAnnouncement", { total: formatMoney(sheet.customer_total_cents) }),
-            );
-          },
+          onPresent: () => announce(t("payment.summaryAnnouncement", { total })),
         });
         // Paid for another account's session: nothing of it is shown to this one.
         if (!current()) return;
@@ -185,7 +248,7 @@ export function usePayQuote(requestId: string, quoteId: string) {
         if (!current()) show(IDLE);
       }
     },
-    [failFromApi, quoteId, requestId, show, t],
+    [addFirstCard, failFromApi, queryClient, quoteId, requestId, show, t],
   );
 
   return { ...state, pay };
