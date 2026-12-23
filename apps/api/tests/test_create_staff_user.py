@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.modules.auth import security
+from app.modules.staff.models import StaffPermission
+from app.modules.staff.types import DEFAULT_AGENT_PERMISSIONS, Permission
 from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import UserCredentials, UserRole
@@ -339,3 +341,84 @@ async def test_stale_promotion_never_demotes(
             await reader.execute(select(User.role, User.password_hash).where(User.id == user_id))
         ).one()
     assert tuple(row) == (UserRole.ADMIN, "unchanged-hash")
+
+
+async def permissions_of(session: AsyncSession, user_id: object) -> list[str]:
+    rows = await session.scalars(
+        select(StaffPermission.permission)
+        .where(StaffPermission.user_id == user_id)
+        .execution_options(populate_existing=True)
+    )
+    return sorted(permission.value for permission in rows.all())
+
+
+DEFAULT_NAMES = sorted(permission.value for permission in DEFAULT_AGENT_PERMISSIONS)
+
+
+async def test_a_new_agent_gets_the_default_permissions(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    terminal = Terminal(answers=[EMAIL, "agent"], secrets=[PASSWORD, PASSWORD])
+
+    code = await staff_cli(db_session, settings, terminal)
+
+    user = await user_by_email(db_session)
+    assert (code, user is not None) == (0, True)
+    assert user is not None
+    assert await permissions_of(db_session, user.id) == DEFAULT_NAMES
+    assert "financial_actions" not in DEFAULT_NAMES
+    assert "resolve_disputes" not in DEFAULT_NAMES
+
+
+async def test_a_new_admin_gets_no_permission_rows(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    """An admin has every permission without a row."""
+    terminal = Terminal(answers=[EMAIL, "admin"], secrets=[PASSWORD, PASSWORD])
+
+    await staff_cli(db_session, settings, terminal)
+
+    user = await user_by_email(db_session)
+    assert user is not None
+    assert await permissions_of(db_session, user.id) == []
+
+
+async def test_a_promoted_customer_becomes_an_agent_with_the_defaults(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    user = await make_user(db_session, UserRole.CUSTOMER, password_hash="unchanged-hash")
+
+    code = await staff_cli(
+        db_session, settings, Terminal(answers=[EMAIL, "agent", "y"]), "--promote"
+    )
+
+    assert code == 0
+    assert await permissions_of(db_session, user.id) == DEFAULT_NAMES
+
+
+async def test_a_refused_promotion_grants_nothing(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    user = await make_user(db_session, UserRole.CUSTOMER, password_hash="unchanged-hash")
+
+    code = await staff_cli(
+        db_session, settings, Terminal(answers=[EMAIL, "agent", "n"]), "--promote"
+    )
+
+    assert code == 1
+    assert await permissions_of(db_session, user.id) == []
+
+
+async def test_promoting_an_agent_to_admin_keeps_their_rows_and_adds_none(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    user = await make_user(db_session, UserRole.AGENT, password_hash="unchanged-hash")
+    db_session.add(StaffPermission(user_id=user.id, permission=Permission.SUPPORT_CHAT))
+    await db_session.flush()
+
+    code = await staff_cli(
+        db_session, settings, Terminal(answers=[EMAIL, "admin", "y"]), "--promote"
+    )
+
+    assert code == 0
+    assert await permissions_of(db_session, user.id) == ["support_chat"]

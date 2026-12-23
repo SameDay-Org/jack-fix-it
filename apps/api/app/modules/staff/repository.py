@@ -2,10 +2,11 @@ import uuid
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import CompoundSelect, select, update
+from sqlalchemy import CompoundSelect, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.staff.models import StaffInvite
+from app.modules.staff.models import StaffInvite, StaffPermission
+from app.modules.staff.types import Permission
 
 
 def _never_accepted(user_ids: Collection[uuid.UUID] | None = None) -> CompoundSelect[uuid.UUID]:
@@ -138,3 +139,52 @@ class StaffInviteRepository:
         """`never_accepted` over every account, as a statement for another module's query
         (#736: the support chat's badge counts in one statement)."""
         return _never_accepted()
+
+
+class StaffPermissionRepository:
+    """Queries only: staff_permissions. A row is a grant."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def granted(self, user_id: uuid.UUID) -> frozenset[Permission]:
+        """What the agent has now, read from the database (never from the identity map)."""
+        statement = select(StaffPermission.permission).where(StaffPermission.user_id == user_id)
+        return frozenset((await self._session.scalars(statement)).all())
+
+    async def granted_for(
+        self, user_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, frozenset[Permission]]:
+        """Each of the agents' permissions, in one statement; an agent with none is absent."""
+        if not user_ids:
+            return {}
+        statement = select(StaffPermission.user_id, StaffPermission.permission).where(
+            StaffPermission.user_id.in_(user_ids)
+        )
+        grouped: dict[uuid.UUID, set[Permission]] = {}
+        for user_id, permission in (await self._session.execute(statement)).all():
+            grouped.setdefault(user_id, set()).add(permission)
+        return {user_id: frozenset(found) for user_id, found in grouped.items()}
+
+    async def add_missing(
+        self,
+        user_id: uuid.UUID,
+        permissions: Collection[Permission],
+        granted_by: uuid.UUID | None,
+    ) -> None:
+        """Grants each of `permissions` the agent does not have yet; the others are left as
+        they are (a grant made by an admin keeps its `granted_by`)."""
+        have = await self.granted(user_id)
+        self._session.add_all(
+            StaffPermission(user_id=user_id, permission=permission, granted_by=granted_by)
+            for permission in permissions
+            if permission not in have
+        )
+        await self._session.flush()
+
+    async def remove(self, user_id: uuid.UUID, permission: Permission) -> None:
+        await self._session.execute(
+            delete(StaffPermission).where(
+                StaffPermission.user_id == user_id, StaffPermission.permission == permission
+            )
+        )

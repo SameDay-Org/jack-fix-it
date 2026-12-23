@@ -52,6 +52,9 @@
   --ease-panel: cubic-bezier(0.2, 0, 0, 1);
   --animate-panel-enter: panel-enter 180ms var(--ease-panel);
   --animate-panel-row: panel-row 1600ms var(--ease-panel);
+  --animate-panel-row-open:
+    panel-row-open 180ms var(--ease-panel), panel-row 1600ms var(--ease-panel);
+  --animate-panel-row-close: panel-row-close 180ms var(--ease-panel) forwards;
   --animate-panel-sheen: panel-sheen 1600ms ease-in-out infinite;
   --animate-panel-progress: panel-progress 9s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
   --animate-panel-ping: panel-ping 700ms var(--ease-panel);
@@ -72,6 +75,37 @@
     12% {
       opacity: 1;
       background-color: var(--color-panel-success-soft);
+    }
+  }
+
+  /*
+   * A row that arrives on a list that keeps itself current makes its own room, and a row that
+   * left gives it back: the two runs that change layout, because a row cannot slide in or
+   * collapse otherwise. Its height is the browser's, handed over in --panel-row-height.
+   */
+  @keyframes panel-row-open {
+    from {
+      height: 0;
+      min-height: 0;
+      padding-block: 0;
+      opacity: 0;
+    }
+    to {
+      height: var(--panel-row-height);
+    }
+  }
+
+  /* The one run with an end: the row is taken away as it finishes. */
+  @keyframes panel-row-close {
+    from {
+      height: var(--panel-row-height);
+    }
+    to {
+      height: 0;
+      min-height: 0;
+      padding-block: 0;
+      border-bottom-width: 0;
+      opacity: 0;
     }
   }
 

@@ -44,6 +44,12 @@ export const CARD_COUNT = "flex flex-wrap items-baseline gap-x-2";
 export const CARD_LINE = "text-xs text-panel-muted";
 
 /**
+ * The same line when the card's oldest row is past its target: in ink, behind the row marker's
+ * own sign, on one line of the same height.
+ */
+export const CARD_LINE_OVERDUE = "flex items-center gap-1 text-xs font-semibold text-panel-ink";
+
+/**
  * "See all": its reach is 48 px tall where the pointer may be a finger (as the back link's), a
  * plain text link from 1024 px.
  */

@@ -1,11 +1,21 @@
 "use server";
 
+import { createHash, randomUUID } from "node:crypto";
+
 import { revalidatePath } from "next/cache";
 
-import { ApiError, apiPatch } from "@/lib/api";
+import { ApiError, apiPatch, apiPost } from "@/lib/api";
 import { staffActionAuth } from "@/lib/session";
 
-import { isTicketStatus, isUuid, SUPPORT_PATH, ticketHref } from "./tickets";
+import {
+  isTicketStatus,
+  isUuid,
+  REPLY_MAX_LENGTH,
+  type Reply,
+  type ReplyEmailStatus,
+  SUPPORT_PATH,
+  ticketHref,
+} from "./tickets";
 
 /** The outcomes the status control shows, each with its own i18n message. */
 export type StatusError = "not_found" | "forbidden" | "unavailable";
@@ -48,4 +58,176 @@ export async function setTicketStatus(
   revalidatePath(ticketHref(ticketId));
   revalidatePath(SUPPORT_PATH);
   return { error: null, saved: true };
+}
+
+/** Why a reply was not stored, each with its own i18n message. */
+export type ReplyError =
+  | "blank"
+  | "too_long"
+  | "invalid"
+  | "no_recipient"
+  | "ticket_limit"
+  | "staff_limit"
+  | "daily_cap"
+  | "not_found"
+  | "forbidden"
+  | "unavailable";
+
+export type ReplyState = {
+  error: ReplyError | null;
+  /** How many replies this form has stored: it clears its text each time this goes up. */
+  sent: number;
+  /** What became of the email of the reply just stored; null when none was. */
+  email: ReplyEmailStatus | null;
+  /** That reply's id: the form says `email` only while the thread says the same of it. */
+  replyId: string | null;
+  /** With the text, what makes a reply's Idempotency-Key; a new one after each reply stored. */
+  nonce: string;
+  /** The text that was not sent: a form with no script shows it again. */
+  text: string;
+};
+
+/** Why a reply's email was not sent again. */
+export type ResendError =
+  | "attempt_limit"
+  | "already_sent"
+  | "sending"
+  | "unconfirmed"
+  | "no_recipient"
+  | "staff_limit"
+  | "daily_cap"
+  | "not_found"
+  | "forbidden"
+  | "unavailable";
+
+/** `email` is what became of the new try; null before one, and when it was refused. */
+export type ResendState = { error: ResendError | null; email: ReplyEmailStatus | null };
+
+/** What the API's refusals of a reply or of a resend have in common. */
+function refusalOf(
+  failure: unknown,
+): "staff_limit" | "daily_cap" | "no_recipient" | "not_found" | "forbidden" | "unavailable" {
+  if (!(failure instanceof ApiError)) return "unavailable"; // network or configuration
+  if (failure.code === "staff_reply_limit") return "staff_limit";
+  if (failure.code === "support_reply_daily_cap") return "daily_cap";
+  if (failure.code === "no_recipient") return "no_recipient";
+  if (failure.status === 404) return "not_found";
+  if (failure.status === 403) return "forbidden";
+  return "unavailable";
+}
+
+function replyErrorOf(failure: unknown): ReplyError {
+  if (failure instanceof ApiError) {
+    if (failure.code === "ticket_reply_limit") return "ticket_limit";
+    if (failure.status === 422) return "invalid";
+  }
+  return refusalOf(failure);
+}
+
+function resendErrorOf(failure: unknown): ResendError {
+  if (failure instanceof ApiError) {
+    if (failure.code === "reply_attempt_limit") return "attempt_limit";
+    if (failure.code === "reply_already_sent") return "already_sent";
+    if (failure.code === "reply_sending") return "sending";
+    if (failure.code === "reply_unconfirmed") return "unconfirmed";
+  }
+  return refusalOf(failure);
+}
+
+/**
+ * A reply's Idempotency-Key, in the shape of a UUID (what the API takes): the same text sent
+ * again from the same form is the same reply to the API, so a second click after a timeout
+ * stores and emails nothing twice; another text is another reply. The form's nonce is renewed
+ * with each reply stored, so the same words can be sent again on purpose.
+ */
+function replyKey(ticketId: string, nonce: string, body: string): string {
+  const hex = createHash("sha256").update(`${ticketId}\n${nonce}\n${body}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Stores a reply on a ticket and sends it by email to the person who wrote it (#776). Like
+ * every action here it checks the staff session itself and sends only a ticket id that is a
+ * UUID; the text goes trimmed, one to REPLY_MAX_LENGTH characters (the API checks again), and
+ * is never logged. A reply the API refused comes back with its text, so the form keeps it.
+ */
+export async function sendReply(
+  ticketId: string,
+  previous: ReplyState,
+  form: FormData,
+): Promise<ReplyState> {
+  const given = form.get("body");
+  // A form posts each line break as CRLF; the field, its counter and the API's paragraphs
+  // count one character for it, so the length is checked (and the key made) on LF.
+  const text = typeof given === "string" ? given.replace(/\r\n?/g, "\n") : "";
+  const body = text.trim();
+  const sentNonce = form.get("nonce");
+  const nonce = typeof sentNonce === "string" && isUuid(sentNonce) ? sentNonce : randomUUID();
+  const refused = (error: ReplyError): ReplyState => ({
+    error,
+    sent: previous.sent,
+    email: null,
+    replyId: null,
+    nonce,
+    text,
+  });
+  if (!isUuid(ticketId)) return refused("unavailable");
+  if (body === "") return refused("blank");
+  if (body.length > REPLY_MAX_LENGTH) return refused("too_long");
+  const auth = await staffActionAuth();
+  const headers = new Headers(auth.headers);
+  headers.set("Idempotency-Key", replyKey(ticketId, nonce, body));
+  let stored: Pick<Reply, "id" | "email_status">;
+  try {
+    stored = await apiPost(
+      "/v1/admin/support/tickets/{ticket_id}/replies",
+      { body },
+      { ...auth, headers, params: { ticket_id: ticketId } },
+    );
+  } catch (failure) {
+    const error = replyErrorOf(failure);
+    // No answer, or one that says nothing of the reply: it may have been stored all the same.
+    // The thread is read again, so a reply that did go shows, and the same text sent again
+    // is that reply to the API (its key), not a second one. Nobody left to answer (the
+    // account was just deleted): read again, the page then has no form and says why.
+    if (error === "unavailable" || error === "no_recipient") revalidatePath(ticketHref(ticketId));
+    return refused(error);
+  }
+  // The page shows the thread and the ticket's status as the API has them now (an open
+  // ticket is in progress after its first reply), and the list marks the ticket as answered.
+  revalidatePath(ticketHref(ticketId));
+  revalidatePath(SUPPORT_PATH);
+  return {
+    error: null,
+    sent: previous.sent + 1,
+    email: stored.email_status,
+    replyId: stored.id,
+    nonce: randomUUID(),
+    text: "",
+  };
+}
+
+/**
+ * Sends the email of a reply again: a new try of one the provider refused. A reply whose
+ * delivery could not be confirmed may have arrived: the API sends it again only when told that
+ * a second copy is acceptable, and this action never says so (the page offers no button for
+ * it: a new reply is the way on).
+ */
+export async function resendReply(ticketId: string, replyId: string): Promise<ResendState> {
+  if (!isUuid(ticketId) || !isUuid(replyId)) return { error: "unavailable", email: null };
+  const auth = await staffActionAuth();
+  let state: ResendState;
+  try {
+    const sent = await apiPost(
+      "/v1/admin/support/tickets/{ticket_id}/replies/{reply_id}/resend",
+      undefined,
+      { ...auth, params: { ticket_id: ticketId, reply_id: replyId } },
+    );
+    state = { error: null, email: sent.email_status };
+  } catch (failure) {
+    state = { error: resendErrorOf(failure), email: null };
+  }
+  // Refused or not, the reply's line is read again: it may have gone out meanwhile.
+  revalidatePath(ticketHref(ticketId));
+  return state;
 }

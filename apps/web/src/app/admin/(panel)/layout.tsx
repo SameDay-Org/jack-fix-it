@@ -30,6 +30,7 @@ import { Breadcrumbs } from "./breadcrumbs";
 import { LastUpdated } from "./last-updated";
 import { NAV_GROUPS, type SectionId } from "./nav";
 import { NavBadge } from "./nav-badge";
+import { LiveNavBadge } from "./nav-counts";
 import { NavLink } from "./nav-link";
 import { KEYS_COOKIE, KEYS_OFF } from "./keys";
 import { NavProgress } from "./nav-progress";
@@ -76,7 +77,8 @@ export default async function PanelLayout({ children }: { children: ReactNode })
   // The single-key shortcuts are on unless the reader turned them off (WCAG 2.1.4).
   const keys = jar.get(KEYS_COOKIE)?.value !== KEYS_OFF;
   const due = await dueToday();
-  // A section's live count: the follow-ups due now. The home's comes with its own endpoint.
+  // A section's live count. Follow-ups has its own on every page: the reader's, due now. The
+  // others' come from the home board while it is open (`LiveNavBadge`), and from nothing else.
   const badges: Partial<Record<SectionId, ReactNode>> = {
     followups: (
       <NavBadge
@@ -147,7 +149,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
                         icon={<Icon aria-hidden className="size-5 shrink-0" />}
                         label={t(`admin.nav.${id}`)}
                         shortcut={key}
-                        badge={badges[id]}
+                        badge={badges[id] ?? <LiveNavBadge section={id} locale={locale} />}
                       />
                     </li>
                   );
@@ -169,7 +171,14 @@ export default async function PanelLayout({ children }: { children: ReactNode })
               label,
             }))}
           />
-          <LastUpdated locale={locale} text={t("admin.shell.updated", { when: "{when}" })} />
+          <LastUpdated
+            locale={locale}
+            text={t("admin.shell.updated", { when: "{when}" })}
+            words={{
+              live: t("admin.shell.live"),
+              reconnecting: t("admin.shell.reconnecting"),
+            }}
+          />
           <HelpButton label={t("admin.shell.shortcuts.open")} />
           <UserMenu label={t("admin.shell.account")} name={name}>
             <div className="flex flex-col gap-1 px-4 py-3">
