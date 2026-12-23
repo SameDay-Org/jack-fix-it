@@ -6,7 +6,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from typing import Final
@@ -36,6 +36,15 @@ _CLOCK: Final = re.compile(
 )
 # A uuid as str(uuid.UUID) writes it.
 _UUID: Final = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+# The random ids that say what they are, wherever they sit (#815, #827), each as a whole token
+# (no letter, digit or underscore glued to it): a uuid (row ids, tip ids) and a Stripe id of the
+# prefixes the fakes use, which add random hex to it (pi_probe273a2<hex>, tr_probe68<n><hex>).
+_SELF_IDENTIFYING_ID: Final = re.compile(
+    r"(?<![0-9A-Za-z_])(?:"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"|(?:acct|ch|cus|cuss|ek|evt|pi|pm|re|req|seti|tr)_[0-9A-Za-z_]+"
+    r")(?![0-9A-Za-z_])"
+)
 
 
 def json_fields(value: object) -> list[str]:
@@ -70,12 +79,32 @@ def log_fields(records: list[logging.LogRecord]) -> list[str]:
     )
 
 
-def mentions_number(text: str, number: int) -> bool:
-    """Whether `text` (a log line, a response body) carries `number` as a number of its own: signed
-    or with a fraction (98765, -98765, 98765.5), never a digit run inside a uuid, a hex id, a
-    longer number or a timestamp's fraction, which random ids and clocks produce by chance."""
-    pattern = rf"(?<![\w.-])-?{number}(?:\.\d+)?(?![\w-])(?!\.\d)"
-    return re.search(pattern, text) is not None
+def without_random_ids(text: str, ignore: Iterable[str] = ()) -> str:
+    """`text` with each id it is known to carry replaced by `<id>`, each as a whole token (no
+    letter, digit or underscore glued to it): every exact string in `ignore` (an id the test
+    itself knows: a request id read from the response, a job id it made), then every uuid and
+    fake Stripe id. Nothing else is taken out: hex, JSON and key names are all data (#827)."""
+    if isinstance(ignore, str):
+        raise TypeError("ignore takes a list of exact ids, not one string")
+    for known in ignore:
+        if not known:
+            raise ValueError("an empty ignore entry names no id")
+        text = re.sub(rf"(?<![0-9A-Za-z_]){re.escape(known)}(?![0-9A-Za-z_])", "<id>", text)
+    return _SELF_IDENTIFYING_ID.sub("<id>", text)
+
+
+def mentions_number(text: str, number: int | str, *, ignore: Iterable[str] = ()) -> bool:
+    """Whether `text` (a log line, a response body, any text) carries `number`: its digits with no
+    digit on either side (amount=1250, amount=1250USD, /amount-1250, USD1250, -1250, 1250.5).
+
+    The text is read as it is, never parsed (#815, #827). Only ids are taken out first
+    (without_random_ids): uuids and fake Stripe ids, and the exact ids in `ignore`. A random hex
+    id (a request, event, trace or span id) is counted unless the test passes it in `ignore`.
+    So the number is found at any length, under any key, and as many times as it is written. A
+    longer number (12500, 11250) is another number, and so is a microsecond fraction that holds
+    it (.987650). A string is a number written with its leading zeros, as a ZIP is ("00001")."""
+    needle = re.compile(rf"(?<!\d){re.escape(str(number))}(?!\d)")
+    return needle.search(without_random_ids(text, ignore)) is not None
 
 
 # Timed runs per measurement: a busy test machine can stall one run; backtracking would make

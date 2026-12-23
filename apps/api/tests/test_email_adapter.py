@@ -17,6 +17,7 @@ from app.integrations.email import (
 )
 from app.observability import JsonFormatter
 from tests.conftest import TEST_EMAIL_SETTINGS, make_settings
+from tests.helpers import mentions_number
 
 API_KEY = "re_test_key_not_real"
 SENDER = "John Got It <no-reply@example.invalid>"
@@ -211,8 +212,10 @@ async def test_logs_no_address_or_body(handler: Handler, caplog: pytest.LogCaptu
     formatter = JsonFormatter()
     output = "\n".join(formatter.format(record) for record in caplog.records)
     assert caplog.records
-    for secret in (TO, "ana.probe", SUBJECT, TEXT, HTML, "482915", API_KEY, "failed for"):
+    for secret in (TO, "ana.probe", SUBJECT, TEXT, HTML, API_KEY, "failed for"):
         assert secret not in output
+    # The code as a number: an id in the lines can spell 482915 (#815).
+    assert not mentions_number(output, "482915")
 
 
 # ---- #797 B7: the adapter's whole send time is capped, and it never retries on its own ----
