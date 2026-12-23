@@ -468,6 +468,14 @@ them idempotent: they can run twice.
   revokes every session and DELETES the agent's invites when none was accepted, so the link
   dies, the agent stops being "invited, never accepted" (#722) and a re-send is 409
   `invite_not_pending`; an accepted invite keeps its rows.
+  - **Who is named is decided before their row is asked for.** The caller holds their own
+    users row FOR SHARE from the admin check on, so the reset refuses an account that is not
+    an agent on a plain read, with no lock (`staff.service._takes_temporary_password`), and
+    only an agent's row is then taken FOR NO KEY UPDATE and read again: an agent promoted or
+    deleted meanwhile is the same 404. Taking the row of whoever was named first made two
+    admins naming each other (or one admin naming themselves twice) wait on each other's
+    share lock until Postgres ended one: a 500 where the 404 is promised (PR #877,
+    `tests/test_staff_temporary_password_locks.py`).
   - **The state.** `users.must_change_password` and `temp_password_expires_at` (now +
     `staff.service.TEMPORARY_PASSWORD_TTL`: 7 days, a constant on purpose, not a setting), kept
     together by a CHECK and written only by `UserService`, with the hash, in one UPDATE:

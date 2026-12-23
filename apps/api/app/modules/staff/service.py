@@ -215,6 +215,17 @@ class AgentPermissions:
         await self._permissions.add_missing(user_id, DEFAULT_AGENT_PERMISSIONS, None)
 
 
+def _takes_temporary_password(account: UserAccount | None) -> bool:
+    """Whether an admin may set this account a temporary password (#856): an agent, active
+    or suspended. An admin, a customer, a pro, a deleted account and no account are all
+    the same "no"."""
+    return (
+        account is not None
+        and account.role is UserRole.AGENT
+        and account.status in (UserStatus.ACTIVE, UserStatus.SUSPENDED)
+    )
+
+
 def _audited(permissions: frozenset[Permission]) -> str:
     """The sorted set as the audit log keeps it: names only, joined by commas (a value of the
     log is a scalar)."""
@@ -426,6 +437,15 @@ class StaffInviteService:
         as an active admin, so their id is never an agent's), a customer, a pro and an unknown
         id are the same 404. A suspended agent gets the password and stays suspended.
 
+        Who is named is decided twice. First on a plain read, with no lock: whoever is not
+        an agent is refused there, their row never asked for. The caller holds their own
+        users row FOR SHARE from the admin check on, so asking for another admin's row FOR
+        NO KEY UPDATE would wait for that admin's own share lock, and two admins naming each
+        other (or one admin naming themselves twice) would wait on each other until Postgres
+        ended one: a 500 where the 404 is promised (PR #877). Then, for an agent, under the
+        row's lock and read again: an agent promoted or deleted between the two reads is
+        refused the same way, and nothing was written.
+
         The lock order of every writer of a staff account: the agent's users row FOR NO KEY
         UPDATE, then their token families, then their invite rows. The agent's access tokens
         stop at their next request (their session is revoked) and a login in flight on the old
@@ -434,12 +454,12 @@ class StaffInviteService:
         # Hashed before any row is held.
         password_hash = await asyncio.to_thread(security.hash_password, temporary_password)
         await self._require_active_admin(admin)
+        # No lock: an account that is not an agent is refused before its row is asked for.
+        if not _takes_temporary_password(await self._users.get_by_id(agent_id)):
+            raise NotFoundError
+        # The agent's row, held until the commit and read again as last committed.
         credentials = await self._users.get_for_status_change(agent_id)
-        if (
-            credentials is None
-            or credentials.account.role is not UserRole.AGENT
-            or credentials.account.status not in (UserStatus.ACTIVE, UserStatus.SUSPENDED)
-        ):
+        if credentials is None or not _takes_temporary_password(credentials.account):
             raise NotFoundError
         agent = credentials.account
         now = datetime.now(UTC)
