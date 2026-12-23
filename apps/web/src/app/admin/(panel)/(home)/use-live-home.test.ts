@@ -603,8 +603,11 @@ describe("the open board's reader (#778)", () => {
     await network(false);
     await advance(EVERY + 5_000);
     await network(true);
+    await advance(0);
+    expect(reads()).toBe(0); // 15 s after the last request: due in a tab that shows, not here
+    await advance(SLOW - EVERY - 5_000 - 1);
     expect(reads()).toBe(0);
-    await advance(SLOW - EVERY - 5_000);
+    await advance(1);
     expect(reads()).toBe(1);
   });
 
