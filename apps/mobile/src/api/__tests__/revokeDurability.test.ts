@@ -527,3 +527,148 @@ describe("this process's own sign-in and an intent the store cannot read (#798 r
     }
   });
 });
+
+describe("a revoke list the store cannot read is unknown, never empty (#876)", () => {
+  const UNPARSED_KEY = "jackfixit.session.pendingRevocations.unparsed";
+
+  /** A new process's revoke list. */
+  function newList() {
+    freshProcess();
+    return jest.requireActual<typeof import("../tokenStorage")>("../tokenStorage")
+      .revocationStorage;
+  }
+
+  /** In the newest process, the next `times` reads of `key` fail (all of them when omitted). */
+  function failReads(key: string, times = Infinity): void {
+    const store = device().secureStoreMock;
+    const read = store.getItemAsync.getMockImplementation();
+    let left = times;
+    store.getItemAsync.mockImplementation(async (name: string) => {
+      if (name === key && left > 0) {
+        left -= 1;
+        throw new Error("keychain locked");
+      }
+      return (await read?.(name)) ?? null;
+    });
+  }
+
+  const bytes = (key: string): string | null => device().snapshotSecureStore().get(key) ?? null;
+
+  it("an add while the list cannot be read leaves its stored bytes as they were; the entry joins it at the next read", async () => {
+    const list = newList();
+    await list.add("fixture-previous-entry");
+    const before = bytes(REVOCATIONS_KEY);
+    failReads(REVOCATIONS_KEY, 2);
+
+    await list.add("fixture-next-entry");
+    expect(bytes(REVOCATIONS_KEY)).toBe(before);
+    await expect(list.read()).resolves.toBeNull();
+
+    await expect(list.read()).resolves.toEqual(["fixture-previous-entry", "fixture-next-entry"]);
+    await list.add("fixture-third-entry");
+    expect(device().storedRevocations()).toEqual([
+      "fixture-previous-entry",
+      "fixture-next-entry",
+      "fixture-third-entry",
+    ]);
+  });
+
+  it("a removal while the list cannot be read is held as well: the list is not written, and loses the token at the next write", async () => {
+    const list = newList();
+    await list.add("fixture-a");
+    await list.add("fixture-b");
+    const before = bytes(REVOCATIONS_KEY);
+    failReads(REVOCATIONS_KEY, 1);
+
+    await list.remove("fixture-a");
+    expect(bytes(REVOCATIONS_KEY)).toBe(before);
+
+    await expect(list.read()).resolves.toEqual(["fixture-b"]);
+    await list.add("fixture-c");
+    expect(device().storedRevocations()).toEqual(["fixture-b", "fixture-c"]);
+  });
+
+  it.each([
+    ["not JSON", "{oops"],
+    ["not a list", '{"tokens":["refresh-a1"]}'],
+    ["an entry that is not a token", '["refresh-x",7]'],
+  ])(
+    "a stored list that cannot be parsed (%s): its bytes are set aside as they were, and the stored session is revoked, never restored",
+    async (_what, unparsed) => {
+      const server = await signedInAsA();
+      const kept = new Map(snapshotSecureStore());
+      kept.set(REVOCATIONS_KEY, unparsed);
+
+      const session = freshProcess(kept);
+      await session.restoreSession();
+      await settle();
+
+      expect(session.sessionStore.getState().status).toBe("signedOut");
+      expect(device().storedRefreshToken()).toBeNull();
+      expect(bytes(UNPARSED_KEY)).toBe(unparsed);
+      expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+      expect(revoked()).toEqual([{ refresh_token: "refresh-a1" }]);
+      expect(server.live(user)).toBe(0);
+    },
+  );
+
+  it("a list that cannot be parsed while another is already set aside: both kept as they are; the start is signed out and keeps the session", async () => {
+    const server = await signedInAsA();
+    const kept = new Map(snapshotSecureStore());
+    kept.set(REVOCATIONS_KEY, "{oops");
+    kept.set(UNPARSED_KEY, "[earlier");
+
+    const session = freshProcess(kept);
+    await session.restoreSession();
+    await settle();
+
+    expect(session.sessionStore.getState()).toMatchObject({
+      status: "signedOut",
+      restoreFailure: null,
+    });
+    expect(device().storedRefreshToken()).toBe("refresh-a1");
+    expect(bytes(REVOCATIONS_KEY)).toBe("{oops");
+    expect(bytes(UNPARSED_KEY)).toBe("[earlier");
+    expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+    expect(revoked()).toEqual([]);
+    expect(server.live(user)).toBe(1);
+  });
+
+  it("a start whose read of the list fails: signed out, nothing sent or deleted, even when the refresh could read it; the next start restores", async () => {
+    const server = await signedInAsA();
+    const first = freshProcess();
+    failReads(REVOCATIONS_KEY, 1);
+
+    await first.restoreSession();
+    await settle();
+
+    expect(first.sessionStore.getState()).toMatchObject({
+      status: "signedOut",
+      restoreFailure: null,
+    });
+    expect(device().storedRefreshToken()).toBe("refresh-a1");
+    expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+    expect(revoked()).toEqual([]);
+
+    const second = freshProcess();
+    await second.restoreSession();
+    await settle();
+    expect(second.sessionStore.getState().user?.email).toBe(user.email);
+    expect(server.live(user)).toBe(1);
+  });
+
+  it("while the list cannot be read, a refresh no logout asked for sends nothing: a background one after that start shows no account", async () => {
+    await signedInAsA();
+    const next = freshProcess();
+    failReads(REVOCATIONS_KEY);
+    await next.restoreSession();
+    await settle();
+
+    await expect(next.refreshSession()).rejects.toThrow();
+    await settle();
+
+    expect(next.sessionStore.getState().status).toBe("signedOut");
+    expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+    expect(device().storedRefreshToken()).toBe("refresh-a1");
+  });
+});

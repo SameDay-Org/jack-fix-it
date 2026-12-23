@@ -406,7 +406,7 @@ async function revokeReplaced(token: string, startedIn: number): Promise<void> {
 
 /** Sends, one at a time, the revokes a previous process left on the list (#804). Never rejects. */
 async function revokeLeftBehind(): Promise<void> {
-  for (const token of await revocationStorage.read()) await sendRevoke(token);
+  for (const token of (await revocationStorage.read()) ?? []) await sendRevoke(token);
 }
 
 async function signIn<P extends SignInPath>(
@@ -652,15 +652,19 @@ function startRefresh(startedIn: number): RefreshInFlight {
 
 async function rotateRefreshToken(startedIn: number): Promise<string> {
   if (sessionStore.getState().cleanupPending) throw new SessionExpiredError();
-  const [intent, refreshToken] = await Promise.all([
+  const [intent, refreshToken, revoking] = await Promise.all([
     signOutIntentStorage.read(),
     refreshTokenStorage.read(),
+    revocationStorage.read(),
   ]);
   if (!isCurrent(startedIn)) throw new SessionExpiredError("superseded");
   // A logout of the stored session is still to finish (#768): only that logout refreshes it. A
   // start that has not checked the intent yet, or a background one (a location fix), gets nothing.
-  // An intent that cannot be read counts as one, as it does for the restore.
-  if (intent !== "none" && !isLeaving(startedIn)) throw new SessionExpiredError("superseded");
+  // An intent that cannot be read counts as one, as it does for the restore. So does a revoke
+  // list that cannot be read: the token may be on it (#876).
+  if ((intent !== "none" || revoking === null) && !isLeaving(startedIn)) {
+    throw new SessionExpiredError("superseded");
+  }
   if (!refreshToken) {
     await signOutIfCurrent(startedIn);
     throw new SessionExpiredError();
@@ -795,6 +799,13 @@ async function restore(): Promise<void> {
     return;
   }
   if (!refreshToken) {
+    sessionStore.setState(SIGNED_OUT);
+    return;
+  }
+  // The revoke list cannot be read: whether the device was letting go of this token is unknown
+  // (#876). As for an intent that cannot be read: signed out, nothing deleted, the next start reads
+  // again.
+  if (revoking === null) {
     sessionStore.setState(SIGNED_OUT);
     return;
   }

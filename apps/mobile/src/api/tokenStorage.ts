@@ -30,6 +30,8 @@ const SIGN_OUT_INTENT_KEY = "jackfixit.session.signOutIntent";
 // on the list before it leaves the device, and comes off once the server answers its revoke. A
 // start sends what is left. As secret as the token: never logged.
 const REVOCATIONS_KEY = "jackfixit.session.pendingRevocations";
+/** A revoke list that could not be parsed, its bytes kept as they were (#876). */
+const UNPARSED_REVOCATIONS_KEY = "jackfixit.session.pendingRevocations.unparsed";
 // The newest entries kept, so the list stays well under the keychain's size for one entry. An
 // older one is a session left to the server's own expiry, as before #804.
 const MAX_REVOCATIONS = 20;
@@ -65,38 +67,89 @@ let committedHere: string | null = null;
 const newGeneration = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-/** The revoke list as stored; an entry that cannot be read or parsed counts as empty. */
-async function readRevocations(): Promise<string[]> {
+// What the revoke list could not take while it could not be read (#876): the tokens to add and
+// those to take off, merged into it at the first read that works. Never written over an unread list.
+let heldAdds: string[] = [];
+let heldDrops = new Set<string>();
+
+/** The list with what is held merged in. */
+const merged = (tokens: string[]): string[] =>
+  [
+    ...tokens.filter((token) => !heldDrops.has(token)),
+    ...heldAdds.filter((token) => !tokens.includes(token) && !heldDrops.has(token)),
+  ].slice(-MAX_REVOCATIONS);
+
+/**
+ * The revoke list as stored, or `null` when it cannot be read: unknown, never empty (#876). A
+ * stored list that cannot be parsed would stay unknown at every start, so its bytes move as they
+ * are to a key of their own (only if that key is free; else the list stays unknown) and the
+ * session stored then counts as listed: nothing can say it was not.
+ */
+async function readRevocations(): Promise<string[] | null> {
+  let stored: string | null;
   try {
-    const parsed: unknown = JSON.parse((await SecureStore.getItemAsync(REVOCATIONS_KEY)) ?? "[]");
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string" && item !== "")
-      : [];
+    stored = await SecureStore.getItemAsync(REVOCATIONS_KEY);
   } catch {
-    return [];
+    return null;
+  }
+  if (stored === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string" && item !== "")) {
+      return parsed as string[];
+    }
+  } catch {
+    // Not JSON: set aside below.
+  }
+  try {
+    if ((await SecureStore.getItemAsync(UNPARSED_REVOCATIONS_KEY)) !== null) return null;
+    await SecureStore.setItemAsync(UNPARSED_REVOCATIONS_KEY, stored, WRITE_OPTIONS);
+    const session = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+    const listed = session ? [session] : [];
+    await SecureStore.setItemAsync(REVOCATIONS_KEY, JSON.stringify(listed), WRITE_OPTIONS);
+    return listed;
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the list with what is held merged in; once written, nothing is held. Never throws. */
+async function writeRevocations(tokens: string[]): Promise<void> {
+  const kept = merged(tokens);
+  const unchanged = kept.length === tokens.length && kept.every((token, i) => token === tokens[i]);
+  try {
+    if (!unchanged) {
+      await (kept.length > 0
+        ? SecureStore.setItemAsync(REVOCATIONS_KEY, JSON.stringify(kept), WRITE_OPTIONS)
+        : SecureStore.deleteItemAsync(REVOCATIONS_KEY));
+    }
+    heldAdds = [];
+    heldDrops = new Set();
+  } catch {
+    // Held until a write works.
   }
 }
 
 /** Puts `token` on the revoke list, inside a queued step. Best effort: never throws. */
 async function keepToRevoke(token: string): Promise<void> {
+  heldDrops.delete(token);
+  if (!heldAdds.includes(token)) heldAdds = [...heldAdds, token].slice(-MAX_REVOCATIONS);
   const tokens = await readRevocations();
-  if (tokens.includes(token)) return;
-  const kept = [...tokens, token].slice(-MAX_REVOCATIONS);
-  await SecureStore.setItemAsync(REVOCATIONS_KEY, JSON.stringify(kept), WRITE_OPTIONS).catch(
-    () => undefined,
-  );
+  if (tokens !== null) await writeRevocations(tokens);
 }
 
 /** Takes `token` off the revoke list, inside a queued step. Best effort: never throws. */
 async function dropFromRevocations(token: string): Promise<void> {
+  heldAdds = heldAdds.filter((item) => item !== token);
+  heldDrops.add(token);
   const tokens = await readRevocations();
-  if (!tokens.includes(token)) return;
-  const kept = tokens.filter((item) => item !== token);
-  await (
-    kept.length > 0
-      ? SecureStore.setItemAsync(REVOCATIONS_KEY, JSON.stringify(kept), WRITE_OPTIONS)
-      : SecureStore.deleteItemAsync(REVOCATIONS_KEY)
-  ).catch(() => undefined);
+  if (tokens !== null) await writeRevocations(tokens);
+}
+
+/** The list as it stands, held entries merged in; `null` when it cannot be read. */
+async function currentRevocations(): Promise<string[] | null> {
+  const tokens = await readRevocations();
+  return tokens === null ? null : merged(tokens);
 }
 
 /** What `take` removed: the token for a best-effort server revoke, and whether the delete worked. */
@@ -193,11 +246,12 @@ export const refreshTokenStorage = {
 /**
  * Refresh tokens whose server sessions are to be revoked (#804): a session the device let go of
  * stays live on the server until its revoke is answered, across a kill. Nothing here is logged,
- * and nothing throws: a list that cannot be written or read only means a session left to the
- * server's expiry, as before.
+ * and nothing throws. A list that cannot be read is never written over: what it cannot take waits
+ * in memory (#876). A list that cannot be written leaves a session to the server's expiry.
  */
 export const revocationStorage = {
-  read: (): Promise<string[]> => serialized(readRevocations).catch(() => []),
+  /** `null`: the list cannot be read, so no token's place on it is known (#876). */
+  read: (): Promise<string[] | null> => serialized(currentRevocations).catch(() => null),
   add: (token: string): Promise<void> =>
     serialized(() => keepToRevoke(token)).catch(() => undefined),
   remove: (token: string): Promise<void> =>
