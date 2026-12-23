@@ -16,11 +16,13 @@ export type ResendText = {
 };
 
 /** After these a new try cannot work: the button goes, the reason stays. */
-const NO_MORE: readonly ResendError[] = [
+export const NO_MORE: readonly ResendError[] = [
   "attempt_limit",
   "already_sent",
   "sending",
+  "unconfirmed",
   "no_recipient",
+  "not_found",
 ];
 
 const initialState: ResendState = { error: null, email: null };
@@ -29,8 +31,8 @@ const initialState: ResendState = { error: null, email: null };
  * The line of a reply whose email was not delivered, with the button that tries again (#776).
  * The try goes through the server action; the page then reads the ticket again, so a reply
  * that went out shows as sent and this line is gone. A refusal says why, and when another try
- * cannot work (the reply has had its most attempts, went out meanwhile, is being sent, or has
- * no address left) the button is not offered again.
+ * cannot work (the reply has had its most attempts, went out meanwhile, is being sent, may
+ * have arrived, is gone, or has no address left) the button is not offered again.
  */
 export function Resend({
   ticketId,

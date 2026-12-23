@@ -193,6 +193,25 @@ describe("support list page", () => {
     expect(page).not.toContain("No name on file");
   });
 
+  it("marks a ticket the team answered, beside its status, and only that one (#776)", async () => {
+    api(() =>
+      Response.json({
+        items: [
+          item({ reply_count: 2, status: "in_progress" }),
+          item({ id: "1f3a5c1e-1111-4222-8333-944455556666", reply_count: 0 }),
+        ],
+        next_cursor: null,
+      }),
+    );
+    const page = await render();
+
+    expect(page.split("Answered")).toHaveLength(2);
+    // In the status cell, after the badge: under it where the column is narrow.
+    expect(page).toMatch(
+      /<span class="[^"]*\bflex-wrap\b[^"]*\bmd:order-last\b[^"]*"><span[^>]*>In progress<\/span><span[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>Answered<\/span><\/span>/,
+    );
+  });
+
   it("keeps a visitor's contact and message off the list (#710)", async () => {
     // As if the API sent more than the list's schema: the list still shows none of it.
     const visitor = {
