@@ -18,7 +18,9 @@ rules apply.
   `PanelUser` (agent, admin), `CustomerUser`, `ProUser`, `AdminUser` or `require_roles(...)`. A
   wrong role is 403. Resources addressed by id call `ensure_owner` (404 for anyone else) or a
   feature rule, and carry a test proving user A cannot read or change user B's.
-  `tests/test_route_permissions.py` fails CI on a route with no decision.
+  `tests/test_route_permissions.py` fails CI on a route with no decision. Never
+  `AuthenticatedUser` on a new route: it lets in an account that must change its password
+  (#856, below), and `tests/test_password_change_gate.py` fails on it.
 - Sessions (#161): an access token names its refresh family (`sid`). Every authenticated
   request reads the account (status and role) and whether that family is still live, never
   cached, so logout, reuse detection, a password reset, a suspension or a demotion take effect
@@ -455,6 +457,50 @@ them idempotent: they can run twice.
   `staff.set_permission` whose before and after hold `permissions`, the sorted names joined by
   commas. `GET /v1/admin/agents` items carry `permissions`; `GET /v1/admin/me` (`PanelUser`)
   answers `{id, role, permissions}`.
+- **Temporary passwords (#856).** The panel's way to make an agent. `POST
+/v1/admin/agents/temporary` (`AdminUser`: the invite's body plus `temporary_password`) creates
+  the account with the password the admin typed, hashed as every password, with the default
+  permissions, and answers the invite's `AgentCreatedOut` with `invite` null and
+  `invite_email_sent` false: nothing is emailed and `PANEL_INVITE_URL` is not needed. `PUT
+/v1/admin/agents/{id}/temporary-password` (`AdminUser`, 204) sets a new one for an agent (an
+  admin, the caller included, a customer, a pro or an unknown id is 404; a suspended agent gets
+  it and stays suspended): under the agent's users row FOR NO KEY UPDATE it writes the hash,
+  revokes every session and DELETES the agent's invites when none was accepted, so the link
+  dies, the agent stops being "invited, never accepted" (#722) and a re-send is 409
+  `invite_not_pending`; an accepted invite keeps its rows.
+  - **The state.** `users.must_change_password` and `temp_password_expires_at` (now +
+    `staff.service.TEMPORARY_PASSWORD_TTL`: 7 days, a constant on purpose, not a setting), kept
+    together by a CHECK and written only by `UserService`, with the hash, in one UPDATE:
+    `set_temporary_password`, `set_own_password` (the change, the emailed reset, an invite's
+    accept: they clear it) and `rehash_password` (the same password, so its kind stays).
+    `users.types.password_state` is the one reading: `temporary`, `temporary_expired` or `own`;
+    `GET /v1/admin/agents` items carry it as `password_state`.
+  - **An expired one is a wrong password.** The login and the change answer the wrong
+    password's own 401 `invalid_credentials`, decided after the one Argon2 verify and before
+    any lock, so neither the answer nor its cost confirms the password. Sessions are not ended
+    at the expiry: they reach what the gate leaves them, and cannot finish the change.
+  - **The gate.** `get_current_user` (every route's dependency, directly or through a role
+    alias) answers 403 `password_change_required` while the account's row says
+    `must_change_password`: read at each request, never from the token, so an admin's new
+    temporary password holds a token that names no session at once, and choosing a password
+    lifts it at once. `get_optional_user` reads such an account as anonymous. Only `GET
+/v1/auth/me` and `POST /v1/auth/password/change` take `AuthenticatedUser`
+    (`permissions.PASSWORD_CHANGE_ROUTES`); the refresh and the logout take the refresh token.
+    `UserOut.password_change_required` says it at login, refresh and `/me`.
+  - **The change.** `POST /v1/auth/password/change` (`{current_password, new_password}`, any
+    account): the new password passes the registration's rule, the current one is checked as a
+    login checks it, the same one again is 422 `same_password`; then, under the users row FOR
+    NO KEY UPDATE and with the hash read again, it writes the new hash, clears the temporary
+    state, revokes every session and answers a new one (`AuthResponse`). Limited per caller
+    address (`AUTH_RATE_LIMIT_REQUESTS`) and per account (`LOGIN_RATE_LIMIT_PER_EMAIL`), every
+    try counted; no new variable.
+  - **The emailed reset** does not serve an account whose password is still temporary: `forgot`
+    sends nothing and `reset` refuses a code that exists, as for an unknown email (the mailbox
+    would get in without the temporary password, and past its expiry).
+  - **Audit and logs.** `staff.create_with_temporary_password` and
+    `staff.set_temporary_password` (`record`: the admin), `user.change_password` (the account):
+    the role, the password's state, its expiry and the removed invites' count and open id.
+    Never a password or a hash, in a row, a log, a response or an error.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the
