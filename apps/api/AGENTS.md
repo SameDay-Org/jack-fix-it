@@ -150,8 +150,8 @@ targets are the `HOME_*` settings (1 to 30 days each: outside that the API does 
 A pro talks live with the BDC from the app (`app/modules/support_chat`; a module of its own,
 not `support`, whose tickets are another aggregate). Today the module holds the tables, their
 part of the account deletion, the pro's list and create (#733), the pro's thread, send and
-read position (#734), and the panel's inbox, counts, thread and read position (#735); the
-team's writes come with the next piece, which extends this section.
+read position (#734), the panel's inbox, counts, thread and read position (#735), the team's
+actions (#736), and the BDC's email and the pro's push (#737).
 
 - **Tables.** `support_chats` (one conversation, named by its `subject`),
   `support_chat_messages` (append-only; `from_staff` tells the team's messages from the pro's)
@@ -272,6 +272,16 @@ team's writes come with the next piece, which extends this section.
   never a subject or a body) in its own transaction, so an audit failure leaves nothing of it.
   Logs carry ids and a body's length. #724's `support_chat` permission, once it lands, goes in
   front of these routes and the inbox's.
+- **What it announces (#737)** (`support_chat/notify.py`), each after the commit and never failing
+  the request. A create emails the BDC once: `BDC_ALERT_EMAIL` in `BDC_ALERT_LOCALE`, fixed words
+  (`support_chat/email_copy.py`, never the subject), Resend key `support-chat-requested:<chat id>`;
+  no address is an info log, a failed send an error log with the chat id. Every team message, the
+  accept's first included, pushes the pro (`support_chat_message`, MESSAGES group,
+  `/support/chats/<id>`) unless they have the chat open or are in the cooldown: the job chat's
+  `RedisChatPresence` on the `support_chat` prefix, keyed by chat and pro, marked by the pro's
+  thread read and read marker. The services take a `SupportChatNotifier`; tests build them with
+  `quiet_support_chat_notifier()`, and `make_app` (and `test_chat_originals._app`) install an
+  in-memory presence (`get_support_chat_presence`) and the quiet queue.
 
 ## Live position (#350)
 

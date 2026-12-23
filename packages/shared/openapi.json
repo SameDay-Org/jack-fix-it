@@ -7371,7 +7371,7 @@
           "support"
         ],
         "summary": "Start a conversation with the team (live chat)",
-        "description": "Opens a conversation named by `subject`. It starts `requested`: the pro waits until\nsomeone on the team accepts it, and writes only then. One conversation at a time: a new\none can start once the team has closed the last.",
+        "description": "Opens a conversation named by `subject`. It starts `requested`: the pro waits until\nsomeone on the team accepts it, and writes only then. One conversation at a time: a new\none can start once the team has closed the last. Once stored, the team's mailbox\n(BDC_ALERT_EMAIL) gets one email saying a pro waits: fixed words, never the subject.",
         "operationId": "start_chat_v1_support_chats_post",
         "security": [
           {
@@ -7466,7 +7466,7 @@
           "support"
         ],
         "summary": "Read one of my conversations with the team (live chat)",
-        "description": "The conversation and its messages, newest first, each named `me` or `team`, with the\ncaller's unread count. Readable in every status: a requested conversation has no messages\nyet. It never moves the read position (POST .../read does) and writes nothing.\n\nThe poll: pass the last page's `newest_cursor` as `after` to get only the messages stored\nsince, newest first; nothing new answers an empty `items`. A page holds at most `limit` of\nthem, the oldest: with `more_after` true, ask again at once with its `newest_cursor`.\n`cursor` pages back (older messages) and `after` forward: both together are a 422.",
+        "description": "The conversation and its messages, newest first, each named `me` or `team`, with the\ncaller's unread count. Readable in every status: a requested conversation has no messages\nyet. It never moves the read position (POST .../read does) and writes nothing. A read (a\npoll too) counts as having the conversation open: the team's new messages send the pro no push\nmeanwhile (CHAT_PRESENCE_SECONDS).\n\nThe poll: pass the last page's `newest_cursor` as `after` to get only the messages stored\nsince, newest first; nothing new answers an empty `items`. A page holds at most `limit` of\nthem, the oldest: with `more_after` true, ask again at once with its `newest_cursor`.\n`cursor` pages back (older messages) and `after` forward: both together are a 422.",
         "operationId": "read_my_chat_v1_support_chats__chat_id__messages_get",
         "security": [
           {
@@ -7713,7 +7713,7 @@
           "support"
         ],
         "summary": "Mark one of my conversations read up to a message (live chat)",
-        "description": "Moves the caller's read position to the message, only forward: an older one, or the\nsame again, changes nothing. Allowed in every status.",
+        "description": "Moves the caller's read position to the message, only forward: an older one, or the\nsame again, changes nothing. Allowed in every status. Counts as having the conversation open,\nas a read does: no push meanwhile.",
         "operationId": "mark_my_chat_read_v1_support_chats__chat_id__read_post",
         "security": [
           {
@@ -8094,7 +8094,7 @@
           "support"
         ],
         "summary": "Write in a live chat conversation assigned to me (staff)",
-        "description": "Stores the assignee's message, trimmed, while the conversation is open, and answers it\nas stored. Audited (the message's id only).",
+        "description": "Stores the assignee's message, trimmed, while the conversation is open, and answers it\nas stored. Audited (the message's id only). The pro gets a push unless they have the\nconversation open or got one for it within CHAT_PUSH_COOLDOWN_SECONDS.",
         "operationId": "staff_write_in_chat_v1_admin_support_chats__chat_id__messages_post",
         "security": [
           {
@@ -8300,7 +8300,7 @@
           "support"
         ],
         "summary": "Accept a live chat conversation with the first message (staff)",
-        "description": "Takes a waiting conversation: it becomes open and assigned to the caller, with the\ncaller's first message (required). The first accept wins. Audited.",
+        "description": "Takes a waiting conversation: it becomes open and assigned to the caller, with the\ncaller's first message (required). The first accept wins. Audited. The pro gets a push\nunless they have the conversation open.",
         "operationId": "staff_accept_chat_v1_admin_support_chats__chat_id__accept_post",
         "security": [
           {

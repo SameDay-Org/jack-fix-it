@@ -518,6 +518,28 @@ async def push_chat_message_to_pro(
     )
 
 
+async def push_support_chat_message(
+    queue: JobQueue,
+    *,
+    pro_user_id: uuid.UUID,
+    chat_message_id: uuid.UUID,
+    chat_id: uuid.UUID,
+    timeout_seconds: float,
+) -> None:
+    """To the pro, for a new message of the team in their live support chat they are not reading
+    (#737, support_chat.notify): the message's id, so announcing it twice pushes once. Fixed words
+    only: never the text, the subject or who on the team wrote it. Opens the conversation."""
+    await _push(
+        queue,
+        pro_user_id,
+        message_id=f"support_chat_message:{chat_message_id}",
+        kind="support_chat_message",
+        params={},
+        deep_link=f"/support/chats/{chat_id}",
+        timeout_seconds=timeout_seconds,
+    )
+
+
 async def push_tip_received(
     queue: JobQueue,
     *,

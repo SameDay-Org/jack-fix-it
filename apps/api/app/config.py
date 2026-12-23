@@ -21,6 +21,8 @@ AppEnv = Literal["development", "test", "staging", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 # What the orphan upload sweep does (#191): nothing, count only, or delete.
 OrphanUploadMode = Literal["off", "dry_run", "delete"]
+# The languages an email setting may name (the emails' copy is English and Spanish).
+EmailLocale = Literal["en", "es"]
 
 # The safe-copy sweep's optional settings (#473): an invalid value falls back to its documented
 # default instead of stopping the worker (#491 round 1), with each one's highest accepted value.
@@ -855,6 +857,11 @@ class Settings(BaseSettings):
     # Live support chat (#736): messages one staff member may send in one chat per window.
     support_chat_staff_message_rate_limit: int = Field(default=30, gt=0)
     support_chat_staff_message_rate_window_seconds: int = Field(default=60, gt=0)
+    # Live support chat (#737): the BDC's mailbox told of each new chat request, one email per
+    # chat, in BDC_ALERT_LOCALE. Unset (or empty): no email goes, an info log names the chat.
+    # Exactly one plain ASCII address, as SUPPORT_REPLY_TO: anything else stops startup.
+    bdc_alert_email: str | None = Field(default=None, min_length=3, max_length=254)
+    bdc_alert_locale: EmailLocale = "en"
     # The public support form (#643): tickets per visitor address, and per email, per window.
     # Both fail closed (#714): when Redis cannot count, the form answers 503 and stores nothing.
     support_public_ticket_limit: int = Field(default=5, gt=0)
@@ -1068,15 +1075,19 @@ class Settings(BaseSettings):
             )
         return self
 
-    @field_validator("support_reply_to")
+    @field_validator("support_reply_to", "bdc_alert_email")
     @classmethod
-    def _support_reply_to_is_one_address(cls, value: str) -> str:
-        """Exactly ONE plain ASCII address (#818, #823): it goes to the provider as the email's
-        Reply-To, so a list ("a@x.com, b@y.com"), a display name ("Support <a@x.com>"), a quoted
-        local part, surrounding whitespace or a line break (a header injection) must stop startup;
-        so must a non-ASCII address (a look-alike letter reads as another mailbox) and a local part
-        over 64 characters (RFC 5321). The message names the setting, never the value."""
-        refused = ValueError("SUPPORT_REPLY_TO must be exactly one plain ASCII email address")
+    def _one_plain_address(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Exactly ONE plain ASCII address (#818, #823; BDC_ALERT_EMAIL #737): it goes to the
+        provider as the email's Reply-To or its recipient, so a list ("a@x.com, b@y.com"), a
+        display name ("Support <a@x.com>"), a quoted local part, surrounding whitespace or a line
+        break (a header injection) must stop startup; so must a non-ASCII address (a look-alike
+        letter reads as another mailbox) and a local part over 64 characters (RFC 5321). Unset
+        (None) is BDC_ALERT_EMAIL's "no email". The message names the setting, never the value."""
+        if value is None:
+            return None
+        setting = (info.field_name or "").upper()
+        refused = ValueError(f"{setting} must be exactly one plain ASCII email address")
         if not value.isascii() or len(value.rpartition("@")[0]) > SUPPORT_REPLY_TO_LOCAL_MAX:
             raise refused
         try:
@@ -1183,6 +1194,7 @@ class Settings(BaseSettings):
         "apns_bundle_id",
         "apns_private_key",
         "panel_invite_url",
+        "bdc_alert_email",
         mode="before",
     )
     @classmethod

@@ -79,6 +79,8 @@ environment as **shared variables** referenced from both services, so the two ne
 | `HOME_DISPUTE_TARGET_HOURS`        | optional; `24` by default                                                   | no              | #777       |
 | `HOME_TICKET_TARGET_HOURS`         | optional; `24` by default                                                   | no              | #777       |
 | `HOME_PRO_PENDING_TARGET_HOURS`    | optional; `48` by default                                                   | no              | #777       |
+| `BDC_ALERT_EMAIL`                  | one plain address told of new live chats; unset: no email, see below        | no              | #737       |
+| `BDC_ALERT_LOCALE`                 | optional; that email's language, `en` (default) or `es`                     | no              | #737       |
 | `REFRESH_REUSE_GRACE_SECONDS`      | optional; `30` by default                                                   | no              | #152       |
 | `TWILIO_ACCOUNT_SID`               | required                                                                    | no              | D4.3 (#26) |
 | `TWILIO_AUTH_TOKEN`                | required                                                                    | yes             | D4.3 (#26) |
@@ -342,6 +344,20 @@ value outside that the api does not start.
 the form sends across all visitors; past either the ticket is still stored and no email goes. The
 defaults fit the free Resend plan (100 emails a day and 3,000 a month, shared with the password
 reset codes): raise both caps when the plan is upgraded.
+
+**The BDC's live chat alert (#737).** `BDC_ALERT_EMAIL` is the one mailbox told of each new live
+chat request: exactly one plain ASCII address, as `SUPPORT_REPLY_TO` (anything else stops the api at
+startup). Unset or empty, no email goes and the api logs `support_chat_alert_skipped` with the
+chat's id. `BDC_ALERT_LOCALE` is the email's language, `en` (default) or `es`. The email is fixed
+words, never the subject the pro typed, and goes once per chat: its Resend idempotency key is
+`support-chat-requested:<chat id>`. A send that fails is logged (`support_chat_alert_unavailable`,
+the chat's id) and the chat stands. It has no cap of its own: there is one alert per new chat, and a
+pro has one requested or open chat at a time (the next only once the team closed the last), so a
+pro's alerts are at most one more than the team's closes of their chats; a refused create sends
+none. It shares the free Resend plan's 100 emails a day with the password reset codes, the public
+form's confirmations (`SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP`) and the staff replies
+(`SUPPORT_REPLY_DAILY_CAP`): what those two caps leave is what the reset codes and these alerts
+share.
 
 ### worker
 

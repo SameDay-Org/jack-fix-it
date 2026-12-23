@@ -9,7 +9,8 @@ customer with the refund in neutral words, no timing); #75 a problem reported (t
 #76 its resolution (to both sides, one message per decision, never the admin's note); #280
 payouts set up (to an approved pro); #73 a new chat message (to the other side, never its
 text); #273 a tip received (to the pro: never the customer's name or the amount, which a lock
-screen would show). The On my
+screen would show); #737 a new message of the team in a pro's live support chat (fixed words, to
+the pro). The On my
 way copy points to the app for the arrival code: the code itself never leaves the customer's job
 view. `push.test.*` is a neutral message.
 """
@@ -115,6 +116,10 @@ CATALOG: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
                 "push.chat_message.body": "You have a new message about job {public_code}.",
                 "push.tip_received.title": "You received a tip",
                 "push.tip_received.body": "The customer left you a tip for job {public_code}.",
+                "push.support_chat_message.title": "New message from support",
+                "push.support_chat_message.body": (
+                    "The team sent you a message in your support chat."
+                ),
             }
         ),
         "es": MappingProxyType(
@@ -218,6 +223,10 @@ CATALOG: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
                 "push.tip_received.title": "Recibiste una propina",
                 "push.tip_received.body": (
                     "El cliente te dejó una propina por el trabajo {public_code}."
+                ),
+                "push.support_chat_message.title": "Nuevo mensaje de soporte",
+                "push.support_chat_message.body": (
+                    "El equipo te envió un mensaje en tu chat de soporte."
                 ),
             }
         ),
