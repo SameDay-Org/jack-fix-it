@@ -606,6 +606,11 @@ async def test_the_same_password_is_told_only_to_who_knows_it(
         ("c" * (MAX_LENGTH + 1), OWN, {}),
         (TEMPORARY, OWN, {"must_change_password": True}),
         (TEMPORARY, OWN, {"user_id": str(uuid.uuid4())}),
+        # Another invalid member is the refusal's reason, whatever the new password's
+        # length: the body then tells no limit.
+        (TEMPORARY, "n" * (MIN_LENGTH - 1), {"must_change_password": True}),
+        (TEMPORARY, "n" * (MAX_LENGTH + 1), {"must_change_password": True}),
+        ("c" * (MAX_LENGTH + 1), "n" * (MIN_LENGTH - 1), {}),
     ],
     ids=[
         "no_new",
@@ -617,6 +622,9 @@ async def test_the_same_password_is_told_only_to_who_knows_it(
         "long_current",
         "flag",
         "another_user",
+        "flag_and_short",
+        "flag_and_long",
+        "long_current_and_short",
     ],
 )
 async def test_an_invalid_body_changes_nothing(

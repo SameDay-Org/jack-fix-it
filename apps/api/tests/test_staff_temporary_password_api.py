@@ -362,6 +362,10 @@ async def test_creating_needs_no_invite_url(
         {"locale": "pt"},
         {"first_name": ""},
         {"last_name": ...},
+        # Another invalid member is the refusal's reason, whatever the password's length:
+        # the body then tells no limit.
+        {"temporary_password": "x" * (MIN_LENGTH - 1), "role": "agent"},
+        {"temporary_password": "x" * (MAX_LENGTH + 1), "email": "not-an-email"},
     ],
     ids=lambda overrides: ",".join(overrides),
 )
@@ -718,8 +722,22 @@ async def test_an_inactive_agent_gets_one_and_stays_inactive(
         ("x" * (MAX_LENGTH + 1), {}, TOO_LONG),
         (NEXT_TEMPORARY, {"must_change_password": False}, VALIDATION_ERROR),
         (NEXT_TEMPORARY, {"expires_at": "2030-01-01T00:00:00Z"}, VALIDATION_ERROR),
+        # Another invalid member is the refusal's reason, whatever the password's length.
+        ("x" * (MIN_LENGTH - 1), {"must_change_password": False}, VALIDATION_ERROR),
+        ("x" * (MAX_LENGTH + 1), {"must_change_password": False}, VALIDATION_ERROR),
     ],
-    ids=["missing", "null", "number", "short", "empty", "long", "flag", "expiry"],
+    ids=[
+        "missing",
+        "null",
+        "number",
+        "short",
+        "empty",
+        "long",
+        "flag",
+        "expiry",
+        "flag_and_short",
+        "flag_and_long",
+    ],
 )
 async def test_an_invalid_body_sets_nothing(
     db_client: httpx.AsyncClient,
