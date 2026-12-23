@@ -575,8 +575,129 @@
       }
     },
     "home": {
-      "welcome": "Welcome, {{name}}",
-      "openQueue": "Open the operations queue"
+      "documentTitle": "{{brand}} Operations",
+      "greeting": {
+        "neutral": "Hello, {{name}}.",
+        "morning": "Good morning, {{name}}.",
+        "afternoon": "Good afternoon, {{name}}.",
+        "evening": "Good evening, {{name}}."
+      },
+      "summary_zero": "Nothing needs you right now.",
+      "summary_one": "1 thing needs you.",
+      "summary_other": "{{count}} things need you.",
+      "summary_many": "{{count}} things need you.",
+      "loading": "Loading the board…",
+      "me": {
+        "title": "Your numbers",
+        "claimed": "Requests you hold",
+        "followups": "Your follow-ups due",
+        "resolved": "Closed today",
+        "unknown": "Not available"
+      },
+      "allClear": {
+        "title": "All clear",
+        "body": "Nothing is waiting on any board. New work shows up here by itself."
+      },
+      "loadError": "The board could not be read. It tries again by itself.",
+      "partial": "Some boards could not be read; they try again by themselves.",
+      "retry": "Try again",
+      "seeAll": "See all",
+      "card": {
+        "oldest": "Waiting longest: {{age}}",
+        "overdue": "Most overdue: {{age}}",
+        "next": "Next due in {{age}}",
+        "dueNow": "Due now",
+        "requests_waiting": {
+          "title": "New requests",
+          "unit_one": "request waiting",
+          "unit_other": "requests waiting",
+          "unit_many": "requests waiting",
+          "empty": "Nobody is waiting."
+        },
+        "followups_due": {
+          "title": "Your follow-ups today",
+          "unit_one": "follow-up due",
+          "unit_other": "follow-ups due",
+          "unit_many": "follow-ups due",
+          "empty": "Nothing is due today."
+        },
+        "pros_pending": {
+          "title": "Pros to review",
+          "unit_one": "pro waiting",
+          "unit_other": "pros waiting",
+          "unit_many": "pros waiting",
+          "empty": "No pro is waiting for review."
+        },
+        "documents_review": {
+          "title": "Documents to review",
+          "unit_one": "document waiting",
+          "unit_other": "documents waiting",
+          "unit_many": "documents waiting",
+          "empty": "No document is waiting."
+        },
+        "disputes_open": {
+          "title": "Open disputes",
+          "unit_one": "dispute open",
+          "unit_other": "disputes open",
+          "unit_many": "disputes open",
+          "empty": "No dispute is open."
+        },
+        "support_open": {
+          "title": "Support tickets",
+          "unit_one": "ticket open",
+          "unit_other": "tickets open",
+          "unit_many": "tickets open",
+          "empty": "No ticket is open."
+        }
+      },
+      "item": {
+        "request": {
+          "both": "{{category}} in {{city}}",
+          "city": "Request in {{city}}",
+          "none": "Unclassified request"
+        },
+        "followup": {
+          "code": "Follow-up on {{code}}",
+          "none": "Follow-up"
+        },
+        "pro": {
+          "both": "{{name}}, {{category}}",
+          "category": "New pro, {{category}}",
+          "none": "New pro"
+        },
+        "document": {
+          "both": "{{document}} from {{name}}",
+          "unknown": "Document"
+        },
+        "dispute": {
+          "code": "Dispute on {{code}}",
+          "none": "Dispute"
+        },
+        "ticket": {
+          "none": "Support ticket"
+        }
+      },
+      "marker": {
+        "urgent": "Urgent",
+        "new": "New"
+      },
+      "age": {
+        "now": "under a minute",
+        "minutes": "{{count}} min",
+        "hours": "{{count}} h",
+        "days_one": "{{count}} day",
+        "days_other": "{{count}} days",
+        "days_many": "{{count}} days"
+      },
+      "ago": {
+        "now": "Just now",
+        "past": "{{age}} ago"
+      },
+      "due": {
+        "now": "Due now",
+        "past": "Due {{age}} ago",
+        "future": "Due in {{age}}"
+      }
     },
     "support": {
       "title": "Support",

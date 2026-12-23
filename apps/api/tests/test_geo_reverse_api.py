@@ -28,6 +28,7 @@ from app.modules.users.types import UserRole
 from app.observability import JsonFormatter
 from app.rate_limit import get_rate_limiter
 from tests.conftest import TEST_JWT_SECRET, InMemoryRateLimiter, make_settings
+from tests.helpers import mentions_number
 from tests.test_geocoding_client import (
     CANADA,
     CITY,
@@ -57,6 +58,27 @@ ADDRESS = ResolvedAddress(
     line1="123 Test Street", city="Testville", state="FL", zip_code=ACTIVE_ZIP
 )
 PII = (KEY, "maps.googleapis.com", "26.12", "80.13", "Test Street", "Testville", ACTIVE_ZIP)
+
+
+def pii_in(text: str) -> list[str]:
+    """The PII that `text` holds. The ZIP is digits: it counts wherever no digit touches it
+    (zip_00001, postal=00001-US), never inside a user id that spells it (#815)."""
+    found = [secret for secret in PII if secret != ACTIVE_ZIP and secret in text]
+    return found + ([ACTIVE_ZIP] if mentions_number(text, ACTIVE_ZIP) else [])
+
+
+@pytest.mark.parametrize(
+    ("text", "zip_found"),
+    [
+        ("zip_00001", True),  # the Gatekeeper's probes on PR #827
+        ("postal=00001-US", True),
+        ("ZIP00001", True),
+        (f"geo_reverse:{uuid.UUID('a00001bc-0000-4000-8000-0000000000aa')}:1", False),
+    ],
+)
+def test_the_zip_check_reads_the_zip_never_digits_in_an_id(text: str, zip_found: bool) -> None:
+    assert (ACTIVE_ZIP in pii_in(text)) is zip_found
+
 
 VALIDATION_ERROR = {"error": {"code": "validation_error", "message": "The request is invalid."}}
 INVALID_TOKEN = {
@@ -412,8 +434,7 @@ async def test_reverse_rate_limited(
         f"geo_reverse:{bruno.id}:{int(NOW // WINDOW)}",
     }
     for key in limiter.counts:
-        for secret in PII:
-            assert secret not in key
+        assert pii_in(key) == [], key
 
 
 async def test_reverse_logs_no_pii(
@@ -465,7 +486,8 @@ async def test_reverse_logs_no_pii(
         payload.pop("request_id", None)
         payload.pop("timestamp", None)
     output = "\n".join(json.dumps(payload) for payload in payloads)
-    for secret in (*PII, str(LAT), str(LNG), "googleapis"):
+    assert pii_in(output) == []
+    for secret in (str(LAT), str(LNG), "googleapis"):
         assert secret not in output
     for record, payload in zip(caplog.records, payloads, strict=True):
         if record.message.startswith("geo_reverse_"):

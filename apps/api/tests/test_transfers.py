@@ -1453,8 +1453,10 @@ async def test_the_customer_view_gains_nothing(
 
     assert response.status_code == 200
     body = response.text
-    for word in ("payout", "transfer", str(PAYOUT), ACCOUNT, "tr_probe68"):
+    for word in ("payout", "transfer", ACCOUNT, "tr_probe68"):
         assert word not in body
+    # The payout as a number: the job's and the request's ids in the body can spell 17000 (#815).
+    assert not mentions_number(body, PAYOUT)
 
 
 def staff_path(job_id: uuid.UUID) -> str:

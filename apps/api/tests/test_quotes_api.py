@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.integrations.storage import get_storage
+from app.middleware import REQUEST_ID_HEADER
 from app.modules.dispatch.models import DispatchStatus
 from app.modules.quotes.models import Quote, QuoteStatus
 from app.modules.quotes.repository import QuoteRepository
@@ -470,9 +471,11 @@ async def test_an_invalid_cap_503_and_nothing_written(
     [refused] = [r for r in caplog.records if r.message == "quote_not_configured"]
     assert invalid.__dict__["key"] == refused.__dict__["key"] == key
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
-    # Never the stored value; the output also holds random uuids, so not a substring check.
-    assert not mentions_number(output, 98765)
-    assert not mentions_number(output, INT4_MAX + 1)
+    # Never the stored value; the output also holds random uuids and the request id, so not a
+    # substring check (#815, #827).
+    request_ids = [response.headers[REQUEST_ID_HEADER]]
+    assert not mentions_number(output, 98765, ignore=request_ids)
+    assert not mentions_number(output, INT4_MAX + 1, ignore=request_ids)
     assert '"value"' not in output
 
 
@@ -596,7 +599,7 @@ async def test_logs_never_carry_scope(
 
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
     assert "probe-scope-text" not in output
-    assert not mentions_number(output, AMOUNT)
+    assert not mentions_number(output, AMOUNT, ignore=[response.headers[REQUEST_ID_HEADER]])
     [submitted] = [r for r in caplog.records if r.message == "quote_submitted"]
     assert submitted.__dict__["quote_id"] == response.json()["id"]
     assert submitted.__dict__["dispatch_id"] == str(dispatch_id)
@@ -694,5 +697,8 @@ async def test_enqueue_failure_or_timeout_does_not_fail_quote(
     assert payload["user_id"] == str(world.customer_id)
     assert payload["message_id"] == f"quote:{response.json()['id']}"
     output = "\n".join(JsonFormatter().format(r) for r in caplog.records)
-    for secret in (code, "probe-scope-text", str(AMOUNT)):
+    for secret in (code, "probe-scope-text"):
         assert secret not in output
+    # The amount as a number of its own: the line's ids and clock can spell 98765 (#815), the
+    # request id too (#827).
+    assert not mentions_number(output, AMOUNT, ignore=[response.headers[REQUEST_ID_HEADER]])
