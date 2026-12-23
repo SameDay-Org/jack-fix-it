@@ -47,8 +47,8 @@ function pageAt(path: string): Response {
 }
 
 function Probe({ initial }: { initial: HomeAnswer | null }) {
-  const shown = useLiveHome(initial, READING);
-  return createElement("p", null, shown ? shown.version : "no board");
+  const { answer: shown, arrivedAt } = useLiveHome(initial, READING);
+  return createElement("p", { "data-arrived": arrivedAt }, shown ? shown.version : "no board");
 }
 
 const open = (initial: HomeAnswer | null = board("v1")) =>
@@ -61,6 +61,8 @@ const leave = () =>
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const reads = () => fetchMock.mock.calls.length;
 const shown = () => host.textContent;
+/** When the board on screen reached the tab, if the reader says it was not just now. */
+const arrived = () => host.querySelector("p")?.getAttribute("data-arrived") ?? null;
 /** Answers the request in flight, and lets the reader take the answer in. */
 const answerWith = (response: Response) =>
   act(async () => {
@@ -238,6 +240,20 @@ describe("the open board's reader (#778)", () => {
     expect(reads()).toBe(3);
   });
 
+  it("after a failed read, hidden and shown over and over still waits the 60 s", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(new Response(null, { status: 502 }));
+    await flap(150); // 30 s
+    await visibility("hidden");
+    await advance(15_000);
+    await visibility("visible");
+    await advance(15_000 - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+  });
+
   it("a read with no answer at all keeps the last board, and backs off the same", async () => {
     await open();
     await advance(EVERY);
@@ -346,7 +362,9 @@ describe("the open board's reader (#778)", () => {
 
   it("brought back by the browser's Back as it first arrived: that old board is read again at once", async () => {
     const first = board("v1");
+    const arrival = Date.now();
     await open(first);
+    expect(arrived()).toBeNull(); // just read
     await advance(EVERY);
     await answerWith(data("v2"));
     await leave();
@@ -356,14 +374,34 @@ describe("the open board's reader (#778)", () => {
     root = createRoot(host);
     await open(first);
     expect(shown()).toBe("v1");
+    expect(arrived()).toBe(String(arrival)); // and it says since when
     await advance(0);
     expect(reads()).toBe(2);
     await answerWith(Response.json(board("v3", 310)));
     expect(shown()).toBe("v3");
+    expect(arrived()).toBeNull();
     await advance(EVERY - 1);
     expect(reads()).toBe(2);
     await advance(1);
     expect(reads()).toBe(3);
+  });
+
+  it("brought back while the API is down: the old board stays, and goes on saying since when", async () => {
+    const first = board("v1");
+    const arrival = Date.now();
+    await open(first);
+    await leave();
+    await advance(5 * 60_000);
+    root = createRoot(host);
+    await open(first);
+    await advance(0);
+    await answerWith(new Response(null, { status: 502 }));
+    expect(shown()).toBe("v1");
+    expect(arrived()).toBe(String(arrival));
+
+    // The page read again brings a board of its own: that one is just read.
+    await open(board("v2", 400));
+    expect(arrived()).toBeNull();
   });
 
   it("brought back within the 10 s of its arrival: the read comes when the 10 s are over", async () => {

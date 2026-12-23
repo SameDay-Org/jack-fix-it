@@ -151,6 +151,16 @@ describe("LastUpdated", () => {
     expect(container.querySelector("time")?.textContent).toBe("Updated now");
   });
 
+  it("counts from when the reading reached the tab, when the page says it was not just now", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-20T14:00:00Z") });
+    const receivedAt = new Date("2026-12-20T12:00:00Z").getTime();
+    await render(
+      indicator(),
+      createElement(PanelUpdated, { key: "p", at: "2026-12-20T12:00:00Z", receivedAt }),
+    );
+    expect(container.querySelector("time")?.textContent).toBe("Updated 2 hours ago");
+  });
+
   it("starts again from now at each new reading, and the dot with it", async () => {
     vi.useFakeTimers({ now: new Date("2026-12-20T12:00:00Z") });
     await render(

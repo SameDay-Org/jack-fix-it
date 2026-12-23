@@ -33,9 +33,10 @@ let test = 0;
 /** When a board says it was read: `later` seconds after the test's own start. */
 const readAt = (later: number) => new Date(NOW.getTime() + test + later * 1000).toISOString();
 
-/** The top bar's side of `PanelUpdated`: when the board says it was read. */
+/** The top bar's side of `PanelUpdated`: when the board says it was read, and when it arrived. */
 function Updated() {
-  return createElement("time", null, useShellSlots().updatedAt ?? "never");
+  const { updatedAt, receivedAt } = useShellSlots();
+  return createElement("time", { "data-received": receivedAt }, updatedAt ?? "never");
 }
 
 /** The board at a version, read `later` s on: the pros waiting (by first name), the new requests (by city). */
@@ -171,6 +172,27 @@ describe("the open home board (#778)", () => {
     expect(rows("pros_pending")).toHaveLength(2);
     expect(document.title).toBe(`(2) ${PLAIN}`);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("brought back by the browser's Back: the top bar counts from when that board first arrived", async () => {
+    const first = board("v1", ["Ana"]);
+    const arrival = Date.now();
+    const received = () => Number(host.querySelector("time")?.getAttribute("data-received"));
+    await open(first);
+    expect(received()).toBe(arrival);
+    await act(async () => root.unmount());
+    await advance(2 * 3_600_000);
+
+    root = createRoot(host);
+    next.push(() => new Response(null, { status: 502 }));
+    await open(first);
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1); // read again at once, and that read failed
+    expect(rows("pros_pending")).toHaveLength(1);
+    expect(received()).toBe(arrival); // two hours ago, not now
+
+    await read(SLOW, () => Response.json(board("v2", ["Ana", "Luis"], [], 7300)));
+    expect(received()).toBe(arrival + 2 * 3_600_000 + SLOW);
   });
 
   it("moves a card that turns urgent in a later read to the front", async () => {

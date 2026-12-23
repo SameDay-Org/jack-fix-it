@@ -51,15 +51,20 @@ async function boardIn(
   return isBoard(body) ? drawable(body) : null;
 }
 
+/** When a board reached this tab: on the poller's clock, and on the reader's own (ms). */
+type Arrival = { clock: number; wall: number };
+
 /**
- * When each board the page handed over first reached this tab, on the poller's clock, by the
- * board's own time stamp (no board is kept). The browser's Back brings the page back as it
- * first arrived, however long ago: the reader must not take that board for one just read.
+ * When each board the page handed over first reached this tab, by the board's own time stamp
+ * (no board is kept). The browser's Back brings the page back as it first arrived, however
+ * long ago: the reader must not take that board for one just read.
  */
-const arrivals = new Map<string, number>();
+const arrivals = new Map<string, Arrival>();
 const ARRIVALS_KEPT = 20;
 
-function arrivedAt(board: HomeAnswer | null, now: number): number {
+/** When this board first reached the tab: now, unless the page handed it over before. */
+function arrivalOf(board: HomeAnswer | null): Arrival {
+  const now = { clock: BROWSER_CLOCK.now(), wall: Date.now() };
   if (board === null) return now;
   const known = arrivals.get(board.generated_at);
   if (known !== undefined) return known;
@@ -68,6 +73,17 @@ function arrivedAt(board: HomeAnswer | null, now: number): number {
   if (arrivals.size > ARRIVALS_KEPT && !oldest.done) arrivals.delete(oldest.value);
   return now;
 }
+
+/** The open board as its reader has it. */
+export type LiveHome = {
+  /** The board to draw: the last one that could be read; null while none could. */
+  answer: HomeAnswer | null;
+  /**
+   * When that board reached this tab (the reader's clock, in ms), when that was not just now:
+   * the board of a page the browser brought back, until a read replaces it.
+   */
+  arrivedAt: number | undefined;
+};
 
 /** The later of two boards by the API's own clock: an answer that lands late changes nothing. */
 function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
@@ -95,26 +111,32 @@ function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
  *   language), its board is a read like any other: it is taken, and the reader starts over
  *   from it, a whole interval before its next read.
  * - When the browser's Back brings the page back as it first arrived, that board is as old as
- *   its first arrival: the first read is counted from then, so it comes at once.
+ *   its first arrival: the first read is counted from then, so it comes at once, and until it
+ *   succeeds the board says how old it is (`arrivedAt`).
  */
 export function useLiveHome(
   initial: HomeAnswer | null,
   { everyMs, slowMs, signInPath }: Reading,
-): HomeAnswer | null {
+): LiveHome {
   const router = useRouter();
   const [answer, setAnswer] = useState(() => drawable(initial));
+  // Set when the page's board had reached this tab before: the browser brought the page back.
+  const [broughtBack, setBroughtBack] = useState(
+    () => arrivals.get(initial?.generated_at ?? "")?.wall,
+  );
   // The page was read again: its board is taken as any read's is, unless it cannot be drawn.
   const [given, setGiven] = useState(initial);
   if (initial !== given) {
     setGiven(initial);
+    setBroughtBack(undefined);
     const board = drawable(initial);
     if (board !== null) setAnswer(later(answer, board));
   }
 
   useEffect(() => {
     // The reader starts (over) from the page's own read: a whole interval before its next one.
-    const given = drawable(initial);
-    let failed = given === null;
+    const first = drawable(initial);
+    let failed = first === null;
     let left = false;
     let request: AbortController | null = null;
     const slow = Math.max(everyMs, slowMs);
@@ -146,7 +168,7 @@ export function useLiveHome(
       everyMs: wait(),
       visible: true,
       clock: BROWSER_CLOCK,
-      readAt: arrivedAt(given, BROWSER_CLOCK.now()),
+      readAt: arrivalOf(first).clock,
     });
     const onVisibility = () => poller.every(wait());
     document.addEventListener("visibilitychange", onVisibility);
@@ -158,5 +180,5 @@ export function useLiveHome(
     };
   }, [initial, router, everyMs, slowMs, signInPath]);
 
-  return answer;
+  return { answer, arrivedAt: answer !== null && answer === given ? broughtBack : undefined };
 }

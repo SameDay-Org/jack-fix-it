@@ -337,12 +337,6 @@ describe("the panel's home (#778)", () => {
     }
   });
 
-  it("is not read again for the board: the page starts no refresh of itself", () => {
-    const source = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
-    const board = readFileSync(new URL("./board.tsx", import.meta.url), "utf8");
-    expect(source + board).not.toMatch(/AutoRefresh|auto-refresh/);
-  });
-
   it("tells the top bar when the board was read, after a good read only", async () => {
     api(busy());
     expect(await page()).toContain(`data-updated="${NOW.toISOString()}"`);

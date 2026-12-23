@@ -1,3 +1,5 @@
+import { unstable_rethrow } from "next/navigation";
+
 import { apiGet } from "@/lib/api";
 import { fromThisSite, staffAuth } from "@/lib/session";
 
@@ -13,7 +15,9 @@ import { fromThisSite, staffAuth } from "@/lib/session";
  *   through the one-time refresh and comes back here; no session ends at the sign-in page,
  *   which is not JSON, and the reader then hands over to the page.
  * - The answer is the board as the API typed it, written again here: no header of the API is
- *   passed on, and nothing is cached. A failure answers a fixed status with no body.
+ *   passed on, and nothing is cached.
+ * - A failure answers a fixed status with no body, whichever call failed: the staff check
+ *   (`/v1/auth/me` down, late or answering an error) or the board's own read.
  */
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -24,11 +28,12 @@ function fail(status: 403 | 502): Response {
 
 export async function GET(request: Request): Promise<Response> {
   if (!fromThisSite(request)) return fail(403);
-  // Outside the try: its redirect (to the refresh, or to the end of the session) must leave.
-  const auth = await staffAuth();
   try {
+    const auth = await staffAuth();
     return Response.json(await apiGet("/v1/admin/home", auth), { headers: HEADERS });
-  } catch {
+  } catch (failure) {
+    // The session's redirect (to the refresh, or to the end of the session) must leave.
+    unstable_rethrow(failure);
     return fail(502);
   }
 }

@@ -52,6 +52,9 @@ describe("the board's words in the browser (#778)", () => {
   it("show a key the page did not give as it is, and fill a name as plain text", () => {
     const t = translator({ "a.b": "Hi {{name}}" }, "en");
     expect(t("a.missing")).toBe("a.missing");
-    expect(t("a.b", { name: "<b>Sam</b> {{count}}" })).toBe("Hi <b>Sam</b> {{count}}");
+    expect(t("a.b", { name: "<b>Sam</b>" })).toBe("Hi <b>Sam</b>");
+    // Filled in once: a value is never read as a placeholder, nor as a pattern.
+    expect(t("a.b", { name: "{{count}} {{name}}", count: 3 })).toBe("Hi {{count}} {{name}}");
+    expect(t("a.b", { name: "$& $1 $$ \\1" })).toBe("Hi $& $1 $$ \\1");
   });
 });

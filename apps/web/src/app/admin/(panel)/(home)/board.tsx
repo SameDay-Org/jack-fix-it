@@ -64,7 +64,7 @@ export function HomeBoard({
   homePath: string;
   reading: Reading;
 }) {
-  const answer = useLiveHome(initial, reading);
+  const { answer, arrivedAt } = useLiveHome(initial, reading);
   const t = useMemo(() => translator(words, locale), [words, locale]);
   const board = readBoard(answer);
   const { state, cards } = board;
@@ -82,7 +82,7 @@ export function HomeBoard({
 
   return (
     <div className={PAGE}>
-      {answer ? <PanelUpdated at={answer.generated_at} /> : null}
+      {answer ? <PanelUpdated at={answer.generated_at} receivedAt={arrivedAt} /> : null}
       <TitleCount
         title={title}
         count={answer ? board.waiting : null}

@@ -18,6 +18,10 @@ vi.mock("next/navigation", async () => {
     redirect: (url: string) => {
       throw new Signal(url);
     },
+    // As Next's own: an error the framework threw to leave (here, the redirect) goes on its way.
+    unstable_rethrow: (error: unknown) => {
+      if (error instanceof Signal) throw error;
+    },
   };
 });
 
@@ -48,7 +52,7 @@ afterEach(() => {
 
 /** The API: who is signed in, and the board (with headers of its own, to see none passed on). */
 function api(
-  who: () => Response = () => me("agent"),
+  who: () => Response | Promise<Response> = () => me("agent"),
   board?: () => Response | Promise<Response>,
 ): void {
   const sent = { "Set-Cookie": "api=1", "X-Api-Probe": "1", "Cache-Control": "max-age=60" };
@@ -126,6 +130,21 @@ describe("the home board's data for the browser, GET /admin/home/data (#778)", (
     expect(requestsTo(fetchMock.mock.calls, HOME)).toHaveLength(0);
   });
 
+  it("answers a request the browser sent from this site, or typed, or with no word on where from", async () => {
+    api();
+    const from: Record<string, string>[] = [
+      { "Sec-Fetch-Site": "same-origin" },
+      { "Sec-Fetch-Site": "none" },
+      {},
+    ];
+    for (const headers of from) expect((await ask(headers)).status).toBe(200);
+
+    // Without the session they carry, each gets the session's redirect, and no data.
+    cookies.reset({});
+    for (const headers of from) await expect(ask(headers)).rejects.toBeInstanceOf(RedirectSignal);
+    expect(requestsTo(fetchMock.mock.calls, HOME)).toHaveLength(from.length);
+  });
+
   it("refuses a request from another site before the session is looked at", async () => {
     api();
     for (const site of ["cross-site", "same-site"]) {
@@ -134,6 +153,21 @@ describe("the home board's data for the browser, GET /admin/home/data (#778)", (
       expect(response.headers.get("Cache-Control")).toBe("no-store");
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers the same fixed status when the API cannot say who is asking: the board unread", async () => {
+    const failures = [
+      () => Response.json({ error: { code: "internal" } }, { status: 500 }),
+      () => Response.json({ error: { code: "busy" } }, { status: 503 }),
+      () => Promise.reject(new Error("connect ETIMEDOUT 10.0.0.7:8000")),
+    ];
+    for (const who of failures) {
+      api(who);
+      const response = await ask();
+      expect([response.status, await response.text()]).toEqual([502, ""]);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+    expect(requestsTo(fetchMock.mock.calls, HOME)).toHaveLength(0);
   });
 
   it("answers a fixed status with no body when the board cannot be read", async () => {
