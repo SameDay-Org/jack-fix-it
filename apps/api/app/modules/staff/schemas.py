@@ -10,7 +10,7 @@ from app.modules.addresses.schemas import NO_NUL
 from app.modules.auth.schemas import NormalizedEmail
 from app.modules.staff.types import Permission
 from app.modules.users.names import PersonName
-from app.modules.users.types import Locale, UserRole, UserStatus
+from app.modules.users.types import Locale, PasswordState, UserRole, UserStatus
 
 # secrets.token_urlsafe(32): 32 random bytes as unpadded base64url.
 INVITE_TOKEN_PATTERN: Final = r"^[A-Za-z0-9_-]{43}$"  # noqa: S105 - a pattern, not a secret
@@ -35,6 +35,36 @@ class AgentIn(BaseModel):
     locale: Locale = "en"
 
 
+# A temporary password as an admin types it (#856): the registration's rule, the minimum
+# checked by the service (PASSWORD_MIN_LENGTH is a setting).
+TemporaryPassword = Annotated[
+    str,
+    Field(
+        max_length=PASSWORD_MAX_LENGTH,
+        description=(
+            "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and "
+            f"{PASSWORD_MAX_LENGTH} characters, as at registration. It works for 7 days, and "
+            "the agent must replace it at their first sign-in."
+        ),
+    ),
+]
+
+
+class TemporaryAgentIn(AgentIn):
+    """An agent made with a temporary password instead of an invite (#856): no email is sent,
+    the admin hands the password over. The role is not a field here either."""
+
+    temporary_password: TemporaryPassword
+
+
+class TemporaryPasswordIn(BaseModel):
+    """A new temporary password for an agent (#856)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    temporary_password: TemporaryPassword
+
+
 class InviteOut(BaseModel):
     state: InviteState
     sent_at: datetime
@@ -50,10 +80,14 @@ class AgentCreatedOut(BaseModel):
     role: Literal[UserRole.AGENT]
     status: UserStatus
     created_at: datetime
-    invite: InviteOut
+    invite: InviteOut | None = Field(
+        description="The invite that was emailed; null for an agent made with a temporary "
+        "password (POST /v1/admin/agents/temporary, #856), who has none."
+    )
     invite_email_sent: bool = Field(
         description="False when the email provider failed: the account and invite stand, and "
-        "POST /v1/admin/agents/{id}/invite sends it again."
+        "POST /v1/admin/agents/{id}/invite sends it again. Always false for an agent made with "
+        "a temporary password: nothing is emailed."
     )
 
 
@@ -72,6 +106,12 @@ class TeamMemberOut(BaseModel):
     created_at: datetime
     invite: InviteOut | None = Field(
         description="The latest invite, or null for an account that never had one."
+    )
+    password_state: PasswordState = Field(
+        description="`temporary`: an admin typed the password and it still works; the agent "
+        "must replace it at their next sign-in. `temporary_expired`: its 7 days passed and it "
+        "no longer signs in; set a new one (PUT /v1/admin/agents/{id}/temporary-password). "
+        "`own`: any other account (#856)."
     )
     permissions: list[Permission] = Field(
         description="What the account may do in the panel, sorted by name: an agent's stored "

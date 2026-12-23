@@ -39,6 +39,24 @@ class PasswordTooShortError(AppError):
     message = "The request is invalid."
 
 
+class PasswordChangeRequiredError(ForbiddenError):
+    """The account's password is a temporary one an admin typed (#856): until its holder
+    chooses their own, every authenticated route but the ones in
+    permissions.PASSWORD_CHANGE_ROUTES answers this. 403, not 401: the session is fine, and
+    an app must not read it as signed out."""
+
+    code = "password_change_required"
+    message = "Choose your own password to continue."
+
+
+class SamePasswordError(AppError):
+    """The new password is the current one: a change that changes nothing (#856)."""
+
+    status_code = 422
+    code = "same_password"
+    message = "The new password must be different from the current one."
+
+
 class InvalidPhoneNumberError(AppError):
     """A phone outside the allowed country codes, or one Twilio cannot send to."""
 

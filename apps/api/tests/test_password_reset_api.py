@@ -22,7 +22,7 @@ import pytest
 from fastapi import FastAPI
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Message, Receive, Scope, Send
 
@@ -45,6 +45,7 @@ from app.rate_limit import (
     get_rate_limiter,
     hashed_identifier,
 )
+from tests.audit_helpers import make_staff
 from tests.conftest import (
     LOCK_WAIT_DEADLINE_SECONDS,
     Committed,
@@ -53,6 +54,7 @@ from tests.conftest import (
     make_settings,
     wait_until_blocked,
 )
+from tests.job_world import headers_for
 from tests.test_auth_api import PASSWORD, login, me, register
 
 EMAIL = "ana.reset@example.com"
@@ -1197,3 +1199,145 @@ async def test_a_deactivated_agent_is_still_refused(
 
     assert response.status_code == 202
     assert sender.sent == []
+
+
+# A temporary password (#856): the emailed reset is not served until its holder chose their own
+
+
+TEMPORARY_EMAIL = "agent.reset.856@example.com"
+# Fixture values only.
+TEMPORARY_PASSWORD = "temporary phrase 856"
+CHOSEN_PASSWORD = "the agent chose this 856"
+
+
+async def temporary_agent(
+    session: AsyncSession, expires_in: timedelta = timedelta(days=7)
+) -> uuid.UUID:
+    """An agent whose password an admin typed (#856), still to be changed: it runs out in
+    `expires_in` (already, when negative)."""
+    agent = User(
+        email=TEMPORARY_EMAIL,
+        password_hash=security.hash_password(TEMPORARY_PASSWORD),
+        role=UserRole.AGENT,
+        must_change_password=True,
+        temp_password_expires_at=datetime.now(UTC) + expires_in,
+    )
+    session.add(agent)
+    await session.commit()
+    return agent.id
+
+
+async def stored_user(session: AsyncSession, user_id: uuid.UUID) -> User:
+    user = await session.scalar(
+        select(User).where(User.id == user_id).execution_options(populate_existing=True)
+    )
+    assert user is not None
+    return user
+
+
+@pytest.mark.parametrize(
+    "expires_in", [timedelta(days=7), timedelta(seconds=-1)], ids=["in_time", "expired"]
+)
+async def test_an_account_with_a_temporary_password_is_answered_like_an_unknown_email(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    sender: FakeSender,
+    redis: Redis,
+    prefix: str,
+    caplog: pytest.LogCaptureFixture,
+    expires_in: timedelta,
+) -> None:
+    await temporary_agent(db_session, expires_in)
+
+    with caplog.at_level(logging.INFO):
+        temporary = await forgot(db_client, TEMPORARY_EMAIL)
+    unknown = await forgot(db_client, UNKNOWN_EMAIL)
+
+    assert (temporary.status_code, temporary.content) == (unknown.status_code, unknown.content)
+    assert temporary.headers.keys() == unknown.headers.keys()
+    assert sender.sent == []
+    assert await stored(redis, prefix, TEMPORARY_EMAIL) == {}
+    # What the server keeps for itself says which it was; the caller is told nothing.
+    reasons = [
+        getattr(record, "reason", None)
+        for record in caplog.records
+        if record.message == "password_reset_not_sent"
+    ]
+    assert reasons == ["temporary_password", "unknown_email"]
+
+
+async def test_the_reset_does_not_let_a_mailbox_in_past_an_expired_temporary_password(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    """The hole it closes: the temporary password ran out, and whoever reads the mailbox would
+    set a password without it. Only the admin's next temporary password lets the agent in."""
+    agent_id = await temporary_agent(db_session, timedelta(seconds=-1))
+
+    await forgot(db_client, TEMPORARY_EMAIL)
+
+    assert sender.sent == []
+    assert (await login(db_client, TEMPORARY_EMAIL, NEW_PASSWORD)).status_code == 401
+    assert (await login(db_client, TEMPORARY_EMAIL, TEMPORARY_PASSWORD)).status_code == 401
+    agent = await stored_user(db_session, agent_id)
+    assert agent.must_change_password is True
+    assert security.verify_password(agent.password_hash, TEMPORARY_PASSWORD)
+
+
+async def test_a_code_sent_before_an_admins_temporary_password_does_not_replace_it(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    """The agent asked for a code while their password was their own; the admin then set a
+    temporary one. The code is refused, read under the row's lock, and the admin's password
+    stands, still to be changed."""
+    admin_id = await make_staff(db_session, email="admin.reset.856@example.com")
+    agent = User(
+        email=TEMPORARY_EMAIL, password_hash=security.hash_password("old"), role=UserRole.AGENT
+    )
+    db_session.add(agent)
+    await db_session.commit()
+    agent_id = agent.id
+    await forgot(db_client, TEMPORARY_EMAIL)
+    [email] = sender.sent
+    set_by_admin = await db_client.put(
+        f"/v1/admin/agents/{agent_id}/temporary-password",
+        json={"temporary_password": TEMPORARY_PASSWORD},
+        headers=headers_for(admin_id, UserRole.ADMIN),
+    )
+    assert set_by_admin.status_code == 204, set_by_admin.text
+
+    response = await reset(db_client, email.code, email=TEMPORARY_EMAIL)
+
+    assert response.status_code == 400
+    assert response.json() == INVALID_CODE
+    stored_agent = await stored_user(db_session, agent_id)
+    assert security.verify_password(stored_agent.password_hash, TEMPORARY_PASSWORD)
+    assert stored_agent.must_change_password is True
+    assert stored_agent.temp_password_expires_at is not None
+    assert (await login(db_client, TEMPORARY_EMAIL, NEW_PASSWORD)).status_code == 401
+    signed_in = await login(db_client, TEMPORARY_EMAIL, TEMPORARY_PASSWORD)
+    assert signed_in.status_code == 200
+    assert signed_in.json()["user"]["password_change_required"] is True
+
+
+async def test_once_the_agent_chose_a_password_the_reset_serves_them(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    agent_id = await temporary_agent(db_session)
+    session = (await login(db_client, TEMPORARY_EMAIL, TEMPORARY_PASSWORD)).json()
+    changed = await db_client.post(
+        "/v1/auth/password/change",
+        json={"current_password": TEMPORARY_PASSWORD, "new_password": CHOSEN_PASSWORD},
+        headers={"Authorization": f"Bearer {session['access_token']}"},
+    )
+    assert changed.status_code == 200, changed.text
+
+    await forgot(db_client, TEMPORARY_EMAIL)
+    [email] = sender.sent
+    response = await reset(db_client, email.code, email=TEMPORARY_EMAIL)
+
+    assert response.status_code == 204
+    signed_in = await login(db_client, TEMPORARY_EMAIL, NEW_PASSWORD)
+    assert signed_in.status_code == 200
+    assert signed_in.json()["user"]["password_change_required"] is False
+    agent = await stored_user(db_session, agent_id)
+    assert (agent.must_change_password, agent.temp_password_expires_at) == (False, None)

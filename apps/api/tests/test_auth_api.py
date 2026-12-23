@@ -108,6 +108,8 @@ async def test_register_customer_returns_tokens_and_user(
         # The default settings publish the terms and the privacy policy (#674): a new account
         # has accepted neither.
         "terms_required": True,
+        # Their own password (#856): only an admin's temporary one makes this true.
+        "password_change_required": False,
     }
     assert body["token_type"] == "bearer"
     assert body["expires_in"] == 900

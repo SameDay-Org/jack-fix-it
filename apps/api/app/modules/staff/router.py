@@ -20,6 +20,8 @@ from app.modules.staff.schemas import (
     StaffMeOut,
     TeamListOut,
     TeamMemberOut,
+    TemporaryAgentIn,
+    TemporaryPasswordIn,
 )
 from app.modules.staff.service import StaffConfig, StaffInviteService
 from app.modules.staff.types import Permission
@@ -49,7 +51,10 @@ Sender = Annotated[EmailSender, Depends(get_email_sender)]
 
 _ADMIN_ACCESS: dict[int | str, dict[str, Any]] = {
     status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
-    status.HTTP_403_FORBIDDEN: _error("forbidden: only admins."),
+    status.HTTP_403_FORBIDDEN: _error(
+        "forbidden: only admins. password_change_required: the caller's own password is a "
+        "temporary one (#856)."
+    ),
 }
 
 
@@ -77,6 +82,63 @@ async def invite_agent(
     choose it, valid STAFF_INVITE_TTL_SECONDS. `invite_email_sent` is false when the email
     provider failed: the account stands, and the invite can be sent again."""
     return await invites.create(admin, data, sender)
+
+
+@router.post(
+    "/temporary",
+    status_code=status.HTTP_201_CREATED,
+    response_model=AgentCreatedOut,
+    summary="Create a BDC agent with a temporary password",
+    responses={
+        **_ADMIN_ACCESS,
+        status.HTTP_409_CONFLICT: _error("email_already_registered: the email has an account."),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a name or email that is invalid, an unknown locale, a password "
+            "shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other "
+            "field (the role cannot be chosen)."
+        ),
+    },
+)
+async def create_agent_with_temporary_password(
+    data: TemporaryAgentIn, admin: AdminUser, invites: Invites
+) -> AgentCreatedOut:
+    """Creates the agent's account with the password the admin typed (#856). Nothing is
+    emailed and PANEL_INVITE_URL is not needed: the admin hands the password over. It signs
+    the agent in for 7 days, and at that first sign-in `password_change_required` is true:
+    the agent can only choose their own password (POST /v1/auth/password/change). The answer
+    is the invite's, with `invite` null and `invite_email_sent` false; it never carries the
+    password. Audited (`staff.create_with_temporary_password`)."""
+    return await invites.create_with_temporary_password(admin, data)
+
+
+@router.put(
+    "/{user_id}/temporary-password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Set a new temporary password for an agent",
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            "description": "The temporary password is set; every session of the agent ended."
+        },
+        **_ADMIN_ACCESS,
+        status.HTTP_404_NOT_FOUND: _error(
+            "not_found: no agent with this id (an admin, the caller included, is not one)."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: a password shorter than PASSWORD_MIN_LENGTH or longer than 128 "
+            "characters, or any other field."
+        ),
+    },
+)
+async def set_agent_temporary_password(
+    user_id: uuid.UUID, data: TemporaryPasswordIn, admin: AdminUser, invites: Invites
+) -> None:
+    """Replaces the agent's password with the one the admin typed (#856), valid 7 days. Every
+    session of the agent ends at once (access and refresh tokens), and at their next sign-in
+    they can only choose their own password. An invite the agent never accepted is removed:
+    its link stops working and it cannot be sent again (409 invite_not_pending). A suspended
+    agent gets the password and stays suspended. Audited (`staff.set_temporary_password`)."""
+    await invites.set_temporary_password(admin, user_id, data.temporary_password)
 
 
 @router.post(
@@ -182,11 +244,13 @@ async def set_agent_permission(
 @router.get(
     "",
     response_model=TeamListOut,
-    summary="The team: agents and admins, with each invite's state",
+    summary="The team: agents and admins, with each invite's and password's state",
     responses=_ADMIN_ACCESS,
 )
 async def list_staff(admin: AdminUser, invites: Invites) -> TeamListOut:
-    """Every agent and admin, any status, oldest first (at most 500)."""
+    """Every agent and admin, any status, oldest first (at most 500). `password_state` says
+    whether the account's password is a temporary one an admin typed, and whether that one
+    has expired (#856)."""
     return await invites.team()
 
 
@@ -196,7 +260,10 @@ async def list_staff(admin: AdminUser, invites: Invites) -> TeamListOut:
     summary="My role and permissions",
     responses={
         status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
-        status.HTTP_403_FORBIDDEN: _error("forbidden: only staff."),
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only staff. password_change_required: the caller's password is a "
+            "temporary one (#856): GET /v1/auth/me says so, this route does not answer."
+        ),
     },
 )
 async def staff_me(user: PanelUser, invites: Invites) -> StaffMeOut:

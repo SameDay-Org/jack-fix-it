@@ -138,6 +138,21 @@ class PhoneVerifyRequest(BaseModel):
     code: str = Field(pattern=r"^[0-9]{4,10}$", description="The code received by SMS.")
 
 
+class PasswordChangeRequest(BaseModel):
+    """POST /v1/auth/password/change (#856): the caller's current password and the next one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+    new_password: str = Field(
+        max_length=PASSWORD_MAX_LENGTH,
+        description=(
+            "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and "
+            f"{PASSWORD_MAX_LENGTH} characters, as at registration, and not the current one."
+        ),
+    )
+
+
 class PasswordForgotRequest(BaseModel):
     email: NormalizedEmail
 

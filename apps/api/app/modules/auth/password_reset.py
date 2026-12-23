@@ -4,7 +4,9 @@
   (send_code, a background task), so neither the answer nor its timing tells whether an
   account exists. Only an active account gets a code, and not an invited agent who never
   accepted the invite (#722): their password is one nobody knows, and a reset would let them in
-  without the link; they are answered like an unknown email.
+  without the link; they are answered like an unknown email. So is an account whose password
+  is still a temporary one an admin typed (#856): a reset would let its mailbox in without
+  that password, and past its expiry; once the holder chose their own, the reset serves them.
 - reset: the code, the email and the new password. Any problem with the code (none, expired,
   wrong, used, too many tries, unknown or suspended account) is the same 400 invalid_code. A
   success spends the code, stores the new password hash and revokes every session.
@@ -183,6 +185,9 @@ class PasswordResetService:
         if await self._invites.never_accepted([credentials.account.id]):
             logger.info("password_reset_not_sent", extra={"reason": "invite_not_accepted"})
             return
+        if credentials.account.must_change_password:
+            logger.info("password_reset_not_sent", extra={"reason": "temporary_password"})
+            return
         user = credentials.account
         # Ends the read transaction, so no pooled connection waits on Redis or Resend.
         await self._session.rollback()
@@ -238,8 +243,12 @@ class PasswordResetService:
         user = credentials.account
         if await self._invites.never_accepted([user.id]):
             raise InvalidCodeError
+        # Read under the lock: an admin's temporary password set since the code was sent (#856)
+        # is not replaced by it.
+        if user.must_change_password:
+            raise InvalidCodeError
         password_hash = await asyncio.to_thread(security.hash_password, new_password)
-        await self._users.update_password_hash(user.id, password_hash)
+        await self._users.set_own_password(user.id, password_hash)
         await self._refresh_tokens.revoke_all_for_user(user.id, datetime.now(UTC))
         await self._session.commit()
         logger.info("password_reset", extra={"user_id": str(user.id)})
