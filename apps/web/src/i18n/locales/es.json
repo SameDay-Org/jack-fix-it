@@ -750,15 +750,71 @@
       "newest": "Volver a los más recientes",
       "loadError": "No pudimos cargar los tickets. Vuelve a intentarlo en un momento.",
       "retry": "Reintentar",
+      "answered": "Respondido",
+      "conversation": {
+        "title": "Conversación",
+        "team": "Equipo",
+        "staff": "Personal",
+        "status": {
+          "sent": "Enviado por correo",
+          "sending": "Enviándose. Recarga en unos minutos para ver cómo fue.",
+          "unconfirmed": "Entrega sin confirmar: puede que haya llegado. Si la persona no lo recibió, escribe una respuesta nueva."
+        },
+        "failed": "No entregado",
+        "retry": "Reintentar",
+        "resending": "Enviando…",
+        "stillFailed": "Tampoco se entregó esta vez.",
+        "errors": {
+          "attempt_limit": "Esta respuesta ya se envió todas las veces permitidas. Pídele ayuda a un administrador o escribe una respuesta nueva.",
+          "already_sent": "Esta respuesta ya se entregó.",
+          "sending": "El correo de esta respuesta se está enviando. Vuelve a intentarlo en unos minutos.",
+          "unconfirmed": "No se pudo confirmar la entrega y puede que haya llegado. Escribe una respuesta nueva si la persona no la recibió.",
+          "no_recipient": "Esta persona eliminó su cuenta: no queda ninguna dirección para responderle.",
+          "staff_limit": "Llegaste al límite de correos de respuesta de hoy. Vuelve a intentarlo más tarde.",
+          "daily_cap": "El equipo llegó al límite de correos de respuesta de hoy. Vuelve a intentarlo más tarde.",
+          "not_found": "Esta respuesta ya no existe.",
+          "forbidden": "Tu cuenta no puede responder tickets.",
+          "unavailable": "No pudimos enviarla. Vuelve a intentarlo en un momento."
+        }
+      },
+      "reply": {
+        "label": "Tu respuesta",
+        "toVisitor": "Se envía por correo a {{email}}.",
+        "toAccount": "Se envía por correo al correo de la cuenta.",
+        "characters": "caracteres",
+        "send": "Enviar respuesta",
+        "sending": "Enviando…",
+        "closedNote": "Este ticket está cerrado; responder lo deja cerrado.",
+        "deleted": "Esta persona eliminó su cuenta: no queda ninguna dirección para responderle.",
+        "noAddress": "Este ticket no tiene una dirección para responder.",
+        "done": {
+          "sent": "Respuesta enviada.",
+          "failed": "La respuesta se guardó, pero su correo no se entregó. Mírala arriba.",
+          "sending": "La respuesta se guardó. Su correo todavía se está enviando.",
+          "unconfirmed": "La respuesta se guardó, pero no se pudo confirmar su entrega."
+        },
+        "errors": {
+          "blank": "Primero escribe una respuesta.",
+          "too_long": "La respuesta es demasiado larga: {{max}} caracteres como máximo.",
+          "invalid": "La respuesta no se pudo enviar tal como está. Revisa el texto y vuelve a intentarlo.",
+          "no_recipient": "Esta persona eliminó su cuenta: no queda ninguna dirección para responderle.",
+          "ticket_limit": "Este ticket llegó a su límite de respuestas.",
+          "staff_limit": "Llegaste al límite de correos de respuesta de hoy. Vuelve a intentarlo más tarde.",
+          "daily_cap": "El equipo llegó al límite de correos de respuesta de hoy. Vuelve a intentarlo más tarde.",
+          "not_found": "Este ticket ya no existe.",
+          "forbidden": "Tu cuenta no puede responder tickets.",
+          "unavailable": "No pudimos enviar tu respuesta. Tu texto sigue aquí: vuelve a intentarlo en un momento."
+        }
+      },
       "detail": {
         "back": "Todos los tickets",
         "from": "De",
         "email": "Correo",
+        "unverified": "Dirección escrita por el visitante, sin verificar.",
         "sent": "Enviado",
         "closed": "Cerrado",
         "job": "Trabajo",
         "app": "App",
-        "message": "Mensaje",
         "notFound": "Este ticket no existe.",
         "loadError": "No pudimos cargar este ticket. Vuelve a intentarlo en un momento.",
         "statusLabel": "Estado",
