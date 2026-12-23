@@ -171,7 +171,7 @@ describe("the location task", () => {
           expect.objectContaining({ recorded_at: new Date(NOW + seconds * SECOND).toISOString() }),
         ),
       );
-      expect(pings().every(([, , options]) => options?.params?.job_id === JOB_ID)).toBe(true);
+      pings().forEach(([, , options]) => expect(options?.params).toEqual({ job_id: JOB_ID }));
       expect(stops()).toBe(0);
       expect(sharedJobId()).toBe(JOB_ID);
     } finally {
