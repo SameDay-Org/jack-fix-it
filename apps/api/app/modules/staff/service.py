@@ -66,15 +66,22 @@ from app.modules.staff.errors import (
     InvitesUnavailableError,
 )
 from app.modules.staff.models import StaffInvite
-from app.modules.staff.repository import StaffInviteRepository
+from app.modules.staff.repository import StaffInviteRepository, StaffPermissionRepository
 from app.modules.staff.schemas import (
     AgentCreatedOut,
     AgentIn,
     InviteOut,
     InviteResentOut,
     InviteState,
+    StaffMeOut,
     TeamListOut,
     TeamMemberOut,
+)
+from app.modules.staff.types import (
+    ALL_PERMISSIONS,
+    DEFAULT_AGENT_PERMISSIONS,
+    Permission,
+    sorted_permissions,
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
@@ -125,7 +132,11 @@ def _invite_out(invite: StaffInvite, now: datetime) -> InviteOut:
 
 
 def _member_out(
-    account: UserAccount, status: UserStatus, invite: StaffInvite | None, now: datetime
+    account: UserAccount,
+    status: UserStatus,
+    invite: StaffInvite | None,
+    now: datetime,
+    permissions: frozenset[Permission],
 ) -> TeamMemberOut:
     return TeamMemberOut(
         id=account.id,
@@ -136,6 +147,7 @@ def _member_out(
         status=status,
         created_at=account.created_at,
         invite=_invite_out(invite, now) if invite is not None else None,
+        permissions=sorted_permissions(permissions),
     )
 
 
@@ -158,10 +170,40 @@ class InviteAcceptanceService:
         return StaffInviteRepository.never_accepted_ids()
 
 
+class AgentPermissions:
+    """What other modules and scripts may ask the staff module about permissions (ADR 0003:
+    through the service, never the repository). Every answer is read from the database now:
+    nothing is cached, so a toggle is in force on the next request."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._permissions = StaffPermissionRepository(session)
+
+    async def of(self, account: UserAccount) -> frozenset[Permission]:
+        """An admin always has every permission; an agent has the ones stored; anyone else
+        has none."""
+        if account.role is UserRole.ADMIN:
+            return ALL_PERMISSIONS
+        if account.role is UserRole.AGENT:
+            return await self._permissions.granted(account.id)
+        return frozenset()
+
+    async def grant_defaults(self, user_id: uuid.UUID) -> None:
+        """A new agent's starting permissions, in the caller's transaction (the invite that
+        makes the account, the staff script). Ones the agent already has are left as they are."""
+        await self._permissions.add_missing(user_id, DEFAULT_AGENT_PERMISSIONS, None)
+
+
+def _audited(permissions: frozenset[Permission]) -> str:
+    """The sorted set as the audit log keeps it: names only, joined by commas (a value of the
+    log is a scalar)."""
+    return ",".join(permission.value for permission in sorted_permissions(permissions))
+
+
 class StaffInviteService:
     def __init__(self, session: AsyncSession, config: StaffConfig) -> None:
         self._session = session
         self._config = config
+        self._permissions = StaffPermissionRepository(session)
         self._invites = StaffInviteRepository(session)
         self._users = UserService(session)
         self._audit = AuditService(session)
@@ -182,6 +224,8 @@ class StaffInviteService:
             first_name=data.first_name,
             last_name=data.last_name,
         )
+        # The starting permissions, in the account's own transaction (#723).
+        await self._permissions.add_missing(account.id, DEFAULT_AGENT_PERMISSIONS, None)
         invite, token = await self._new_invite(account.id, admin.id)
         try:
             await self._audit.record(
@@ -312,13 +356,77 @@ class StaffInviteService:
     async def team(self) -> TeamListOut:
         """Every agent and admin, oldest first, each with their latest invite."""
         accounts = await self._users.staff_accounts()
-        latest = await self._invites.latest_for_users([account.id for account in accounts])
+        ids = [account.id for account in accounts]
+        latest = await self._invites.latest_for_users(ids)
+        granted = await self._permissions.granted_for(ids)
         now = datetime.now(UTC)
         return TeamListOut(
             staff=[
-                _member_out(account, account.status, latest.get(account.id), now)
+                _member_out(
+                    account,
+                    account.status,
+                    latest.get(account.id),
+                    now,
+                    ALL_PERMISSIONS
+                    if account.role is UserRole.ADMIN
+                    else granted.get(account.id, frozenset()),
+                )
                 for account in accounts
             ]
+        )
+
+    async def set_permission(
+        self, admin: UserAccount, agent_id: uuid.UUID, permission: Permission, granted: bool
+    ) -> TeamMemberOut:
+        """Turns one of an agent's permissions on or off, audited with the agent's sorted
+        permission set before and after, in one transaction. The same state again changes
+        nothing: no row, no audit row. The agent's users row is locked first (the module's lock
+        order), so two toggles of one agent, and a deactivation, run one after the other."""
+        await self._require_active_admin(admin)
+        credentials = await self._users.get_for_status_change(agent_id)
+        if credentials is None or credentials.account.role is not UserRole.AGENT:
+            raise NotFoundError
+        agent = credentials.account
+        before = await self._permissions.granted(agent.id)
+        after = before | {permission} if granted else before - {permission}
+        if after != before:
+            if granted:
+                await self._permissions.add_missing(agent.id, [permission], admin.id)
+            else:
+                await self._permissions.remove(agent.id, permission)
+            try:
+                await self._audit.record(
+                    Operator(user_id=admin.id),
+                    AuditAction.STAFF_SET_PERMISSION,
+                    AuditEntity(AuditEntityType.USER, agent.id),
+                    {"permissions": _audited(before)},
+                    {"permissions": _audited(after)},
+                )
+            except OperatorNotAdminError:
+                raise ForbiddenError from None
+        now = datetime.now(UTC)
+        latest = (await self._invites.latest_for_users([agent.id])).get(agent.id)
+        out = _member_out(agent, agent.status, latest, now, after)
+        await self._session.commit()
+        if after != before:
+            logger.info(
+                "staff_permission_set",
+                extra={
+                    "user_id": str(agent.id),
+                    "admin_id": str(admin.id),
+                    "permission": permission.value,
+                    "granted": granted,
+                },
+            )
+        return out
+
+    async def me(self, account: UserAccount) -> StaffMeOut:
+        """Who is asking and what they may do (#723), the permissions read now."""
+        permissions = await AgentPermissions(self._session).of(account)
+        return StaffMeOut(
+            id=account.id,
+            role=UserRole.ADMIN if account.role is UserRole.ADMIN else UserRole.AGENT,
+            permissions=sorted_permissions(permissions),
         )
 
     # --- helpers ------------------------------------------------------------------------------
@@ -361,7 +469,7 @@ class StaffInviteService:
         except OperatorNotAdminError:
             raise ForbiddenError from None
         latest = (await self._invites.latest_for_users([agent.id])).get(agent.id)
-        out = _member_out(agent, after, latest, now)
+        out = _member_out(agent, after, latest, now, await self._permissions.granted(agent.id))
         await self._session.commit()
         logger.info(
             "staff_deactivated" if deactivate else "staff_reactivated",

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from app.config import PASSWORD_MAX_LENGTH
 from app.modules.addresses.schemas import NO_NUL
 from app.modules.auth.schemas import NormalizedEmail
+from app.modules.staff.types import Permission
 from app.modules.users.names import PersonName
 from app.modules.users.types import Locale, UserRole, UserStatus
 
@@ -72,6 +73,10 @@ class TeamMemberOut(BaseModel):
     invite: InviteOut | None = Field(
         description="The latest invite, or null for an account that never had one."
     )
+    permissions: list[Permission] = Field(
+        description="What the account may do in the panel, sorted by name: an agent's stored "
+        "permissions (#723), every permission for an admin."
+    )
 
 
 class TeamListOut(BaseModel):
@@ -111,4 +116,23 @@ class AgentStatusChangeIn(BaseModel):
         default=None,
         description=f"Why, in the staff's own words, up to {REASON_MAX_LENGTH} characters: "
         "kept in the audit log only, never shown to the agent.",
+    )
+
+
+class PermissionSetIn(BaseModel):
+    """Turn one permission on or off (#723)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    granted: bool
+
+
+class StaffMeOut(BaseModel):
+    """Who is asking and what they may do, for the panel's menus (#723)."""
+
+    id: uuid.UUID
+    role: Literal[UserRole.AGENT, UserRole.ADMIN]
+    permissions: list[Permission] = Field(
+        description="Sorted by name; every permission for an admin. Read from the database on "
+        "every call."
     )

@@ -436,6 +436,25 @@ them idempotent: they can run twice.
   too (409 `assignee_invite_not_accepted`, nothing written). A
   reactivated agent who never accepted gets a new link from the invite re-send, which accepts a
   revoked latest invite for that reason.
+- **Agent permissions (#723).** Seven permissions (`staff/types.py::Permission`): `approve_pros`,
+  `review_documents`, `resolve_disputes`, `financial_actions`, `edit_pro_fee`,
+  `manage_requests`, `support_chat`. Table `staff_permissions`: a row IS a grant (unique
+  user+permission, `granted_by` null for a default), taking one away deletes the row; the audit
+  log keeps the history. An admin has all seven and needs no row. A new agent gets
+  `DEFAULT_AGENT_PERMISSIONS` (everything but `financial_actions` and `resolve_disputes`) in the
+  same transaction as the account: the invite (`POST /v1/admin/agents`), `scripts/create_staff_user.py`
+  (a new agent, or a customer or pro promoted to agent, through `AgentPermissions.grant_defaults`),
+  and the migration, which backfilled every agent that existed (any status; it keeps its own
+  copy of both lists, and a test pins them to the code's). Always read from the database,
+  never cached or put in the token: `AgentPermissions.of(account)` is the one reader other
+  modules use (enforcement on the routes is #724). `PUT /v1/admin/agents/{id}/permissions/{perm}`
+  (`AdminUser`, body `{granted}`): the target must be an agent (404 otherwise), an unknown
+  permission is 422, the agent's users row is locked FOR NO KEY UPDATE first (as a status change:
+  two toggles, and a toggle and a deactivation, run one after the other), a request for the
+  state the agent is already in writes no row and no audit row, otherwise one audit row
+  `staff.set_permission` whose before and after hold `permissions`, the sorted names joined by
+  commas. `GET /v1/admin/agents` items carry `permissions`; `GET /v1/admin/me` (`PanelUser`)
+  answers `{id, role, permissions}`.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the
