@@ -1,5 +1,6 @@
 import {
   infiniteQueryOptions,
+  isCancelledError,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
@@ -13,6 +14,7 @@ import {
   apiGet,
   apiPost,
   NetworkError,
+  SessionExpiredError,
   useSession,
   useSessionGeneration,
   type GetResponse,
@@ -66,11 +68,19 @@ export function useSupportChats() {
 /**
  * Asks for the first page again and keeps only that page once it is in: one read, never one per
  * page the screen scrolled through. The cache changes in one step when the answer arrives, so no
- * row vanishes while it is on its way. A fetch already under way is joined, not cancelled.
+ * row vanishes while it is on its way. A read of the first page already under way is joined, not
+ * cancelled. A next page on its way is dropped first: joined, it would end this read with the old
+ * first page and one page more. The end of the list asks for that page again.
  * Rejects with the fetch's error.
  */
-const refreshFirstPage = (client: QueryClient, generation: number) =>
-  client.infiniteQuery({ ...supportChatsQueryOptions(generation), pages: 1 });
+async function refreshFirstPage(client: QueryClient, generation: number) {
+  const queryKey = supportChatsQueryKey(generation);
+  // The list's last fetch was a next page: one still on its way is dropped (cancelling a finished
+  // one does nothing).
+  if (client.getQueryState(queryKey)?.fetchMeta?.fetchMore)
+    await client.cancelQueries({ queryKey });
+  return client.infiniteQuery({ ...supportChatsQueryOptions(generation), pages: 1 });
+}
 
 export function useRefreshSupportChats(): () => Promise<unknown> {
   const client = useQueryClient();
@@ -161,7 +171,9 @@ export function useStartChat() {
         let going: SupportChat | undefined;
         try {
           going = (await readFirstPageAgain(client, generation)).pages[0]?.items.find(isActive);
-        } catch {
+        } catch (listError) {
+          // Dropped with its session: nothing more to say, and not the request's old error.
+          if (endedWithSession(listError)) throw listError;
           // The list is out of reach too: the request's own error says why.
           throw error;
         }
@@ -179,6 +191,13 @@ export function useStartChat() {
     },
   });
 }
+
+/**
+ * The read or the start ended with its session (signed out, or another account took over, and the
+ * cache went with it). Nothing failed for whoever is on screen now: it is not said.
+ */
+export const endedWithSession = (error: unknown): boolean =>
+  error instanceof SessionExpiredError || isCancelledError(error);
 
 /**
  * Why the conversations did not load:

@@ -12,6 +12,7 @@ export {
 } from "../../opportunities/__tests__/helpers";
 export { apiMock } from "../../pro-jobs/__tests__/helpers";
 export { signedIn } from "../../home/__tests__/helpers";
+export { METRICS } from "../../auth/__tests__/helpers";
 
 export const CHATS = "/v1/support/chats";
 

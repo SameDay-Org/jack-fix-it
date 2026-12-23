@@ -6,7 +6,7 @@ import { sessionGeneration } from "@/api";
 import { announce, Button, Input, showToast } from "@/components/ui";
 import { lengthCounter } from "@/features/request/counter";
 
-import { startFailure, SUBJECT_MAX, useStartChat } from "./api";
+import { endedWithSession, startFailure, SUBJECT_MAX, useStartChat } from "./api";
 import { chatLabel } from "./format";
 
 /** What the field says under it: nothing typed, or a subject the API refused. */
@@ -22,6 +22,7 @@ type FieldError = "missing" | "invalid";
  *   anything is said (`useStartChat`): a conversation found going takes the form's place, and a
  *   second one is never offered in its stead.
  * - One start at a time: a second tap in the same frame sends nothing.
+ * - A start that ends with its session (a sign-out while it is on its way) says nothing.
  */
 export function StartChatForm() {
   const { t } = useTranslation();
@@ -54,6 +55,7 @@ export function StartChatForm() {
       });
       announce(created ? t("supportChat.start.started") : chatLabel(t, chat, Date.now()));
     } catch (error) {
+      if (endedWithSession(error)) return;
       const failure = startFailure(error);
       if (failure === "invalid") {
         refuse("invalid");

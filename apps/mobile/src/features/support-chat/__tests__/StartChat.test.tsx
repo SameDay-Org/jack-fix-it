@@ -8,7 +8,7 @@ import {
   type RefreshControlProps,
 } from "react-native";
 
-import { ApiError, apiGet, apiPost, NetworkError, useSession } from "@/api";
+import { ApiError, apiGet, apiPost, NetworkError, SessionExpiredError, useSession } from "@/api";
 import { dismissToast, toastStore } from "@/components/ui/toast";
 
 import { deferred } from "../../../api/__tests__/helpers";
@@ -113,7 +113,7 @@ describe("starting a conversation", () => {
     ).toBeTruthy();
     expect(screen.queryByTestId("support-chat-start")).toBeNull();
     expect(screen.getByTestId(row(1))).toBeTruthy();
-    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
     expect(said()).toEqual(["Conversation started. Waiting for the team."]);
     expect(toast()).toBeNull();
   });
@@ -207,7 +207,7 @@ describe("a start the API refuses", () => {
     expect(field().props.value).toBe("Payout question");
     expect(toast()).toBeNull();
     // Nothing could have been written: the list is not asked again.
-    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
   });
 
   it("too many starts (429) is a toast, and the subject stays", async () => {
@@ -224,7 +224,7 @@ describe("a start the API refuses", () => {
     );
     expect(field().props.value).toBe("Payout question");
     expect(screen.getByTestId("support-chat-start")).toBeTruthy();
-    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
   });
 
   it("anything else is a toast that names nothing of the API's", async () => {
@@ -235,6 +235,33 @@ describe("a start the API refuses", () => {
 
     await waitFor(() => expect(toast()).toMatchObject({ message: NOT_STARTED, tone: "danger" }));
     expect(field().props.value).toBe("Payout question");
+  });
+});
+
+describe("a start that ends with its session", () => {
+  it("still on its way at the sign-out: nothing is said to whoever is here now", async () => {
+    postAnswers(new SessionExpiredError("superseded"));
+    await openForm();
+    await type("Payout question");
+    await start();
+
+    expect(mockApiPost).toHaveBeenCalledTimes(1);
+    expect(toast()).toBeNull();
+    expect(said()).toEqual([]);
+    // Not taken for a start that may have gone through: the list is not read for it.
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
+  });
+
+  it("no answer, then the list read is dropped with the session: the request's old error is not said either", async () => {
+    postAnswers(new NetworkError(true, new Error("timeout")));
+    await openForm();
+    await type("Payout question");
+    answers.set(undefined, new SessionExpiredError("superseded"));
+    await start();
+
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined]);
+    expect(toast()).toBeNull();
+    expect(said()).toEqual([]);
   });
 });
 
@@ -254,7 +281,7 @@ describe("a start that may have gone through", () => {
     expect(toast()).toBeNull();
     // One start, then one read of the first page: never a second start.
     expect(mockApiPost).toHaveBeenCalledTimes(1);
-    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined]);
     // What is going is read out as it stands, not claimed as just started.
     expect(said()).toEqual(["Payout question, Waiting for the team, Today"]);
   });
@@ -266,7 +293,7 @@ describe("a start that may have gone through", () => {
     await start();
 
     await waitFor(() => expect(toast()).toMatchObject({ message: NOT_STARTED, tone: "danger" }));
-    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined]);
     expect(screen.getByTestId("support-chat-start")).toBeTruthy();
     expect(field().props.value).toBe("Payout question");
     expect(said()).toEqual([]);
@@ -338,6 +365,6 @@ describe("a start that may have gone through", () => {
     expect(screen.queryByTestId("support-chat-start")).toBeNull();
     // The pull that was dropped failed nothing: no toast for it.
     expect(toast()).toBeNull();
-    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined, undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined, undefined]);
   });
 });

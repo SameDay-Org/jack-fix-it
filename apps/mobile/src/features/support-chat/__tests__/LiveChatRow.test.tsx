@@ -65,7 +65,7 @@ describe("LiveChatRow", () => {
     await renderWithQuery(<LiveChatRow />);
 
     expect(await screen.findByLabelText(label)).toBeTruthy();
-    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
   });
 
   it("with more pages loaded, the count is the newest answer's: the last page's", async () => {
@@ -119,7 +119,7 @@ describe("LiveChatRow", () => {
     await act(async () => navigation.setFocused(true));
 
     expect(await screen.findByLabelText("Live chat, 3 unread messages")).toBeTruthy();
-    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
   });
 
   it("back in the app, it reads again too", async () => {
@@ -131,6 +131,6 @@ describe("LiveChatRow", () => {
     await act(async () => appMoves("active"));
 
     expect(await screen.findByLabelText("Live chat, 1 unread message")).toBeTruthy();
-    expect(chatCursors(mockApiGet)).toEqual([undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
   });
 });

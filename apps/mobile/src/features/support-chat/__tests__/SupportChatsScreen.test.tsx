@@ -1,7 +1,15 @@
 import "@/i18n";
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
-import { RefreshControl, type RefreshControlProps } from "react-native";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
+import {
+  Keyboard,
+  Platform,
+  RefreshControl,
+  StyleSheet,
+  type KeyboardEvent,
+  type KeyboardEventName,
+  type RefreshControlProps,
+} from "react-native";
 
 import { ApiError, apiGet, NetworkError, useSession } from "@/api";
 import { dismissToast, toastStore } from "@/components/ui/toast";
@@ -15,6 +23,7 @@ import {
   chatId,
   chatsPage,
   freezeClock,
+  METRICS,
   navigation,
   newQueryClient,
   OPEN,
@@ -186,7 +195,7 @@ describe("SupportChatsScreen: pages, pulls and returns", () => {
     await screen.findByTestId(row(3));
     await act(async () => nearEnd());
     await screen.findByTestId(row(4));
-    expect(chatCursors(mockApiGet)).toEqual([undefined, "c1", "c2"]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1", "c2"]);
     expect(rowIds()).toEqual([1, 2, 3, 4].map(row));
 
     // The last page has no cursor: nothing more is asked for.
@@ -206,14 +215,14 @@ describe("SupportChatsScreen: pages, pulls and returns", () => {
     expect(rowIds()).toEqual([row(1)]);
     // Nearing the end again asks nothing by itself: the retry is the pro's.
     await act(async () => nearEnd());
-    expect(chatCursors(mockApiGet)).toEqual([undefined, "c1"]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1"]);
 
     answers.set("c1", chatsPage([chat(2)]));
     await act(async () => {
       await fireEvent.press(screen.getByTestId("support-chats-next-page-error-action"));
     });
     expect(await screen.findByTestId(row(2))).toBeTruthy();
-    expect(chatCursors(mockApiGet)).toEqual([undefined, "c1", "c1"]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1", "c1"]);
   });
 
   it("a pull asks for the first page alone, however deep the list went", async () => {
@@ -228,10 +237,59 @@ describe("SupportChatsScreen: pages, pulls and returns", () => {
     await act(async () => pullToRefresh());
     await screen.findByTestId(row(0));
 
-    expect(chatCursors(mockApiGet)).toEqual([undefined, "c1", undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1", undefined]);
     // The new conversation took the form's place; the deeper page is asked for again on the way down.
     expect(screen.queryByTestId("support-chat-start")).toBeNull();
     expect(rowIds()).toEqual([row(0), row(1)]);
+  });
+
+  it("a pull while the next page is on its way drops that page and reads the first one anew", async () => {
+    answers.set(undefined, chatsPage([chat(1)], "c1"));
+    const client = newQueryClient();
+    await renderWithQuery(<SupportChatsScreen />, client);
+    await screen.findByTestId(row(1));
+
+    const next = deferred<SupportChatPage>();
+    mockApiGet.mockImplementationOnce((() => next.promise) as unknown as typeof apiGet);
+    await act(async () => nearEnd());
+    await screen.findByTestId("support-chats-next-page", HIDDEN);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1"]);
+
+    // A conversation started on another phone meanwhile: only a new first page shows it.
+    answers.set(undefined, chatsPage([WAITING, chat(1)], "c1"));
+    await act(async () => pullToRefresh());
+    // It shows before the dropped page answers: the pull did not wait behind it.
+    await screen.findByTestId(row(0));
+    await act(async () => next.resolve(chatsPage([chat(2)])));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1", undefined]);
+    expect(screen.queryByTestId("support-chat-start")).toBeNull();
+    // The late page is not appended to the new list, and it was dropped, not failed.
+    expect(rowIds()).toEqual([row(0), row(1)]);
+    expect(screen.queryByTestId("support-chats-next-page", HIDDEN)).toBeNull();
+    expect(screen.queryByTestId("support-chats-next-page-error")).toBeNull();
+    expect(toast()).toBeNull();
+
+    // The end of the list asks for it again, on the new first page's cursor.
+    answers.set("c1", chatsPage([chat(2)]));
+    await act(async () => nearEnd());
+    await screen.findByTestId(row(2));
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1", undefined, "c1"]);
+  });
+
+  it("a pull while a read of the first page is on its way joins it: one request", async () => {
+    await renderWithQuery(<SupportChatsScreen />);
+    await screen.findByTestId(row(1));
+
+    const pulled = deferred<SupportChatPage>();
+    mockApiGet.mockImplementationOnce((() => pulled.promise) as unknown as typeof apiGet);
+    await act(async () => pullToRefresh());
+    await act(async () => pullToRefresh());
+    await act(async () => pulled.resolve(chatsPage([WAITING, chat(1)])));
+    await screen.findByTestId(row(0));
+
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined]);
   });
 
   it("a pull that fails over the rows keeps them and says why", async () => {
@@ -259,14 +317,14 @@ describe("SupportChatsScreen: pages, pulls and returns", () => {
     mockApiGet.mockImplementationOnce((() => pulled.promise) as unknown as typeof apiGet);
     await act(async () => pullToRefresh());
     await act(async () => nearEnd());
-    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined]);
 
     await act(async () => pulled.resolve(chatsPage([WAITING, chat(1)], "c1")));
     await screen.findByTestId(row(0));
     // With the pull in, the end asks for the next page as before.
     await act(async () => nearEnd());
     await screen.findByTestId(row(2));
-    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined, "c1"]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined, "c1"]);
   });
 
   it("a pull dropped as the session ends says nothing", async () => {
@@ -280,7 +338,8 @@ describe("SupportChatsScreen: pages, pulls and returns", () => {
     // A sign-out clears the cache, and the read under way goes with it.
     await act(async () => client.clear());
 
-    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined]);
+    // The screen is still up in this test (a real sign-out takes it down), so it reads once more.
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined, undefined]);
     expect(toast()).toBeNull();
   });
 
@@ -296,6 +355,65 @@ describe("SupportChatsScreen: pages, pulls and returns", () => {
     expect(
       await screen.findByLabelText("Payout question, Open, Today, 2 unread messages"),
     ).toBeTruthy();
-    expect(chatCursors(mockApiGet)).toEqual([undefined, undefined]);
+    expect(chatCursors(mockApiGet)).toStrictEqual([undefined, undefined]);
   });
+});
+
+describe("SupportChatsScreen: the keyboard", () => {
+  // The evidence emulator: the content area under the status bar is 592 dp tall, and the keyboard's
+  // top edge is at y 381 on screen. A layout event goes through `persist()` in the avoider.
+  const AREA_HEIGHT = 592;
+  const KEYBOARD_TOP = 381;
+  const AREA = {
+    nativeEvent: { layout: { x: 0, y: 0, width: 320, height: AREA_HEIGHT } },
+    persist: () => undefined,
+  };
+  const keyboardAt = (screenY: number): KeyboardEvent => ({
+    duration: 0,
+    easing: "keyboard",
+    startCoordinates: { screenX: 0, screenY: METRICS.frame.height, width: 320, height: 0 },
+    endCoordinates: { screenX: 0, screenY, width: 320, height: METRICS.frame.height - screenY },
+    isEventFromThisApp: true,
+  });
+  const avoider = () => screen.getByTestId("support-chats-keyboard-avoider");
+
+  /** RN's keyboard events, captured: the avoider and the list subscribe when they mount. */
+  let listeners: { type: KeyboardEventName; listener: (event: KeyboardEvent) => void }[] = [];
+
+  beforeEach(() => {
+    listeners = [];
+    jest.spyOn(Keyboard, "addListener").mockImplementation((type, listener) => {
+      listeners.push({ type, listener: listener as (event: KeyboardEvent) => void });
+      return { remove: jest.fn() };
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each(["android", "ios"] as const)(
+    "on %s the list with the form ends at the keyboard's top, not under it",
+    async (os) => {
+      jest.replaceProperty(Platform, "OS", os);
+      await renderWithQuery(<SupportChatsScreen />);
+      await screen.findByTestId("support-chat-start");
+      // The subject and Start are inside what moves clear of the keyboard.
+      expect(within(avoider()).getByTestId("support-chat-subject")).toBeTruthy();
+      expect(within(avoider()).getByTestId("support-chat-start-action")).toBeTruthy();
+
+      await act(async () => fireEvent(avoider(), "layout", AREA));
+      const shown = os === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+      await act(async () =>
+        listeners
+          .filter((entry) => entry.type === shown)
+          .forEach(({ listener }) => listener(keyboardAt(KEYBOARD_TOP))),
+      );
+
+      // The area spans y 24 to 616 on screen; without the status-bar offset its padding would
+      // stop 24 dp short and the list would end under the keyboard.
+      const { paddingBottom } = StyleSheet.flatten(avoider().props.style);
+      expect(METRICS.insets.top + AREA_HEIGHT - paddingBottom).toBe(KEYBOARD_TOP);
+    },
+  );
 });

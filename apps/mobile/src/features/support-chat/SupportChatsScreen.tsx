@@ -1,9 +1,8 @@
-import { isCancelledError } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, RefreshControl, Text, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, RefreshControl, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SessionExpiredError } from "@/api";
 import { Screen, showToast } from "@/components/ui";
 import { BackButton } from "@/features/auth/components/BackButton";
 import { RetryNotice } from "@/features/opportunities/RetryNotice";
@@ -13,6 +12,7 @@ import { tokens } from "@/theme";
 
 import {
   chatsFailure,
+  endedWithSession,
   flattenChats,
   isActive,
   useRefreshSupportChats,
@@ -41,6 +41,7 @@ const Separator = () => <View className="h-3" />;
  */
 export function SupportChatsScreen() {
   const { t } = useTranslation();
+  const { top } = useSafeAreaInsets();
   const query = useSupportChats();
   const { data, error, refetch, isFetching, dataUpdatedAt } = query;
   const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = query;
@@ -61,8 +62,7 @@ export function SupportChatsScreen() {
     try {
       await refreshFirstPage();
     } catch (failed) {
-      // A read dropped with the cache (the session ended) failed nothing.
-      if (shown && !(failed instanceof SessionExpiredError) && !isCancelledError(failed)) {
+      if (shown && !endedWithSession(failed)) {
         showToast({
           message: t(`supportChat.refreshFailed.${chatsFailure(failed)}`),
           tone: "danger",
@@ -104,81 +104,91 @@ export function SupportChatsScreen() {
 
   return (
     <Screen bar="light" testID="support-chats-screen">
-      <FlatList
-        testID="support-chats-list"
-        data={past}
-        keyExtractor={(chat) => chat.id}
-        renderItem={({ item }) => <ChatRow chat={item} now={dataUpdatedAt} />}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          data === undefined && shownError === null ? (
-            <View
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              className="gap-3"
-              testID="support-chats-loading"
-            >
-              {Array.from({ length: SKELETON_ROWS + 1 }, (_, index) => (
-                <ChatRowSkeleton key={index} />
-              ))}
-            </View>
-          ) : data === undefined ? (
-            <StateCard
-              title={t(`supportChat.failure.${failure}.title`)}
-              body={t(`supportChat.failure.${failure}.body`)}
-              action={t("supportChat.retry")}
-              onAction={() => void refetch()}
-              busy={isFetching}
-              testID={`support-chats-error-${failure}`}
-            />
-          ) : active ? undefined : (
-            // Nothing at all yet: the form above is the way in.
-            <StateCard
-              title={t("supportChat.empty.title")}
-              body={t("supportChat.empty.body")}
-              testID="support-chats-empty"
-            />
-          )
-        }
-        ListFooterComponent={
-          isFetchingNextPage ? (
-            <View
-              accessible
-              accessibilityRole="progressbar"
-              accessibilityLabel={t("supportChat.loading")}
-              className="pt-3"
-              testID="support-chats-next-page"
-            >
-              <ChatRowSkeleton />
-            </View>
-          ) : isFetchNextPageError ? (
-            // The loaded rows stay; the retry asks for the same cursor again.
-            <View className="pt-4">
-              <RetryNotice
-                message={t("supportChat.more.failed")}
+      <KeyboardAvoidingView
+        // The form is in the list's header. Padding on both platforms: the app draws edge to edge
+        // on Android, where the window no longer resizes for the keyboard. It measures itself from
+        // the content area, which `Screen` starts below the status bar: the offset adds that back.
+        behavior="padding"
+        keyboardVerticalOffset={top}
+        className="flex-1"
+        testID="support-chats-keyboard-avoider"
+      >
+        <FlatList
+          testID="support-chats-list"
+          data={past}
+          keyExtractor={(chat) => chat.id}
+          renderItem={({ item }) => <ChatRow chat={item} now={dataUpdatedAt} />}
+          ListHeaderComponent={header}
+          ListEmptyComponent={
+            data === undefined && shownError === null ? (
+              <View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                className="gap-3"
+                testID="support-chats-loading"
+              >
+                {Array.from({ length: SKELETON_ROWS + 1 }, (_, index) => (
+                  <ChatRowSkeleton key={index} />
+                ))}
+              </View>
+            ) : data === undefined ? (
+              <StateCard
+                title={t(`supportChat.failure.${failure}.title`)}
+                body={t(`supportChat.failure.${failure}.body`)}
                 action={t("supportChat.retry")}
-                onRetry={() => void fetchNextPage()}
-                testID="support-chats-next-page-error"
+                onAction={() => void refetch()}
+                busy={isFetching}
+                testID={`support-chats-error-${failure}`}
               />
-            </View>
-          ) : undefined
-        }
-        onEndReached={loadMore}
-        onEndReachedThreshold={END_REACHED_THRESHOLD}
-        ItemSeparatorComponent={Separator}
-        // The form's Start takes its tap with the keyboard up.
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerClassName="flex-grow px-4 pb-6"
-        refreshControl={
-          <RefreshControl
-            refreshing={pulling}
-            onRefresh={() => void refresh()}
-            tintColor={tokens.colors["navy-900"]}
-            colors={[tokens.colors["navy-900"]]}
-          />
-        }
-      />
+            ) : active ? undefined : (
+              // Nothing at all yet: the form above is the way in.
+              <StateCard
+                title={t("supportChat.empty.title")}
+                body={t("supportChat.empty.body")}
+                testID="support-chats-empty"
+              />
+            )
+          }
+          ListFooterComponent={
+            isFetchingNextPage ? (
+              <View
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel={t("supportChat.loading")}
+                className="pt-3"
+                testID="support-chats-next-page"
+              >
+                <ChatRowSkeleton />
+              </View>
+            ) : isFetchNextPageError ? (
+              // The loaded rows stay; the retry asks for the same cursor again.
+              <View className="pt-4">
+                <RetryNotice
+                  message={t("supportChat.more.failed")}
+                  action={t("supportChat.retry")}
+                  onRetry={() => void fetchNextPage()}
+                  testID="support-chats-next-page-error"
+                />
+              </View>
+            ) : undefined
+          }
+          onEndReached={loadMore}
+          onEndReachedThreshold={END_REACHED_THRESHOLD}
+          ItemSeparatorComponent={Separator}
+          // The form's Start takes its tap with the keyboard up.
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerClassName="flex-grow px-4 pb-6"
+          refreshControl={
+            <RefreshControl
+              refreshing={pulling}
+              onRefresh={() => void refresh()}
+              tintColor={tokens.colors["navy-900"]}
+              colors={[tokens.colors["navy-900"]]}
+            />
+          }
+        />
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
