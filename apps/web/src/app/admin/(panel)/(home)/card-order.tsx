@@ -22,7 +22,9 @@ const inside = (board: Element, target: EventTarget | null) =>
  *   focus on a row too (Ctrl+click opens it in another tab), with no ring: that one holds
  *   nothing, or the board would keep its order until the next click somewhere else.
  * The new order is drawn once the reader has left the cards. The cards come drawn from the
- * page: this only places them, in the document's order, so Tab follows what is seen.
+ * page: this only places them, in the document's order, so Tab follows what is seen. A card
+ * that changes place is moved, not drawn again: the box they are in must take no part in the
+ * browser's scroll anchoring (`CARDS` in frame.ts), or the page scrolls after the moved card.
  */
 export function CardOrder({ cards, className }: { cards: readonly CardSlot[]; className: string }) {
   const wanted = cards.map((card) => card.id);

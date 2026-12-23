@@ -92,6 +92,8 @@ describe("the home's loading view (#778)", () => {
       expect(waiting).toContain(`class="${frame}"`);
       expect(shown).toContain(`class="${frame}"`);
     }
+    // The cards' box is out of scroll anchoring: a reorder must not scroll the page (#778).
+    expect(CARDS.split(" ")).toContain("[overflow-anchor:none]");
     // Each of the reader's numbers: a line on a phone, a box in a row of three from 640 px.
     const stat = layout(classesAt(shown, /<div class="[^"]*\bp-3\b[^"]*">/));
     expect(layout(classesAt(waiting, box('data-skeleton="stat"')))).toEqual(stat);
