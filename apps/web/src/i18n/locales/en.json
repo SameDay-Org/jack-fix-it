@@ -791,7 +791,7 @@
           "sent": "Reply sent.",
           "failed": "The reply was saved, but its email was not delivered. Use Try again on the reply.",
           "sending": "The reply was saved. Its email is still being sent.",
-          "unconfirmed": "The reply was saved. Its email is still being sent."
+          "unconfirmed": "The reply was saved, but its delivery could not be confirmed."
         },
         "errors": {
           "blank": "Write a reply first.",

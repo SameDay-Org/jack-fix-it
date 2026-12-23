@@ -509,9 +509,15 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
     const html = await markup();
 
     expect(html).toMatch(new RegExp(`<p class="[^"]*\\bwrap-anywhere\\b[^"]*">x{2000}</p>`));
-    expect(html).toMatch(
-      new RegExp(`<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">N{80}</span>`),
-    );
+    // The name is on the page twice (the card, the conversation) and wraps in both.
+    expect(
+      html.match(
+        new RegExp(
+          `<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">N{80}</span>`,
+          "g",
+        ),
+      ),
+    ).toHaveLength(2);
     expect(html).toMatch(new RegExp(`<span class="[^"]*\\bwrap-anywhere\\b[^"]*">S{60}</span>`));
   });
 });

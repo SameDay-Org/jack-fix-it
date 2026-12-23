@@ -197,7 +197,7 @@ describe("support list page", () => {
     api(() =>
       Response.json({
         items: [
-          item({ reply_count: 2, status: "in_progress" }),
+          item({ reply_count: 1, status: "in_progress" }),
           item({ id: "1f3a5c1e-1111-4222-8333-944455556666", reply_count: 0 }),
         ],
         next_cursor: null,

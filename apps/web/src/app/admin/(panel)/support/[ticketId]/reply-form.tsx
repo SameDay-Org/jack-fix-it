@@ -102,11 +102,7 @@ export function ReplyForm({
           {text.send}
         </Button>
         <p role="status" className="text-sm text-gray-500">
-          {pending
-            ? text.sending
-            : state.error === null && state.email
-              ? text.done[state.email]
-              : ""}
+          {pending ? text.sending : state.email ? text.done[state.email] : ""}
         </p>
       </div>
       {error ? (

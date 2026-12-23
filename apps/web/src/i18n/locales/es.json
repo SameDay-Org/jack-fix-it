@@ -791,7 +791,7 @@
           "sent": "Respuesta enviada.",
           "failed": "La respuesta se guardó, pero su correo no se entregó. Usa Reintentar en la respuesta.",
           "sending": "La respuesta se guardó. Su correo todavía se está enviando.",
-          "unconfirmed": "La respuesta se guardó. Su correo todavía se está enviando."
+          "unconfirmed": "La respuesta se guardó, pero no se pudo confirmar su entrega."
         },
         "errors": {
           "blank": "Primero escribe una respuesta.",

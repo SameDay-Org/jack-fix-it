@@ -15,24 +15,16 @@ export type ResendText = {
   errors: Record<ResendError, string>;
 };
 
-/** After these a new try cannot work: the button goes, the reason stays. */
-export const NO_MORE: readonly ResendError[] = [
-  "attempt_limit",
-  "already_sent",
-  "sending",
-  "unconfirmed",
-  "no_recipient",
-  "not_found",
-];
-
 const initialState: ResendState = { error: null, email: null };
 
 /**
  * The line of a reply whose email was not delivered, with the button that tries again (#776).
  * The try goes through the server action; the page then reads the ticket again, so a reply
- * that went out shows as sent and this line is gone. A refusal says why, and when another try
- * cannot work (the reply has had its most attempts, went out meanwhile, is being sent, may
- * have arrived, is gone, or has no address left) the button is not offered again.
+ * that went out shows as sent and this line is gone. A refusal says why, and the button is
+ * offered again only after a failure another try can get past (the API was not reached or
+ * failed): never after the reply has had its most attempts, a daily limit was reached, or
+ * the reply went out, is being sent, may have arrived, is gone or has no address left. The
+ * API tells none of this before a try, so the page reads it from the refusal.
  */
 export function Resend({
   ticketId,
@@ -47,7 +39,7 @@ export function Resend({
     resendReply.bind(null, ticketId, replyId),
     initialState,
   );
-  const offered = state.error === null || !NO_MORE.includes(state.error);
+  const offered = state.error === null || state.error === "unavailable";
 
   return (
     <form action={action} className="flex flex-col gap-2">

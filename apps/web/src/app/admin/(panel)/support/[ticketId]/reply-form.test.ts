@@ -161,6 +161,8 @@ describe("the reply form (#776)", () => {
     expect(alert()).toBeNull();
     // The next reply is another one to the API.
     expect(nonce()).toBe(NEXT);
+    // The click made while it went was dropped, not kept for later.
+    expect(sendReply).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the text when the reply was not stored, says why, and sends it again as the same reply", async () => {

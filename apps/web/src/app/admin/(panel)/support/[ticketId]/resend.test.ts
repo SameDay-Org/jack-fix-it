@@ -13,7 +13,7 @@ const { resendReply } = vi.hoisted(() => ({
 }));
 vi.mock("../actions", () => ({ resendReply }));
 
-import { NO_MORE, Resend, type ResendText } from "./resend";
+import { Resend, type ResendText } from "./resend";
 
 const TICKET_ID = "0f3a5c1e-1111-4222-8333-944455556666";
 const REPLY_ID = "9a8b7c6d-1111-4222-8333-944455556666";
@@ -91,7 +91,10 @@ describe("a reply that was not delivered (#776)", () => {
     expect(resendReply.mock.calls[0]?.slice(0, 2)).toEqual([TICKET_ID, REPLY_ID]);
     expect(said()).toBe("Sending…");
     expect(retry()?.getAttribute("aria-disabled")).toBe("true");
+    expect(retry()?.disabled).toBe(false);
     await click();
+    // The click made while it went is dropped, not kept for when the first try ends.
+    await answer({ error: null, email: "failed" });
     expect(resendReply).toHaveBeenCalledTimes(1);
   });
 
@@ -113,20 +116,8 @@ describe("a reply that was not delivered (#776)", () => {
 
       expect(alert()).toBe(`ERROR:${error}`);
       expect(container.textContent).toContain("Not delivered");
-      expect(retry() === null).toBe(NO_MORE.includes(error));
+      // Offered again only when another try can get past it: the API was not reached.
+      expect(retry() === null).toBe(error !== "unavailable");
     },
   );
-
-  it("stops offering it after: the attempts' limit, sent, being sent, not confirmed, no address, gone", () => {
-    expect([...NO_MORE].sort()).toEqual(
-      [
-        "already_sent",
-        "attempt_limit",
-        "no_recipient",
-        "not_found",
-        "sending",
-        "unconfirmed",
-      ].sort(),
-    );
-  });
 });
