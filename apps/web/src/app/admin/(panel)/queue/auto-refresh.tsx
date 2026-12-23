@@ -3,15 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
-import { type Poller, type PollerClock, startPoller } from "./poller";
-
-// performance.now(), not Date.now(): the wait is not stretched when the system clock is set
-// back (a time sync, a change by hand).
-const BROWSER_CLOCK: PollerClock = {
-  now: () => performance.now(),
-  setTimeout: (run, ms) => window.setTimeout(run, ms),
-  clearTimeout: (id) => window.clearTimeout(id),
-};
+import { BROWSER_CLOCK, type Poller, startPoller } from "./poller";
 
 /**
  * Reads the page's data again while the tab is visible, one read at a time: the next read
@@ -19,8 +11,8 @@ const BROWSER_CLOCK: PollerClock = {
  * slow answer is never overtaken by a newer one, and reads do not pile up. `router.refresh()`
  * re-renders the server components and keeps the client state (the filters being typed, the
  * scroll position, the running timers), so the page updates without a flash. A hidden tab
- * starts no read; shown again, it reads when the next read is due. Used by every page of the
- * panel that reads itself again (the queue, the home).
+ * starts no read; shown again, it reads when the next read is due. Used by the queue; the home
+ * reads its board in the browser on the same poller (`(home)/use-live-home.ts`).
  */
 export function AutoRefresh({ everyMs }: { everyMs: number }) {
   const router = useRouter();
