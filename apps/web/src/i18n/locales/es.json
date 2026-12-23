@@ -789,7 +789,7 @@
         "noAddress": "Este ticket no tiene una dirección para responder.",
         "done": {
           "sent": "Respuesta enviada.",
-          "failed": "La respuesta se guardó, pero su correo no se entregó. Usa Reintentar en la respuesta.",
+          "failed": "La respuesta se guardó, pero su correo no se entregó. Mírala arriba.",
           "sending": "La respuesta se guardó. Su correo todavía se está enviando.",
           "unconfirmed": "La respuesta se guardó, pero no se pudo confirmar su entrega."
         },

@@ -789,7 +789,7 @@
         "noAddress": "This ticket has no address to answer.",
         "done": {
           "sent": "Reply sent.",
-          "failed": "The reply was saved, but its email was not delivered. Use Try again on the reply.",
+          "failed": "The reply was saved, but its email was not delivered. See it above.",
           "sending": "The reply was saved. Its email is still being sent.",
           "unconfirmed": "The reply was saved, but its delivery could not be confirmed."
         },
