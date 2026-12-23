@@ -30,8 +30,18 @@ vi.mock("next/navigation", async () => {
 });
 vi.mock("next/cache", () => ({ revalidatePath }));
 
-import { setTicketStatus } from "./actions";
-import { ACCESS_TOKEN, me, requestsTo, signIn, ticket, TICKET_ID } from "./support-test-helpers";
+import { type ReplyState, resendReply, sendReply, setTicketStatus } from "./actions";
+import {
+  ACCESS_TOKEN,
+  me,
+  reply,
+  REPLY_ID,
+  requestsTo,
+  signIn,
+  ticket,
+  TICKET_ID,
+} from "./support-test-helpers";
+import { isUuid, REPLY_MAX_LENGTH, type ReplyEmailStatus } from "./tickets";
 
 const TICKET = `/v1/admin/support/tickets/${TICKET_ID}`;
 const fetchMock = vi.fn<typeof fetch>();
@@ -175,4 +185,298 @@ describe("setTicketStatus", () => {
       expect(revalidatePath).not.toHaveBeenCalled();
     },
   );
+});
+
+const REPLIES = `${TICKET}/replies`;
+const RESEND = `${REPLIES}/${REPLY_ID}/resend`;
+const NONCE = "11111111-2222-4333-8444-555555555555";
+const START: ReplyState = {
+  error: null,
+  sent: 0,
+  email: null,
+  replyId: null,
+  nonce: NONCE,
+  text: "",
+};
+
+function replyApi(post: () => Response): void {
+  fetchMock.mockImplementation(
+    routeFetch({ "/v1/auth/me": () => me("agent"), [REPLIES]: post, [RESEND]: post }),
+  );
+}
+
+/** What sending, or sending again, answers: the reply and its ticket's status. */
+const stored = (email_status: ReplyEmailStatus = "sent", status = 201) =>
+  Response.json({ ...reply({ email_status }), ticket_status: "in_progress" }, { status });
+const refusal = (status: number, code: string) =>
+  Response.json({ error: { code, message: "x" } }, { status });
+
+function replyForm(body: string | null, nonce: string | null = NONCE): FormData {
+  const data = new FormData();
+  if (body !== null) data.set("body", body);
+  if (nonce !== null) data.set("nonce", nonce);
+  return data;
+}
+
+const keyOf = (call: number) =>
+  new Headers(requestsTo(fetchMock.mock.calls, REPLIES)[call]?.init?.headers).get(
+    "Idempotency-Key",
+  );
+
+describe("sendReply (#776)", () => {
+  it("stores the reply through the API, trimmed, with the staff token and a key of its own", async () => {
+    replyApi(() => stored());
+
+    const state = await sendReply(TICKET_ID, START, replyForm("  We fixed it.\nTry again.  "));
+
+    expect(paths()).toEqual(["/v1/auth/me", REPLIES]);
+    const [request] = requestsTo(fetchMock.mock.calls, REPLIES);
+    expect(request?.init?.method).toBe("POST");
+    expect(JSON.parse(String(request?.init?.body))).toEqual({ body: "We fixed it.\nTry again." });
+    const headers = new Headers(request?.init?.headers);
+    expect(headers.get("Authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(isUuid(headers.get("Idempotency-Key") ?? "")).toBe(true);
+    // One more reply stored, its email's outcome and which reply that is (the form holds its
+    // line against the thread, B1 of #862), an empty field and a nonce of the next one.
+    expect(state).toEqual({
+      error: null,
+      sent: 1,
+      email: "sent",
+      replyId: REPLY_ID,
+      nonce: state.nonce,
+      text: "",
+    });
+    expect(isUuid(state.nonce)).toBe(true);
+    expect(state.nonce).not.toBe(NONCE);
+    // The thread and the ticket's status are read again, and the list marks it as answered.
+    expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
+      `/admin/support/${TICKET_ID}`,
+      "/admin/support",
+    ]);
+  });
+
+  it("says when the reply was stored and its email was not delivered", async () => {
+    replyApi(() => stored("failed"));
+
+    const state = await sendReply(TICKET_ID, { ...START, sent: 2 }, replyForm("Hello"));
+
+    expect(state).toMatchObject({
+      error: null,
+      sent: 3,
+      email: "failed",
+      replyId: REPLY_ID,
+      text: "",
+    });
+    expect(revalidatePath).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends the same text again as the same reply, and another text or form as another", async () => {
+    replyApi(() => stored());
+    const other = "99999999-2222-4333-8444-555555555555";
+
+    await sendReply(TICKET_ID, START, replyForm("Hello"));
+    await sendReply(TICKET_ID, START, replyForm("  Hello  ")); // a second click after a timeout
+    await sendReply(TICKET_ID, START, replyForm("Hello!"));
+    await sendReply(TICKET_ID, START, replyForm("Hello", other));
+
+    const keys = [0, 1, 2, 3].map(keyOf);
+    expect(keys.every((key) => key !== null && isUuid(key))).toBe(true);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(keys[3]).not.toBe(keys[0]);
+    // Never the nonce itself, nor anything the text can be read from.
+    expect(keys).not.toContain(NONCE);
+  });
+
+  it("makes the same words on another ticket another reply (the key holds the ticket)", async () => {
+    const elsewhere = "1f3a5c1e-1111-4222-8333-944455556666";
+    const there = `/v1/admin/support/tickets/${elsewhere}/replies`;
+    fetchMock.mockImplementation(
+      routeFetch({ "/v1/auth/me": () => me("agent"), [REPLIES]: stored, [there]: stored }),
+    );
+
+    await sendReply(TICKET_ID, START, replyForm("Hello"));
+    await sendReply(elsewhere, START, replyForm("Hello"));
+
+    const key = (path: string) =>
+      new Headers(requestsTo(fetchMock.mock.calls, path)[0]?.init?.headers).get("Idempotency-Key");
+    expect(isUuid(key(there) ?? "")).toBe(true);
+    expect(key(there)).not.toBe(key(REPLIES));
+  });
+
+  it.each([
+    [429, "ticket_reply_limit", "ticket_limit"],
+    [429, "staff_reply_limit", "staff_limit"],
+    [429, "support_reply_daily_cap", "daily_cap"],
+    [429, "rate_limited", "unavailable"],
+    [409, "no_recipient", "no_recipient"],
+    [409, "idempotency_key_reused", "unavailable"],
+    [422, "validation_error", "invalid"],
+    [404, "ticket_not_found", "not_found"],
+    [403, "forbidden", "forbidden"],
+    [500, "internal_error", "unavailable"],
+  ] as const)(
+    "keeps the text and the nonce when the API refuses (%i %s)",
+    async (status, code, error) => {
+      replyApi(() => refusal(status, code));
+
+      const state = await sendReply(TICKET_ID, { ...START, sent: 1 }, replyForm("  as typed "));
+
+      // The same nonce: the same text sent again is the same reply to the API.
+      expect(state).toEqual({
+        error,
+        sent: 1,
+        email: null,
+        replyId: null,
+        nonce: NONCE,
+        text: "  as typed ",
+      });
+      // A refusal that says why stored nothing. One that does not may have stored the reply:
+      // the thread is read again (not the list: nothing is known to have changed). So is it
+      // when nobody is left to answer: the page then has no form and says why.
+      expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(
+        error === "unavailable" || error === "no_recipient" ? [`/admin/support/${TICKET_ID}`] : [],
+      );
+    },
+  );
+
+  it("keeps the text when the API cannot be reached", async () => {
+    replyApi(() => {
+      throw new TypeError("fetch failed");
+    });
+
+    const state = await sendReply(TICKET_ID, START, replyForm("Hello"));
+
+    expect(state).toEqual({ ...START, error: "unavailable", text: "Hello" });
+    // The reply may have been stored before the answer was lost: the thread is read again.
+    expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
+      `/admin/support/${TICKET_ID}`,
+    ]);
+  });
+
+  it.each([
+    ["a blank reply", "  \n ", TICKET_ID, "blank"],
+    ["no text at all", null, TICKET_ID, "blank"],
+    ["a reply over the longest", "x".repeat(REPLY_MAX_LENGTH + 1), TICKET_ID, "too_long"],
+    ["an id that is not a UUID", "Hello", "not-a-uuid", "unavailable"],
+    ["an id with a path in it", "Hello", `${TICKET_ID}/../../auth/logout`, "unavailable"],
+  ] as const)("refuses %s before anything is asked", async (_, body, ticketId, error) => {
+    replyApi(() => stored());
+
+    const state = await sendReply(ticketId, START, replyForm(body));
+
+    expect(state).toEqual({ ...START, error, text: body ?? "" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("sends a reply of the longest length, spaces around it not counted", async () => {
+    replyApi(() => stored());
+
+    const state = await sendReply(TICKET_ID, START, replyForm(` ${"x".repeat(REPLY_MAX_LENGTH)} `));
+
+    expect(state.error).toBeNull();
+    const [request] = requestsTo(fetchMock.mock.calls, REPLIES);
+    expect(JSON.parse(String(request?.init?.body)).body).toHaveLength(REPLY_MAX_LENGTH);
+  });
+
+  it("counts each line break once, as the field does, though the form posts it as CRLF", async () => {
+    replyApi(() => stored());
+    const typed = Array.from({ length: 20 }, () => "x".repeat(99)).join("\n");
+    expect(typed).toHaveLength(REPLY_MAX_LENGTH - 1);
+
+    const state = await sendReply(TICKET_ID, START, replyForm(typed.replaceAll("\n", "\r\n")));
+
+    expect(state.error).toBeNull();
+    const [request] = requestsTo(fetchMock.mock.calls, REPLIES);
+    expect(JSON.parse(String(request?.init?.body)).body).toBe(typed);
+  });
+
+  it.each([["not-a-uuid"], [null]])(
+    "makes a nonce of its own when the form sent none it can use (%s)",
+    async (nonce) => {
+      replyApi(() => refusal(500, "internal_error"));
+
+      const state = await sendReply(TICKET_ID, START, replyForm("Hello", nonce));
+
+      expect(isUuid(state.nonce)).toBe(true);
+      expect(isUuid(keyOf(0) ?? "")).toBe(true);
+    },
+  );
+
+  it("never writes the reply's text to a log, stored or refused", async () => {
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    replyApi(() => stored());
+    await sendReply(TICKET_ID, START, replyForm("a private word"));
+    replyApi(() => refusal(500, "internal_error"));
+    await sendReply(TICKET_ID, START, replyForm("a private word"));
+
+    for (const log of logs) {
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+      log.mockRestore();
+    }
+  });
+});
+
+describe("resendReply (#776)", () => {
+  it("asks the API for a new try, with the staff token and no body", async () => {
+    replyApi(() => stored("sent", 200));
+
+    const state = await resendReply(TICKET_ID, REPLY_ID);
+
+    expect(state).toEqual({ error: null, email: "sent" });
+    expect(paths()).toEqual(["/v1/auth/me", RESEND]);
+    const [request] = requestsTo(fetchMock.mock.calls, RESEND);
+    expect(request?.init?.method).toBe("POST");
+    // Never "a second copy is acceptable": the page has no button that says so.
+    expect(request?.init?.body).toBeUndefined();
+    expect(new Headers(request?.init?.headers).get("Authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
+      `/admin/support/${TICKET_ID}`,
+    ]);
+  });
+
+  it("says when the new try was not delivered either", async () => {
+    replyApi(() => stored("failed", 200));
+
+    expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error: null, email: "failed" });
+  });
+
+  it.each([
+    [409, "reply_attempt_limit", "attempt_limit"],
+    [409, "reply_already_sent", "already_sent"],
+    [409, "reply_sending", "sending"],
+    [409, "reply_unconfirmed", "unconfirmed"],
+    [409, "no_recipient", "no_recipient"],
+    [429, "staff_reply_limit", "staff_limit"],
+    [429, "support_reply_daily_cap", "daily_cap"],
+    [404, "reply_not_found", "not_found"],
+    [403, "forbidden", "forbidden"],
+    [500, "internal_error", "unavailable"],
+  ] as const)(
+    "says why the API refused (%i %s), and reads the reply again",
+    async (status, code, error) => {
+      replyApi(() => refusal(status, code));
+
+      expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error, email: null });
+      // It may have gone out meanwhile: the page reads the ticket again either way.
+      expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
+        `/admin/support/${TICKET_ID}`,
+      ]);
+    },
+  );
+
+  it.each([
+    ["a ticket id that is not a UUID", "not-a-uuid", REPLY_ID],
+    ["a reply id that is not a UUID", TICKET_ID, ".."],
+    ["a reply id with a path in it", TICKET_ID, `${REPLY_ID}/../../../../auth/logout`],
+  ])("refuses %s before anything is asked", async (_, ticketId, replyId) => {
+    replyApi(() => stored());
+
+    expect(await resendReply(ticketId, replyId)).toEqual({ error: "unavailable", email: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
 });

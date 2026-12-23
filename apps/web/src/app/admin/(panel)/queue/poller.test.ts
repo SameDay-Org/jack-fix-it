@@ -50,6 +50,30 @@ describe("the panel's poller (#835)", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("counts the first read from when the page's data was read, when it is told: at once if overdue", async () => {
+    const { read, last } = heldReads();
+    await advance(60_000);
+    startPoller({ read, everyMs: EVERY, visible: true, clock, readAt: clock.now() - 4000 });
+    await advance(EVERY - 4000 - 1);
+    expect(read).toHaveBeenCalledTimes(0);
+    await advance(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    last()?.release();
+    await advance(EVERY);
+    expect(read).toHaveBeenCalledTimes(2);
+
+    const late = heldReads();
+    startPoller({
+      read: late.read,
+      everyMs: EVERY,
+      visible: true,
+      clock,
+      readAt: clock.now() - 45_000,
+    });
+    await advance(0);
+    expect(late.read).toHaveBeenCalledTimes(1);
+  });
+
   it("never starts a read while one is in flight, however long its answer is held", async () => {
     const { read, last } = heldReads();
     startPoller({ read, everyMs: EVERY, visible: true, clock });

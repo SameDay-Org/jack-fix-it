@@ -862,9 +862,11 @@ class Settings(BaseSettings):
     # Confirmation emails the public form sends per hour and per day across all visitors (#714,
     # #753), so a flood cannot spend the email account the password reset codes share (the free
     # Resend plan allows 100 a day and 3,000 a month for both). Past either the ticket is still
-    # stored and no confirmation is sent. Raise both when the plan is upgraded.
-    support_public_confirmation_hourly_cap: int = Field(default=10, gt=0)
-    support_public_confirmation_daily_cap: int = Field(default=30, gt=0)
+    # stored and no confirmation is sent. Raise both when the plan is upgraded. The daily budget
+    # of the free plan: 20 replies + 15 confirmations, ~65 left for the password reset codes and
+    # the BDC alert (#737).
+    support_public_confirmation_hourly_cap: int = Field(default=5, gt=0)
+    support_public_confirmation_daily_cap: int = Field(default=15, gt=0)
     # Staff replies to a ticket by email (#775): the support mailbox a person's answer reaches
     # (the email's Reply-To), the most replies one ticket takes, and the most one staff member
     # sends per rolling day. Each reply is a real email on the free Resend plan's account.
@@ -872,10 +874,10 @@ class Settings(BaseSettings):
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
     # The most reply EMAILS one staff member sends per rolling day: a first send and every resend
     # each count one (#829), counted from the audit log. Startup refuses a limit above the cap on
-    # all staff together (`support_reply_daily_cap`, 30). Under it, one member (or a stolen staff
+    # all staff together (`support_reply_daily_cap`, 20). Under it, one member (or a stolen staff
     # session) can use at most their own limit of the day's cap, so the others keep the rest;
     # several members together can still reach the cap. Raise both with the paid Resend plan.
-    support_reply_daily_limit_per_staff: int = Field(default=10, gt=0)
+    support_reply_daily_limit_per_staff: int = Field(default=5, gt=0)
     # The most provider attempts ONE reply gets, the first send included (#829): a resend after a
     # certain refusal, or a confirmed one after an unknown outcome, is one more. Past it the answer
     # is a 409 `reply_attempt_limit`: write a new reply instead.
@@ -886,7 +888,7 @@ class Settings(BaseSettings):
     # which the password reset codes and the public form's confirmations share; this cap is what
     # keeps replies below it. Keep it well under the plan's daily quota less the confirmations'
     # cap, and above one staff member's limit above; raise it with the plan.
-    support_reply_daily_cap: int = Field(default=30, gt=0)
+    support_reply_daily_cap: int = Field(default=20, gt=0)
     # An email whose outcome is not known is NEVER sent again by the api: its reply stays
     # `sending`, and once it has been so for this many seconds it counts as `unconfirmed`: the
     # only way to send it again is a staff member's explicit confirmation (a new attempt, a new

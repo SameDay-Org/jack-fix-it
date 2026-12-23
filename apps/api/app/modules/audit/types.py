@@ -98,6 +98,9 @@ class AuditAction(StrEnum):
     # revoked) or reactivated them (status active, no session restored) (#722).
     STAFF_DEACTIVATE = "staff.deactivate"
     STAFF_REACTIVATE = "staff.reactivate"
+    # An admin turned one of a BDC agent's permissions on or off (#723): the agent's sorted
+    # permission set before and after.
+    STAFF_SET_PERMISSION = "staff.set_permission"
 
 
 class AuditEntityType(StrEnum):

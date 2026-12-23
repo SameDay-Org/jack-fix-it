@@ -28,6 +28,11 @@ vi.mock("next/navigation", async () => {
 });
 // next/font runs in Next's compiler only: here a class name stands in for the site's font.
 vi.mock("next/font/local", () => ({ default: () => ({ className: "site-font" }) }));
+// A badge the open home board fills shows nothing on the server: a marker stands in its place.
+vi.mock("./nav-counts", () => ({
+  LiveNavBadge: ({ section }: { section: string }) =>
+    createElement("i", { "data-live-badge": section }),
+}));
 
 import PanelLayout from "./layout";
 import { NavBadge } from "./nav-badge";
@@ -210,8 +215,19 @@ describe("the panel shell", () => {
       expect(links(html)).toContain("/admin/followups");
       expect(html).not.toContain("data-count=");
     }
-    // The home's count has no endpoint yet: its slot is simply empty.
+    // The home's count is the open board's, in the browser: the server draws none.
     expect(link(await render({ dueToday: 4 }), "/admin")).not.toContain("data-count=");
+  });
+
+  it("leaves every section without a count of its own a place for the open home board's (#778)", async () => {
+    const html = await render({ dueToday: 4 });
+    const place = (href: string) => /data-live-badge="([^"]*)"/.exec(link(html, href))?.[1];
+    expect(
+      ["/admin", "/admin/queue", "/admin/pros", "/admin/support", "/admin/disputes"].map(place),
+    ).toEqual(["home", "queue", "pros", "support", "disputes"]);
+    // Follow-ups counts for itself on every page: the reader's, due today.
+    expect(place("/admin/followups")).toBeUndefined();
+    expect(link(html, "/admin/followups")).toContain('data-count="4"');
   });
 
   it("draws the sidebar as the staff member left it: full, or the icon rail", async () => {

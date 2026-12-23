@@ -1,15 +1,14 @@
 import type { components } from "@jack/shared";
 
 import type { Locale } from "@/i18n/config";
-import type { getT } from "@/i18n/server";
 
 import { type HomeItem, type ShownCard, type ShownKey, type Span, spanOf } from "./home";
-
-type T = Awaited<ReturnType<typeof getT>>;
+import type { T } from "./words";
 type Category = components["schemas"]["CategorySummary"];
 
 /*
- * The board's words, made here from the facts the API sends (#777 sends no sentence). Every
+ * The board's words, made here from the facts the API sends (#777 sends no sentence), on the
+ * server and in the browser alike: `t` is i18next's or the browser's own (words.ts). Every
  * fact goes into a string that React renders as text: a name, a city or a category is never
  * markup, and a first name is shown whole (#790, Vault N3).
  */

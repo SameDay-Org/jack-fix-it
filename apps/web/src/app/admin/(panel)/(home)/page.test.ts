@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,12 +22,13 @@ vi.mock("next/navigation", async () => {
   };
 });
 
-// The two client pieces render nothing on the server: here they show what the page gave them.
-vi.mock("../queue/auto-refresh", async () => {
+// The client pieces that render nothing on the server: here they show what the page gave them.
+vi.mock("./title-count", async () => {
   const { createElement } = await import("react");
+  type Props = { title: string; count: number | null; version: string | null };
   return {
-    AutoRefresh: ({ everyMs }: { everyMs: number }) =>
-      createElement("i", { "data-every": everyMs }),
+    TitleCount: ({ title, count, version }: Props) =>
+      createElement("i", { "data-title": title, "data-count": count, "data-version": version }),
   };
 });
 vi.mock("@/components/panel/shell-slots", async () => {
@@ -36,6 +38,7 @@ vi.mock("@/components/panel/shell-slots", async () => {
 
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
 
+import type { HomeBoard } from "./board";
 import type { HomeAnswer } from "./home";
 import { answer, card, failed, item, minutesAgo, NOW, PLUMBING, quiet } from "./home-test-helpers";
 import PanelHome, { generateMetadata } from "./page";
@@ -70,6 +73,9 @@ function api(board: HomeAnswer | null, who: () => Response = () => me("agent")):
 }
 
 const raw = async () => renderToStaticMarkup(await PanelHome());
+/** What the page hands the open board (the client component it returns). */
+const handed = (element: Awaited<ReturnType<typeof PanelHome>>) =>
+  element.props as ComponentProps<typeof HomeBoard>;
 const page = async () => decoded(await raw());
 const words = (html: string): string => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const sectionOf = (html: string, key: string): string =>
@@ -189,6 +195,27 @@ describe("the panel's home (#778)", () => {
     expect(requests).toMatch(/<h2 id="home-card-requests_waiting"[^>]*>New requests<\/h2>/);
   });
 
+  it("puts the cards that hold an urgent row first, the API's order inside each group", async () => {
+    api(
+      answer([
+        card("requests_waiting", { target_seconds: 900, items: [item("r1", { badge: "new" })] }),
+        card("followups_due"),
+        card("disputes_open", { target_seconds: 86_400, items: [item("d1", { badge: "urgent" })] }),
+        // Eight tickets, newest first: the one a day and an hour old is not among the rows.
+        card("support_open", {
+          count: 8,
+          target_seconds: 86_400,
+          oldest_at: minutesAgo(25 * 60),
+          items: [item("t1", { badge: "new" })],
+        }),
+      ]),
+    );
+
+    const html = await page();
+    const keys = [...html.matchAll(/<section[^>]*data-card="([a-z_]+)"/g)].map(([, key]) => key);
+    expect(keys).toEqual(["disputes_open", "support_open", "requests_waiting", "followups_due"]);
+  });
+
   it("gives each card its count, how long its oldest row waited, and the way to its list", async () => {
     api(busy());
     const requests = sectionOf(await page(), "requests_waiting");
@@ -276,13 +303,39 @@ describe("the panel's home (#778)", () => {
     );
   });
 
-  it("reads itself again every 10 s after a good read, every 60 s after a failed one", async () => {
+  it("hands the open board how it reads again: every 10 s, 60 s when slow, from the settings", async () => {
     api(busy());
-    expect(await page()).toContain('data-every="10000"');
+    expect(handed(await PanelHome()).reading).toEqual({
+      everyMs: 10_000,
+      slowMs: 60_000,
+      signInPath: "/admin/login",
+      busyPath: "/admin/session/busy",
+    });
+    vi.stubEnv("HOME_REFRESH_SECONDS", "5");
+    vi.stubEnv("HOME_REFRESH_MAX_SECONDS", "90");
+    expect(handed(await PanelHome()).reading).toMatchObject({ everyMs: 5000, slowMs: 90_000 });
+  });
+
+  it("hands it the board it read, or none, and only the board's sentences in the reader's language", async () => {
+    const board = busy();
+    api(board, () => me("agent", "es"));
+    const given = handed(await PanelHome());
+    expect(given.initial).toEqual(board);
+    expect(given.locale).toBe("es");
+    expect(given.words["admin.home.seeAll"]).toBe("Ver todo");
+    expect(Object.keys(given.words).every((key) => /^admin\.(home|pros|support)\./.test(key))).toBe(
+      true,
+    );
     api(null);
-    expect(await page()).toContain('data-every="60000"');
-    api(answer([failed("requests_waiting")]));
-    expect(await page()).toContain('data-every="60000"');
+    expect(handed(await PanelHome()).initial).toBeNull();
+  });
+
+  it("hands the browser no token: nothing of the sign-in is in what the board is given", async () => {
+    api(busy());
+    const given = JSON.stringify(handed(await PanelHome()));
+    for (const secret of [ACCESS_TOKEN, "rt-support-probe", "Bearer", "jfi_"]) {
+      expect(given).not.toContain(secret);
+    }
   });
 
   it("tells the top bar when the board was read, after a good read only", async () => {
@@ -380,6 +433,24 @@ describe("the panel's home (#778)", () => {
 });
 
 describe("the home's tab title (#778)", () => {
+  it("gets what waits and the board's version in the browser, from the page's one read", async () => {
+    api(busy());
+    const html = await page();
+    expect(html).toContain('data-title="John Got It Operations"');
+    expect(html).toContain('data-count="12"');
+    expect(html).toContain('data-version="v1"');
+    expect(requestsTo(fetchMock.mock.calls, "/v1/admin/home")).toHaveLength(1);
+  });
+
+  it("gets no count and no version when the board cannot be read", async () => {
+    for (const board of [null, answer([failed("requests_waiting")])]) {
+      api(board);
+      const html = await page();
+      expect(html).toContain('data-title="John Got It Operations"');
+      expect(html).not.toMatch(/data-count|data-version/);
+    }
+  });
+
   it("names the panel in the reader's language", async () => {
     api(busy());
     expect((await generateMetadata()).title).toBe("John Got It Operations");
