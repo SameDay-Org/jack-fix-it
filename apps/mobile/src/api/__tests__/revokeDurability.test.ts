@@ -8,10 +8,11 @@ import {
   refreshSession,
   sessionStore,
 } from "../session";
-import { refreshTokenStorage, signOutIntentStorage } from "../tokenStorage";
+import { refreshTokenStorage, revocationStorage, signOutIntentStorage } from "../tokenStorage";
 import {
   authResponse,
   callBody,
+  callPath,
   callsTo,
   errorResponse,
   installFetchMock,
@@ -129,11 +130,13 @@ async function signedInAsA(server: Server = serve()): Promise<Server> {
 }
 
 /**
- * The app killed now and opened again: every module loaded again (nothing in memory) on what the
- * device kept, talking to the same server. Returns the new process's session.
+ * The app killed now (or when `kept` was taken) and opened again: every module loaded again
+ * (nothing in memory) on what the device kept, talking to the same server. Returns the new
+ * process's session.
  */
-function freshProcess(): typeof import("../session") {
-  const kept = latest ? latest.snapshotSecureStore() : snapshotSecureStore();
+function freshProcess(
+  kept = latest ? latest.snapshotSecureStore() : snapshotSecureStore(),
+): typeof import("../session") {
   jest.resetModules();
   latest = jest.requireActual<typeof import("./helpers")>("./helpers");
   latest.restoreSecureStore(kept);
@@ -252,6 +255,7 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
     const server = await signedInAsA();
     server.down = true;
     await logout();
+    await settle(); // the failed revoke's answer is handled: no answer keeps the token listed
     expect(storedRevocations()).toEqual(["refresh-a1"]);
     server.down = false;
 
@@ -342,6 +346,72 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
       expect(device().storedRevocations()).toEqual([]);
     },
   );
+
+  it("killed as the logout's delete lands, before its revoke leaves: the next start sends it", async () => {
+    const server = await signedInAsA();
+    let atKill: ReturnType<typeof snapshotSecureStore> | null = null;
+    const remove = secureStoreMock.deleteItemAsync.getMockImplementation();
+    secureStoreMock.deleteItemAsync.mockImplementation(async (key: string) => {
+      await remove?.(key);
+      if (key === REFRESH_TOKEN_KEY) atKill ??= snapshotSecureStore();
+    });
+    server.down = true; // the old process reaches nothing from the kill on
+    try {
+      await logout();
+      await settle();
+    } finally {
+      if (remove) secureStoreMock.deleteItemAsync.mockImplementation(remove);
+    }
+    server.down = false;
+    if (!atKill) throw new Error("the token was never deleted");
+
+    const next = freshProcess(atKill);
+    await next.restoreSession();
+    await settle();
+
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1" }]);
+    expect(server.live(user)).toBe(0);
+  });
+
+  it("a sign-in answered after a logout began, its revoke answered 503: the next start revokes it", async () => {
+    const server = await signedInAsA();
+    server.logoutStatus = 503;
+    const signingB = signIn(ACCOUNT_B);
+    const leavingA = logout(); // before B's answer: B's session is not this device's to keep
+    await expect(signingB).rejects.toMatchObject({ name: "SessionExpiredError" });
+    await leavingA;
+    await settle();
+    expect([...storedRevocations()].sort()).toEqual(["refresh-a1", "refresh-b2"]);
+    server.logoutStatus = null;
+
+    const next = freshProcess();
+    await next.restoreSession();
+    await settle();
+
+    expect(server.live(user)).toBe(0);
+    expect(server.live(ACCOUNT_B)).toBe(0);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
+  it("the start sends the list once its session is settled: the refresh goes first", async () => {
+    await signedInAsA();
+    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(["refresh-earlier"]));
+
+    const next = freshProcess();
+    await next.restoreSession();
+    await settle();
+
+    expect(next.sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+    expect(fetchMock.mock.calls.map(callPath)).toEqual([REFRESH, LOGOUT]);
+  });
+
+  it("the list keeps the newest 20 tokens", async () => {
+    for (let n = 1; n <= 21; n += 1) await revocationStorage.add(`refresh-old-${n}`);
+
+    expect(storedRevocations()).toEqual(
+      Array.from({ length: 20 }, (_, index) => `refresh-old-${index + 2}`),
+    );
+  });
 
   it("the discard of a refused sign-in's token puts it on the list before the delete", async () => {
     seedRefreshToken("refresh-refused");

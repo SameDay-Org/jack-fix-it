@@ -113,18 +113,23 @@ export const refreshTokenStorage = {
    * commit rejects and takes the new token off the device, best effort. `replaced` hears the token
    * the new one overwrote, as soon as it is overwritten (#804): that session has no copy left on
    * the device, whatever becomes of the new one. It is on the revoke list before the overwrite,
-   * and off it again if the overwrite fails.
+   * and off it again if the overwrite fails. An entry that could not be read may have held a token:
+   * `replaced` hears null then (fail closed, #854 review), since that session lost its token too.
    */
   write: (
     token: string,
     stillWanted: () => boolean = () => true,
     newSession = false,
-    replaced?: (token: string) => void,
+    replaced?: (token: string | null) => void,
   ): Promise<boolean> =>
     serialized(async () => {
       if (!stillWanted()) return false;
+      let unread = false;
       const read = replaced
-        ? await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null)
+        ? await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => {
+            unread = true;
+            return null;
+          })
         : null;
       const previous = read !== token ? read : null;
       if (previous !== null) await keepToRevoke(previous);
@@ -134,7 +139,7 @@ export const refreshTokenStorage = {
         if (previous !== null) await dropFromRevocations(previous);
         throw error;
       }
-      if (previous !== null) replaced?.(previous);
+      if (previous !== null || unread) replaced?.(previous);
       if (!newSession) return true;
       const generation = newGeneration();
       try {

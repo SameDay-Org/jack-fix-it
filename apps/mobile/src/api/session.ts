@@ -266,7 +266,7 @@ async function applyAuth(
     signIn = false,
     onboarding = false,
     replaced,
-  }: { signIn?: boolean; onboarding?: boolean; replaced?: (token: string) => void } = {},
+  }: { signIn?: boolean; onboarding?: boolean; replaced?: (token: string | null) => void } = {},
 ): Promise<boolean> {
   // A refresh is not stored while a sign-in replaces its session; the sign-in's own write is. Its
   // answer rotated the stored token out, so the session has nothing left behind it (#804).
@@ -363,6 +363,19 @@ async function sendRevoke(refreshToken: string): Promise<void> {
   void revocationStorage.remove(refreshToken);
 }
 
+/**
+ * Revokes the session of `startedIn` whose token a sign-in's write replaced (#804). One that is
+ * leaving is revoked once its logout's tasks have run: they go out under it (the push token's
+ * removal), and the server refuses a revoked session's bearer (#161). Its token is on the revoke
+ * list from the overwrite on, so a kill before then leaves it to the next start. Never rejects.
+ */
+async function revokeReplaced(token: string, startedIn: number): Promise<void> {
+  if (isLeaving(startedIn) && tasksInFlight?.generation === startedIn) {
+    await tasksInFlight.promise;
+  }
+  await revokeRemote(token);
+}
+
 /** Sends, one at a time, the revokes a previous process left on the list (#804). Never rejects. */
 async function revokeLeftBehind(): Promise<void> {
   for (const token of await revocationStorage.read()) await sendRevoke(token);
@@ -388,8 +401,10 @@ async function signIn<P extends SignInPath>(
     applied = await applyAuth(auth, startedIn, {
       signIn: true,
       onboarding,
+      // A token the write overwrote, or one it could not read (null): either way the session
+      // on screen has no token left behind it.
       replaced: (token) => {
-        previous.token = token;
+        if (token !== null) previous.token = token;
         lostIn = startedIn;
       },
     });
@@ -398,7 +413,7 @@ async function signIn<P extends SignInPath>(
     // The session whose token this sign-in's write replaced has no copy left on the device (#804):
     // its server session goes too, best effort and without holding the sign-in back, and if this
     // sign-in failed and left it on screen, the device signs out.
-    if (previous.token) void revokeRemote(previous.token);
+    if (previous.token) void revokeReplaced(previous.token, startedIn);
     await endIfLost(startedIn);
   }
   if (!applied) {
