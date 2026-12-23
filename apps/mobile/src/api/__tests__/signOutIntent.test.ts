@@ -484,7 +484,9 @@ describe("a sign-in over a lost logout's token (#768, #798 review)", () => {
     newStart();
     await restoreSession();
     expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
-    expect(callsTo(fetchMock, LOGOUT)).toHaveLength(0);
+    // Only A's session, whose token B's write replaced (#804): the logout A asked for.
+    expect(callsTo(fetchMock, LOGOUT).map(callBody)).toEqual([{ refresh_token: "refresh-1" }]);
+    expect(server.liveSessions(user)).toBe(0);
   });
 
   it("whose token write fails keeps A's logout pending, and the next start ends it", async () => {
@@ -569,7 +571,7 @@ describe("a sign-in with the sign-in barrier (#768, #773)", () => {
 
   const revoked = (): unknown[] => callsTo(fetchMock, LOGOUT).map(callBody);
 
-  it("abandoned because A's data cannot be forgotten: B's session is revoked once", async () => {
+  it("abandoned because A's data cannot be forgotten: B's session is revoked once, and A's replaced one", async () => {
     await signedInAsA();
     const stop = onSignOut(() => {
       throw new Error("cleanup failure");
@@ -582,7 +584,8 @@ describe("a sign-in with the sign-in barrier (#768, #773)", () => {
       stop();
     }
 
-    expect(revoked()).toEqual([{ refresh_token: "refresh-b" }]);
+    // A's too: B's write replaced its token, and the device signed out (#804).
+    expect(revoked()).toEqual([{ refresh_token: "refresh-b" }, { refresh_token: "refresh-1.1" }]);
     expect(sessionStore.getState()).toEqual(SIGNED_OUT);
     expect(storedRefreshToken()).toBeNull();
     expect(storedSignOutIntent()).toBeNull();
@@ -890,8 +893,13 @@ describe("a logout asked while a sign-in is being stored (#768, #798 review B2)"
 
       expect(sessionStore.getState()).toEqual(SIGNED_OUT);
       expect(seen.some(({ user: id }) => id === user.id)).toBe(false);
-      expect(callsTo(fetchMock, LOGOUT).map(callBody)).toEqual([{ refresh_token: "refresh-b" }]);
+      // A's too: B's write replaced its token, and A's logout had nothing left to revoke (#804).
+      expect(callsTo(fetchMock, LOGOUT).map(callBody)).toEqual([
+        { refresh_token: "refresh-b" },
+        { refresh_token: "refresh-1.1" },
+      ]);
       expect(server.liveSessions(ACCOUNT_B)).toBe(0);
+      expect(server.liveSessions(user)).toBe(0);
     } finally {
       stopForgetting();
       held.end();

@@ -449,8 +449,9 @@ async def staff_reply_to_ticket(
             "flight or its outcome is not known yet (retry after "
             "SUPPORT_REPLY_SENDING_TIMEOUT_SECONDS); reply_unconfirmed: its delivery could not "
             "be confirmed past the provider's retention and it may have been delivered (send "
-            "again only with confirm_may_duplicate); no_recipient: the writer deleted their "
-            "account."
+            "again only with confirm_may_duplicate); reply_attempt_limit: the reply has had its "
+            "most provider attempts (SUPPORT_REPLY_MAX_ATTEMPTS), write a new reply; "
+            "no_recipient: the writer deleted their account."
         ),
     },
 )

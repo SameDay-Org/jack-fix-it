@@ -237,8 +237,13 @@ describe("a sign-in being applied (#773)", () => {
 
     expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
     expect(storedRefreshToken()).toBe("refresh-2");
-    expect(callsTo(fetchMock, LOGOUT).map(callBody)).toEqual([{ refresh_token: "refresh-1" }]);
-    expect(fetchMock.mock.calls.map(callPath)).toEqual([LOGIN, LOGIN, LOGOUT]);
+    // The second answer's session, then A's, whose stored token B's write replaced (#804). This
+    // server answers every login of A with pair 1.
+    expect(callsTo(fetchMock, LOGOUT).map(callBody)).toEqual([
+      { refresh_token: "refresh-1" },
+      { refresh_token: "refresh-1" },
+    ]);
+    expect(fetchMock.mock.calls.map(callPath)).toEqual([LOGIN, LOGIN, LOGOUT, LOGOUT]);
   });
 });
 
