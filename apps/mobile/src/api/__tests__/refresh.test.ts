@@ -291,7 +291,11 @@ describe("session generation", () => {
       user,
       accessToken: "access-3",
     });
-    expect(revokedTokens()).toEqual([{ refresh_token: "refresh-2" }]);
+    // The stored token the login replaced (#804), and the old refresh's answer.
+    expect(revokedTokens()).toEqual([
+      { refresh_token: "refresh-1" },
+      { refresh_token: "refresh-2" },
+    ]);
   });
 
   it("an old refresh 401 after a newer login keeps the newer session", async () => {

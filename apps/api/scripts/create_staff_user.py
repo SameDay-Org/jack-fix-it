@@ -34,6 +34,7 @@ from app.config import PASSWORD_MAX_LENGTH, Settings, get_settings
 from app.db import create_engine, create_session_factory
 from app.modules.auth import security
 from app.modules.auth.schemas import NormalizedEmail
+from app.modules.staff.service import AgentPermissions
 from app.modules.users.names import NAME_MAX_LENGTH, PersonName
 from app.modules.users.service import UserService
 from app.modules.users.types import UserRole
@@ -121,6 +122,9 @@ async def run(argv: Sequence[str], sessions: SessionFactory, settings: Settings,
                     first_name=first_name,
                     last_name=last_name,
                 )
+                if role is UserRole.AGENT:
+                    # The starting permissions, in the account's own transaction (#723).
+                    await AgentPermissions(session).grant_defaults(account.id)
                 await session.commit()
                 print(f"Created user {account.id} with role {role.value}.", file=io.out)
                 return 0
@@ -152,6 +156,9 @@ async def run(argv: Sequence[str], sessions: SessionFactory, settings: Settings,
                     f"User {account.id} changed while this ran (no longer {account.role.value}); "
                     "nothing changed. Run the command again to see its current role."
                 )
+            if role is UserRole.AGENT:
+                # A customer or pro made an agent starts like a new one (#723).
+                await AgentPermissions(session).grant_defaults(account.id)
             await session.commit()
             print(f"User {account.id} now has role {role.value}.", file=io.out)
             return 0

@@ -4,6 +4,12 @@ import type { components } from "@jack/shared";
 export type TicketStatus = components["schemas"]["TicketStatus"];
 export type TicketItem = components["schemas"]["StaffSupportTicketItem"];
 export type Ticket = components["schemas"]["StaffSupportTicketOut"];
+/** A reply staff wrote on a ticket, and what became of its email (#776). */
+export type Reply = components["schemas"]["SupportReplyOut"];
+export type ReplyEmailStatus = components["schemas"]["ReplyEmailStatus"];
+
+/** The longest reply the API takes (SupportReplyIn.body, MESSAGE_MAX_LENGTH); it checks again. */
+export const REPLY_MAX_LENGTH = 2000;
 
 export const TICKET_STATUSES = [
   "open",

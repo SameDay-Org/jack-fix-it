@@ -2,6 +2,7 @@ import type { components } from "@jack/shared";
 
 import { DISPUTES_PATH } from "../disputes/disputes";
 import { FOLLOWUPS_PATH } from "../followups/followups";
+import type { SectionId } from "../nav";
 import { PROS_PATH } from "../pros/pros";
 import { QUEUE_PATH } from "../queue/queue";
 import { SUPPORT_PATH } from "../support/tickets";
@@ -63,6 +64,39 @@ export function readBoard(answer: HomeAnswer | null): Board {
   return { state: !partial && waiting === 0 ? "all-clear" : "cards", cards, waiting, partial };
 }
 
+/**
+ * The sidebar's section whose own list a card counts: what that section's badge shows while
+ * the board is open. Follow-ups is not here: its badge is the layout's own, on every page (the
+ * reader's follow-ups due today). Documents have no list of their own, so no section.
+ */
+const CARD_SECTION = {
+  requests_waiting: "queue",
+  pros_pending: "pros",
+  disputes_open: "disputes",
+  support_open: "support",
+} as const satisfies Partial<Record<ShownKey, SectionId>>;
+
+/** A section the open board gives a badge: Home, and each one a card counts. */
+export type CountedSection = "home" | (typeof CARD_SECTION)[keyof typeof CARD_SECTION];
+
+const counted = (key: ShownKey): key is keyof typeof CARD_SECTION =>
+  Object.hasOwn(CARD_SECTION, key);
+
+/**
+ * What the board gives the sidebar's badges: Home's is everything that waits (the summary's
+ * and the tab's count), a section's is what its card counts. None for a section with nothing
+ * waiting, or whose card did not answer; none at all from a board that could not be read.
+ */
+export function sectionCounts({ state, cards, waiting }: Board): [CountedSection, number][] {
+  if (state === "unreadable") return [];
+  const sections = cards.flatMap((card): [CountedSection, number][] =>
+    counted(card.key) ? [[CARD_SECTION[card.key], card.count]] : [],
+  );
+  return [["home", waiting] as [CountedSection, number], ...sections].filter(
+    ([, count]) => count > 0,
+  );
+}
+
 export type Marker = "urgent" | "new";
 
 /**
@@ -87,6 +121,14 @@ export function markerOf(item: HomeItem, card: HomeCard, nowMs: number): Marker 
  */
 export function holdsUrgent(card: HomeCard, nowMs: number): boolean {
   if (card.items.some((item) => markerOf(item, card, nowMs) === "urgent")) return true;
+  return oldestOverdue(card, nowMs);
+}
+
+/**
+ * Whether the card's oldest row, shown or not, has waited past the card's target: what the
+ * card's head says, so a card that is first for a row further down than its five shows why.
+ */
+export function oldestOverdue(card: HomeCard, nowMs: number): boolean {
   if (card.target_seconds === null || card.oldest_at === null) return false;
   return nowMs - Date.parse(card.oldest_at) > card.target_seconds * 1000;
 }
