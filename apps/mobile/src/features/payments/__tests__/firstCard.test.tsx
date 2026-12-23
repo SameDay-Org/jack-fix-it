@@ -32,15 +32,16 @@ import {
   navigation,
   newQueryClient,
   renderWithQuery,
+  REQUEST_ID,
 } from "../../quotes/__tests__/helpers";
 import { paymentStore, type PaymentSheetOut } from "../paymentStore";
 import { claimSheet } from "../sheetLock";
 import {
+  ACCEPT_PATH,
   ACCEPTED,
   api,
   App,
   callsTo,
-  card,
   list,
   OTHER,
   PAYMENT_PATH,
@@ -104,6 +105,8 @@ const payButton = () => screen.getByRole("button", { name: PAY_NAME });
 /** Pay's state under any label (busy, it reads differently). */
 const payState = () => screen.getByTestId(`${payTestId(ACCEPTED)}-pay`).props.accessibilityState;
 const failure = () => screen.queryByTestId(`${payTestId(ACCEPTED)}-failure`);
+/** The total as the API priced the payment: on the card only once the API was asked for it. */
+const total = () => screen.queryByTestId(`${payTestId(ACCEPTED)}-total`);
 const said = () => jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.flat();
 const sheetFailed = (code: PaymentSheetError, message: string): Presented => ({
   error: { code, message },
@@ -183,23 +186,30 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(cardParams).not.toHaveProperty("customerId");
     expect(cardParams).not.toHaveProperty("customerSessionClientSecret");
     expect(said()).toEqual([CARD_FIRST]);
-    // The API priced the payment before a card was asked for.
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
-    expect(card(ACCEPTED).getByText("Total $180.50")).toBeTruthy();
+    // No payment yet: the API is asked for it, and creates it, only once the card is saved.
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
+    expect(total()).toBeNull();
     // While it is up: one change of the wallet, the app's one sheet, and a second tap ignored.
     expect(client.isMutating(WALLET_CHANGE)).toBe(1);
     expect(claimSheet()).toBeNull();
     await act(async () => fireEvent.press(screen.getByTestId(`${payTestId(ACCEPTED)}-pay`)));
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(1);
 
-    // Stripe saves the card: listed, made the default (the first card's rule), and said.
-    const again = deferred<PaymentSheetOut>();
-    api.payment = () => again.promise;
+    // Stripe saves the card: listed, made the default (the first card's rule), and said. The
+    // payment is asked for now, once.
+    const answer = deferred<PaymentSheetOut>();
+    api.payment = () => answer.promise;
     api.wallet = () => Promise.resolve([NEW]);
     await act(async () => cardSheet.resolve({}));
     await waitFor(() => expect(toast()).toEqual({ message: "Card saved.", tone: "success" }));
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(2);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toEqual([
+      [
+        PAYMENT_PATH,
+        undefined,
+        { auth: true, generation: 1, params: { request_id: REQUEST_ID, quote_id: ACCEPTED.id } },
+      ],
+    ]);
     expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2);
     expect(callsTo(apiPost, DEFAULT_PATH)).toEqual([
       [
@@ -215,11 +225,13 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(presentPaymentSheet).toHaveBeenCalledTimes(1);
     expect(client.isMutating(WALLET_CHANGE)).toBe(0);
 
-    // The API's second answer comes, and the payment's sheet opens with the customer: it lists
-    // the card.
-    await act(async () => again.resolve(SHEET));
+    // The API's answer comes, and the payment's sheet opens with the customer: it lists the card.
+    await act(async () => answer.resolve(SHEET));
     await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(2));
     expect(opened()).toEqual(["card", "payment"]);
+    expect(paymentStore.getState().summaries[ACCEPTED.id]).toMatchObject({
+      customer_total_cents: SHEET.customer_total_cents,
+    });
     expect(jest.mocked(initPaymentSheet).mock.calls[1][0]).toMatchObject({
       customerId: SHEET.customer_id,
       customerSessionClientSecret: SHEET.customer_session_client_secret,
@@ -228,10 +240,11 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(said()).toEqual([CARD_FIRST, TOTAL]);
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
     expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
     await sheetIsFree();
   });
 
-  it("asks for the payment again while the wallet applies its rule, and opens it once the rule is applied", async () => {
+  it("asks for the payment while the wallet applies its rule, and opens it once the rule is applied", async () => {
     const rule = deferred<typeof NEW>();
     api.makeDefault = () => rule.promise;
     jest.mocked(presentPaymentSheet).mockImplementationOnce(savesTheCard);
@@ -240,7 +253,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
     await waitFor(() => expect(callsTo(apiPost, DEFAULT_PATH)).toHaveLength(1));
 
     // Asked for already, and answered: the payment's sheet still waits for the wallet.
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(2);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
     await act(async () => undefined);
     expect(opened()).toEqual(["card"]);
     expect(toast()).toBeNull();
@@ -249,7 +262,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
     await act(async () => rule.resolve({ ...NEW, is_default: true }));
     await waitFor(() => expect(opened()).toEqual(["card", "payment"]));
     expect(toast()).toEqual({ message: "Card saved.", tone: "success" });
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(2);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
   });
 
@@ -266,18 +279,28 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
     expect(opened()).toEqual(["card", "payment"]);
     expect(said()).toEqual(expect.arrayContaining([CARD_FIRST, TOTAL]));
+    expect(callsTo(apiPost, ACCEPT_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
   });
 
-  it("closing the card's sheet charges nothing, saves nothing and leaves Pay as it was", async () => {
+  it("closing the card's sheet creates no payment, charges nothing, saves nothing and leaves Pay as it was", async () => {
     jest.mocked(presentPaymentSheet).mockResolvedValueOnce(CANCELED);
     const { client } = await openUnpaid();
     await pressPay();
     await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(payState()).toMatchObject({ busy: false }));
+    await act(async () => undefined);
 
-    // The payment's sheet never opened, and the API was not asked for it again.
+    // Nothing was created: the API was never asked for the payment (that call creates it and its
+    // PaymentIntent), no quote was accepted, and the payment's sheet never opened.
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
+    expect(callsTo(apiPost, ACCEPT_PATH)).toHaveLength(0);
     expect(opened()).toEqual(["card"]);
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(presentPaymentSheet).toHaveBeenCalledTimes(1);
+    // All the attempt sent: the wallet's read and the card form's SetupIntent.
+    expect(jest.mocked(apiPost).mock.calls.map(([path]) => path)).toEqual([SETUP_PATH]);
+    expect(paymentStore.getState().summaries).toEqual({});
+    expect(total()).toBeNull();
     // Nothing saved: no card listed again, no default asked for.
     expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1);
     expect(callsTo(apiPost, DEFAULT_PATH)).toHaveLength(0);
@@ -290,11 +313,29 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(screen.queryByText(CONFIRMING)).toBeNull();
     expect(paymentStore.getState().confirming).toEqual({});
 
-    // Pay again: the wallet, listed empty, is asked again, and the card's sheet comes back.
+    // Pay again: the wallet, listed empty, is asked again, and the card's sheet comes back. The
+    // payment is asked for once, after this card is saved.
     jest.mocked(presentPaymentSheet).mockImplementationOnce(savesTheCard);
     await pressPay();
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
     expect(opened()).toEqual(["card", "card", "payment"]);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+  });
+
+  it("a card form closed while the payment could not be made anyway asks nothing of the payment", async () => {
+    // It would say so if it were asked.
+    api.payment = () => Promise.reject(new ApiError(409, "payment_needs_review"));
+    jest.mocked(presentPaymentSheet).mockResolvedValueOnce(CANCELED);
+    await openUnpaid();
+    await pressPay();
+    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(payState()).toMatchObject({ busy: false }));
+    await act(async () => undefined);
+
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
+    expect(failure()).toBeNull();
+    expect(toast()).toBeNull();
+    await sheetIsFree();
   });
 
   it.each([
@@ -361,9 +402,10 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(within(notice).getByText(body)).toBeTruthy();
     expect(notice.props.accessibilityRole).toBe("alert");
     expect(screen.queryByText(/4000|jane@|seti_/)).toBeNull();
-    // No payment's sheet, and nothing confirming: the card came first and did not get in.
+    // No payment, no sheet for one, and nothing confirming: the card came first and did not
+    // get in.
     expect(opened()).not.toContain("payment");
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     expect(paymentStore.getState().confirming).toEqual({});
     expect(payButton()).toBeEnabled();
     expect(payState()).toMatchObject({ busy: false });
@@ -375,6 +417,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
     expect(failure()).toBeNull();
     expect(opened().slice(-2)).toEqual(["card", "payment"]);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
   });
 
   it("a sheet that timed out after Stripe saved the card: the next Pay goes to the payment", async () => {
@@ -385,14 +428,17 @@ describe("a customer with no saved card adds one first (#565)", () => {
     const { client } = await openUnpaid();
     await pressPay();
     expect(await screen.findByText("Saving your card took too long")).toBeTruthy();
-    // Listed again all the same, and given the first card's rule.
+    // Listed again all the same, and given the first card's rule. No payment for a sheet that
+    // did not say the card was saved.
     expect(cachedWallet(client)).toEqual([`${NEW.id}*`]);
     expect(callsTo(apiPost, DEFAULT_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
 
     await pressPay();
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
     expect(opened()).toEqual(["card", "payment"]);
     expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
     expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2); // the first Pay's two; none since
   });
 
@@ -421,7 +467,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
     const { client } = await openUnpaid();
     await pressPay();
     await waitFor(() => expect(callsTo(apiPost, DEFAULT_PATH)).toHaveLength(1));
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(2);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
     await act(async () => undefined);
     // The refusal waits for the wallet: "Card saved" is not said over it.
     expect(toast()).toBeNull();
@@ -439,14 +485,27 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(paymentStore.getState().confirming).toEqual({});
   });
 
-  it("a payment the API refuses asks for no card", async () => {
+  it("a payment the API refuses is learned once the card is saved: it says why, and the card stays", async () => {
     api.payment = () => Promise.reject(new ApiError(409, "pro_not_hireable"));
-    await openUnpaid();
+    jest.mocked(presentPaymentSheet).mockImplementationOnce(savesTheCard);
+    const { client } = await openUnpaid();
     await pressPay();
 
     expect(await screen.findByText("This pro can't take payments right now")).toBeTruthy();
-    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
-    expect(initPaymentSheet).not.toHaveBeenCalled();
+    // Asked once, after the card: the card form came first, and no payment's sheet followed.
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(opened()).toEqual(["card"]);
+    expect(toast()).toEqual({ message: "Card saved.", tone: "success" });
+    expect(cachedWallet(client)).toEqual([`${NEW.id}*`]);
+    expect(paymentStore.getState().confirming).toEqual({});
+    expect(payButton()).toBeEnabled();
+
+    // Pay again, the pro hireable by now: the saved card pays, and no card form comes back.
+    api.payment = () => Promise.resolve(SHEET);
+    await pressPay();
+    expect(await screen.findByText(CONFIRMING)).toBeTruthy();
+    expect(opened()).toEqual(["card", "payment"]);
+    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(1);
   });
 
   it("does not start while another change of the wallet is unanswered", async () => {
@@ -461,6 +520,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
 
     expect(await screen.findByText("We couldn't open the card form")).toBeTruthy();
     expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     expect(initPaymentSheet).not.toHaveBeenCalled();
     expect(payButton()).toBeEnabled();
     await act(async () => other.resolve(null));
@@ -530,10 +590,11 @@ describe("a wallet that could not be read (#565)", () => {
     const notice = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
     expect(within(notice).getByText("We couldn't check your saved cards")).toBeTruthy();
     expect(within(notice).getByText("No charge was made. Please try again.")).toBeTruthy();
-    // Neither sheet: the payment's without the step would take a card it cannot keep.
+    // Neither sheet: the payment's without the step would take a card it cannot keep. And no
+    // payment: whether a card comes first is not known.
     expect(initStripe).not.toHaveBeenCalled();
     expect(initPaymentSheet).not.toHaveBeenCalled();
-    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
     expect(client.getQueryData(PAYMENT_METHODS_QUERY_KEY)).toBeUndefined();
     expect(payButton()).toBeEnabled();
     expect(said()).toEqual([]);
@@ -543,6 +604,7 @@ describe("a wallet that could not be read (#565)", () => {
     await pressPay();
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
     expect(opened()).toEqual(["payment"]);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
   });
 
   it("no connection for the wallet alone says no connection", async () => {
@@ -553,7 +615,7 @@ describe("a wallet that could not be read (#565)", () => {
     const notice = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
     expect(within(notice).getByText("No connection")).toBeTruthy();
     expect(initPaymentSheet).not.toHaveBeenCalled();
-    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
   });
 
   it("a session that expired on the wallet's read says nothing and opens nothing", async () => {
@@ -564,19 +626,20 @@ describe("a wallet that could not be read (#565)", () => {
 
     expect(failure()).toBeNull();
     expect(initPaymentSheet).not.toHaveBeenCalled();
-    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
   });
 
-  it("while it is still being read, the payment's answer alone opens nothing", async () => {
+  it("while it is still being read, nothing is asked of the payment and no sheet opens", async () => {
     const wallet = deferred<Wallet>();
     api.wallet = () => wallet.promise;
     jest.mocked(presentPaymentSheet).mockResolvedValueOnce(CANCELED);
     await openUnpaid();
     await pressPay();
-    await waitFor(() => expect(card(ACCEPTED).getByText("Total $180.50")).toBeTruthy());
+    await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1));
     await act(async () => undefined);
 
-    // The payment is priced, and still no sheet: not the payment's before the wallet is known.
+    // Pay waits for the wallet alone: no payment before it is known whether a card comes first.
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
     expect(initStripe).not.toHaveBeenCalled();
     expect(initPaymentSheet).not.toHaveBeenCalled();
     expect(payState()).toMatchObject({ busy: true });
@@ -584,6 +647,7 @@ describe("a wallet that could not be read (#565)", () => {
     await act(async () => wallet.resolve([]));
     await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
     expect(opened()).toEqual(["card"]);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
   });
 });
 
@@ -605,7 +669,7 @@ describe("a customer with a saved card pays as before (#565)", () => {
     expect(toast()).toBeNull();
   });
 
-  it("a wallet not listed yet is asked with the payment, not after it, and one sheet opens", async () => {
+  it("a wallet not listed yet is read first: the payment is asked for as soon as it lists a card, and one sheet opens", async () => {
     const wallet = deferred<Wallet>();
     const answer = deferred<PaymentSheetOut>();
     api.wallet = () => wallet.promise;
@@ -613,10 +677,11 @@ describe("a customer with a saved card pays as before (#565)", () => {
     const { client } = await openUnpaid();
     await pressPay();
 
-    // Both on their way before either answers.
+    // The wallet alone, until it answers; then the payment, in the same turn.
     expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1);
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     await act(async () => wallet.resolve([VISA]));
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
     expect(initPaymentSheet).not.toHaveBeenCalled();
     await act(async () => answer.resolve(SHEET));
 
@@ -631,23 +696,29 @@ describe("a customer with a saved card pays as before (#565)", () => {
 });
 
 describe("the first card and the session, the screen (#565)", () => {
-  it("a sign-out while the wallet is read asks for no card and keeps nothing of it", async () => {
-    const wallet = deferred<Wallet>();
-    api.wallet = () => wallet.promise;
-    const { client } = await openUnpaid();
-    await pressPay();
-    await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1));
+  it.each<[string, Wallet]>([
+    ["an empty wallet", []],
+    ["a wallet with a card", [VISA]],
+  ])(
+    "a sign-out while the wallet is read (%s): no card, no payment, and nothing of it kept",
+    async (_, listed) => {
+      const wallet = deferred<Wallet>();
+      api.wallet = () => wallet.promise;
+      const { client } = await openUnpaid();
+      await pressPay();
+      await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1));
 
-    await signOut(session, client);
-    await act(async () => wallet.resolve([]));
-    await act(async () => undefined);
+      await signOut(session, client);
+      await act(async () => wallet.resolve(listed));
+      await act(async () => undefined);
 
-    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
-    expect(initPaymentSheet).not.toHaveBeenCalled();
-    expect(client.getQueryData(PAYMENT_METHODS_QUERY_KEY)).toBeUndefined();
-    await sheetIsFree();
-    session.generation = 1;
-  });
+      expect(jest.mocked(apiPost).mock.calls).toEqual([]);
+      expect(initPaymentSheet).not.toHaveBeenCalled();
+      expect(client.getQueryData(PAYMENT_METHODS_QUERY_KEY)).toBeUndefined();
+      await sheetIsFree();
+      session.generation = 1;
+    },
+  );
 
   it("a card saved after a sign-out is the last session's: no list, no payment, no word", async () => {
     const cardSheet = deferred<Presented>();
@@ -663,7 +734,7 @@ describe("the first card and the session, the screen (#565)", () => {
 
     expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1);
     expect(callsTo(apiPost, DEFAULT_PATH)).toHaveLength(0);
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     expect(opened()).toEqual(["card"]);
     expect(toast()).toBeNull();
     expect(client.getQueryData(PAYMENT_METHODS_QUERY_KEY)).toBeUndefined();
@@ -700,14 +771,14 @@ describe("the first card and the session, the screen (#565)", () => {
     api.wallet = () => wallet.promise;
     const view = await openUnpaid();
     await pressPay();
-    await waitFor(() => expect(card(ACCEPTED).getByText("Total $180.50")).toBeTruthy());
+    await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1));
     await act(async () => navigation.setFocused(false));
 
     await act(async () => wallet.resolve([]));
     await act(async () => undefined);
 
-    // No card form over the other screen, none prepared, and the attempt is over.
-    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
+    // No card form over the other screen, none prepared, no payment, and the attempt is over.
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
     expect(initPaymentSheet).not.toHaveBeenCalled();
     expect(said()).toEqual([]);
 
@@ -733,8 +804,8 @@ describe("the first card and the session, the screen (#565)", () => {
     await act(async () => undefined);
 
     expect(cachedWallet(view.client)).toEqual([`${NEW.id}*`]);
-    // The payment is not asked for again for a screen that left.
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    // No payment is asked for, for a screen that left.
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     expect(presentPaymentSheet).toHaveBeenCalledTimes(1);
     expect(paymentStore.getState().confirming).toEqual({});
     await sheetIsFree();

@@ -95,14 +95,16 @@ function refreshQuotes(queryClient: QueryClient, requestId: string): void {
  *
  * A customer with no saved card adds one first (#565). The API saves no card from the payment's
  * own sheet (`payment_method_save: "disabled"`, #253c), so a card typed there would be asked for
- * again by the tip. Whether a card is saved is asked as the payment is (`checkWallet`: a wallet
- * already listed with a card asks nothing). With one, the payment is the one above, unchanged.
- * With none, the wallet's Add a card runs first (`useAddFirstCard`: its SetupIntent, its sheet,
- * its default rule); the API is asked for the sheet again as soon as Stripe has the card, and
- * once the wallet has applied its rule the payment's sheet opens and lists the card. Closing the
- * card's sheet ends the attempt with nothing charged and nothing said; a card that could not be
- * saved says why, and Pay stays. A wallet that could not be listed opens no sheet at all: the
- * payment's sheet without the step would take a card it cannot keep.
+ * again by the tip. Whether a card is saved is known before the API is asked for the sheet
+ * (`checkWallet`: a wallet already listed with a card asks nothing; any other is listed first),
+ * since that call creates the payment and its PaymentIntent. With a card, the payment is the one
+ * above, unchanged. With none, the wallet's Add a card runs first (`useAddFirstCard`: its
+ * SetupIntent, its sheet, its default rule); the API is asked for the sheet only once Stripe has
+ * the card, and once the wallet has applied its rule the payment's sheet opens and lists the
+ * card. Closing the card's sheet ends the attempt with no payment created, nothing charged and
+ * nothing said; a card that could not be saved says why, and Pay stays. A wallet that could not
+ * be listed opens no sheet and asks for no payment: the payment's sheet without the step would
+ * take a card it cannot keep.
  */
 export function usePayQuote(requestId: string, quoteId: string) {
   const { t } = useTranslation();
@@ -204,23 +206,20 @@ export function usePayQuote(requestId: string, quoteId: string) {
         return answer.sheet;
       };
       try {
-        // Asked together: a customer with a saved card waits for the payment's answer, as before.
-        const walletAsked = checkWallet(queryClient, generation);
-        let sheet = take(await prepare());
-        if (!sheet) return;
-
-        const wallet = await walletAsked;
+        // Known before anything is asked of the payment: asking for it creates it (#565).
+        const wallet = await checkWallet(queryClient, generation);
         // The session ended meanwhile, as the wallet's read says it: its screens take over.
         if (wallet === "ended") return show(IDLE);
         if (wallet === "offline") return show({ busy: false, failure: "offline" });
         if (wallet === "failed") return show({ busy: false, failure: "walletUnknown" });
+        let asked: Promise<Prepared>;
         if (wallet === "empty") {
           // No card form is asked for once the card went away or another screen is in front (#801).
           if (!stillWanted()) return show(IDLE);
-          // Asked again, as the card took the customer a while and the API says what can be paid:
-          // once Stripe has the card, while the wallet applies its rule to it, so the customer
-          // waits for one answer less. Read after the wallet is done, so what it says of the
-          // payment comes after "Card saved". Not for a screen that left meanwhile (#801).
+          // The payment is asked for only once Stripe has the card: a card form that is closed, or
+          // a card that is not saved, leaves no payment behind. Asked while the wallet applies its
+          // rule to the card, so the customer waits for the slower of the two, not for both. Not
+          // for a screen that left meanwhile (#801).
           const next: { asked?: Promise<Prepared> } = {};
           const added = await addFirstCard({
             generation,
@@ -236,9 +235,13 @@ export function usePayQuote(requestId: string, quoteId: string) {
           }
           // Not saved (closed, or the card went away), or saved for a screen no longer in front.
           if (!next.asked) return show(IDLE);
-          sheet = take(await next.asked);
-          if (!sheet) return;
+          asked = next.asked;
+        } else {
+          asked = prepare(); // a saved card: the payment, as it was before the first card's step
         }
+        // Read once the wallet is done: what the API says of the payment comes after "Card saved".
+        const sheet = take(await asked);
+        if (!sheet) return;
 
         const total = formatMoney(sheet.customer_total_cents);
         const result = await openPaymentSheet(sheet, {
