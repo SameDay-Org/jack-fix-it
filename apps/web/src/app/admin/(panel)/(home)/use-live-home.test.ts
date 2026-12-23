@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const router = vi.hoisted(() => ({ refresh: vi.fn<() => void>() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
+import { homeRefreshMs } from "./config";
 import type { HomeAnswer } from "./home";
 import { answer, card, failed, item, NOW } from "./home-test-helpers";
 import { type Reading, useLiveHome } from "./use-live-home";
@@ -16,6 +17,8 @@ import { type Reading, useLiveHome } from "./use-live-home";
 const EVERY = 10_000;
 const SLOW = 60_000;
 const READING: Reading = { everyMs: EVERY, slowMs: SLOW, signInPath: "/admin/login" };
+/** How the board under test reads: READING unless a test says otherwise. */
+let reading = READING;
 
 /** A request the test holds until it answers it: what the reader sent, and its way out. */
 type Held = {
@@ -47,7 +50,7 @@ function pageAt(path: string): Response {
 }
 
 function Probe({ initial }: { initial: HomeAnswer | null }) {
-  const { answer: shown, arrivedAt } = useLiveHome(initial, READING);
+  const { answer: shown, arrivedAt } = useLiveHome(initial, reading);
   return createElement("p", { "data-arrived": arrivedAt }, shown ? shown.version : "no board");
 }
 
@@ -91,6 +94,7 @@ async function flap(times: number): Promise<void> {
 
 beforeEach(async () => {
   vi.useFakeTimers();
+  reading = READING;
   epoch += 3_600_000;
   held = [];
   fetchMock.mockImplementation(
@@ -111,6 +115,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await leave();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   fetchMock.mockReset();
   router.refresh.mockReset();
   vi.useRealTimers();
@@ -279,6 +284,31 @@ describe("the open board's reader (#778)", () => {
     expect(reads()).toBe(1);
     await advance(1);
     expect(reads()).toBe(2);
+  });
+
+  it("a slow interval set beyond what a timer holds: a read is not given up at once, and the next one waits (#844)", async () => {
+    // 30 days, typed to mean "almost never": a timer asked for that many ms fires at once
+    // (a browser's, and this test's), so the settings never hand the reader more than one holds.
+    vi.stubEnv("HOME_REFRESH_SECONDS", "10");
+    vi.stubEnv("HOME_REFRESH_MAX_SECONDS", "2592000");
+    reading = { ...READING, everyMs: homeRefreshMs("ok"), slowMs: homeRefreshMs("failed") };
+    await open();
+    await advance(EVERY);
+    expect(reads()).toBe(1);
+
+    // The read is still waited for a second on, and an hour on: its deadline is the slow
+    // interval, not now.
+    await advance(1_000);
+    expect(held[0]?.signal.aborted).toBe(false);
+    await advance(3_600_000);
+    expect(held[0]?.signal.aborted).toBe(false);
+    expect(reads()).toBe(1);
+
+    // It fails: the next read is a slow interval away, not at once and not within the day.
+    await failWith(new TypeError("fetch failed"));
+    await advance(86_400_000);
+    expect(reads()).toBe(1);
+    expect(shown()).toBe("v1");
   });
 
   it("with no board yet (the page's own read failed): reads 60 s later, and shows the board by itself", async () => {
