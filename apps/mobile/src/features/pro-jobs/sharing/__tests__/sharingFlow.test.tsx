@@ -75,6 +75,7 @@ const ON_THE_WAY = "/v1/pros/me/jobs/{job_id}/on-the-way";
 const LIST = "/v1/pros/me/jobs";
 /** On the way too, two hours after the first job. */
 const SECOND_JOB = jobN(7, { status: "on_the_way", scheduled_start_at: hoursFromNow(5) });
+const THIRD_JOB = jobN(8, { status: "on_the_way", scheduled_start_at: hoursFromNow(6) });
 
 const press = async (testID: string) => {
   await act(async () => {
@@ -495,6 +496,41 @@ describe("the job screen on the way", () => {
         ).toBe("polite");
       },
     );
+
+    it("with another job chosen too, the line says the stop is for both, and it is", async () => {
+      const task = await open(onTheWay(), "granted");
+      // Shared for another job first; this one then takes its place, and both stay chosen.
+      await act(() => shareJob(SECOND_JOB.id, 1));
+      await act(() => shareJob(JOB_ID, 1));
+      const line = await screen.findByTestId("pro-job-sharing-on-message");
+      expect(line.props.children).toBe(
+        "Sharing your location with Maria on the way. Stopping it here also stops it for your other job on the way.",
+      );
+
+      await press("pro-job-sharing-on-action");
+
+      await waitFor(() => expect(task.running).toBe(false));
+      expect(mayShare(JOB_ID)).toBe(false);
+      expect(mayShare(SECOND_JOB.id)).toBe(false);
+      expect(screen.getByTestId("pro-job-sharing-note-message").props.children).toBe(NOT_SHARED);
+    });
+
+    it("the sentence counts the other jobs, and goes once they have left the way", async () => {
+      await open(onTheWay(), "granted");
+      await act(() => shareJob(SECOND_JOB.id, 1));
+      await act(() => shareJob(THIRD_JOB.id, 1));
+      await act(() => shareJob(JOB_ID, 1));
+      const message = () => screen.getByTestId("pro-job-sharing-on-message").props.children;
+      await screen.findByTestId("pro-job-sharing-on");
+      expect(message()).toBe(
+        "Sharing your location with Maria on the way. Stopping it here also stops it for your other jobs on the way.",
+      );
+
+      await act(() => followJob({ ...THIRD_JOB, status: "cancelled" }));
+      expect(message()).toMatch(/your other job on the way\.$/);
+      await act(() => followJob({ ...SECOND_JOB, status: "in_progress" }));
+      expect(message()).toBe("Sharing your location with Maria on the way.");
+    });
 
     it("a job that ends while shared has no line left", async () => {
       await openShared();

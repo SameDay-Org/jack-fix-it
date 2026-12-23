@@ -1125,6 +1125,8 @@
         "message": "Your location isn't shared with {{name}} on the way.",
         "share": "Share location",
         "shared": "Sharing your location with {{name}} on the way.",
+        "others_one": "Stopping it here also stops it for your other job on the way.",
+        "others_other": "Stopping it here also stops it for your other jobs on the way.",
         "stop": "Stop sharing"
       },
       "notification": {

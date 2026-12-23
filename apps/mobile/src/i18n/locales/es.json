@@ -1125,6 +1125,8 @@
         "message": "Tu ubicación no se comparte con {{name}} mientras vas en camino.",
         "share": "Compartir ubicación",
         "shared": "Compartiendo tu ubicación con {{name}} mientras vas en camino.",
+        "others_one": "Si la detienes aquí, también se detiene para tu otro trabajo en camino.",
+        "others_other": "Si la detienes aquí, también se detiene para tus otros trabajos en camino.",
         "stop": "Dejar de compartir"
       },
       "notification": {

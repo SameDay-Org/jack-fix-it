@@ -14,6 +14,7 @@ import type { ProJob } from "../../phase";
 import {
   followJob,
   hasEnded,
+  otherChoices,
   mayShare,
   shareJob,
   SHARING_TASK,
@@ -530,6 +531,44 @@ describe("unshare: the pro stopped sharing (#841)", () => {
     await startSharing(JOB_ID, 1);
     expect(starts()).toBe(2);
     expect(task.running).toBe(false);
+  });
+
+  it("counts the other jobs whose choice a stop takes back: chosen, and still on the way", async () => {
+    await shareJob(OTHER_JOB, 1);
+    expect(otherChoices(OTHER_JOB)).toBe(0);
+    expect(otherChoices(JOB_ID)).toBe(1);
+
+    // The second one takes the first one's place in the task; both stay chosen.
+    await shareJob(JOB_ID, 1);
+    expect(sharedJobId()).toBe(JOB_ID);
+    expect(otherChoices(JOB_ID)).toBe(1);
+    expect(otherChoices(OTHER_JOB)).toBe(1);
+
+    // One that left the way has no choice left to take back.
+    await followJob(jobN(7, { status: "cancelled" }));
+    expect(otherChoices(JOB_ID)).toBe(0);
+
+    await unshare();
+    expect(otherChoices(OTHER_JOB)).toBe(0);
+  });
+
+  it("tells who listens when a job is chosen, even one that cannot start yet", async () => {
+    await shareJob(JOB_ID, 1);
+    // The phone's location goes off: the next choice starts nothing, and the first stays shared.
+    jest.mocked(Location.hasServicesEnabledAsync).mockResolvedValue(false);
+    const told = jest.fn();
+    const stopListening = subscribeSharing(told);
+
+    await shareJob(OTHER_JOB, 1);
+    expect(sharedJobId()).toBe(JOB_ID);
+    expect(starts()).toBe(1);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(otherChoices(JOB_ID)).toBe(1);
+
+    // The same choice again is no news.
+    await shareJob(OTHER_JOB, 1);
+    expect(told).toHaveBeenCalledTimes(1);
+    stopListening();
   });
 
   it("a stop while the start is still under way ends the task once it has started", async () => {

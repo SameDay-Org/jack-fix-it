@@ -53,13 +53,15 @@ function serially(step: () => Promise<void>): Promise<void> {
   return queue;
 }
 
+const tell = (): void => listeners.forEach((listener) => listener());
+
 function setShared(next: Shared | null): void {
   if (next === shared) return;
   shared = next;
-  listeners.forEach((listener) => listener());
+  tell();
 }
 
-/** Calls `listener` whenever the shared job changes; returns the unsubscribe. */
+/** Calls `listener` whenever the shared job or the pro's choices change; returns the unsubscribe. */
 export function subscribeSharing(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -85,10 +87,21 @@ export const mayShare = (jobId: string): boolean => chosen.has(jobId) && !ended.
 /** `jobId` left the way this session (or the API refused it): nothing can share it any more. */
 export const hasEnded = (jobId: string): boolean => ended.has(jobId);
 
+/**
+ * How many jobs besides `jobId` the pro chose to share this session that have not left the way.
+ * One task shares one job at a time and the next one takes its place by itself, so a stop
+ * (`unshare`) takes those choices back too: the job screen says so before the pro taps.
+ */
+export function otherChoices(jobId: string): number {
+  let others = 0;
+  for (const id of chosen) if (id !== jobId && !ended.has(id)) others += 1;
+  return others;
+}
+
 function endJob(jobId: string): void {
   if (ended.has(jobId)) return;
   ended.add(jobId);
-  listeners.forEach((listener) => listener());
+  tell();
 }
 
 const inRange = (value: number | null, max: number): number | null =>
@@ -217,7 +230,11 @@ export function startSharing(jobId: string, generation: number): Promise<void> {
 /** The pro chose to share `jobId` (this session only): it starts as `startSharing` allows. */
 export function shareJob(jobId: string, generation: number): Promise<void> {
   if (!sharingConfig.enabled || !isCurrentGeneration(generation)) return Promise.resolve();
-  chosen.add(jobId);
+  if (!chosen.has(jobId)) {
+    chosen.add(jobId);
+    // Told even when nothing starts (no permission yet): the line of the job shared now counts it.
+    tell();
+  }
   return startSharing(jobId, generation);
 }
 
