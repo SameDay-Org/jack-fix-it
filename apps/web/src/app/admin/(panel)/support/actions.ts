@@ -154,7 +154,9 @@ export async function sendReply(
   form: FormData,
 ): Promise<ReplyState> {
   const given = form.get("body");
-  const text = typeof given === "string" ? given : "";
+  // A form posts each line break as CRLF; the field, its counter and the API's paragraphs
+  // count one character for it, so the length is checked (and the key made) on LF.
+  const text = typeof given === "string" ? given.replace(/\r\n?/g, "\n") : "";
   const body = text.trim();
   const sentNonce = form.get("nonce");
   const nonce = typeof sentNonce === "string" && isUuid(sentNonce) ? sentNonce : randomUUID();
@@ -183,8 +185,9 @@ export async function sendReply(
     const error = replyErrorOf(failure);
     // No answer, or one that says nothing of the reply: it may have been stored all the same.
     // The thread is read again, so a reply that did go shows, and the same text sent again
-    // is that reply to the API (its key), not a second one.
-    if (error === "unavailable") revalidatePath(ticketHref(ticketId));
+    // is that reply to the API (its key), not a second one. Nobody left to answer (the
+    // account was just deleted): read again, the page then has no form and says why.
+    if (error === "unavailable" || error === "no_recipient") revalidatePath(ticketHref(ticketId));
     return refused(error);
   }
   // The page shows the thread and the ticket's status as the API has them now (an open

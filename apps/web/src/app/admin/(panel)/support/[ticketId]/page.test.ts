@@ -354,10 +354,17 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
     );
   });
 
-  it("draws a reply that looks like HTML as text", async () => {
+  it("draws a reply that looks like HTML as text, and so its writer's name", async () => {
     api(() =>
       Response.json(
-        ticket({ replies: [reply({ body: '<img src=x onerror="alert(1)"><b>bold</b> & more' })] }),
+        ticket({
+          replies: [
+            reply({
+              body: '<img src=x onerror="alert(1)"><b>bold</b> & more',
+              staff_first_name: '<i onmouseover="x()">Sam</i>',
+            }),
+          ],
+        }),
       ),
     );
 
@@ -365,9 +372,11 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
 
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<b>bold</b>");
+    expect(html).not.toContain("<i onmouseover");
     expect(html).toContain(
       "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&lt;b&gt;bold&lt;/b&gt; &amp; more",
     );
+    expect(html).toContain("&lt;i onmouseover=&quot;x()&quot;&gt;Sam&lt;/i&gt;");
   });
 
   it("says what became of each reply's email, and offers Try again only where it can work", async () => {

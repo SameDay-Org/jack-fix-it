@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, Component, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -118,6 +118,11 @@ describe("the reply form (#776)", () => {
       "Sent by email to the account's email.",
       `0 / ${REPLY_MAX_LENGTH} characters`,
     ]);
+    // So does the button: it says what sending does.
+    const button = send().getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(button)?.textContent).toBe(
+      "Sent by email to the account's email.",
+    );
 
     await type("Hello");
     expect(count()).toBe(`5 / ${REPLY_MAX_LENGTH} characters`);
@@ -147,8 +152,10 @@ describe("the reply form (#776)", () => {
     expect(ticketId).toBe(TICKET_ID);
     expect(form?.get("body")).toBe("We fixed it.");
     expect(form?.get("nonce")).toBe(NONCE);
-    // While it goes: said, and a second click sends nothing more.
+    // While it goes: said, the field is not edited (the answer clears it), and a second click
+    // sends nothing more.
     expect(said()).toBe("Sending…");
+    expect(field().readOnly).toBe(true);
     expect(send().getAttribute("aria-disabled")).toBe("true");
     expect(send().disabled).toBe(false);
     await click();
@@ -156,6 +163,7 @@ describe("the reply form (#776)", () => {
 
     await answer({ sent: 1, email: "sent", nonce: NEXT });
     expect(field().value).toBe("");
+    expect(field().readOnly).toBe(false);
     expect(count()).toBe(`0 / ${REPLY_MAX_LENGTH} characters`);
     expect(said()).toBe("DONE:sent");
     expect(alert()).toBeNull();
@@ -183,6 +191,66 @@ describe("the reply form (#776)", () => {
     expect(sendReply).toHaveBeenCalledTimes(2);
     expect(sendReply.mock.calls[1]?.[2].get("nonce")).toBe(NONCE);
     expect(sendReply.mock.calls[1]?.[2].get("body")).toBe("We fixed it.");
+    // While it goes the old refusal is not shown, so the same one again is said again.
+    expect(alert()).toBeNull();
+    await answer({ error: "staff_limit", text: "We fixed it." });
+    expect(alert()).toBe("ERROR:staff_limit");
+  });
+
+  it("keeps the text when the browser cannot reach the server, and sends it again as the same reply", async () => {
+    // React reports the error it hands to the form's boundary; the test need not print it.
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await mount();
+    // A first reply goes: the next one has a nonce of its own.
+    await type("First.");
+    await click();
+    await answer({ sent: 1, email: "sent", nonce: NEXT });
+
+    sendReply.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    await type("We fixed it.");
+    await click();
+
+    expect(field().value).toBe("We fixed it.");
+    expect(alert()).toBe("ERROR:unavailable");
+    expect(field().readOnly).toBe(false);
+    expect(nonce()).toBe(NEXT);
+
+    await click();
+    expect(sendReply).toHaveBeenCalledTimes(3);
+    expect(sendReply.mock.calls[2]?.[2].get("body")).toBe("We fixed it.");
+    expect(sendReply.mock.calls[2]?.[2].get("nonce")).toBe(NEXT);
+    quiet.mockRestore();
+  });
+
+  it("lets an error of the form's own drawing reach the panel's error page", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // The panel's error page, as far as the form can tell.
+    class Panel extends Component<{ children: ReactNode }, { failed: boolean }> {
+      override state = { failed: false };
+      static getDerivedStateFromError() {
+        return { failed: true };
+      }
+      override render() {
+        return this.state.failed ? createElement("p", null, "PANEL ERROR") : this.props.children;
+      }
+    }
+    await act(async () =>
+      root.render(
+        createElement(
+          Panel,
+          null,
+          createElement(ReplyForm, {
+            ticketId: TICKET_ID,
+            nonce: NONCE,
+            text: null as unknown as ReplyFormText,
+          }),
+        ),
+      ),
+    );
+
+    expect(container.textContent).toBe("PANEL ERROR");
+    expect(field()).toBeNull();
+    quiet.mockRestore();
   });
 
   it.each(ERRORS)("has a message of its own for %s", async (error) => {

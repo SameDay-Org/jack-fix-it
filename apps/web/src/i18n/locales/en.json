@@ -815,7 +815,6 @@
         "closed": "Closed",
         "job": "Job",
         "app": "App",
-        "message": "Message",
         "notFound": "This ticket doesn't exist.",
         "loadError": "We couldn't load this ticket. Try again in a moment.",
         "statusLabel": "Status",

@@ -64,7 +64,8 @@ export function Resend({
           {pending ? text.sending : state.email === "failed" ? text.stillFailed : ""}
         </p>
       </div>
-      {state.error ? (
+      {/* Not while a new try is on its way: the same refusal again is then said again. */}
+      {state.error && !pending ? (
         <p role="alert" className="text-sm font-semibold text-danger">
           {text.errors[state.error]}
         </p>

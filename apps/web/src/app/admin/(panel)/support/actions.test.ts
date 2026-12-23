@@ -288,9 +288,10 @@ describe("sendReply (#776)", () => {
       // The same nonce: the same text sent again is the same reply to the API.
       expect(state).toEqual({ error, sent: 1, email: null, nonce: NONCE, text: "  as typed " });
       // A refusal that says why stored nothing. One that does not may have stored the reply:
-      // the thread is read again (not the list: nothing is known to have changed).
+      // the thread is read again (not the list: nothing is known to have changed). So is it
+      // when nobody is left to answer: the page then has no form and says why.
       expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(
-        error === "unavailable" ? [`/admin/support/${TICKET_ID}`] : [],
+        error === "unavailable" || error === "no_recipient" ? [`/admin/support/${TICKET_ID}`] : [],
       );
     },
   );
@@ -333,6 +334,18 @@ describe("sendReply (#776)", () => {
     expect(state.error).toBeNull();
     const [request] = requestsTo(fetchMock.mock.calls, REPLIES);
     expect(JSON.parse(String(request?.init?.body)).body).toHaveLength(REPLY_MAX_LENGTH);
+  });
+
+  it("counts each line break once, as the field does, though the form posts it as CRLF", async () => {
+    replyApi(() => stored());
+    const typed = Array.from({ length: 20 }, () => "x".repeat(99)).join("\n");
+    expect(typed).toHaveLength(REPLY_MAX_LENGTH - 1);
+
+    const state = await sendReply(TICKET_ID, START, replyForm(typed.replaceAll("\n", "\r\n")));
+
+    expect(state.error).toBeNull();
+    const [request] = requestsTo(fetchMock.mock.calls, REPLIES);
+    expect(JSON.parse(String(request?.init?.body)).body).toBe(typed);
   });
 
   it.each([["not-a-uuid"], [null]])(

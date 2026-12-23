@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, useState } from "react";
+import { Component, type ReactNode, useActionState, useEffect, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/input";
@@ -27,33 +27,102 @@ export type ReplyFormText = {
 const FIELD =
   "field-sizing-content max-h-[calc(6lh+1.625rem)] min-h-[calc(2lh+1.625rem)] w-full resize-none rounded-md border border-gray-500/30 bg-white px-4 py-3 text-base text-navy-900 outline-none focus-visible:border-green-700 focus-visible:ring-2 focus-visible:ring-green-700/30 aria-invalid:border-danger";
 
+type ReplyFormProps = {
+  ticketId: string;
+  /** Made by the page for this form: with the text it is the reply's Idempotency-Key. */
+  nonce: string;
+  text: ReplyFormText;
+};
+
+/** What the form holds, kept for the form drawn again after a failure. */
+type Kept = { text: string; nonce: string };
+
+type KeepReplyProps = {
+  children: (kept: Kept | null, keep: (kept: Kept) => void, ready: () => void) => ReactNode;
+};
+
+/**
+ * Keeps a reply's text when the browser could not hand it to the server: the staff member's
+ * own connection dropped, or a new deploy no longer knows the page's action. The action's
+ * promise is then rejected and React throws it to the nearest error boundary, which would be
+ * the panel's error page, and the text typed would be gone. This one draws the form again with
+ * that text, its nonce (the same text sent again is the same reply to the API) and the
+ * message that the server could not be reached. An error while the form first draws is no
+ * action's: it goes on to the panel's error page, as before.
+ */
+class KeepReply extends Component<KeepReplyProps, { error: unknown }> {
+  override state: { error: unknown } = { error: null };
+  private kept: Kept | null = null;
+  private latest: Kept | null = null;
+  private up = false;
+  private handled: unknown = null;
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+
+  private readonly keep = (kept: Kept) => {
+    this.latest = kept;
+  };
+
+  private readonly ready = () => {
+    this.up = true;
+  };
+
+  override render() {
+    const { error } = this.state;
+    if (error !== null && error !== this.handled) {
+      if (!this.up) throw error;
+      this.handled = error;
+      this.kept = this.latest;
+      this.up = false;
+    }
+    return this.props.children(this.kept, this.keep, this.ready);
+  }
+}
+
 /**
  * The reply to a ticket (#776): a text of up to REPLY_MAX_LENGTH characters that goes by email
  * to the person who wrote it, through the server action. The field grows with its text up to
  * six lines and counts what is left. The button is never `disabled` (it keeps the keyboard's
  * focus, as the status control does): blank or while sending, a click sends nothing. A reply
- * that was not stored keeps its text and says why; one that was clears the field, and the page
- * reads the ticket again, so the thread shows it with no full reload.
+ * that was not stored keeps its text and says why, even when the browser could not reach the
+ * server at all (`KeepReply`); one that was clears the field, and the page reads the ticket
+ * again, so the thread shows it with no full reload.
  */
-export function ReplyForm({
+export function ReplyForm(props: ReplyFormProps) {
+  return (
+    <KeepReply>
+      {(kept, keep, ready) => <ReplyFields {...props} kept={kept} keep={keep} ready={ready} />}
+    </KeepReply>
+  );
+}
+
+function ReplyFields({
   ticketId,
   nonce,
   text,
-}: {
-  ticketId: string;
-  /** Made by the page for this form: with the text it is the reply's Idempotency-Key. */
-  nonce: string;
-  text: ReplyFormText;
+  kept,
+  keep,
+  ready,
+}: ReplyFormProps & {
+  kept: Kept | null;
+  keep: (kept: Kept) => void;
+  ready: () => void;
 }) {
   const id = useId();
   const [state, action, pending] = useActionState(sendReply.bind(null, ticketId), {
-    error: null,
+    error: kept ? "unavailable" : null,
     sent: 0,
     email: null,
-    nonce,
-    text: "",
+    nonce: kept?.nonce ?? nonce,
+    text: kept?.text ?? "",
   } satisfies ReplyState);
   const [body, setBody] = useState(state.text);
+  useEffect(ready, [ready]);
+  useEffect(() => {
+    keep({ text: body, nonce: state.nonce });
+  }, [keep, body, state.nonce]);
   // Each reply stored clears the field (a state that follows the action's answer).
   const [cleared, setCleared] = useState(state.sent);
   if (state.sent !== cleared) {
@@ -61,7 +130,8 @@ export function ReplyForm({
     setBody("");
   }
   const idle = pending || body.trim() === "";
-  const error = state.error ? text.errors[state.error] : null;
+  // Not while a new try is on its way: the same refusal again is then said again.
+  const error = state.error && !pending ? text.errors[state.error] : null;
 
   return (
     <form action={action} className="flex flex-col gap-3">
@@ -74,6 +144,7 @@ export function ReplyForm({
           required
           rows={2}
           maxLength={REPLY_MAX_LENGTH}
+          readOnly={pending}
           value={body}
           onChange={(event) => setBody(event.target.value)}
           aria-invalid={error ? true : undefined}
@@ -96,6 +167,7 @@ export function ReplyForm({
         <Button
           type="submit"
           aria-disabled={idle ? true : undefined}
+          aria-describedby={`${id}-to`}
           onClick={idle ? (event) => event.preventDefault() : undefined}
           className={idle ? "cursor-default opacity-60 max-md:h-12" : "max-md:h-12"}
         >

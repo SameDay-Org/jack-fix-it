@@ -108,6 +108,19 @@ describe("a reply that was not delivered (#776)", () => {
     expect(alert()).toBeNull();
   });
 
+  it("says the same refusal again after another try, not only once", async () => {
+    await click();
+    await answer({ error: "unavailable", email: null });
+    expect(alert()).not.toBeNull();
+    const first = alert();
+
+    await click();
+    // While the new try goes the old refusal is not shown, so the same one is said again.
+    expect(alert()).toBeNull();
+    await answer({ error: "unavailable", email: null });
+    expect(alert()).toBe(first);
+  });
+
   it.each(ERRORS)(
     "says why it was refused (%s), and offers no try that cannot work",
     async (error) => {
