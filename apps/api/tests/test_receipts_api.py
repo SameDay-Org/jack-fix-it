@@ -20,6 +20,7 @@ from app.modules.jobs.models import Job, JobStatus
 from app.modules.payments.models import Payment, Refund, RefundStatus
 from app.modules.tips.models import Tip, TipChoice, TipStatus
 from tests.conftest import make_settings
+from tests.helpers import mentions_number
 from tests.job_world import (
     CUSTOMER_EMAIL,
     CUSTOMER_PHONE,
@@ -168,8 +169,11 @@ async def test_the_receipt_is_built_from_the_frozen_rows(
     }
     # Never the platform's fee, the pro's payout or a Stripe id.
     assert not any(word in name for name in field_names(body) for word in INTERNAL_WORDS)
-    for leak in (str(FEE), str(PAYOUT), "pi_probe68", LINE2, CUSTOMER_EMAIL, CUSTOMER_PHONE):
+    for leak in ("pi_probe68", LINE2, CUSTOMER_EMAIL, CUSTOMER_PHONE):
         assert leak not in response.text, leak
+    # The amounts as numbers of their own: an id in the receipt can spell 3000 (#815).
+    for amount in (FEE, PAYOUT):
+        assert not mentions_number(response.text, amount), amount
 
 
 async def test_a_tax_of_0_has_no_line(
