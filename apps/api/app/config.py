@@ -69,6 +69,10 @@ RAILWAY_MARKERS: Final = (
 )
 
 
+# The environments that skip the deployed checks (the others are `staging` and `production`).
+_NON_PRODUCTION_ENVS: Final = ("development", "test")
+
+
 def running_on_railway() -> bool:
     """Whether the process environment says this is a Railway deployment (read at call time)."""
     return any(os.environ.get(name, "").strip() for name in RAILWAY_MARKERS)
@@ -271,6 +275,9 @@ class Settings(BaseSettings):
     )
 
     app_env: AppEnv = "development"
+    # On Railway APP_ENV must be staging or production (#812, #824): this lets a scratch
+    # environment run as development or test on purpose. Unset everywhere that matters.
+    allow_non_production_env_on_railway: bool = False
     log_level: LogLevel = "INFO"
     # "::" listens on IPv6 and IPv4; Railway's private network is reached over IPv6.
     host: str = "::"
@@ -845,6 +852,9 @@ class Settings(BaseSettings):
     # Live support chat (#734): messages one user may send in one chat per window.
     support_chat_message_rate_limit: int = Field(default=20, gt=0)
     support_chat_message_rate_window_seconds: int = Field(default=60, gt=0)
+    # Live support chat (#736): messages one staff member may send in one chat per window.
+    support_chat_staff_message_rate_limit: int = Field(default=30, gt=0)
+    support_chat_staff_message_rate_window_seconds: int = Field(default=60, gt=0)
     # The public support form (#643): tickets per visitor address, and per email, per window.
     # Both fail closed (#714): when Redis cannot count, the form answers 503 and stores nothing.
     support_public_ticket_limit: int = Field(default=5, gt=0)
@@ -860,10 +870,16 @@ class Settings(BaseSettings):
     # sends per rolling day. Each reply is a real email on the free Resend plan's account.
     support_reply_to: str = Field(default="support@johngotit.com", min_length=3, max_length=254)
     support_reply_max_per_ticket: int = Field(default=20, gt=0)
-    # One staff member's share of the day's replies, kept BELOW the cap on all staff together
-    # (`support_reply_daily_cap`, 30): one member, or a stolen staff session, cannot spend the
-    # whole day's cap and block the others. Raise both with the paid Resend plan (#823).
+    # The most reply EMAILS one staff member sends per rolling day: a first send and every resend
+    # each count one (#829), counted from the audit log. Startup refuses a limit above the cap on
+    # all staff together (`support_reply_daily_cap`, 30). Under it, one member (or a stolen staff
+    # session) can use at most their own limit of the day's cap, so the others keep the rest;
+    # several members together can still reach the cap. Raise both with the paid Resend plan.
     support_reply_daily_limit_per_staff: int = Field(default=10, gt=0)
+    # The most provider attempts ONE reply gets, the first send included (#829): a resend after a
+    # certain refusal, or a confirmed one after an unknown outcome, is one more. Past it the answer
+    # is a 409 `reply_attempt_limit`: write a new reply instead.
+    support_reply_max_attempts: int = Field(default=3, gt=0)
     # The most reply EMAILS, ALL staff together, per rolling day (#818): a first send and every new
     # attempt (a resend, a confirmed resend) each count one; past it the answer is a 429
     # `support_reply_daily_cap` and no email goes. The free Resend plan sends 100 a day in all,
@@ -964,17 +980,28 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _app_env_is_set_on_railway(self) -> Self:
-        """A Railway deployment must NAME its environment (#812). An absent APP_ENV is
-        `development`, which skips every "required in staging and production" check (the JWT
-        secret, storage, Twilio, Stripe, the client-IP allowlist...), so a service that lost the
-        variable would start quietly with development defaults. A misspelled value is already an
-        error (the field is a Literal). Runs for every process that builds Settings: the api, the
-        worker, alembic and the scripts. A machine with none of Railway's variables (a developer's,
-        CI) keeps the `development` default. First of the validators, so this is the error shown."""
-        if running_on_railway() and "app_env" not in self.model_fields_set:
+        """A Railway deployment must NAME a deployed environment (#812, #824). An absent APP_ENV
+        is `development`, and an explicit `development` or `test` is the same: both skip every
+        "required in staging and production" check (the JWT secret, storage, Twilio, email,
+        Stripe, the rate-limit, web and refresh keys, the chat key, the location Redis...) and run
+        the webhooks in non-live mode. So on Railway APP_ENV must be set, and must be `staging`
+        or `production`, unless ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY is true (a scratch
+        environment, on purpose). A misspelled value is already an error (the field is a
+        Literal). Runs for every process that builds Settings: the api, the worker, alembic and
+        the scripts. A machine with none of Railway's variables (a developer's, CI) keeps the
+        `development` default. First of the validators, so this is the error shown."""
+        if not running_on_railway():
+            return self
+        if "app_env" not in self.model_fields_set:
             raise ValueError(
                 "APP_ENV must be set on a Railway deployment (staging or production): "
                 "without it the process runs as development and skips the checks they require"
+            )
+        if self.app_env in _NON_PRODUCTION_ENVS and not self.allow_non_production_env_on_railway:
+            raise ValueError(
+                "APP_ENV must be staging or production on a Railway deployment: development "
+                "and test skip the checks they require. Set ALLOW_NON_PRODUCTION_ENV_ON_RAILWAY="
+                "true only for a scratch environment"
             )
         return self
 
@@ -1028,6 +1055,16 @@ class Settings(BaseSettings):
                 "FORWARDED_ALLOW_IPS must list the proxy's addresses, not every address, "
                 "when CLIENT_IP_HEADER is set and the deployment is staging, production or "
                 f"on Railway (APP_ENV is {self.app_env})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _a_staff_limit_is_within_the_daily_cap(self) -> Self:
+        """One member's limit above the cap on all staff together would let them spend the whole
+        day's cap alone (#829). Names the settings, never a value."""
+        if self.support_reply_daily_limit_per_staff > self.support_reply_daily_cap:
+            raise ValueError(
+                "SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF must not be above SUPPORT_REPLY_DAILY_CAP"
             )
         return self
 

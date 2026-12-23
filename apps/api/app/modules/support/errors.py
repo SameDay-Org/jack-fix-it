@@ -83,6 +83,14 @@ class ReplyUnconfirmedError(ConflictError):
     )
 
 
+class ReplyAttemptLimitError(ConflictError):
+    """The reply has had its most provider attempts (#829): SUPPORT_REPLY_MAX_ATTEMPTS, the first
+    send included. Nothing is sent; a new reply is the way on."""
+
+    code = "reply_attempt_limit"
+    message = "This reply has been sent as many times as it is allowed. Write a new reply."
+
+
 class ReplyIdempotencyKeyReusedError(ConflictError):
     """The staff member's Idempotency-Key already wrote a reply from another text or on another
     ticket (#775). Keys are per staff member."""

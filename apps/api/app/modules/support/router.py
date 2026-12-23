@@ -369,7 +369,9 @@ _REPLY_ERRORS: dict[int | str, dict[str, Any]] = {
         "idempotency_key_reused: the Idempotency-Key already wrote a reply from another text "
         "or on another ticket."
     ),
-    # (reply_sending is a resend's: its email is in flight or its outcome is not known.)
+    # (reply_sending, reply_unconfirmed, reply_already_sent and reply_attempt_limit are a
+    # resend's: the email is in flight, its outcome is not known, it went out, or the reply has
+    # had its most attempts.)
     status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
         "validation_error: a body empty, blank or longer than "
         f"{MESSAGE_MAX_LENGTH} characters, another field, an Idempotency-Key or a ticket_id "
@@ -377,8 +379,9 @@ _REPLY_ERRORS: dict[int | str, dict[str, Any]] = {
     ),
     status.HTTP_429_TOO_MANY_REQUESTS: _error(
         "ticket_reply_limit: the ticket has its most replies; staff_reply_limit: the staff "
-        "member sent their most replies today; support_reply_daily_cap: all staff together sent "
-        "their most reply emails today (a resend counts)."
+        "member sent their most reply emails today (a resend counts); "
+        "support_reply_daily_cap: all staff together sent their most reply emails today (a "
+        "resend counts)."
     ),
 }
 ReplyIdempotencyKey = Annotated[

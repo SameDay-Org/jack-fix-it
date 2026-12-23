@@ -28,8 +28,10 @@ import threading
 from collections.abc import Callable, Coroutine
 from typing import Any, Final, TextIO
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import Settings, get_settings
 from app.db_errors import summary_of
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import REASON_MAX_LENGTH, Operator, OperatorNotAdminError
@@ -42,6 +44,26 @@ NOT_AN_ADMIN = (
 INTERRUPTED: Final = 130  # the shell's 128 + SIGINT
 
 logger = logging.getLogger(__name__)
+
+
+class SettingsInvalidError(Exception):
+    """The script's settings did not load (#824): a variable is missing or invalid, or APP_ENV is
+    refused (on Railway it must be staging or production). Nothing ran: no database or Stripe
+    call was made. `fields` are the names of the invalid settings, never a value."""
+
+    def __init__(self, fields: tuple[str, ...]) -> None:
+        super().__init__("settings invalid")
+        self.fields = fields
+
+
+def load_settings() -> Settings:
+    """`get_settings()`, a failure of which is a SettingsInvalidError that `report_failure` prints
+    as what it is, not as a run that failed and needs its entity checked."""
+    try:
+        return get_settings()
+    except ValidationError as error:
+        names = {".".join(str(part) for part in item["loc"]) for item in error.errors()}
+        raise SettingsInvalidError(tuple(sorted(name for name in names if name))) from None
 
 
 def _reason(raw: str) -> str | None:
@@ -84,6 +106,18 @@ def report_failure(error: BaseException, out: TextIO, *, entity: str) -> None:
     error's class alone. Never its message, statement, parameters or traceback. The change and
     its audit row commit together or not at all, and a failure while committing leaves no way
     to tell which: the operator checks the `entity` before running again."""
+    if isinstance(error, SettingsInvalidError):
+        logger.error(
+            "staff_script_settings_invalid", extra={"entity": entity, "fields": list(error.fields)}
+        )
+        named = f" Invalid: {', '.join(error.fields)}." if error.fields else ""
+        print(
+            "Error: the settings did not load, so nothing ran: no database or Stripe call was "
+            "made and nothing changed. Check the environment variables of this service, APP_ENV "
+            f"first (on Railway it must be staging or production).{named}",
+            file=out,
+        )
+        return
     summary = summary_of(error)
     fields = summary.as_extra() if summary is not None else {"error_class": type(error).__name__}
     logger.error("staff_script_failed", extra={"entity": entity, **fields})
