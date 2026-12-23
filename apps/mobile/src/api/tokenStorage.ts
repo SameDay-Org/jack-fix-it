@@ -23,6 +23,13 @@ const SESSION_GENERATION_KEY = "jackfixit.session.generation";
 // A logout asked for on this device that has not ended its session yet (#768): the generation of
 // that session, so the next start ends it. No token copy.
 const SIGN_OUT_INTENT_KEY = "jackfixit.session.signOutIntent";
+// Refresh tokens the device let go of whose server sessions are not revoked yet (#804): each goes
+// on the list before it leaves the device, and comes off once the server answers its revoke. A
+// start sends what is left. As secret as the token: never logged.
+const REVOCATIONS_KEY = "jackfixit.session.pendingRevocations";
+// The newest entries kept, so the list stays well under the keychain's size for one entry. An
+// older one is a session left to the server's own expiry, as before #804.
+const MAX_REVOCATIONS = 20;
 const WRITE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
@@ -45,9 +52,49 @@ function serialized<T>(operation: () => Promise<T>): Promise<T> {
 // sign-in is not on screen, so a logout asked meanwhile is the previous session's.
 let storedSignIns = 0;
 
+// The generation of the session this process committed last, until it records a sign-out intent
+// (#804, #798 review). While that session is the stored one, an intent the store cannot read
+// names no stored session: an intent for it could only have been recorded here, after the
+// commit, so the one on the device is older (the commit deleted it, or tried to).
+let committedHere: string | null = null;
+
 /** A session generation: unique per sign-in on this device. An id, not a secret. */
 const newGeneration = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+/** The revoke list as stored; an entry that cannot be read or parsed counts as empty. */
+async function readRevocations(): Promise<string[]> {
+  try {
+    const parsed: unknown = JSON.parse((await SecureStore.getItemAsync(REVOCATIONS_KEY)) ?? "[]");
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string" && item !== "")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Puts `token` on the revoke list, inside a queued step. Best effort: never throws. */
+async function keepToRevoke(token: string): Promise<void> {
+  const tokens = await readRevocations();
+  if (tokens.includes(token)) return;
+  const kept = [...tokens, token].slice(-MAX_REVOCATIONS);
+  await SecureStore.setItemAsync(REVOCATIONS_KEY, JSON.stringify(kept), WRITE_OPTIONS).catch(
+    () => undefined,
+  );
+}
+
+/** Takes `token` off the revoke list, inside a queued step. Best effort: never throws. */
+async function dropFromRevocations(token: string): Promise<void> {
+  const tokens = await readRevocations();
+  if (!tokens.includes(token)) return;
+  const kept = tokens.filter((item) => item !== token);
+  await (
+    kept.length > 0
+      ? SecureStore.setItemAsync(REVOCATIONS_KEY, JSON.stringify(kept), WRITE_OPTIONS)
+      : SecureStore.deleteItemAsync(REVOCATIONS_KEY)
+  ).catch(() => undefined);
+}
 
 /** What `take` removed: the token for a best-effort server revoke, and whether the delete worked. */
 export type TakenToken = { token: string | null; deleted: boolean };
@@ -65,7 +112,8 @@ export const refreshTokenStorage = {
    * fails or is cut off at any step never leaves the earlier token without its intent. A failed
    * commit rejects and takes the new token off the device, best effort. `replaced` hears the token
    * the new one overwrote, as soon as it is overwritten (#804): that session has no copy left on
-   * the device, whatever becomes of the new one.
+   * the device, whatever becomes of the new one. It is on the revoke list before the overwrite,
+   * and off it again if the overwrite fails.
    */
   write: (
     token: string,
@@ -75,18 +123,27 @@ export const refreshTokenStorage = {
   ): Promise<boolean> =>
     serialized(async () => {
       if (!stillWanted()) return false;
-      const previous = replaced
+      const read = replaced
         ? await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null)
         : null;
-      await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
-      if (previous !== null && previous !== token) replaced?.(previous);
-      if (!newSession) return true;
+      const previous = read !== token ? read : null;
+      if (previous !== null) await keepToRevoke(previous);
       try {
-        await SecureStore.setItemAsync(SESSION_GENERATION_KEY, newGeneration(), WRITE_OPTIONS);
+        await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
+      } catch (error) {
+        if (previous !== null) await dropFromRevocations(previous);
+        throw error;
+      }
+      if (previous !== null) replaced?.(previous);
+      if (!newSession) return true;
+      const generation = newGeneration();
+      try {
+        await SecureStore.setItemAsync(SESSION_GENERATION_KEY, generation, WRITE_OPTIONS);
       } catch (error) {
         await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY).catch(() => undefined);
         throw error;
       }
+      committedHere = generation;
       await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined);
       storedSignIns += 1;
       return true;
@@ -97,28 +154,46 @@ export const refreshTokenStorage = {
   /**
    * Takes `token` off the device if it is still the stored one, in one queued step (#804): what a
    * refused sign-in stored is gone before the refusal is answered, and a newer session's token is
-   * left alone. Never throws: a failed read or delete leaves the token to the server's revoke.
+   * left alone. On the revoke list before the delete. Never throws: a failed read or delete leaves
+   * the token to the server's revoke.
    */
   discard: (token: string): Promise<void> =>
     serialized(async () => {
       if ((await SecureStore.getItemAsync(REFRESH_TOKEN_KEY)) === token) {
+        await keepToRevoke(token);
         await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
       }
     }).catch(() => undefined),
 
   /**
-   * Reads the entry and deletes it in one queued step, so nothing reads it in between. Neither
-   * failure throws: the token still comes back for the revoke, and `deleted` says what happened.
+   * Reads the entry and deletes it in one queued step, so nothing reads it in between. The token
+   * is on the revoke list before the delete (#804). Neither failure throws: the token still comes
+   * back for the revoke, and `deleted` says what happened.
    */
   take: (): Promise<TakenToken> =>
     serialized(async () => {
       const token = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null);
+      if (token !== null) await keepToRevoke(token);
       const deleted = await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY).then(
         () => true,
         () => false,
       );
       return { token, deleted };
     }),
+};
+
+/**
+ * Refresh tokens whose server sessions are to be revoked (#804): a session the device let go of
+ * stays live on the server until its revoke is answered, across a kill. Nothing here is logged,
+ * and nothing throws: a list that cannot be written or read only means a session left to the
+ * server's expiry, as before.
+ */
+export const revocationStorage = {
+  read: (): Promise<string[]> => serialized(readRevocations).catch(() => []),
+  add: (token: string): Promise<void> =>
+    serialized(() => keepToRevoke(token)).catch(() => undefined),
+  remove: (token: string): Promise<void> =>
+    serialized(() => dropFromRevocations(token)).catch(() => undefined),
 };
 
 /** What a start finds of a logout asked for earlier (#768). */
@@ -141,6 +216,7 @@ export const signOutIntentStorage = {
     const askedAfter = storedSignIns;
     return serialized(async () => {
       if (storedSignIns !== askedAfter) return false;
+      committedHere = null;
       let current = await SecureStore.getItemAsync(SESSION_GENERATION_KEY);
       if (current === null) {
         current = newGeneration();
@@ -154,7 +230,9 @@ export const signOutIntentStorage = {
   /**
    * "pending" when the intent names the stored session. One that names another generation is no
    * intent: a later sign-in committed and could not delete it. It goes now, best effort.
-   * "unreadable" when the store cannot be read: the caller must not take it for no intent.
+   * "unreadable" when the store cannot be read: the caller must not take it for no intent. Unless
+   * the stored session is the one this process committed, with no intent recorded here since
+   * (#804, #798 review): then none can name it.
    */
   read: (): Promise<SignOutIntent> =>
     serialized(async () => {
@@ -165,7 +243,8 @@ export const signOutIntentStorage = {
         if (intent === null) return "none";
         current = await SecureStore.getItemAsync(SESSION_GENERATION_KEY);
       } catch {
-        return "unreadable";
+        const stored = await SecureStore.getItemAsync(SESSION_GENERATION_KEY).catch(() => null);
+        return committedHere !== null && stored === committedHere ? "none" : "unreadable";
       }
       if (intent === current) return "pending";
       await SecureStore.deleteItemAsync(SIGN_OUT_INTENT_KEY).catch(() => undefined);

@@ -9,6 +9,7 @@ import { sendRequest, type PostBody } from "./http";
 import {
   onboardingMarkerStorage,
   refreshTokenStorage,
+  revocationStorage,
   signOutIntentStorage,
   type TakenToken,
 } from "./tokenStorage";
@@ -191,13 +192,24 @@ function forgetSessionData(): void {
   if (failures.length > 0) throw failures[0];
 }
 
-/** Starts a sign-out: new generation, barrier up, memory and cache cleared. Synchronous on purpose. */
-function beginSignOut(): number {
+/** A forgetter's failure, kept to be thrown once the sign-out has ended the session. */
+type Unforgotten = { error: unknown } | null;
+
+/**
+ * Starts a sign-out: new generation, barrier up, memory and cache cleared. Synchronous on purpose.
+ * Never throws: a forgetter that fails does not keep the session (#804, #799 review). Its failure
+ * comes back, for the caller to throw once the token is off the device and revoked.
+ */
+function beginSignOut(): { startedIn: number; unforgotten: Unforgotten } {
   const startedIn = nextGeneration();
   signingOut = startedIn;
   sessionStore.setState((state) => ({ ...SIGNED_OUT, cleanupPending: state.cleanupPending }));
-  forgetSessionData();
-  return startedIn;
+  try {
+    forgetSessionData();
+    return { startedIn, unforgotten: null };
+  } catch (error) {
+    return { startedIn, unforgotten: { error } };
+  }
 }
 
 /**
@@ -317,15 +329,43 @@ async function applyAuth(
   return true;
 }
 
-/** Asks the server to revoke a token family. Best effort: the device forgets it either way. */
+/**
+ * Asks the server to revoke a token family. Best effort: the device forgets it either way. Durable
+ * (#804): the token is on the revoke list until the server answers, so a revoke that fails or is
+ * cut off by a kill is sent again by the next start. A token the device let go of is on the list
+ * already (taken, discarded or overwritten in the same step); one it never stored is put there in
+ * the store's queue, while the request goes out at once: a revoke never waits for storage work
+ * ahead of it, and its removal is queued after its add.
+ */
 async function revokeRemote(refreshToken: string): Promise<void> {
+  void revocationStorage.add(refreshToken);
+  await sendRevoke(refreshToken);
+}
+
+/**
+ * One revoke. Its token leaves the list once the server answered for good, in the store's queue:
+ * the answer is not held behind storage work either. Never rejects.
+ */
+async function sendRevoke(refreshToken: string): Promise<void> {
   try {
     await sendRequest<undefined>("POST", "/v1/auth/logout", {
       body: { refresh_token: refreshToken },
     });
-  } catch {
-    // Unreachable or already revoked: nothing more the client can do.
+  } catch (error) {
+    // No answer, a rate limit or a server failure: kept for the next start. Any other answer is
+    // final (the API answers 204 whatever the token's state).
+    const final =
+      error instanceof ApiError &&
+      error.status < SERVER_ERROR_MIN_STATUS &&
+      error.status !== TOO_MANY_REQUESTS;
+    if (!final) return;
   }
+  void revocationStorage.remove(refreshToken);
+}
+
+/** Sends, one at a time, the revokes a previous process left on the list (#804). Never rejects. */
+async function revokeLeftBehind(): Promise<void> {
+  for (const token of await revocationStorage.read()) await sendRevoke(token);
 }
 
 async function signIn<P extends SignInPath>(
@@ -504,7 +544,7 @@ function leave(startedIn: number): Promise<void> {
 }
 
 async function endSession(): Promise<void> {
-  const startedIn = beginSignOut();
+  const { startedIn, unforgotten } = beginSignOut();
   try {
     const { token, deleted } = await forgetStoredToken(startedIn);
     if (token) await revokeRemote(token);
@@ -512,17 +552,19 @@ async function endSession(): Promise<void> {
   } finally {
     endSignOut(startedIn);
   }
+  if (unforgotten) throw unforgotten.error;
 }
 
 /** The server rejected the session of `startedIn`: forget it, unless a newer one replaced it. */
 async function signOutIfCurrent(startedIn: number): Promise<void> {
   if (!isCurrent(startedIn)) return;
-  const signingOutIn = beginSignOut();
+  const { startedIn: signingOutIn, unforgotten } = beginSignOut();
   try {
     await forgetStoredToken(signingOutIn);
   } finally {
     endSignOut(signingOutIn);
   }
+  if (unforgotten) throw unforgotten.error;
 }
 
 /**
@@ -648,18 +690,28 @@ async function finishLostLogout(startedIn: number, stored: boolean): Promise<voi
  * and so is a logout the app was killed in the middle of (#768). An intent that cannot be read
  * routes as signed out and deletes nothing: the next start reads it again. During a sign-out
  * there is nothing to restore: memory already says signed out and the stored token is on its way
- * out, so it is not read.
+ * out, so it is not read. Once the session is settled, the revokes a previous process left
+ * unanswered are sent, without holding the start back (#804).
  */
 export async function restoreSession(): Promise<void> {
+  try {
+    await restore();
+  } finally {
+    void revokeLeftBehind();
+  }
+}
+
+async function restore(): Promise<void> {
   if (isSigningOut()) return;
   const startedIn = generation;
   if (sessionStore.getState().cleanupPending) {
     await retryCleanup(startedIn);
     return;
   }
-  const [intent, refreshToken] = await Promise.all([
+  const [intent, refreshToken, revoking] = await Promise.all([
     signOutIntentStorage.read(),
     refreshTokenStorage.read().catch(() => null),
+    revocationStorage.read(),
   ]);
   if (!isCurrent(startedIn)) return;
   if (intent === "pending") {
@@ -672,6 +724,12 @@ export async function restoreSession(): Promise<void> {
   }
   if (!refreshToken) {
     sessionStore.setState(SIGNED_OUT);
+    return;
+  }
+  // The device was letting go of this token when the app was killed (#804): it is on the revoke
+  // list, never signed in from. The delete is finished now; the revoke goes with the list.
+  if (revoking.includes(refreshToken)) {
+    await retryCleanup(startedIn);
     return;
   }
   // Known before the session can be signed in, so the gate's first signed-in render already
@@ -698,6 +756,7 @@ export async function restoreSession(): Promise<void> {
 }
 
 const SERVER_ERROR_MIN_STATUS = 500;
+const TOO_MANY_REQUESTS = 429;
 
 /** No answer, a timeout or a server failure: the session may well be valid, the device just cannot tell. */
 function isServerUnreachable(error: unknown): boolean {

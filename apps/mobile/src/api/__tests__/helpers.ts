@@ -86,6 +86,11 @@ export function restoreSecureStore(snapshot: ReadonlyMap<string, string>): void 
 export const storedSessionGeneration = (): string | null =>
   stored.get(SESSION_GENERATION_KEY) ?? null;
 
+/** The refresh tokens whose revoke the device has not seen answered (#804), under their key. */
+export const REVOCATIONS_KEY = "jackfixit.session.pendingRevocations";
+export const storedRevocations = (): string[] =>
+  JSON.parse(stored.get(REVOCATIONS_KEY) ?? "[]") as string[];
+
 /** The calls of a store method that targeted the refresh token's key. */
 export const tokenCalls = (method: jest.Mock): unknown[][] =>
   method.mock.calls.filter(([key]: unknown[]) => key === REFRESH_TOKEN_KEY);
