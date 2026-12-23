@@ -34,6 +34,7 @@ export {
   login,
   logout,
   onSignOut,
+  readSession,
   register,
   restoreSession,
   sessionGeneration,

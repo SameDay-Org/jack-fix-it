@@ -81,6 +81,13 @@ export function useSession(): Pick<
   );
 }
 
+/** The session as `useSession` gives it, read once, outside React (#769). */
+export function readSession(): ReturnType<typeof useSession> {
+  const { status, user, cleanupPending, restoreFailure, onboardingUserId } =
+    sessionStore.getState();
+  return { status, user, cleanupPending, restoreFailure, onboardingUserId };
+}
+
 let queryClient: QueryClient | null = null;
 
 /** Lets a sign-out drop every cached server response. Called once by the root layout. */

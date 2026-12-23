@@ -10,6 +10,7 @@ import {
   isCurrentGeneration,
   isLeavingGeneration,
   onSignOut,
+  readSession,
   sessionGeneration,
 } from "@/api";
 import { pushTokenStorage, type StoredPushToken } from "@/api/tokenStorage";
@@ -66,8 +67,10 @@ type DevicePlatform = "ios" | "android";
 //   registration (#769). Marked when Log out is pressed and when any session ends, each time in
 //   one step of the device's store queued ahead of the session's own deletes (`markLeftBehind`),
 //   so it is on the device before the logout can end, whatever the push queue holds. Every write
-//   decides it from what the device holds (`keepsMark`), and it goes only once nothing is owed
-//   or retired, or the signed-in session holds the token itself.
+//   decides it from what the device holds (`keepsMark`). It goes once nothing is owed or retired,
+//   and as soon as the signed-in session's own PUT of the token is answered (that session holds
+//   it now). The start and the registration release only what no session on the device can hold
+//   (`releasable`): never the token of a signed-in account, which its own logout removes.
 // So whatever ends a session (a logout cut off by its bound, an expired refresh token, the process
 // killed at any step), an account may still hold a token only while the record says so, and it
 // comes off at the next start. Here: what the last read or write that succeeded established.
@@ -160,7 +163,8 @@ function recordOf(
  * session of `startedIn`, or for none (null: the session-free release). The one rule:
  * - written for a session that is leaving or over: yes, whatever it writes may stay on it;
  * - otherwise what the device holds stays, until the signed-in session holds the token itself
- *   (its own PUT answered, no PUT of it unanswered) and nothing is retired.
+ *   (its own PUT of it answered: the takeover wins over a mark left by an account before it,
+ *   while `unanswered` keeps #334's doubt about an earlier PUT) and nothing is retired.
  * `recordOf` drops it once nothing is owed or retired: every removal confirmed, and a token whose
  * PUT is unanswered stays owed, since that PUT can still land.
  */
@@ -174,10 +178,7 @@ function keepsMark(
   }
   if (!stored?.toRemove) return false;
   const heldNow =
-    startedIn !== null &&
-    !next.unanswered &&
-    registered?.token === next.token &&
-    registered.generation === startedIn;
+    startedIn !== null && registered?.token === next.token && registered.generation === startedIn;
   return !(heldNow && !next.retired?.length);
 }
 
@@ -241,7 +242,8 @@ const pinnedTo = (startedIn: number, cleanup: boolean) =>
  * unanswered: from that write on this account may hold the token, whatever becomes of the request
  * (a mark that cannot be written stops it). The server's answer clears `unanswered`, unless an
  * earlier PUT of the token (`earlier`) is still without its own: this answer says nothing about
- * when that one lands. `cleanup`: the logout's removal (`pinnedTo`). The mark follows `keepsMark`.
+ * when that one lands. It always clears the mark (`keepsMark`, #769): the token is on this
+ * session's account. `cleanup`: the logout's removal (`pinnedTo`).
  */
 async function put(
   token: string,
@@ -253,9 +255,7 @@ async function put(
   await remember(recordOf(token, true, true, (await lastSent())?.retired), startedIn);
   await apiPut("/v1/devices", { expo_push_token: token, platform }, pinnedTo(startedIn, cleanup));
   registered = { token, generation: startedIn };
-  if (!earlier) {
-    await remember(recordOf(token, true, false, (await lastSent())?.retired), startedIn);
-  }
+  await remember(recordOf(token, true, earlier, (await lastSent())?.retired), startedIn);
 }
 
 /**
@@ -332,17 +332,31 @@ async function removeRetired(
 }
 
 /**
+ * Whether no session on the device can hold the record's own token (#769), as the session is now:
+ * none is signed in, or the one signed in gets no pushes (the API refuses its devices). One that
+ * a start could not restore (offline) is still the device's, and the next start restores it.
+ */
+function releasable(): boolean {
+  const { status, user, restoreFailure } = readSession();
+  if (status === "signedIn") return user !== null && !receivesPushes(user.role);
+  return restoreFailure !== "offline";
+}
+
+/**
  * Takes off, without a session, the tokens an account that left may hold (the record's
  * `toRemove`, #769): `POST /v1/devices/unregister`, where holding the token is the credential.
- * Retired ones first, then the owed one; each leaves the record once the server confirms. A token
- * whose PUT is unanswered stays owed, and marked: that PUT can still land after this removal, so
- * every start takes it off again until a registration answers for it. Rejects at the first
- * failure: the rest stay marked, for the next try.
+ * Retired ones first (no session holds them), then the owed one, only while no session on the
+ * device can hold it (`releasable`): a signed-in account's own token is moved by its registration
+ * and removed by its logout, never taken off at a start. Each leaves the record once the server
+ * confirms. A token whose PUT is unanswered stays owed, and marked: that PUT can still land after
+ * this removal, so every signed-out start takes it off again, until a session's own PUT of it is
+ * answered. Rejects at the first failure: the rest stay marked, for the next try.
  */
 async function releaseLeftBehind(): Promise<void> {
   const last = await lastSent();
   if (!last?.toRemove) return;
-  for (const token of [...(last.retired ?? []), ...(last.owed ? [last.token] : [])]) {
+  const owed = last.owed && releasable() ? [last.token] : [];
+  for (const token of [...(last.retired ?? []), ...owed]) {
     await apiPost("/v1/devices/unregister", { expo_push_token: token });
     const now = await lastSent();
     if (!now) return;
@@ -353,9 +367,11 @@ async function releaseLeftBehind(): Promise<void> {
 }
 
 /**
- * `releaseLeftBehind` before a registration: a failure to reach the server does not hold the
- * registration back (moving the owed token onto the signed-in account takes it off the one that
- * signed out too, and clears the mark). A record that cannot be read or written stops it.
+ * `releaseLeftBehind` before a registration (or a settle) of the signed-in account: the retired
+ * tokens, and the owed one only for an account that gets no pushes. A failure to reach the server
+ * does not hold the registration back: moving the owed token onto the signed-in account takes it
+ * off the one that signed out, and its answer clears the mark. A record that cannot be read or
+ * written stops it.
  */
 async function releaseBeforeRegistering(): Promise<void> {
   try {

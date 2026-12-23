@@ -836,6 +836,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     const server = deviceServer();
     await offlineLogoutOfA(server);
     restart();
+    await releasePushTokensLeftBehind(); // the start, signed out
     notifications.getExpoPushTokenAsync.mockResolvedValue({ type: "expo", data: ROTATED });
     await signInAs(userB);
     const before = deviceCalls().length;
@@ -876,6 +877,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     const server = deviceServer();
     await offlineLogoutOfA(server);
     restart();
+    await releasePushTokensLeftBehind(); // the start, signed out
     notifications.getPermissionsAsync.mockImplementation(async () => permission("denied", false));
     await signInAs(userB);
     const before = deviceCalls().length;
@@ -893,6 +895,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     const server = deviceServer();
     await offlineLogoutOfA(server);
     restart();
+    await releasePushTokensLeftBehind(); // the start, signed out
     await signInAs(userB); // the hook saw them off; they are on by the time the settle runs
 
     await expect(settleOwedPushToken()).resolves.toBe(true);
@@ -1113,14 +1116,9 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
     await signInAs(userB);
     await expect(syncPushToken()).resolves.toBe(true);
     expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
-    // B's PUT was answered, which says nothing about A's: the record keeps the doubt, and the mark
-    // with it (A's PUT can still land, #769).
-    expect(await stored()).toEqual({
-      token: MOCK_PUSH_TOKEN,
-      owed: true,
-      unanswered: true,
-      toRemove: true,
-    });
+    // B's PUT was answered, which says nothing about A's: the record keeps the doubt. The mark goes:
+    // the token is on B's account, and B's own logout takes it off (#769).
+    expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true });
 
     landLate();
     expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-1");
@@ -1403,7 +1401,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
       expect(server.holders.size).toBe(0);
     });
 
-    it("the next sign-in takes it off A before it registers its own", async () => {
+    it("the next sign-in leaves the token to its own registration: the PUT moves it off A, and its answer clears the mark", async () => {
       const server = deviceServer();
       await offlineLogoutOfA(server);
       await signInAs(userB);
@@ -1411,22 +1409,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
 
       await expect(syncPushToken()).resolves.toBe(true);
 
-      expect(sentSince(before)).toEqual(["POST /v1/devices/unregister", "PUT /v1/devices"]);
-      expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
-      expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true });
-    });
-
-    it("unreachable at that sign-in: B's registration still moves the token off A, and the mark goes", async () => {
-      const server = deviceServer();
-      await offlineLogoutOfA(server);
-      routes["/v1/devices/unregister"] = async () => {
-        throw new TypeError("Network request failed");
-      };
-      await signInAs(userB);
-
-      await expect(syncPushToken()).resolves.toBe(true);
-
-      expect(warnings()).toContain("Push token release failed: NetworkError");
+      expect(sentSince(before)).toEqual(["PUT /v1/devices"]);
       expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe("Bearer access-2");
       expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true }); // B's now
     });
@@ -1848,6 +1831,226 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
 
       expect(sessionStore.getState().status).toBe("signedOut");
       expect(server.holders.size).toBe(0);
+    });
+
+    // What the session-free release takes off (#769), by the push record and the session on the
+    // device when it runs: at a start, once the restore has settled, and before a registration.
+    // T: the record's own token. R: a retired one. "-": nothing.
+    //
+    // | record \ session  | signed out    | signed in, its PUT of T answered | signed in, T not its own yet | signed in, gets no pushes | not restored (offline) |
+    // | ----------------- | ------------- | -------------------------------- | ---------------------------- | ------------------------- | ---------------------- |
+    // | marked            | T             | - (the answer cleared the mark)  | - (its registration moves T) | T                         | -                      |
+    // | marked, T doubted | T every start | - (cleared; the doubt stays)     | -                            | T                         | -                      |
+    // | marked, R retired | R, T          | R                                | R                            | R, T                      | R                      |
+    // | not marked        | -             | -                                | -                            | -                         | -                      |
+    //
+    // "T doubted": a PUT of T is unanswered (#334). The signed-out column is the tests above.
+    describe("what a start releases, by the record and the session on the device (#769 round 2)", () => {
+      /** Every device route answers nothing until the returned function puts them back. */
+      function offlineDevices() {
+        const kept = [routes["/v1/devices"], routes["/v1/devices/unregister"]] as const;
+        const down: Route = async () => {
+          throw network();
+        };
+        routes["/v1/devices"] = down;
+        routes["/v1/devices/unregister"] = down;
+        return () => {
+          [routes["/v1/devices"], routes["/v1/devices/unregister"]] = kept;
+        };
+      }
+
+      /** A start in this process's model: the push module's memory gone, the restore, the release. */
+      async function softStart() {
+        resetPushTokenForTests();
+        sessionStore.setState({ status: "restoring", user: null, accessToken: null });
+        armPushTokenRemoval();
+        await restoreSession();
+        await releasePushTokensLeftBehind();
+      }
+
+      /** A's token answered once and unanswered once, then A's logout gets nothing through. */
+      async function doubtedThenOfflineLogoutOfA() {
+        const server = accountServer();
+        await signInAs(userA);
+        let back = offlineDevices();
+        await expect(syncPushToken()).resolves.toBe(false);
+        back();
+        await expect(syncPushToken()).resolves.toBe(true);
+        back = offlineDevices();
+        await logout();
+        back();
+        expect(await stored()).toEqual({
+          token: MOCK_PUSH_TOKEN,
+          owed: true,
+          unanswered: true,
+          toRemove: true,
+        });
+        expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe(userA.email);
+        return server;
+      }
+
+      const releasesOf = (token: string) =>
+        releases().filter(
+          ({ body }) => (body as { expo_push_token: string }).expo_push_token === token,
+        );
+
+      it("signed in, its PUT of T answered over a doubted mark: five fresh processes in a row release nothing of T, and one whose registration fails leaves T on B", async () => {
+        const server = await doubtedThenOfflineLogoutOfA();
+        // Counted at the server: loading every module again clears the fetch mock's calls.
+        const released: string[] = [];
+        const release = routes["/v1/devices/unregister"]!;
+        routes["/v1/devices/unregister"] = async (init) => {
+          released.push(tokenOf(init));
+          return release(init);
+        };
+        await softStart(); // signed out: T comes off A
+        expect(released).toEqual([MOCK_PUSH_TOKEN]);
+        expect(server.holders.size).toBe(0);
+        await signInAs(userB);
+        await expect(syncPushToken()).resolves.toBe(true);
+        // The answer clears the mark; the doubt about A's PUT stays (#334).
+        expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true });
+
+        // B closes the app and opens it again, five times: each a new process, every module loaded
+        // again (nothing in memory), on the device's store as the last one left it.
+        let device = { snapshot: snapshotSecureStore };
+        const freshProcess = () => {
+          const kept = device.snapshot();
+          jest.resetModules();
+          const helpers = jest.requireActual<typeof import("../../../api/__tests__/helpers")>(
+            "../../../api/__tests__/helpers",
+          );
+          helpers.restoreSecureStore(kept);
+          const notif =
+            jest.requireMock<typeof import("../../../../__mocks__/expo-notifications")>(
+              "expo-notifications",
+            );
+          notif.resetNotificationsMock();
+          notif.getPermissionsAsync.mockImplementation(async () => notif.permission("granted"));
+          const session =
+            jest.requireActual<typeof import("../../../api/session")>("../../../api/session");
+          const push = jest.requireActual<typeof import("../pushToken")>("../pushToken");
+          const query =
+            jest.requireActual<typeof import("@tanstack/react-query")>("@tanstack/react-query");
+          session.attachQueryClient(new query.QueryClient());
+          // React Native loaded again installs its own fetch: the new process talks to this server.
+          Object.defineProperty(globalThis, "fetch", {
+            value: fetchMock,
+            writable: true,
+            configurable: true,
+          });
+          device = { snapshot: helpers.snapshotSecureStore };
+          return { session, push };
+        };
+        for (let start = 1; start <= 5; start += 1) {
+          const { session, push } = freshProcess();
+          push.armPushTokenRemoval();
+          await session.restoreSession();
+          await push.releasePushTokensLeftBehind();
+          expect(session.sessionStore.getState().user?.email).toBe(userB.email);
+          expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe(userB.email);
+          await expect(push.syncPushToken()).resolves.toBe(true); // usePushRegistration
+        }
+        expect(released).toEqual([MOCK_PUSH_TOKEN]); // the signed-out start's, none since
+
+        const { session, push } = freshProcess();
+        push.armPushTokenRemoval();
+        await session.restoreSession();
+        await push.releasePushTokensLeftBehind();
+        const back = offlineDevices(); // the registration after this start gets no answer
+        await expect(push.syncPushToken()).resolves.toBe(false);
+        back();
+        expect(released).toEqual([MOCK_PUSH_TOKEN]); // the signed-out start's, none since
+        expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe(userB.email);
+      });
+
+      it.each([
+        ["restores B", null],
+        ["cannot restore B (the server answers 503)", 503],
+      ] as const)(
+        "signed in, T not its own yet (its registration got no answer), and the next start %s: T is not released",
+        async (_label, refreshStatus) => {
+          const server = await doubtedThenOfflineLogoutOfA();
+          await signInAs(userB); // no start in between: T is still A's
+          const back = offlineDevices();
+          await expect(syncPushToken()).resolves.toBe(false);
+          back();
+          expect(await stored()).toMatchObject({ unanswered: true, toRemove: true });
+
+          if (refreshStatus) server.hooks.refresh = () => jsonResponse(refreshStatus, {});
+          await softStart();
+
+          expect(sessionStore.getState().status).toBe(refreshStatus ? "signedOut" : "signedIn");
+          expect(releasesOf(MOCK_PUSH_TOKEN)).toEqual([]);
+          if (refreshStatus) return;
+          // B's registration moves T off A, and its answer clears the mark.
+          await expect(syncPushToken()).resolves.toBe(true);
+          expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe(userB.email);
+          expect(await stored()).toEqual({ token: MOCK_PUSH_TOKEN, owed: true, unanswered: true });
+        },
+      );
+
+      it("signed in as an account that gets no pushes: T still comes off the account that left", async () => {
+        const server = await doubtedThenOfflineLogoutOfA();
+        await signInAs({ ...userA, id: "33333333-3333-4333-8333-333333333333", role: "agent" });
+
+        await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+
+        expect(releasesOf(MOCK_PUSH_TOKEN)).toHaveLength(1);
+        expect(server.holders.size).toBe(0);
+      });
+
+      /** A's token retired by a new one whose PUT gets no answer, then A's logout gets nothing through. */
+      async function retiredThenOfflineLogoutOfA() {
+        const server = accountServer();
+        await signInAs(userA);
+        await expect(syncPushToken()).resolves.toBe(true);
+        notifications.getExpoPushTokenAsync.mockResolvedValue({ type: "expo", data: ROTATED });
+        const back = offlineDevices();
+        await syncPushToken(); // T is retired; the new token's PUT gets no answer
+        await logout();
+        back();
+        expect(await stored()).toMatchObject({
+          token: ROTATED,
+          retired: [MOCK_PUSH_TOKEN],
+          toRemove: true,
+        });
+        return server;
+      }
+
+      it("marked with a retired token, B signed in: the release takes the retired one only", async () => {
+        const server = await retiredThenOfflineLogoutOfA();
+        await signInAs(userB);
+
+        await expect(releasePushTokensLeftBehind()).resolves.toBe(true);
+
+        expect(releases().map(({ body }) => body)).toEqual([{ expo_push_token: MOCK_PUSH_TOKEN }]);
+        expect(server.holders.size).toBe(0);
+        expect(await stored()).toEqual({
+          token: ROTATED,
+          owed: true,
+          unanswered: true,
+          toRemove: true,
+        });
+        // B's registration moves the new token there, and its answer clears the mark.
+        await expect(syncPushToken()).resolves.toBe(true);
+        expect([...server.holders]).toEqual([[ROTATED, userB.email]]);
+        expect(await stored()).toEqual({ token: ROTATED, owed: true, unanswered: true });
+      });
+
+      it("the same, unreachable at B's registration: logged, and the registration still takes the retired one off A", async () => {
+        const server = await retiredThenOfflineLogoutOfA();
+        await signInAs(userB);
+        routes["/v1/devices/unregister"] = async () => {
+          throw network();
+        };
+
+        await expect(syncPushToken()).resolves.toBe(true);
+
+        expect(warnings()).toContain("Push token release failed: NetworkError");
+        expect([...server.holders]).toEqual([[ROTATED, userB.email]]);
+        expect(await stored()).toEqual({ token: ROTATED, owed: true, unanswered: true });
+      });
     });
   });
 });
