@@ -9,12 +9,13 @@ team: never a user id or a staff member's name. To the team a message is the pro
 staff's, and a staff message carries its writer's first name.
 """
 
+import unicodedata
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Final
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.modules.addresses.schemas import NO_NUL
 from app.modules.support_chat.models import (
@@ -24,11 +25,45 @@ from app.modules.support_chat.models import (
 )
 from app.modules.users.schemas import deleted_party
 
+# The only format characters (Unicode category Cf) a subject may hold (#811): the zero width
+# non-joiner U+200C, which Persian and the Indic scripts need inside words, and the zero width
+# joiner U+200D, which joins emoji sequences (a family, a profession) and shapes the Indic
+# scripts. Every other Cf character is refused, since none of them shows and some change what
+# the team reads:
+# - the bidi embeddings, overrides and isolates (U+202A-U+202E, U+2066-U+2069) and the
+#   direction marks (U+200E, U+200F, U+061C), which can reverse the text around them;
+# - the zero width space U+200B, the word joiner U+2060, the invisible operators
+#   (U+2061-U+2064) and the byte order mark U+FEFF;
+# - the soft hyphen U+00AD;
+# - the tag characters (U+E0001, U+E0020-U+E007F), which spell text nobody sees; so a
+#   subdivision flag (England, Scotland, Wales), built from them, is refused too.
+SUBJECT_FORMAT_ALLOWED: Final = frozenset({"\N{ZERO WIDTH NON-JOINER}", "\N{ZERO WIDTH JOINER}"})
+# The categories with nothing to see: format, the separators (space, line, paragraph), the
+# controls and the unassigned code points (Python 3.12's unicodedata: Unicode 15.0).
+_UNSEEN_CATEGORIES: Final = frozenset({"Cf", "Zs", "Zl", "Zp", "Cc", "Cn"})
+
+
+def _readable_subject(subject: str) -> str:
+    """A subject the team reads as the pro typed it (#811), checked on the trimmed text: no
+    format character but the two joiners, and at least one character outside the unseen
+    categories (so not only joiners, spaces, controls or unassigned code points)."""
+    categories = [unicodedata.category(char) for char in subject]
+    for char, category in zip(subject, categories, strict=True):
+        if category == "Cf" and char not in SUBJECT_FORMAT_ALLOWED:
+            raise ValueError("an invisible format character")
+    if all(category in _UNSEEN_CATEGORIES for category in categories):
+        raise ValueError("no visible character")
+    return subject
+
+
+# The length (1 to SUBJECT_MAX_LENGTH) counts the trimmed text, every character as typed,
+# the joiners included; a NUL is refused.
 Subject = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True, min_length=1, max_length=SUBJECT_MAX_LENGTH, pattern=NO_NUL
     ),
+    AfterValidator(_readable_subject),
 ]
 
 
@@ -41,7 +76,9 @@ class SupportChatIn(BaseModel):
 
     subject: Subject = Field(
         description=f"What the conversation is about, trimmed: 1 to {SUBJECT_MAX_LENGTH} "
-        "characters. It names the conversation and is read by the team only."
+        "characters, at least one of them visible. No invisible format character (zero-width "
+        "space, text direction control, tag) but the zero width joiner and non-joiner. It "
+        "names the conversation and is read by the team only."
     )
 
 
