@@ -16,7 +16,14 @@ import { type Reading, useLiveHome } from "./use-live-home";
 
 const EVERY = 10_000;
 const SLOW = 60_000;
-const READING: Reading = { everyMs: EVERY, slowMs: SLOW, signInPath: "/admin/login" };
+const READING: Reading = {
+  everyMs: EVERY,
+  slowMs: SLOW,
+  signInPath: "/admin/login",
+  busyPath: "/admin/session/busy",
+};
+/** The busy page as a read is sent to it: with where to go back to. */
+const BUSY = "/admin/session/busy?next=%2Fadmin%2Fhome%2Fdata";
 /** How the board under test reads: READING unless a test says otherwise. */
 let reading = READING;
 
@@ -241,7 +248,7 @@ describe("the open board's reader (#778)", () => {
       "a board no card of which could be read",
       () => Response.json(answer([failed("support_open")])),
     ],
-    ["the busy page", () => pageAt("/admin/session/busy?next=%2Fadmin%2Fhome%2Fdata")],
+    ["a page that is neither the sign-in nor the busy page", () => pageAt("/admin/queue")],
   ])("a failed read (%s) keeps the last board, and the next read is 60 s later", async (_, bad) => {
     await open();
     await advance(EVERY);
@@ -258,6 +265,118 @@ describe("the open board's reader (#778)", () => {
     expect(shown()).toBe("v2");
     await advance(EVERY);
     expect(reads()).toBe(3);
+  });
+
+  // #844, Vault N1: the busy page means the session's renewal did not answer in time. If the
+  // API did take it, the old token is only good for its reuse grace (30 s): a new try a minute
+  // later would end the session.
+  it("after a read that ends at the busy page, asks once more at the usual pace, then waits the 60 s", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(pageAt(BUSY));
+    // A read that failed: the last board stays, and the reader says so.
+    expect(shown()).toBe("v1");
+    expect(failing()).toBe(true);
+    expect(router.refresh).not.toHaveBeenCalled();
+    await advance(EVERY - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+
+    // Busy again: no third quick try. It waits like any failure.
+    await answerWith(pageAt(BUSY));
+    expect(failing()).toBe(true);
+    await advance(SLOW - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+    // And a third time in a row: still none.
+    await answerWith(pageAt(BUSY));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(3);
+    await advance(1);
+    expect(reads()).toBe(4);
+
+    // A read that succeeds brings the board and the usual pace back, and the next busy page
+    // has its one quick try again.
+    await answerWith(data("v2"));
+    expect(shown()).toBe("v2");
+    expect(failing()).toBe(false);
+    await advance(EVERY);
+    expect(reads()).toBe(5);
+    await answerWith(pageAt(BUSY));
+    await advance(EVERY);
+    expect(reads()).toBe(6);
+  });
+
+  it("a quick try that fails another way is a failure like any other: 60 s", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(pageAt(BUSY));
+    await advance(EVERY);
+    await answerWith(new Response(null, { status: 502 }));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+    // And the busy page after it starts over: one quick try.
+    await answerWith(pageAt(BUSY));
+    await advance(EVERY);
+    expect(reads()).toBe(4);
+  });
+
+  it("makes the quick try in a hidden tab too, then goes back to the hidden pace", async () => {
+    await open();
+    await visibility("hidden");
+    await advance(SLOW);
+    expect(reads()).toBe(1);
+    await answerWith(pageAt(BUSY));
+    await advance(EVERY - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
+
+    await answerWith(data("v2"));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+  });
+
+  it("still owes the quick try after a turn that asked nothing, the browser being offline", async () => {
+    await open();
+    await visibility("hidden");
+    await advance(SLOW);
+    await answerWith(pageAt(BUSY));
+    // Offline when the quick try is due: that turn asks nothing.
+    await advance(3000);
+    await network(false);
+    await advance(EVERY - 3000);
+    expect(reads()).toBe(1);
+    // Back online two seconds later, the tab still hidden: the try is made at once (the last
+    // request is 10 s old or more), not a slow interval later.
+    await advance(2000);
+    await network(true);
+    await advance(0);
+    expect(reads()).toBe(2);
+    // It was the one quick try: busy again, the reader waits the 60 s.
+    await answerWith(pageAt(BUSY));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+  });
+
+  it("does not put the quick try off, or bring it forward, when the tab is hidden and shown", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(pageAt(BUSY));
+    await flap(10); // 2 s
+    await visibility("hidden");
+    await advance(EVERY - 2000 - 1);
+    expect(reads()).toBe(1);
+    await advance(1);
+    expect(reads()).toBe(2);
   });
 
   it("after a failed read, hidden and shown over and over still waits the 60 s", async () => {

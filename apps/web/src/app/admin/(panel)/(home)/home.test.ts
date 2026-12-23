@@ -6,6 +6,7 @@ import {
   oldestOverdue,
   markerOf,
   readBoard,
+  sectionCounts,
   SHOWN_KEYS,
   spanOf,
   urgentFirst,
@@ -93,6 +94,44 @@ describe("what waits (#778)", () => {
     ]);
     expect(readBoard(board).waiting).toBe(9);
     expect(readBoard(answer([])).waiting).toBe(0);
+  });
+});
+
+describe("what the board gives the sidebar's badges (#778)", () => {
+  const counts = (board: Parameters<typeof readBoard>[0]) =>
+    Object.fromEntries(sectionCounts(readBoard(board)));
+
+  it("gives Home everything that waits, and each section what its own card counts", () => {
+    const board = answer([
+      busy(4),
+      card("followups_due", { count: 2 }),
+      card("pros_pending", { count: 5 }),
+      card("documents_review", { count: 1 }),
+      card("disputes_open", { count: 6 }),
+      card("support_open", { count: 3 }),
+    ]);
+    // Follow-ups has the layout's own badge, and documents have no list of their own.
+    expect(counts(board)).toEqual({ home: 21, queue: 4, pros: 5, disputes: 6, support: 3 });
+  });
+
+  it("gives none to a section with nothing waiting, or whose card did not answer", () => {
+    const board = answer([
+      busy(4),
+      card("pros_pending"),
+      { ...failed("disputes_open"), count: 9 },
+      card("chats_waiting", { count: 2 }),
+    ]);
+    // Home's is the summary's count: every card that answered, drawn or not.
+    expect(counts(board)).toEqual({ home: 6, queue: 4 });
+  });
+
+  it("gives none at all when nothing waits, or when the board could not be read", () => {
+    expect(sectionCounts(readBoard(quiet()))).toEqual([]);
+    expect(sectionCounts(readBoard(null))).toEqual([]);
+    // No card the board knows answered: what a card it does not know counts is no badge.
+    const unknownOnly = answer([failed("support_open"), card("chats_waiting", { count: 2 })]);
+    expect(readBoard(unknownOnly)).toMatchObject({ state: "unreadable", waiting: 2 });
+    expect(sectionCounts(readBoard(unknownOnly))).toEqual([]);
   });
 });
 

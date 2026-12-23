@@ -700,6 +700,23 @@
         "now": "Due now",
         "past": "Due {{age}} ago",
         "future": "Due in {{age}}"
+      },
+      "nav": {
+        "home_one": "{{count}} thing needs you",
+        "home_other": "{{count}} things need you",
+        "home_many": "{{count}} things need you",
+        "queue_one": "{{count}} request waiting",
+        "queue_other": "{{count}} requests waiting",
+        "queue_many": "{{count}} requests waiting",
+        "pros_one": "{{count}} pro waiting",
+        "pros_other": "{{count}} pros waiting",
+        "pros_many": "{{count}} pros waiting",
+        "disputes_one": "{{count}} dispute open",
+        "disputes_other": "{{count}} disputes open",
+        "disputes_many": "{{count}} disputes open",
+        "support_one": "{{count}} ticket open",
+        "support_other": "{{count}} tickets open",
+        "support_many": "{{count}} tickets open"
       }
     },
     "support": {

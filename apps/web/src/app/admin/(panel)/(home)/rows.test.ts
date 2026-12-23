@@ -69,6 +69,24 @@ describe("a card's rows on the open board (#778 AC3)", () => {
     expect(items()[0]?.style.getPropertyValue("--panel-row-height")).toBe("");
   });
 
+  it("measures a row once, before its run starts: one that leaves while it opens closes from its whole height", async () => {
+    // jsdom lays nothing out: the row is told 53 px high, then 20 px, as far as its opening got.
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(53);
+    try {
+      await draw(["a", "b"]);
+      await draw(["c", "a", "b"]);
+      expect(items()[0]?.style.getPropertyValue("--panel-row-height")).toBe("53px");
+
+      // The card is drawn again inside the run, and the row is gone from it.
+      height.mockReturnValue(20);
+      await draw(["a", "b"]);
+      expect(marked("data-leaving")).toEqual(["c"]);
+      expect(items()[0]?.style.getPropertyValue("--panel-row-height")).toBe("53px");
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it("draws nothing for an empty card, and the first row that comes arrives like any other", async () => {
     await draw([]);
     expect(host.innerHTML).toBe("");

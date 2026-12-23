@@ -306,7 +306,9 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   `aria-current="page"`.
 - **Badges** are live counts: an amber pill with the figure in ink, read to a screen reader as a
   sentence ("3 due today"); a dot on the rail. A badge with nothing to count renders nothing,
-  not a zero. Follow-ups has one today; Home's slot fills when its count exists.
+  not a zero. Follow-ups has its own on every page (the reader's, due today). Home, Queue,
+  Pros, Support and Disputes get theirs from the [home board](#the-home-board) while it is
+  open, and lose it when it is left. KPIs has none.
 - **Top bar** (56 px, stays at the top): the drawer's button below 1024 px, the breadcrumbs
   (the section, then the record when the page names one), the "updated" indicator when the page
   says when it read its data (from 640 px), the keyboard button that opens the list of shortcuts, and the
@@ -620,8 +622,19 @@ every 10 s, without the page being read again.
   its time comes, without waiting for the API to say so.
 - **The sign** is the top bar's indicator: Live, or Reconnecting when the last read failed or
   the browser is offline. A read that fails never blanks the board: the last one stays.
+- **After a read that fails** the next one comes a minute later, not ten seconds. One exception:
+  a read that met the session's "busy" page (its renewal did not answer in time) is tried
+  again once at the usual pace, inside the API's reuse grace for the old token; a minute later
+  that token would end the session (#844). The usual pace plus the API timeout has to stay
+  under that grace for this to hold (10 s + 5 s under 30 s as shipped). A turn that asked
+  nothing, the browser being offline, is not that try.
 - **The tab's title** says what waits, `(7) John Got It Operations`, and blinks once when
   another version arrives while the tab is hidden.
+- **The sidebar's badges** show the board's counts while it is open: Home what waits in all
+  (the title's figure), and Queue, Pros, Support and Disputes what their own card counts, each
+  read to a screen reader as a sentence ("3 requests waiting"). They are the board's own
+  figures: nothing reads for them, so they go when the reader leaves the board, and no other
+  page shows them. Follow-ups keeps its own.
 - **A screen reader** is told what waits when the total changes ("8 things need you."), in one
   polite live region, at most once every 10 s; never as the board opens.
 - **Reduce Motion:** no run of a count, no row opening or closing, no tint, no blink. What a
@@ -650,6 +663,5 @@ every 10 s, without the page being read again.
 
 - **Dark mode** is out of scope (as in the app, [README](README.md)). The roles are the place to
   add it: a second set of values for the same names, and no component changes.
-- **Home's badge** has a slot and no count; it fills with the live board (#778).
 - **Page contents** move to this language page by page (#780, #781, #782). Until a page has
   moved, its content keeps its earlier styles inside the new shell.
