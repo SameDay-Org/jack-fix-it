@@ -128,7 +128,10 @@ describe("what the board gives the sidebar's badges (#778)", () => {
   it("gives none at all when nothing waits, or when the board could not be read", () => {
     expect(sectionCounts(readBoard(quiet()))).toEqual([]);
     expect(sectionCounts(readBoard(null))).toEqual([]);
-    expect(sectionCounts(readBoard(answer([failed("support_open")])))).toEqual([]);
+    // No card the board knows answered: what a card it does not know counts is no badge.
+    const unknownOnly = answer([failed("support_open"), card("chats_waiting", { count: 2 })]);
+    expect(readBoard(unknownOnly)).toMatchObject({ state: "unreadable", waiting: 2 });
+    expect(sectionCounts(readBoard(unknownOnly))).toEqual([]);
   });
 });
 

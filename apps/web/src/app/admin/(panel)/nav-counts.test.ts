@@ -71,6 +71,10 @@ describe("the sidebar's badges from the open page (#778)", () => {
     for (const section of ["followups", "pros", "kpis"] as const) {
       expect(slot(section)?.innerHTML).toBe("");
     }
+    // The server knows no page's counts: it draws none, so the browser's first draw agrees.
+    expect(
+      renderToStaticMarkup(createElement(LiveNavBadge, { section: "home", locale: "en" })),
+    ).toBe("");
   });
 
   it("follow the page's counts: a figure changes in place, one that ends goes, a new one comes", async () => {
@@ -128,6 +132,9 @@ describe("the sidebar's badges from the open page (#778)", () => {
       await give({ queue: { count: 3, label: "3 solicitudes en espera" } });
       expect(drawn.mock.calls.length).toBeGreaterThan(times);
       expect(host.querySelector(".sr-only")?.textContent).toBe("3 solicitudes en espera");
+      // And so is its figure alone.
+      await give({ queue: { count: 4, label: "3 solicitudes en espera" } });
+      expect(host.querySelector("[data-count]")?.getAttribute("data-count")).toBe("4");
     } finally {
       await act(async () => page.unmount());
     }
