@@ -788,6 +788,7 @@
     "total": "Total {{total}}",
     "breakdown": "{{price}} plus {{tax}} tax",
     "summaryAnnouncement": "Total {{total}}. Opening payment.",
+    "cardFirstAnnouncement": "First, add a card. You'll confirm the payment next.",
     "notAvailable": "This quote can't be paid right now. Your quotes are up to date.",
     "confirming": {
       "title": "Confirming your payment…",
@@ -833,6 +834,22 @@
       "sheetUnavailable": {
         "title": "We couldn't open the payment",
         "body": "Please try again in a moment."
+      },
+      "walletUnknown": {
+        "title": "We couldn't check your saved cards",
+        "body": "No charge was made. Please try again."
+      },
+      "cardUnavailable": {
+        "title": "We couldn't open the card form",
+        "body": "No charge was made. Please try again in a moment."
+      },
+      "cardFailed": {
+        "title": "Your card wasn't saved",
+        "body": "No charge was made. Try again, or use another card."
+      },
+      "cardTimeout": {
+        "title": "Saving your card took too long",
+        "body": "No charge was made. Please try again."
       }
     }
   },

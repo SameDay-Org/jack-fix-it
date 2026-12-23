@@ -7,6 +7,7 @@ import { StyleSheet } from "react-native";
 import { ApiError, apiGet, apiPost, NetworkError } from "@/api";
 import { dismissToast, toastStore } from "@/components/ui/toast";
 import { openSetupSheet } from "@/features/payments/paymentSheet";
+import { claimSheet } from "@/features/payments/sheetLock";
 import i18n from "@/i18n";
 import { bubbleShadow, tokens } from "@/theme";
 
@@ -774,6 +775,33 @@ describe("Add a card", () => {
     expect(postsTo(SETUP_PATH)).toHaveLength(1);
     expect(sheet).toHaveBeenCalledTimes(1);
     expect(addButton()).toBeEnabled();
+  });
+
+  it("opens no sheet over another sheet of the app, a payment's included; once that one closed, it does (#565)", async () => {
+    sheet.mockResolvedValue({ kind: "canceled" });
+    await open();
+    const release = claimSheet();
+    try {
+      await fireEvent.press(await screen.findByTestId("payment-methods-add"));
+      await act(() => settle());
+
+      expect(postsTo(SETUP_PATH)).toHaveLength(0);
+      expect(sheet).not.toHaveBeenCalled();
+      expect(toast()).toBeNull();
+      expect(addButton()).toBeEnabled();
+    } finally {
+      release?.();
+    }
+
+    await fireEvent.press(addButton());
+    await act(() => settle());
+
+    expect(postsTo(SETUP_PATH)).toHaveLength(1);
+    expect(sheet).toHaveBeenCalledTimes(1);
+    // The wallet's own add took the app's one sheet, and gave it back.
+    const next = claimSheet();
+    expect(next).not.toBeNull();
+    next?.();
   });
 
   it("the screen leaving while the SetupIntent is on its way: the sheet is not wanted", async () => {
