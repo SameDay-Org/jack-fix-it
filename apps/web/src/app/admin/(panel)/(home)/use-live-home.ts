@@ -182,9 +182,11 @@ export function useLiveHome(
 
     const read = async () => {
       // Offline, nothing is asked: it is a read that failed, and the next try is a slow one.
-      const next = navigator.onLine ? await ask() : null;
+      const asked = navigator.onLine;
+      const next = asked ? await ask() : null;
       if (left) return;
-      busy = next === "busy" ? busy + 1 : 0;
+      // A turn that asked nothing is not the quick try: that one is still owed.
+      if (asked) busy = next === "busy" ? busy + 1 : 0;
       failed = next === null || next === "ended" || next === "busy";
       setFailing(failed);
       if (next === "ended") router.refresh();

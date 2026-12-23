@@ -290,6 +290,12 @@ describe("the open board's reader (#778)", () => {
     expect(reads()).toBe(2);
     await advance(1);
     expect(reads()).toBe(3);
+    // And a third time in a row: still none.
+    await answerWith(pageAt(BUSY));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(3);
+    await advance(1);
+    expect(reads()).toBe(4);
 
     // A read that succeeds brings the board and the usual pace back, and the next busy page
     // has its one quick try again.
@@ -297,10 +303,10 @@ describe("the open board's reader (#778)", () => {
     expect(shown()).toBe("v2");
     expect(failing()).toBe(false);
     await advance(EVERY);
-    expect(reads()).toBe(4);
+    expect(reads()).toBe(5);
     await answerWith(pageAt(BUSY));
     await advance(EVERY);
-    expect(reads()).toBe(5);
+    expect(reads()).toBe(6);
   });
 
   it("a quick try that fails another way is a failure like any other: 60 s", async () => {
@@ -331,6 +337,30 @@ describe("the open board's reader (#778)", () => {
     expect(reads()).toBe(2);
 
     await answerWith(data("v2"));
+    await advance(SLOW - 1);
+    expect(reads()).toBe(2);
+    await advance(1);
+    expect(reads()).toBe(3);
+  });
+
+  it("still owes the quick try after a turn that asked nothing, the browser being offline", async () => {
+    await open();
+    await visibility("hidden");
+    await advance(SLOW);
+    await answerWith(pageAt(BUSY));
+    // Offline when the quick try is due: that turn asks nothing.
+    await advance(3000);
+    await network(false);
+    await advance(EVERY - 3000);
+    expect(reads()).toBe(1);
+    // Back online two seconds later, the tab still hidden: the try is made at once (the last
+    // request is 10 s old or more), not a slow interval later.
+    await advance(2000);
+    await network(true);
+    await advance(0);
+    expect(reads()).toBe(2);
+    // It was the one quick try: busy again, the reader waits the 60 s.
+    await answerWith(pageAt(BUSY));
     await advance(SLOW - 1);
     expect(reads()).toBe(2);
     await advance(1);

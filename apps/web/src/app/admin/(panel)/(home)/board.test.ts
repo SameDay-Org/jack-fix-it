@@ -116,7 +116,7 @@ const visibility = (state: "visible" | "hidden") =>
     Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-const text = () => host.textContent ?? "";
+const text = () => host.lastElementChild?.textContent ?? "";
 /** What the top bar is told about the board's reads: "live", "reconnecting", or nothing. */
 const sign = () => host.querySelector("time")?.getAttribute("data-live") ?? null;
 /** The board as drawn, whatever its ages say by now. */

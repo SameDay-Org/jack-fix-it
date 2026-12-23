@@ -306,8 +306,9 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   `aria-current="page"`.
 - **Badges** are live counts: an amber pill with the figure in ink, read to a screen reader as a
   sentence ("3 due today"); a dot on the rail. A badge with nothing to count renders nothing,
-  not a zero. Follow-ups has its own on every page (the reader's, due today). The others' come
-  from the [home board](#the-home-board) while it is open, and go when it is left.
+  not a zero. Follow-ups has its own on every page (the reader's, due today). Home, Queue,
+  Pros, Support and Disputes get theirs from the [home board](#the-home-board) while it is
+  open, and lose it when it is left. KPIs has none.
 - **Top bar** (56 px, stays at the top): the drawer's button below 1024 px, the breadcrumbs
   (the section, then the record when the page names one), the "updated" indicator when the page
   says when it read its data (from 640 px), the keyboard button that opens the list of shortcuts, and the
@@ -624,7 +625,9 @@ every 10 s, without the page being read again.
 - **After a read that fails** the next one comes a minute later, not ten seconds. One exception:
   a read that met the session's "busy" page (its renewal did not answer in time) is tried
   again once at the usual pace, inside the API's reuse grace for the old token; a minute later
-  that token would end the session (#844).
+  that token would end the session (#844). The usual pace plus the API timeout has to stay
+  under that grace for this to hold (10 s + 5 s under 30 s as shipped). A turn that asked
+  nothing, the browser being offline, is not that try.
 - **The tab's title** says what waits, `(7) John Got It Operations`, and blinks once when
   another version arrives while the tab is hidden.
 - **The sidebar's badges** show the board's counts while it is open: Home what waits in all
