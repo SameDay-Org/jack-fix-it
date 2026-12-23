@@ -17,11 +17,13 @@ import { PANEL_PATH, requireStaff, staffAuth } from "@/lib/session";
 import { AutoRefresh } from "../queue/auto-refresh";
 
 import { HomeCardView } from "./card";
+import { CardOrder } from "./card-order";
 import { homeRefreshMs } from "./config";
 import { greetingText } from "./copy";
 import { CARDS, NUMBERS, STAT } from "./frame";
 import { Greeting } from "./greeting";
-import { type Board, type HomeAnswer, readBoard } from "./home";
+import { type Board, type HomeAnswer, readBoard, urgentFirst } from "./home";
+import { TitleCount } from "./title-count";
 
 type T = Awaited<ReturnType<typeof getT>>;
 
@@ -47,22 +49,27 @@ function summary({ state, waiting, partial }: Board, t: T): string | undefined {
   return waiting > 0 ? `${t("admin.home.summary", { count: waiting })} ${part}` : part;
 }
 
+/** The page's own title, "John Got It Operations": the server's, and what the count is added to. */
+function documentTitle(t: T): string {
+  return t("admin.home.documentTitle", { brand: t("brand.name") });
+}
+
 /**
  * The tab's title, "John Got It Operations". It reads no board: the panel prefetches the
  * sidebar's Home link from every page, and that prefetch makes the title, so a count here would
  * read the board on every page view (the 10 s read must be its only caller, #790 Vault N4).
- * What waits comes into the tab with the live board, from the browser.
+ * What waits comes into the tab in the browser, from the board this page read (`TitleCount`).
  */
 export async function generateMetadata(): Promise<Metadata> {
   const user = await requireStaff();
-  const t = await getT(toLocale(user.locale));
-  return { title: t("admin.home.documentTitle", { brand: t("brand.name") }) };
+  return { title: documentTitle(await getT(toLocale(user.locale))) };
 }
 
 /**
  * The panel's home (#778): the reader's own numbers, then one card per work area that needs
- * someone, from one read of the board (#777). Every member of staff lands here; the page reads
- * itself again every few seconds while the tab is visible, less often after a failed read.
+ * someone, from one read of the board (#777), the cards that hold an urgent row first. Every
+ * member of staff lands here; the page reads itself again every few seconds while the tab is
+ * visible, less often after a failed read.
  */
 export default async function PanelHome() {
   // Cached per request: the layout already asked the API who this is.
@@ -90,6 +97,11 @@ export default async function PanelHome() {
     <div className={PAGE}>
       <AutoRefresh everyMs={homeRefreshMs(state === "unreadable" ? "failed" : "ok")} />
       {answer && state !== "unreadable" ? <PanelUpdated at={answer.generated_at} /> : null}
+      <TitleCount
+        title={documentTitle(t)}
+        count={state === "unreadable" ? null : board.waiting}
+        version={state === "unreadable" ? null : (answer?.version ?? null)}
+      />
       <PageHeader
         title={<Greeting text={greetingText(t, name)} />}
         description={summary(board, t)}
@@ -133,11 +145,13 @@ export default async function PanelHome() {
           {t("admin.home.allClear.body")}
         </EmptyState>
       ) : (
-        <div className={CARDS}>
-          {cards.map((card) => (
-            <HomeCardView key={card.key} card={card} nowMs={nowMs} t={t} locale={locale} />
-          ))}
-        </div>
+        <CardOrder
+          className={CARDS}
+          cards={urgentFirst(cards, nowMs).map((card) => ({
+            id: card.key,
+            node: <HomeCardView card={card} nowMs={nowMs} t={t} locale={locale} />,
+          }))}
+        />
       )}
     </div>
   );
