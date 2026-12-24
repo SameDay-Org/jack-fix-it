@@ -349,6 +349,15 @@ class ProProfileRepository:
             select(ProProfile.fee_override_bps).where(ProProfile.id == pro_id)
         )
 
+    async def set_fee_override(self, pro_id: uuid.UUID, bps: int | None) -> None:
+        """Writes the pro's fee override (#716); None clears it. The caller holds the row's
+        lock (get_by_id) and has checked what its role may set."""
+        await self._session.execute(
+            update(ProProfile)
+            .where(ProProfile.id == pro_id)
+            .values(fee_override_bps=bps, updated_at=func.now())
+        )
+
     async def set_stripe_account_id(self, pro_id: uuid.UUID, account_id: str) -> None:
         await self._session.execute(
             update(ProProfile)

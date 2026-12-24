@@ -1578,3 +1578,30 @@ async def test_an_override_change_after_the_quote_changes_nothing(
         split.platform_fee_cents,
         split.pro_payout_cents,
     )
+
+
+@pytest.mark.parametrize("override", [1000, 2500, 0], ids=["lower", "higher", "zero"])
+async def test_a_legacy_quote_is_paid_at_the_base_rate_whatever_its_pros_override(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    stripe_fake: FakeStripePayments,
+    override: int,
+) -> None:
+    """A quote with no stored rate (made before #611, or by the old API during its deploy) is
+    paid at the current `platform_take_rate_bps`, never at its pro's override: an override
+    applies to quotes created after it (#716; #837 Vault N1)."""
+    await set_setting(db_session, TAKE_RATE, 2_000)
+    request_id, quote_id, pro = await accepted_request(db_session, world, quote_take_rate_bps=None)
+    await set_override(db_session, pro.profile_id, override)
+    assert await PlatformFeeService(db_session).rate_for(pro.profile_id) == override
+
+    response = await pay(db_client, world, request_id, quote_id)
+
+    assert response.status_code == 200, response.text
+    [payment] = await payments_of(db_session, quote_id)
+    assert (payment.take_rate_bps, payment.platform_fee_cents, payment.pro_payout_cents) == (
+        2_000,
+        2_000,
+        8_000,
+    )

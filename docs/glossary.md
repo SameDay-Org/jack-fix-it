@@ -196,7 +196,8 @@ quote when the quote is created (#611); the payment uses the quote's rate. While
 switch is off, every pro without a fee override pays the flat `platform_take_rate_bps`.
 
 **Fee override**: a platform fee set for one pro by staff (#715); it comes before the tier and the
-default, and applies to quotes created after the change.
+default, and applies to quotes created after the change. Staff set, change or clear it with a
+reason, and each change is audited (#716): an agent within 5% to 15%, an admin within 0% to 25%.
 
 **Fee tier**: a lower take rate a pro earns from their completed jobs and ratings of the last 12
 months (#611, decided 2026-12-17: base 15%, down to a 5% floor). Stored per pro and month in

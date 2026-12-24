@@ -606,6 +606,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/pros/{pro_id}/fee-override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set or clear a pro's platform fee override (staff)
+         * @description Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes
+         *     before the pro's tier and the default rate, and applies to quotes created after the
+         *     change: a quote already made keeps the rate it was created with. Each role has its own
+         *     range, and an agent changes or clears only an override inside theirs. The same value again
+         *     changes nothing. Each change is recorded in the audit log with the staff member, the old
+         *     and the new rate and the reason. The pro is not told.
+         */
+        post: operations["staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pros/me/payouts/onboarding-link": {
         parameters: {
             query?: never;
@@ -6014,6 +6039,39 @@ export interface components {
          */
         ProDocumentType: "id" | "license" | "insurance" | "background_check";
         /**
+         * ProFeeOverrideIn
+         * @description Staff set, change or clear one pro's platform fee.
+         */
+        ProFeeOverrideIn: {
+            /**
+             * Fee Override Bps
+             * @description The pro's platform fee in basis points (1250 is 12.5%), a whole number in steps of 10; null clears the override. Always sent: there is no default. What the caller's role may set is checked after the body (403).
+             */
+            fee_override_bps: number | null;
+            /**
+             * Reason
+             * @description Why, as plain text: 10 to 300 characters once contact details are masked. Kept in the audit log; the pro never reads it.
+             */
+            reason: string;
+        };
+        /**
+         * ProFeeOverrideOut
+         * @description The pro's fee override as stored now.
+         */
+        ProFeeOverrideOut: {
+            /**
+             * Pro Id
+             * Format: uuid
+             * @description The pro profile's id.
+             */
+            pro_id: string;
+            /**
+             * Fee Override Bps
+             * @description In basis points; null when the pro has none. It applies to new quotes.
+             */
+            fee_override_bps: number | null;
+        };
+        /**
          * ProJob
          * @description The pro's own job. Never the arrival code, the customer's last name or contacts.
          */
@@ -11155,6 +11213,77 @@ export interface operations {
                 };
             };
             /** @description pro_not_approvable: an approval while a required document type has no approved, non-expired document, or the pro has no category or no service area; the message lists what is missing. validation_error: an unknown decision, rejected without a reason, approved with one, a reason empty, blank or longer than 500 characters, another field, or an id that is not a UUID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pro_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProFeeOverrideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProFeeOverrideOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only agents and admins, as their account is now. fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description pro_not_found: no pro profile with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description pro_deleted: the pro deleted their account; their override is never changed again, the same value again included. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: fee_override_bps missing, not a whole number or null, outside 0 to 2500 or not a multiple of 10; a reason missing, or shorter than 10 or longer than 300 characters once its contact details are masked; another field; an id that is not a UUID. */
             422: {
                 headers: {
                     [name: string]: unknown;
