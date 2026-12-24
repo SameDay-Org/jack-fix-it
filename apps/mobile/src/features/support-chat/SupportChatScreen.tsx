@@ -26,6 +26,7 @@ import { isActive, useHeldSupportChats, type SupportChatStatus } from "./api";
 import { START_CHAT_HREF, SUPPORT_CHATS_HREF } from "./links";
 import {
   isNotOpen,
+  isThreadClosed,
   markSupportRead,
   sendSupportMessage,
   supportThreadQueryKey,
@@ -80,8 +81,10 @@ export function SupportChatScreen() {
     [t],
   );
   const queue = useSendQueue(id, generation, {
+    // Asked again unless the thread already knows why: gone, or closed.
     onClosed: () => {
-      if (!isThreadGone(client, supportThreadQueryKey(id, generation))) void refetch();
+      if (isThreadGone(client, supportThreadQueryKey(id, generation))) return;
+      if (!isThreadClosed(client, id, generation)) void refetch();
     },
     onDone,
     deliver: sendSupportMessage,

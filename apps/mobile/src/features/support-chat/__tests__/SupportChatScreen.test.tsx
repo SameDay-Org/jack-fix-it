@@ -886,6 +886,165 @@ describe("closed, told by an older page (#886 round 2)", () => {
   });
 });
 
+describe("closed, told by a page with more after it (#886 round 3)", () => {
+  const FIRST = Array.from({ length: 20 }, (_, i) => supportMessage(105 + i));
+  const LAST = supportMessage(101, { body: "All sorted. Closing this now." });
+  const HELD = supportMessage(130, { body: "Hello, how can we help?" });
+  const MORE = { more_after: true, newest_cursor: "next" };
+  const thread = () => client.getQueryData<SupportThread>(supportThreadQueryKey(ID, 1));
+
+  /** The next poll finds the conversation closed, twenty messages and one more page, not here yet. */
+  async function closingPoll(first = threadPage(CLOSED, FIRST, MORE)) {
+    const rest = deferred<ThreadAnswer>();
+    api.read = (query) => (query?.after === "next" ? rest.promise : Promise.resolve(first));
+    await nextPoll();
+    expect(reads().at(-1)).toEqual({ after: "next" });
+    return rest;
+  }
+  const isReadOnly = async () => {
+    expect(await screen.findByTestId("support-chat-closed")).toBeTruthy();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Not sent/ })).toBeNull();
+  };
+  /** The last page comes with a later poll: every message once, and nothing asks from then on. */
+  async function catchesUp(extra: SupportMessage[] = []) {
+    api.read = (query) =>
+      Promise.resolve(
+        query?.after === "next" ? threadPage(CLOSED, [LAST]) : threadPage(CLOSED, FIRST, MORE),
+      );
+    await nextPoll();
+    expect(await screen.findByText(LAST.body)).toBeTruthy();
+    expect(thread()?.messages.map(({ id }) => id)).toEqual(
+      [...extra, LAST, ...FIRST, HELD].map(({ id }) => id),
+    );
+    const asked = reads().length;
+    await nextPoll();
+    await setAppState("background");
+    await setAppState("active");
+    await nextPoll();
+    expect(reads()).toHaveLength(asked);
+    await isReadOnly();
+    expect(said().filter((words) => words === "The team closed this conversation")).toHaveLength(1);
+  }
+
+  it("read-only while the next page is on its way, which then brings the last words", async () => {
+    await openThread([HELD]);
+    const rest = await closingPoll();
+    await isReadOnly();
+    expect(screen.queryByText(LAST.body)).toBeNull();
+
+    const asked = reads().length;
+    await act(async () => rest.resolve(threadPage(CLOSED, [LAST])));
+    expect(await screen.findByText(LAST.body)).toBeTruthy();
+    expect(thread()?.messages.map(({ id }) => id)).toEqual([LAST, ...FIRST, HELD].map((m) => m.id));
+    await nextPoll();
+    expect(reads()).toHaveLength(asked);
+    expect(said()).toEqual(["The team closed this conversation"]);
+  });
+
+  it.each([
+    ["no connection", () => new NetworkError(false)],
+    ["a server error (502)", () => new ApiError(502, "bad_gateway")],
+    ["too many reads (429)", () => new ApiError(429, "rate_limited")],
+  ])(
+    "%s on the next page does not open it again; a later poll reads the rest",
+    async (_, error) => {
+      await openThread([HELD]);
+      const rest = await closingPoll();
+      await act(async () => rest.reject(error()));
+      await waitFor(() =>
+        expect(client.getQueryState(supportThreadQueryKey(ID, 1))?.status).toBe("error"),
+      );
+      await isReadOnly();
+      expect(screen.getByText(HELD.body)).toBeTruthy();
+      await catchesUp();
+      expect(posts(MESSAGES)).toEqual([]);
+    },
+  );
+
+  it("a conversation still waiting for the team shows it closed, not the wait", async () => {
+    await openThread([HELD]);
+    client.setQueryData<SupportThread>(
+      supportThreadQueryKey(ID, 1),
+      (held) => held && { ...held, chat: WAITING },
+    );
+    expect(await screen.findByTestId("support-chat-waiting")).toBeTruthy();
+    await closingPoll();
+    await isReadOnly();
+    expect(screen.queryByTestId("support-chat-waiting")).toBeNull();
+  });
+
+  it("a press before the screen redraws sends nothing", async () => {
+    await openThread([HELD]);
+    await type("One more thing");
+    const rest = deferred<ThreadAnswer>();
+    const first = deferred<ThreadAnswer>();
+    api.read = (query) => (query?.after === "next" ? rest.promise : first.promise);
+    await nextPoll();
+    await act(async () => {
+      first.resolve(threadPage(CLOSED, FIRST, MORE));
+      for (let turn = 0; turn < 50 && thread()?.chat.status !== "closed"; turn += 1)
+        await Promise.resolve();
+      expect(thread()?.chat.status).toBe("closed");
+      fireEvent.press(screen.getByTestId("chat-send"));
+    });
+    await isReadOnly();
+    expect(screen.getByLabelText("You, not sent: One more thing")).toBeTruthy();
+    expect(posts(MESSAGES)).toEqual([]);
+  });
+
+  it("a retry waiting behind another is not sent once it is closed, and asks nothing", async () => {
+    await openThread([HELD]);
+    api.send = () => Promise.reject(new NetworkError(false));
+    for (const text of ["First", "Second"]) {
+      await send(text);
+      await screen.findByRole("button", { name: new RegExp(`not sent: ${text}`) });
+    }
+    expect(posts(MESSAGES)).toHaveLength(2);
+    const answer = deferred<SupportMessage>();
+    api.send = () => answer.promise;
+    for (const text of ["First", "Second"])
+      await act(async () =>
+        fireEvent.press(screen.getByRole("button", { name: new RegExp(`not sent: ${text}`) })),
+      );
+    expect(posts(MESSAGES)).toHaveLength(3);
+
+    await closingPoll();
+    await isReadOnly();
+    const asked = reads().length;
+    await act(async () => answer.reject(new ApiError(409, "support_chat_closed")));
+    await screen.findByLabelText("You, not sent: Second");
+    expect(posts(MESSAGES)).toHaveLength(3);
+    expect(reads()).toHaveLength(asked); // the thread knows why: the read on its way is enough
+    await isReadOnly();
+  });
+
+  it("a message that got through before the closing stays, and the rest is still read", async () => {
+    await openThread([HELD]);
+    const answer = deferred<SupportMessage>();
+    api.send = () => answer.promise;
+    await send("Thanks, that is all");
+    await closingPoll();
+    await isReadOnly();
+
+    const stored = supportMessage(100, { sender: "me", body: "Thanks, that is all" });
+    await act(async () => answer.resolve(stored));
+    await waitFor(() => expect(thread()?.messages.map(({ id }) => id)).toContain(stored.id));
+    await isReadOnly();
+    await catchesUp([stored]);
+    expect(posts(MESSAGES)).toHaveLength(1);
+  });
+
+  it("a page that says there is more without saying where is not the last one", async () => {
+    await openThread([HELD]);
+    api.read = () => Promise.resolve(threadPage(CLOSED, FIRST, { ...MORE, newest_cursor: null }));
+    await nextPoll();
+    await isReadOnly();
+    expect(thread()?.ended).toBe(false);
+    await catchesUp();
+  });
+});
+
 describe("gone, loading and errors", () => {
   it("a 404: not available, a way to the conversations, and nothing asked again", async () => {
     api.read = () => Promise.reject(new ApiError(404, "not_found"));
