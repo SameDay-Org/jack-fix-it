@@ -32,12 +32,12 @@ const UNCONFIRMED: Refusal = { error: "unconfirmed", amount: null };
 
 /**
  * One press at a time in the whole browser, in the order they came (#887). Its tabs share one
- * session, which a change ends, and the answer brings the new one. A press that left meanwhile
- * would still carry the old one: refused, or it would take the new one away with it. After its
- * turn it carries the new one, which has nothing left to change, and goes to the panel.
+ * session, which a change ends, and its answer brings the new one. A press that left meanwhile
+ * would still carry the old one: told that the password is wrong, or signing the browser out. One
+ * that waits carries the new one, for an account with nothing left to change, and goes to the panel.
  *
- * Every browser that Next supports has these locks, on a page that came by HTTPS or from this
- * machine. Any other page sends at once.
+ * Every browser that Next supports has these locks on a page that came by HTTPS, or from this
+ * machine. Any other page has none, and sends at once.
  */
 function inTurn<Answer>(send: () => Promise<Answer>): Promise<Answer> {
   return navigator.locks ? navigator.locks.request("jfi-change-password", send) : send();

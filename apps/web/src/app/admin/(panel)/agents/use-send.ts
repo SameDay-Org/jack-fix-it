@@ -24,14 +24,18 @@ export type Send = <Done>(
  * A request that never came back may have gone through, and the page says so until the API answers
  * another try of the same `step`. Nothing is sent again from here. Pressing again is the way to
  * know, and what the page says to do: the API refuses a second creation and a second change of the
- * same kind, and a password can be set twice. A refusal is about the try it answers, so the doubt
- * is there until one goes through: a step that is left before that has the list read again, which
- * may be old, and not sooner: what was typed could go with the page.
+ * same kind, and a password can be set twice.
+ *
+ * A step that is left after one has the list read again, which may be old, and not before: what was
+ * typed could go with the page. Whatever another try was told, since a refusal is about that try
+ * alone (#887); unless it went through, and then the list is read for that.
  */
 export function useSend(step: string): { pending: boolean; send: Send } {
   const sending = useRef(false);
-  /** The steps with a request that may have gone through, and none that did since. */
+  /** The steps with a request that may have gone through, and no answer from the API since. */
   const unsure = useRef<readonly string[]>([]);
+  /** A request of the step that is open never came back, and none went through since. */
+  const lost = useRef(false);
   // From the press to the answer. The transition lasts longer: until the page that an answer brings
   // is drawn, and until every other row's request has ended.
   const [pending, setPending] = useState(false);
@@ -39,7 +43,8 @@ export function useSend(step: string): { pending: boolean; send: Send } {
   const readAgain = useReadAgain();
   useEffect(
     () => () => {
-      if (unsure.current.includes(step)) readAgain();
+      if (lost.current) readAgain();
+      lost.current = false;
     },
     [step, readAgain],
   );
@@ -66,8 +71,9 @@ export function useSend(step: string): { pending: boolean; send: Send } {
       const before = unsure.current.includes(step);
       if (before && answer.problem?.error === "unavailable") answer = UNCONFIRMED;
       const others = unsure.current.filter((other) => other !== step);
-      const still = answer.problem !== null && (before || answer.problem.error === "unconfirmed");
-      unsure.current = still ? [...others, step] : others;
+      const unconfirmed = answer.problem?.error === "unconfirmed";
+      unsure.current = unconfirmed ? [...others, step] : others;
+      lost.current = answer.problem !== null && (lost.current || unconfirmed);
       setPending(false);
       answered(answer);
     });

@@ -108,8 +108,8 @@ function NewAgent({
   const [press, setPress] = useState(0); // the one `problems` answer
   const [made, setMade] = useState<{ login: string; password: string } | null>(null);
   const { pending, send } = useSend("create");
-  // The agent may have been made, and this is all there is of what they were made with (#887). It
-  // stays as it was sent until the API answers another try, which says if the address is taken.
+  // The agent may have been made, and only this form knows with which password (#887). It stays as
+  // it was sent until the API answers another try, which says whether the address has an account.
   const unsure = problems.some(({ error }) => error === "unconfirmed");
   const locked = pending || unsure;
   const wrong = problems.map(({ error }) => FIELD_OF[error]);

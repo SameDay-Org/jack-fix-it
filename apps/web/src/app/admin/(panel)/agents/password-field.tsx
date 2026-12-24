@@ -44,13 +44,13 @@ export function PasswordField({
   const [visible, setVisible] = useState(false);
   const [empty, setEmpty] = useState(true);
   const fixed = pending || locked;
-  const leaving = useRef(pending); // as it is when the clipboard answers, not when it was asked
+  const sending = useRef(pending); // for a clipboard that answers later than it was asked
   useEffect(() => {
-    leaving.current = pending;
+    sending.current = pending;
   }, [pending]);
   const { said, replaced, copy } = useCopy(text, () => {
     const field = input.current;
-    if (!field || leaving.current) return; // it stays hidden while it is being sent
+    if (!field || sending.current) return; // it stays hidden while it is being sent
     flushSync(() => setVisible(true)); // shown first: nothing can be copied from a hidden field
     field.focus(); // not every browser does it with the selection
     field.select();
