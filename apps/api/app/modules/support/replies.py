@@ -62,6 +62,11 @@
   a typed value), the subject and the topic line fixed words by topic and language, the staff text
   in the body, escaped by the layout. No id, no staff email. The provider key is
   `support-ticket-reply:<reply id>:<attempt>`: stable per reply and attempt.
+- While SUPPORT_INBOUND_ENABLED is on (#878, inbound.py), the Reply-To carries the ticket's reply
+  token: `<local>+<token>@<domain>` of SUPPORT_REPLY_TO. The first reply of a ticket makes the
+  token (128 random bits) under the ticket's row lock and commits it with the reply, before the
+  email goes; a resend uses the token the ticket has and never makes one. Off, the Reply-To is
+  SUPPORT_REPLY_TO as before, token or not.
 - Audit: one row per reply and one per resend (written with its claim, before the email), with the
   ticket, the reply and the attempt, never the text; a reply that moves the ticket writes the
   status change's row too.
@@ -70,18 +75,19 @@ Never logged: the body, the address. Logs carry the ids and the email status.
 """
 
 import logging
+import secrets
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Final
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import SUPPORT_REPLY_TOKEN_LENGTH, Settings
 from app.db import violated_constraint
 from app.email_layout import DEFAULT_LOCALE, SenderIdentity
 from app.errors import ForbiddenError
@@ -94,6 +100,7 @@ from app.modules.audit.types import (
     AuditEntity,
     AuditEntityType,
 )
+from app.modules.support.addresses import reply_address
 from app.modules.support.email_copy import TICKET_REPLY, ticket_reply_email
 from app.modules.support.errors import (
     NoRecipientError,
@@ -136,6 +143,9 @@ DAILY_WINDOW: Final = timedelta(days=1)
 @dataclass(frozen=True)
 class ReplyConfig:
     reply_to: str  # the support mailbox a person's answer reaches
+    # Whether a reply's Reply-To carries its ticket's token, so the answer reaches the thread
+    # (#878, SUPPORT_INBOUND_ENABLED). Off: `reply_to` as it is.
+    inbound_enabled: bool
     max_per_ticket: int
     daily_limit_per_staff: int  # emails (sends and resends) per staff member, per rolling day
     daily_cap: int  # all staff together, per rolling day
@@ -148,6 +158,7 @@ class ReplyConfig:
     def from_settings(cls, settings: Settings) -> "ReplyConfig":
         return cls(
             reply_to=settings.support_reply_to,
+            inbound_enabled=settings.support_inbound_enabled,
             max_per_ticket=settings.support_reply_max_per_ticket,
             daily_limit_per_staff=settings.support_reply_daily_limit_per_staff,
             daily_cap=settings.support_reply_daily_cap,
@@ -183,6 +194,9 @@ class _Recipient:
     email: str
     locale: str
     about_account: bool  # False for a visitor's address: it may have no account
+    # Where the person's answer goes: SUPPORT_REPLY_TO, with the ticket's token while email
+    # answers are taken (#878). A secret then: never logged.
+    reply_to: str = field(repr=False)
 
 
 class SupportReplyService:
@@ -246,6 +260,13 @@ class SupportReplyService:
                 raise
             return await self._replay(staff, ticket, winner, fingerprint)
         await savepoint.commit()
+        if self._config.inbound_enabled:
+            # The ticket's token, made by its first reply under the row's lock held since the top
+            # and committed with the reply, BEFORE the email that carries it goes (#878).
+            token = ticket.reply_token or await self._tickets.set_reply_token(
+                ticket.id, secrets.token_hex(SUPPORT_REPLY_TOKEN_LENGTH // 2)
+            )
+            recipient = replace(recipient, reply_to=reply_address(self._config.reply_to, token))
         status = ticket.status
         try:
             # In the reply's transaction: an audit write that fails rolls the reply back.
@@ -413,6 +434,10 @@ class SupportReplyService:
     async def counts_of(self, ticket_ids: set[uuid.UUID]) -> dict[uuid.UUID, int]:
         return await self._replies.counts_for_tickets(ticket_ids)
 
+    async def latest_of(self, ticket_ids: set[uuid.UUID]) -> dict[uuid.UUID, datetime]:
+        """When each ticket's newest reply was written; a ticket with none is not in it."""
+        return await self._replies.latest_for_tickets(ticket_ids)
+
     async def delete_of_writer(self, user_id: uuid.UUID) -> int:
         return await self._replies.delete_of_writer(user_id)
 
@@ -441,16 +466,27 @@ class SupportReplyService:
     async def _recipient(self, ticket: SupportTicket) -> _Recipient:
         """Who the email goes to, and in what language. NoRecipientError (the transaction rolled
         back) for a writer who deleted their account."""
+        # The token a first reply gave the ticket, if email answers are taken and it has one
+        # (#878). A resend never makes one: it holds the reply's row, and the ticket's row is
+        # always taken before a reply's (the account deletion's order), so writing the ticket
+        # here could wait in a circle. A ticket with no token keeps the plain mailbox.
+        reply_to = (
+            reply_address(self._config.reply_to, ticket.reply_token)
+            if self._config.inbound_enabled and ticket.reply_token is not None
+            else self._config.reply_to
+        )
         if ticket.user_id is None:
             if ticket.contact_email is None:  # pragma: no cover - the table's CHECK forbids it
                 await self._session.rollback()
                 raise NoRecipientError
-            return _Recipient(ticket.contact_email, ticket.contact_locale or DEFAULT_LOCALE, False)
+            return _Recipient(
+                ticket.contact_email, ticket.contact_locale or DEFAULT_LOCALE, False, reply_to
+            )
         writer = await self._users.get_by_id(ticket.user_id)
         if writer is None or writer.status is UserStatus.DELETED:
             await self._session.rollback()
             raise NoRecipientError
-        return _Recipient(writer.email, writer.locale, True)
+        return _Recipient(writer.email, writer.locale, True, reply_to)
 
     async def _check_limits(self, staff: UserAccount, ticket: SupportTicket) -> None:
         # One staff member's sends one after the other from here to the commit: the count below
@@ -556,7 +592,7 @@ class SupportReplyService:
                 content.text,
                 content.html,
                 idempotency_key=f"{TICKET_REPLY}:{reply_id}:{attempt}",
-                reply_to=self._config.reply_to,
+                reply_to=recipient.reply_to,
             )
         except EmailRefusedError:
             logger.error(

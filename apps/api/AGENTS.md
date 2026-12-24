@@ -80,7 +80,10 @@ rules apply.
   the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed),
   written in the change's transaction the same way. The staff read of a pro for
   review (`GET /v1/admin/pros/{id}`: the legal name and the documents' URLs) writes its row
-  through `record_read` and commits it before answering.
+  through `record_read` and commits it before answering. A row names its actor, always, with one
+  exception: a `SYSTEM_ACTIONS` action (today a person's email answer stored on a ticket, #878),
+  written by `record_system_event` with a NULL actor, which the table's CHECK allows for those
+  actions alone. A new one needs a migration of that CHECK.
 
 ## Operations queue (#81)
 
@@ -608,7 +611,8 @@ them idempotent: they can run twice.
   token, moved by every claim): a late answer of an older claim never overwrites a newer one,
   and every UPDATE of the reply row carries that guard (a test fails on any other). The full
   state x event table is in `support/replies.py`.
-  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
+  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, with the ticket's
+  token added while `SUPPORT_INBOUND_ENABLED` is on (#878), never typed text; the
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
@@ -672,6 +676,29 @@ again, and announces pushes through `AfterCommit`. `account.updated`
 (`payouts/webhook_handlers.py`) never trusts the event: under the profile's row lock it reads
 the account from Stripe (`store_payouts_enabled`, shared with the payouts status) and tells an
 approved pro once payouts turn on. An account no profile holds is acknowledged.
+
+## Email answers to support replies (#878)
+
+`POST /v1/webhooks/resend/inbound` (`support/inbound.py`, whose doc has the whole order) stores a
+person's email answer to a staff reply on its ticket. Behind `SUPPORT_INBOUND_ENABLED`, off by
+default: 404, and the outbound `Reply-To` is the plain mailbox.
+
+- **The token is the only key.** `support_tickets.reply_token` (128 random bits) goes out in the
+  `Reply-To` (`support/addresses.py`) and is matched among the recipients. Never match on the
+  sender's address, the subject or a ticket id: anyone can write those. Never log the token, put
+  it in a URL or return it from the api. Only a NEW reply makes one, under the ticket's row lock;
+  a resend holds the reply's row and must never write the ticket (the account deletion takes the
+  tickets first, then the replies).
+- **The event has no body.** `integrations/resend_inbound.py` reads the content from Resend with
+  its own key, with no transaction and no lock held. Resend's field names are in that module,
+  from its docs: check them there before changing one.
+- **Dropped is 200.** Every mail the api does not store is answered like one it stored, stores
+  nothing, and logs a reason and the provider's email id. Only what a later delivery can fix is a
+  503. Never send anything back to the sender.
+- **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
+  (`tests/test_support_inbound_races.py`). The caps count audit rows, as the replies' do.
+- **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
+  linear in its input: no HTML parser, no backtracking regex. The panel shows it as text.
 
 ## Tests
 

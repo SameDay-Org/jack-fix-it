@@ -14,6 +14,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from starlette.requests import Request
 
 from app.crypto import KeyringError, OriginalCipher, parse_keyring
+from app.svix_signature import signing_key
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +124,12 @@ def _trusts_every_peer(forwarded_allow_ips: str) -> bool:
 
 # The longest local part of an address (RFC 5321 §4.5.3.1.1).
 SUPPORT_REPLY_TO_LOCAL_MAX: Final = 64
+# A ticket's reply token (#878): 128 random bits in lower-case hex, added to SUPPORT_REPLY_TO's
+# local part after a plus. The local part may be this long at most for the result to fit.
+SUPPORT_REPLY_TOKEN_LENGTH: Final = 32
+SUPPORT_REPLY_TO_TOKEN_LOCAL_MAX: Final = (
+    SUPPORT_REPLY_TO_LOCAL_MAX - 1 - SUPPORT_REPLY_TOKEN_LENGTH
+)
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
@@ -910,6 +917,39 @@ class Settings(BaseSettings):
     # Safety time kept between the longest life of a dispatch and the moment a `sending` reply may
     # count as `unconfirmed`.
     support_reply_dispatch_margin_seconds: int = Field(default=60, gt=0)
+    # A person's email answer to a staff reply, shown in the ticket's thread (#878). OFF by
+    # default: nothing below is read, the webhook answers 404 and a reply's Reply-To stays
+    # SUPPORT_REPLY_TO. On, each reply's Reply-To carries the ticket's token
+    # (`<local>+<token>@<domain>` of SUPPORT_REPLY_TO), the provider's `email.received` webhook
+    # (POST /v1/webhooks/resend/inbound) is verified with the webhook's signing secret
+    # (`whsec_...`, from the webhook's page in Resend) and the mail's text is read with an API
+    # key that may read received email (Resend: a "Full access" key; a sending-only key is
+    # refused). The secret, the key and SUPPORT_REPLY_TO's room for the token are checked at
+    # startup only while this is on.
+    support_inbound_enabled: bool = False
+    support_inbound_webhook_secret: SecretStr | None = None
+    support_inbound_api_key: SecretStr | None = None
+    # How far the signed timestamp of a delivery may be from now, either way, in seconds.
+    support_inbound_webhook_tolerance_seconds: int = Field(default=300, gt=0)
+    # The webhook's body carries a mail's metadata only (no text, no attachment).
+    support_inbound_webhook_max_body_bytes: int = Field(default=131_072, gt=0)
+    # Deliveries per caller address per window, before the signature is looked at.
+    support_inbound_webhook_rate_limit: int = Field(default=120, gt=0)
+    support_inbound_webhook_rate_window_seconds: int = Field(default=60, gt=0)
+    # Reading one mail's content from the provider: the whole exchange's deadline, and the most
+    # bytes read (a larger mail is not stored; it stays in the support mailbox).
+    support_inbound_fetch_timeout_seconds: float = Field(default=8.0, gt=0)
+    support_inbound_content_max_bytes: int = Field(default=2_097_152, gt=0)
+    # The most answers STORED per ticket per rolling day, and for all tickets per rolling hour:
+    # exact, counted from the audit log. Past either the mail is acknowledged and not stored.
+    support_inbound_max_per_ticket_per_day: int = Field(default=20, gt=0)
+    support_inbound_hourly_cap: int = Field(default=60, gt=0)
+    # The most mails whose content is READ from the provider, per ticket per day and for all per
+    # hour (fixed windows): an automatic reply or an empty mail is only known once read and is
+    # never stored, so the caps above never see it, and every read spends the provider's rate
+    # limit, which sending shares. Never below the caps above (checked at startup).
+    support_inbound_fetch_max_per_ticket_per_day: int = Field(default=40, gt=0)
+    support_inbound_fetch_hourly_cap: int = Field(default=120, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:
     # past it, an uncontacted request counts as urgent.
     ops_first_contact_sla_minutes: int = Field(default=5, gt=0)
@@ -1068,6 +1108,44 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _inbound_email_is_complete_when_on(self) -> Self:
+        """With SUPPORT_INBOUND_ENABLED (#878): the webhook's signing secret is a `whsec_` one,
+        the key that reads the content is set, SUPPORT_REPLY_TO's local part leaves room for the
+        token within an address's 64 characters, and a read budget is not below the cap it
+        guards. Off, none of it is looked at. Names the settings, never a value."""
+        if not self.support_inbound_enabled:
+            return self
+        secret = self.support_inbound_webhook_secret
+        try:
+            signing_key("" if secret is None else secret.get_secret_value())
+        except ValueError:
+            raise ValueError(
+                "SUPPORT_INBOUND_WEBHOOK_SECRET must be the webhook's signing secret (whsec_...) "
+                "when SUPPORT_INBOUND_ENABLED is true"
+            ) from None
+        if self.support_inbound_api_key is None:
+            raise ValueError(
+                "SUPPORT_INBOUND_API_KEY must be set when SUPPORT_INBOUND_ENABLED is true"
+            )
+        if len(self.support_reply_to.rpartition("@")[0]) > SUPPORT_REPLY_TO_TOKEN_LOCAL_MAX:
+            raise ValueError(
+                "SUPPORT_REPLY_TO's local part must be at most "
+                f"{SUPPORT_REPLY_TO_TOKEN_LOCAL_MAX} characters when SUPPORT_INBOUND_ENABLED is "
+                "true: the reply token is added to it"
+            )
+        if (
+            self.support_inbound_fetch_max_per_ticket_per_day
+            < self.support_inbound_max_per_ticket_per_day
+            or self.support_inbound_fetch_hourly_cap < self.support_inbound_hourly_cap
+        ):
+            raise ValueError(
+                "SUPPORT_INBOUND_FETCH_MAX_PER_TICKET_PER_DAY and SUPPORT_INBOUND_FETCH_HOURLY_CAP "
+                "must not be below SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY and "
+                "SUPPORT_INBOUND_HOURLY_CAP"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _a_staff_limit_is_within_the_daily_cap(self) -> Self:
         """One member's limit above the cap on all staff together would let them spend the whole
         day's cap alone (#829). Names the settings, never a value."""
@@ -1197,6 +1275,8 @@ class Settings(BaseSettings):
         "apns_private_key",
         "panel_invite_url",
         "bdc_alert_email",
+        "support_inbound_webhook_secret",
+        "support_inbound_api_key",
         mode="before",
     )
     @classmethod

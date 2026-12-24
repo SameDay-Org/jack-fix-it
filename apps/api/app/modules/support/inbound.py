@@ -1,0 +1,412 @@
+"""A person's email answer to a staff reply, stored on its ticket (#878).
+
+A staff reply goes out by email (replies.py). While SUPPORT_INBOUND_ENABLED is on, its Reply-To
+carries the ticket's token (`<local>+<token>@<domain>` of SUPPORT_REPLY_TO), the provider
+receives the person's answer and tells the api with a signed `email.received` webhook
+(POST /v1/webhooks/resend/inbound). `receive` is that webhook's whole handling.
+
+- WHO MAY WRITE INTO A TICKET: whoever holds its token, and nobody else. A mail is matched ONLY
+  by the token in one of its recipient addresses. The sender's address is never looked at for
+  that (anyone can write any From), and is stored as what the mail claims: unverified.
+- THE ORDER, cheapest and safest first:
+  1. the signature on the raw body (`app.svix_signature`); then the event's shape;
+  2. what the event alone decides, with no call to the provider: a delivery-system sender, our
+     own address as sender, no token or more than one, a token no ticket has, a ticket whose
+     writer deleted their account, an email already stored, a ticket whose day is full;
+  3. the read budget (Redis): the provider's API is asked at most so many times per ticket and
+     for all, whatever the mails turn out to be;
+  4. the content, read from the provider with NO transaction and NO lock held;
+  5. what only the content decides: an automatic mail, an empty one;
+  6. the write, in one transaction: the ticket's row locked, the token compared again under the
+     lock, the duplicate and both caps checked again (exact now), the answer inserted, the
+     ticket back to open, one audit row with no actor and no text.
+- THE ANSWER to the provider: 200 for a stored mail AND for every mail that is dropped (one
+  body: it never tells what happened to a mail, or whether a token exists); 401 for a signature
+  that does not hold, 400 for a signed body that is not an event; 503 only when a later
+  delivery may do better (the content could not be read, the budget could not be counted). A
+  dropped mail stores NOTHING and stays in the support mailbox. Nothing is ever sent back to the
+  mail's sender: an automatic answer to a mail is how two mailboxes talk to each other forever.
+- LOCKS: the ticket's row (as a reply and a status change take it first), then the hourly cap's
+  advisory lock, last. No staff budget, no replies' cap, no reply's row: a send, a resend, a
+  status change and an account deletion never wait for more than the ticket's row here, and
+  this never waits in a circle with them. The deletion clears the token in the same UPDATE that
+  erases the ticket, so an answer that waited for it finds no match under the lock.
+- CAPS on stored answers: per ticket per rolling day and for all tickets per rolling hour, both
+  counted from the audit log under the locks (exact; an erased answer gives no slot back).
+
+Never logged: the text, the subject, an address, the token, the signature. Logs carry the
+provider's email id, a reason code and the ticket's id.
+"""
+
+import hmac
+import logging
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import timedelta
+from enum import StrEnum
+from typing import Final
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings
+from app.integrations.resend_inbound import (
+    InvalidPayloadError,
+    ReceivedContent,
+    ReceivedEmailGoneError,
+    ReceivedEmailReader,
+    ReceivedEmailUnavailableError,
+    ReceivedEmailUnreadableError,
+    ReceivedEvent,
+    parse_event,
+)
+from app.modules.audit.service import AuditService
+from app.modules.audit.types import AuditAction, AuditEntity, AuditEntityType
+from app.modules.support.addresses import address_of, reply_tokens
+from app.modules.support.errors import (
+    InboundPayloadError,
+    InboundSignatureError,
+    InboundUnavailableError,
+)
+from app.modules.support.inbound_text import message_text
+from app.modules.support.models import (
+    INBOUND_BODY_MAX_LENGTH,
+    INBOUND_SENDER_MAX_LENGTH,
+    SupportTicket,
+    TicketStatus,
+)
+from app.modules.support.repository import (
+    NewInboundMessage,
+    SupportInboundRepository,
+    SupportTicketRepository,
+)
+from app.modules.users.service import UserService
+from app.modules.users.types import UserStatus
+from app.rate_limit import RateLimiter, RateLimitUnavailableError, hit_closed
+from app.svix_signature import InvalidSignatureError, signing_key, verify_signature
+
+logger = logging.getLogger(__name__)
+
+TICKET_WINDOW: Final = timedelta(days=1)
+GLOBAL_WINDOW: Final = timedelta(hours=1)
+FETCH_TICKET_SCOPE: Final = "support-inbound-read-ticket"
+FETCH_GLOBAL_SCOPE: Final = "support-inbound-read"
+# The senders that are a delivery system, never a person answering (RFC 3834, RFC 2142).
+_SYSTEM_SENDERS: Final = frozenset({"mailer-daemon", "postmaster"})
+# `Precedence` values of mail no person wrote to us.
+_BULK_PRECEDENCE: Final = frozenset({"bulk", "junk", "list", "auto_reply"})
+
+
+class Dropped(StrEnum):
+    """Why a mail was acknowledged and not stored: a code for the log, never for the caller."""
+
+    OTHER_EVENT = "other_event"
+    NO_SENDER = "no_sender"
+    SYSTEM_SENDER = "system_sender"
+    OWN_SENDER = "own_sender"
+    NO_TICKET_ADDRESS = "no_ticket_address"
+    SEVERAL_TICKET_ADDRESSES = "several_ticket_addresses"
+    UNKNOWN_TICKET = "unknown_ticket"
+    ERASED_TICKET = "erased_ticket"
+    DUPLICATE = "duplicate"
+    TICKET_CAP = "ticket_cap"
+    GLOBAL_CAP = "global_cap"
+    READ_BUDGET = "read_budget"
+    CONTENT_GONE = "content_gone"
+    CONTENT_UNREADABLE = "content_unreadable"
+    AUTOMATIC_MAIL = "automatic_mail"
+    EMPTY_BODY = "empty_body"
+
+
+_OVER_A_CAP: Final = frozenset({Dropped.TICKET_CAP, Dropped.GLOBAL_CAP, Dropped.READ_BUDGET})
+
+
+@dataclass(frozen=True)
+class SignatureHeaders:
+    """The three headers a delivery is signed with, as sent (any may be missing)."""
+
+    message_id: str | None
+    timestamp: str | None
+    signature: str | None = field(repr=False)
+
+
+def is_automatic(headers: Mapping[str, str]) -> bool:
+    """Whether the mail's own headers say no person wrote it to us: `Auto-Submitted` other than
+    `no` (RFC 3834: an automatic reply, a generated notice), a bulk `Precedence`, or the empty
+    `Return-Path` of a delivery report."""
+    auto = headers.get("auto-submitted")
+    if auto is not None and auto.split(";", 1)[0].strip().lower() != "no":
+        return True
+    precedence = headers.get("precedence")
+    if precedence is not None and precedence.strip().lower() in _BULK_PRECEDENCE:
+        return True
+    return_path = headers.get("return-path")
+    return return_path is not None and return_path.strip() in ("", "<>")
+
+
+@dataclass(frozen=True)
+class InboundConfig:
+    key: bytes = field(repr=False)  # the webhook's signing key
+    tolerance_seconds: int
+    reply_to: str  # SUPPORT_REPLY_TO: the address the tokens are added to
+    own_addresses: frozenset[str]  # ours: a mail from one is never a person's answer
+    max_per_ticket_per_day: int
+    hourly_cap: int
+    fetch_max_per_ticket_per_day: int
+    fetch_hourly_cap: int
+    rate_limit_timeout_seconds: float
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "InboundConfig":
+        secret = settings.support_inbound_webhook_secret
+        if secret is None:  # Settings refuses this while the switch is on
+            raise RuntimeError("SUPPORT_INBOUND_WEBHOOK_SECRET is not set")
+        own = {settings.support_reply_to.lower()}
+        if settings.email_from is not None:
+            sender = address_of(settings.email_from)
+            if sender is not None:
+                own.add(sender.lower())
+        return cls(
+            key=signing_key(secret.get_secret_value()),
+            tolerance_seconds=settings.support_inbound_webhook_tolerance_seconds,
+            reply_to=settings.support_reply_to,
+            own_addresses=frozenset(own),
+            max_per_ticket_per_day=settings.support_inbound_max_per_ticket_per_day,
+            hourly_cap=settings.support_inbound_hourly_cap,
+            fetch_max_per_ticket_per_day=settings.support_inbound_fetch_max_per_ticket_per_day,
+            fetch_hourly_cap=settings.support_inbound_fetch_hourly_cap,
+            rate_limit_timeout_seconds=settings.rate_limit_timeout_seconds,
+        )
+
+
+@dataclass(frozen=True)
+class _Matched:
+    """A mail that names a ticket that may take it: read its content next."""
+
+    ticket_id: uuid.UUID
+    token: str = field(repr=False)
+    sender: str = field(repr=False)
+
+
+class SupportInboundService:
+    def __init__(
+        self,
+        session: AsyncSession,
+        config: InboundConfig,
+        reader: ReceivedEmailReader,
+        limiter: RateLimiter,
+        *,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._session = session
+        self._config = config
+        self._reader = reader
+        self._limiter = limiter
+        self._clock = clock
+        self._tickets = SupportTicketRepository(session)
+        self._inbound = SupportInboundRepository(session)
+        self._users = UserService(session)
+        self._audit = AuditService(session)
+
+    async def receive(self, body: bytes, headers: SignatureHeaders) -> None:
+        """Handles one delivery; see the module doc. Returns for a stored mail and for a dropped
+        one alike. Raises InboundSignatureError (401), InboundPayloadError (400) or
+        InboundUnavailableError (503: deliver it again)."""
+        try:
+            verify_signature(
+                body,
+                message_id=headers.message_id,
+                timestamp=headers.timestamp,
+                signature=headers.signature,
+                key=self._config.key,
+                tolerance_seconds=self._config.tolerance_seconds,
+                now=self._clock(),
+            )
+        except InvalidSignatureError:
+            logger.warning("support_inbound_signature_refused")
+            raise InboundSignatureError from None
+        try:
+            event = parse_event(body)
+        except InvalidPayloadError:
+            logger.warning("support_inbound_payload_refused")
+            raise InboundPayloadError from None
+        if event is None:
+            logger.info("support_inbound_dropped", extra={"reason": Dropped.OTHER_EVENT.value})
+            return
+        dropped = await self._take(event)
+        if dropped is not None:
+            # The provider's email id is its own name for the mail: not the person's data.
+            logger.info(
+                "support_inbound_over_cap" if dropped in _OVER_A_CAP else "support_inbound_dropped",
+                extra={"provider_email_id": event.email_id, "reason": dropped.value},
+            )
+
+    async def _take(self, event: ReceivedEvent) -> Dropped | None:
+        """Stores the mail of `event` on its ticket; why not, when it does not."""
+        matched = await self._match(event)
+        # Nothing is held while the provider is asked: no transaction, no lock, no snapshot.
+        await self._session.rollback()
+        if isinstance(matched, Dropped):
+            return matched
+        if not await self._may_read(matched.ticket_id):
+            return Dropped.READ_BUDGET
+        try:
+            content = await self._reader.read(event.email_id)
+        except ReceivedEmailUnavailableError:
+            logger.error(
+                "support_inbound_content_unavailable", extra={"provider_email_id": event.email_id}
+            )
+            raise InboundUnavailableError from None
+        except ReceivedEmailGoneError:
+            return Dropped.CONTENT_GONE
+        except ReceivedEmailUnreadableError:
+            return Dropped.CONTENT_UNREADABLE
+        if is_automatic(content.headers):
+            return Dropped.AUTOMATIC_MAIL
+        text = message_text(content.text, content.html, max_chars=INBOUND_BODY_MAX_LENGTH)
+        if text is None:
+            return Dropped.EMPTY_BODY
+        return await self._store(
+            matched,
+            NewInboundMessage(
+                ticket_id=matched.ticket_id,
+                provider_email_id=event.email_id,
+                sender_email=matched.sender,
+                body=text.body,
+                truncated=text.truncated,
+                attachment_count=_attachments(event, content),
+                received_at=event.received_at,
+            ),
+        )
+
+    async def _match(self, event: ReceivedEvent) -> _Matched | Dropped:
+        """What the event alone decides: the ticket its token names, or why the mail is dropped
+        before the provider is asked for anything. Plain reads: the write decides again."""
+        if event.sender is None:
+            return Dropped.NO_SENDER
+        sender = address_of(event.sender)
+        if sender is None or len(sender) > INBOUND_SENDER_MAX_LENGTH:
+            return Dropped.NO_SENDER
+        address = sender.lower()
+        if address.rpartition("@")[0] in _SYSTEM_SENDERS:
+            return Dropped.SYSTEM_SENDER
+        if address in self._config.own_addresses or reply_tokens([address], self._config.reply_to):
+            return Dropped.OWN_SENDER
+        tokens = reply_tokens(event.recipients, self._config.reply_to)
+        if not tokens:
+            return Dropped.NO_TICKET_ADDRESS
+        if len(tokens) > 1:
+            return Dropped.SEVERAL_TICKET_ADDRESSES
+        [token] = tokens
+        ticket = await self._tickets.by_reply_token(token)
+        if ticket is None:
+            return Dropped.UNKNOWN_TICKET
+        if await self._erased(ticket):
+            return Dropped.ERASED_TICKET
+        if await self._inbound.exists(event.email_id):
+            return Dropped.DUPLICATE
+        if await self._ticket_is_full(ticket.id):
+            return Dropped.TICKET_CAP
+        return _Matched(ticket_id=ticket.id, token=token, sender=sender)
+
+    async def _may_read(self, ticket_id: uuid.UUID) -> bool:
+        """Takes one read of the provider from the ticket's budget, then from everyone's: the
+        ticket's first, so a ticket over its own never spends the others'. Fails CLOSED: when
+        the count cannot be taken, InboundUnavailableError (the provider delivers again)."""
+        try:
+            for scope, identifier, limit, window in (
+                (
+                    FETCH_TICKET_SCOPE,
+                    str(ticket_id),
+                    self._config.fetch_max_per_ticket_per_day,
+                    TICKET_WINDOW,
+                ),
+                (FETCH_GLOBAL_SCOPE, "all", self._config.fetch_hourly_cap, GLOBAL_WINDOW),
+            ):
+                result = await hit_closed(
+                    self._limiter,
+                    scope,
+                    identifier,
+                    limit=limit,
+                    window_seconds=int(window.total_seconds()),
+                    timeout_seconds=self._config.rate_limit_timeout_seconds,
+                )
+                if not result.allowed:
+                    return False
+        except RateLimitUnavailableError:
+            raise InboundUnavailableError from None
+        return True
+
+    async def _store(self, matched: _Matched, message: NewInboundMessage) -> Dropped | None:
+        """The write, in one transaction; every refusal rolls it back and stores nothing."""
+        dropped = await self._write(matched, message)
+        if dropped is not None:
+            await self._session.rollback()
+        return dropped
+
+    async def _write(self, matched: _Matched, message: NewInboundMessage) -> Dropped | None:
+        ticket = await self._tickets.get_for_update(matched.ticket_id)
+        # The token again, under the row's lock: an account deletion that this waited for has
+        # cleared it. Compared in constant time, like any secret.
+        if (
+            ticket is None
+            or ticket.reply_token is None
+            or not hmac.compare_digest(ticket.reply_token, matched.token)
+        ):
+            return Dropped.UNKNOWN_TICKET
+        if await self._erased(ticket):
+            return Dropped.ERASED_TICKET
+        if await self._inbound.exists(message.provider_email_id):
+            return Dropped.DUPLICATE
+        if await self._ticket_is_full(ticket.id):
+            return Dropped.TICKET_CAP
+        await self._inbound.lock_cap()
+        if await self._inbound.count_all_since(GLOBAL_WINDOW) >= self._config.hourly_cap:
+            return Dropped.GLOBAL_CAP
+        message_id = await self._inbound.add(message)
+        if message_id is None:  # stored meanwhile on another ticket's lock: the index decided
+            return Dropped.DUPLICATE
+        previous = ticket.status
+        if previous is not TicketStatus.OPEN:
+            await self._tickets.set_status(ticket.id, TicketStatus.OPEN)
+        # In the answer's transaction: an audit write that fails rolls the answer back.
+        await self._audit.record_system_event(
+            AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE,
+            AuditEntity(AuditEntityType.SUPPORT_TICKET, ticket.id),
+            {"status": previous.value},
+            {
+                "status": TicketStatus.OPEN.value,
+                "inbound_message_id": str(message_id),
+                "attachments": message.attachment_count,
+            },
+        )
+        ticket_id = ticket.id
+        await self._session.commit()
+        logger.info(
+            "support_inbound_stored",
+            extra={
+                "ticket_id": str(ticket_id),
+                "inbound_message_id": str(message_id),
+                "provider_email_id": message.provider_email_id,
+                "from_status": previous.value,
+            },
+        )
+        return None
+
+    async def _erased(self, ticket: SupportTicket) -> bool:
+        """Whether the ticket's writer deleted their account (#97): its message is erased, and
+        nothing more is kept on it. A visitor's ticket has no account."""
+        if ticket.user_id is None:
+            return False
+        writer = await self._users.get_by_id(ticket.user_id)
+        return writer is None or writer.status is UserStatus.DELETED
+
+    async def _ticket_is_full(self, ticket_id: uuid.UUID) -> bool:
+        stored = await self._inbound.count_for_ticket_since(ticket_id, TICKET_WINDOW)
+        return stored >= self._config.max_per_ticket_per_day
+
+
+def _attachments(event: ReceivedEvent, content: ReceivedContent) -> int:
+    """How many files came with the mail: the content's list when it has one, else the event's."""
+    return event.attachment_count if content.attachment_count is None else content.attachment_count
