@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
+import { redirect } from "next/navigation";
 import { act, Component, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -195,7 +196,12 @@ describe("sending it", () => {
     await fill();
     await press(buttonIn(host, "password.show"));
     const answer = held(create);
-    await press(submit());
+    // A double press: the second one comes before the page can say that it is sending.
+    await act(async () => {
+      submit().click();
+      submit().click();
+    });
+    expect(create).toHaveBeenCalledTimes(1);
     expect(submit().textContent).toBe("create.submitting");
     expect(submit().getAttribute("aria-disabled")).toBe("true");
     expect(submit().disabled).toBe(false);
@@ -249,6 +255,18 @@ describe("sending it", () => {
     await press(submit());
     expect(alerts(host)).toEqual(["errors.email_taken"]);
     expect(caught).not.toHaveBeenCalled();
+  });
+
+  it("follows an answer that is another page: no error is said on the way", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await fill();
+    create.mockImplementationOnce(async () => redirect("/admin/login"));
+    await press(submit());
+    expect(caught).toHaveBeenCalledTimes(1);
+    expect(String((caught.mock.calls[0]![0] as { digest?: string }).digest)).toContain(
+      "/admin/login",
+    );
+    expect(host.textContent).toBe("another page");
   });
 
   it("a page older than the deploy that answers goes to the error screen", async () => {

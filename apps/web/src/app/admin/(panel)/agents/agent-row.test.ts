@@ -303,8 +303,9 @@ describe("a new temporary password", () => {
       TYPED,
     ]);
     expect(host.querySelector("form")).toBeNull();
-    // Never sent to a translator with the page's words.
+    // Never sent to a translator with the page's words, and two spaces in it read as two.
     expect(find(host, "code").getAttribute("translate")).toBe("no");
+    expect(find(host, "code").classList).toContain("whitespace-pre-wrap");
 
     // Nothing else is offered, and the key that closes the steps does not close this one.
     expect(manageable()).toBe(false);
@@ -394,6 +395,24 @@ describe("a new temporary password", () => {
     await press(manage());
     expect(alerts(host)).toEqual([]);
   });
+});
+
+describe("the next try", () => {
+  it.each(["setPassword", "deactivate", "reactivate"] as const)(
+    "%s: no longer says what the last one came to while it is under way",
+    async (step) => {
+      await read(step === "reactivate" ? OFF : PERSON);
+      await open(step);
+      if (step === "setPassword") await type(password(), TYPED);
+      actions[step].mockResolvedValueOnce(refusedWith("not_accepted"));
+      await press(submit());
+      expect(alerts(host)).toEqual(["errors.not_accepted"]);
+      const answer = held(actions[step]);
+      await press(submit());
+      expect(alerts(host)).toEqual([]);
+      await answer(ok(true));
+    },
+  );
 });
 
 describe("a request that got no answer", () => {
