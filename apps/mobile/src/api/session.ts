@@ -9,6 +9,7 @@ import { sendRequest, type PostBody } from "./http";
 import {
   onboardingMarkerStorage,
   refreshTokenStorage,
+  revocationStorage,
   signOutIntentStorage,
   type TakenToken,
 } from "./tokenStorage";
@@ -167,6 +168,9 @@ export const isLeavingGeneration = (generation: number): boolean => isLeaving(ge
 // signs out in the same step, `abandonSignIn`).
 let applyingSignIn: number | null = null;
 const isApplyingSignIn = (): boolean => applyingSignIn === generation;
+// Settles once the sign-in being applied has ended and its session is decided (#804): a token
+// lookup the barrier refuses is answered then, so its caller sees whether its session was replaced.
+let signInEnded: Promise<void> = Promise.resolve();
 
 // A session that lost what is behind it while a sign-in was being applied over it (#804): that
 // sign-in's write replaced its stored token, or a refresh of it answered then and was not stored
@@ -214,13 +218,24 @@ function forgetSessionData(): void {
   if (failures.length > 0) throw failures[0];
 }
 
-/** Starts a sign-out: new generation, barrier up, memory and cache cleared. Synchronous on purpose. */
-function beginSignOut(): number {
+/** A forgetter's failure, kept to be thrown once the sign-out has ended the session. */
+type Unforgotten = { error: unknown } | null;
+
+/**
+ * Starts a sign-out: new generation, barrier up, memory and cache cleared. Synchronous on purpose.
+ * Never throws: a forgetter that fails does not keep the session (#804, #799 review). Its failure
+ * comes back, for the caller to throw once the token is off the device and revoked.
+ */
+function beginSignOut(): { startedIn: number; unforgotten: Unforgotten } {
   const startedIn = nextGeneration();
   signingOut = startedIn;
   sessionStore.setState((state) => ({ ...SIGNED_OUT, cleanupPending: state.cleanupPending }));
-  forgetSessionData();
-  return startedIn;
+  try {
+    forgetSessionData();
+    return { startedIn, unforgotten: null };
+  } catch (error) {
+    return { startedIn, unforgotten: { error } };
+  }
 }
 
 /**
@@ -277,15 +292,17 @@ async function applyAuth(
     signIn = false,
     onboarding = false,
     replaced,
-  }: { signIn?: boolean; onboarding?: boolean; replaced?: (token: string) => void } = {},
+  }: { signIn?: boolean; onboarding?: boolean; replaced?: (token: string | null) => void } = {},
 ): Promise<boolean> {
   // A refresh is not stored while a sign-in replaces its session; the sign-in's own write is. Its
-  // answer rotated the stored token out, so the session has nothing left behind it (#804).
+  // answer rotated the stored token out, so the session has nothing left behind it (#804). Nor
+  // once a sign-in's write replaced that token and the sign-in failed: no account was on screen
+  // to sign out (a start that kept the token), and its late answer would show it (#854 review).
   const wanted = (): boolean => {
     if (!isCurrent(startedIn)) return false;
-    if (signIn || applyingSignIn !== startedIn) return true;
-    lostIn = startedIn;
-    return false;
+    if (signIn) return true;
+    if (applyingSignIn === startedIn) lostIn = startedIn;
+    return lostIn !== startedIn;
   };
   let written: boolean;
   try {
@@ -340,15 +357,56 @@ async function applyAuth(
   return true;
 }
 
-/** Asks the server to revoke a token family. Best effort: the device forgets it either way. */
+/**
+ * Asks the server to revoke a token family. Best effort: the device forgets it either way. Durable
+ * (#804): the token is on the revoke list until the server answers, so a revoke that fails or is
+ * cut off by a kill is sent again by the next start. A token the device let go of is on the list
+ * already (taken, discarded or overwritten in the same step); one it never stored is put there in
+ * the store's queue, while the request goes out at once: a revoke never waits for storage work
+ * ahead of it, and its removal is queued after its add.
+ */
 async function revokeRemote(refreshToken: string): Promise<void> {
+  void revocationStorage.add(refreshToken);
+  await sendRevoke(refreshToken);
+}
+
+/**
+ * One revoke. Its token leaves the list once the server answered for good, in the store's queue:
+ * the answer is not held behind storage work either. Never rejects.
+ */
+async function sendRevoke(refreshToken: string): Promise<void> {
   try {
     await sendRequest<undefined>("POST", "/v1/auth/logout", {
       body: { refresh_token: refreshToken },
     });
-  } catch {
-    // Unreachable or already revoked: nothing more the client can do.
+  } catch (error) {
+    // No answer, a rate limit or a server failure: kept for the next start. Any other answer is
+    // final (the API answers 204 whatever the token's state).
+    const final =
+      error instanceof ApiError &&
+      error.status < SERVER_ERROR_MIN_STATUS &&
+      error.status !== TOO_MANY_REQUESTS;
+    if (!final) return;
   }
+  void revocationStorage.remove(refreshToken);
+}
+
+/**
+ * Revokes the session of `startedIn` whose token a sign-in's write replaced (#804). One that is
+ * leaving is revoked once its logout's tasks have run: they go out under it (the push token's
+ * removal), and the server refuses a revoked session's bearer (#161). Its token is on the revoke
+ * list from the overwrite on, so a kill before then leaves it to the next start. Never rejects.
+ */
+async function revokeReplaced(token: string, startedIn: number): Promise<void> {
+  if (isLeaving(startedIn) && tasksInFlight?.generation === startedIn) {
+    await tasksInFlight.promise;
+  }
+  await revokeRemote(token);
+}
+
+/** Sends, one at a time, the revokes a previous process left on the list (#804). Never rejects. */
+async function revokeLeftBehind(): Promise<void> {
+  for (const token of (await revocationStorage.read()) ?? []) await sendRevoke(token);
 }
 
 async function signIn<P extends SignInPath>(
@@ -365,14 +423,20 @@ async function signIn<P extends SignInPath>(
     throw new SessionExpiredError("superseded");
   }
   applyingSignIn = startedIn;
+  let endSignIn: () => void = () => undefined;
+  signInEnded = new Promise<void>((resolve) => {
+    endSignIn = resolve;
+  });
   const previous: { token?: string } = {};
   let applied: boolean;
   try {
     applied = await applyAuth(auth, startedIn, {
       signIn: true,
       onboarding,
+      // A token the write overwrote, or one it could not read (null): either way the session
+      // on screen has no token left behind it.
       replaced: (token) => {
-        previous.token = token;
+        if (token !== null) previous.token = token;
         lostIn = startedIn;
       },
     });
@@ -381,8 +445,8 @@ async function signIn<P extends SignInPath>(
     // The session whose token this sign-in's write replaced has no copy left on the device (#804):
     // its server session goes too, best effort and without holding the sign-in back, and if this
     // sign-in failed and left it on screen, the device signs out.
-    if (previous.token) void revokeRemote(previous.token);
-    await endIfLost(startedIn);
+    if (previous.token) void revokeReplaced(previous.token, startedIn);
+    await endIfLost(startedIn).finally(endSignIn);
   }
   if (!applied) {
     // Refused once stored (a sign-out began meanwhile): its token is off the device before the
@@ -527,7 +591,7 @@ function leave(startedIn: number): Promise<void> {
 }
 
 async function endSession(): Promise<void> {
-  const startedIn = beginSignOut();
+  const { startedIn, unforgotten } = beginSignOut();
   try {
     const { token, deleted } = await forgetStoredToken(startedIn);
     if (token) await revokeRemote(token);
@@ -535,17 +599,19 @@ async function endSession(): Promise<void> {
   } finally {
     endSignOut(startedIn);
   }
+  if (unforgotten) throw unforgotten.error;
 }
 
 /** The server rejected the session of `startedIn`: forget it, unless a newer one replaced it. */
 async function signOutIfCurrent(startedIn: number): Promise<void> {
   if (!isCurrent(startedIn)) return;
-  const signingOutIn = beginSignOut();
+  const { startedIn: signingOutIn, unforgotten } = beginSignOut();
   try {
     await forgetStoredToken(signingOutIn);
   } finally {
     endSignOut(signingOutIn);
   }
+  if (unforgotten) throw unforgotten.error;
 }
 
 /**
@@ -586,15 +652,19 @@ function startRefresh(startedIn: number): RefreshInFlight {
 
 async function rotateRefreshToken(startedIn: number): Promise<string> {
   if (sessionStore.getState().cleanupPending) throw new SessionExpiredError();
-  const [intent, refreshToken] = await Promise.all([
+  const [intent, refreshToken, revoking] = await Promise.all([
     signOutIntentStorage.read(),
     refreshTokenStorage.read(),
+    revocationStorage.read(),
   ]);
   if (!isCurrent(startedIn)) throw new SessionExpiredError("superseded");
   // A logout of the stored session is still to finish (#768): only that logout refreshes it. A
   // start that has not checked the intent yet, or a background one (a location fix), gets nothing.
-  // An intent that cannot be read counts as one, as it does for the restore.
-  if (intent !== "none" && !isLeaving(startedIn)) throw new SessionExpiredError("superseded");
+  // An intent that cannot be read counts as one, as it does for the restore. So does a revoke
+  // list that cannot be read: the token may be on it (#876).
+  if ((intent !== "none" || revoking === null) && !isLeaving(startedIn)) {
+    throw new SessionExpiredError("superseded");
+  }
   if (!refreshToken) {
     await signOutIfCurrent(startedIn);
     throw new SessionExpiredError();
@@ -607,7 +677,12 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
     });
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      await signOutIfCurrent(startedIn);
+      try {
+        await signOutIfCurrent(startedIn);
+      } finally {
+        // The server refused the token: its session is over, there is nothing to revoke (#804).
+        await revocationStorage.remove(refreshToken);
+      }
       throw new SessionExpiredError();
     }
     // A network failure, a timeout or a 5xx: the session and the stored token stay.
@@ -615,7 +690,11 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
   }
 
   if (!(await applyAuth(auth, startedIn))) {
-    await revokeRemote(auth.refresh_token);
+    // The successor's revoke ends the session, so the token it rotated leaves the revoke list
+    // (#804): queued after the successor's add, which `revokeRemote` queues as it is called.
+    const revoking = revokeRemote(auth.refresh_token);
+    void revocationStorage.remove(refreshToken);
+    await revoking;
     throw new SessionExpiredError("superseded");
   }
   return auth.access_token;
@@ -625,8 +704,15 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
  * A usable access token: the one in memory while it is fresh, otherwise a refreshed one. Refused
  * during a sign-out, so a request started then never carries the departing credentials, and while
  * a sign-in is being applied (#773), so a tap made then is sent under neither account's token.
+ * That refusal is answered once the sign-in has ended (#804): its caller then sees whether its
+ * session was replaced, and a save the replaced session left behind ends silently instead of
+ * showing its failure to the next account.
  */
 export async function getAccessToken(): Promise<string> {
+  if (isApplyingSignIn()) {
+    await signInEnded;
+    throw new SessionExpiredError("superseded");
+  }
   ensureSessionSettled();
   const { accessToken, accessTokenExpiresAt } = sessionStore.getState();
   const fresh =
@@ -654,10 +740,19 @@ async function retryCleanup(startedIn: number): Promise<void> {
  * them (the push token's removal), and the session ends as a logout ends it: token deleted,
  * revoked with what is stored, intent cleared. Without credentials (offline, or the server ended
  * the session) the tasks are skipped and the device still forgets the session, as a logout does.
+ * `stored`: the token the start found. A refresh rotates it, so it leaves the revoke list (#804):
+ * the logout takes and revokes the token that replaced it, which ends the same session, and a kill
+ * before then leaves that token and the intent for the next start.
  */
-async function finishLostLogout(startedIn: number, stored: boolean): Promise<void> {
+async function finishLostLogout(startedIn: number, stored: string | null): Promise<void> {
   leavingIn = startedIn;
-  if (stored) await refreshSession().catch(() => undefined);
+  if (stored !== null) {
+    const rotated = await refreshSession().then(
+      () => true,
+      () => false,
+    );
+    if (rotated) await revocationStorage.remove(stored);
+  }
   // The server rejected the session: that sign-out already took the token and the intent.
   if (!isCurrent(startedIn)) return;
   // A failed delete is already recorded (`cleanupPending`); the intent stays for the next start.
@@ -671,22 +766,32 @@ async function finishLostLogout(startedIn: number, stored: boolean): Promise<voi
  * and so is a logout the app was killed in the middle of (#768). An intent that cannot be read
  * routes as signed out and deletes nothing: the next start reads it again. During a sign-out
  * there is nothing to restore: memory already says signed out and the stored token is on its way
- * out, so it is not read.
+ * out, so it is not read. Once the session is settled, the revokes a previous process left
+ * unanswered are sent, without holding the start back (#804).
  */
 export async function restoreSession(): Promise<void> {
+  try {
+    await restore();
+  } finally {
+    void revokeLeftBehind();
+  }
+}
+
+async function restore(): Promise<void> {
   if (isSigningOut()) return;
   const startedIn = generation;
   if (sessionStore.getState().cleanupPending) {
     await retryCleanup(startedIn);
     return;
   }
-  const [intent, refreshToken] = await Promise.all([
+  const [intent, refreshToken, revoking] = await Promise.all([
     signOutIntentStorage.read(),
     refreshTokenStorage.read().catch(() => null),
+    revocationStorage.read(),
   ]);
   if (!isCurrent(startedIn)) return;
   if (intent === "pending") {
-    await finishLostLogout(startedIn, refreshToken !== null);
+    await finishLostLogout(startedIn, refreshToken);
     return;
   }
   if (intent === "unreadable") {
@@ -695,6 +800,19 @@ export async function restoreSession(): Promise<void> {
   }
   if (!refreshToken) {
     sessionStore.setState(SIGNED_OUT);
+    return;
+  }
+  // The revoke list cannot be read: whether the device was letting go of this token is unknown
+  // (#876). As for an intent that cannot be read: signed out, nothing deleted, the next start reads
+  // again.
+  if (revoking === null) {
+    sessionStore.setState(SIGNED_OUT);
+    return;
+  }
+  // The device was letting go of this token when the app was killed (#804): it is on the revoke
+  // list, never signed in from. The delete is finished now; the revoke goes with the list.
+  if (revoking.includes(refreshToken)) {
+    await retryCleanup(startedIn);
     return;
   }
   // Known before the session can be signed in, so the gate's first signed-in render already
@@ -721,6 +839,7 @@ export async function restoreSession(): Promise<void> {
 }
 
 const SERVER_ERROR_MIN_STATUS = 500;
+const TOO_MANY_REQUESTS = 429;
 
 /** No answer, a timeout or a server failure: the session may well be valid, the device just cannot tell. */
 function isServerUnreachable(error: unknown): boolean {
