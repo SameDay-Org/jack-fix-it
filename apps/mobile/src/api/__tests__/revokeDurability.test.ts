@@ -240,16 +240,24 @@ function unreadable(...keys: string[]): () => void {
   };
 }
 
-/** Tells `changed` what the device holds each time this file's first process changes its store. */
-function watchStore(changed: (now: ReturnType<typeof snapshotSecureStore>) => void): void {
-  secureStoreMock.setItemAsync.mockImplementation(async (name: string, value: string) => {
-    await setItem?.(name, value);
-    changed(snapshotSecureStore());
+/** Collects what the device holds each time the newest process changes its store, from now on. */
+function watchStore(): ReturnType<typeof snapshotSecureStore>[] {
+  const { secureStoreMock: store, snapshotSecureStore: snapshot } = latest ?? {
+    secureStoreMock,
+    snapshotSecureStore,
+  };
+  const set = store.setItemAsync.getMockImplementation();
+  const remove = store.deleteItemAsync.getMockImplementation();
+  const kept: ReturnType<typeof snapshotSecureStore>[] = [];
+  store.setItemAsync.mockImplementation(async (name: string, value: string) => {
+    await set?.(name, value);
+    kept.push(snapshot());
   });
-  secureStoreMock.deleteItemAsync.mockImplementation(async (name: string) => {
-    await deleteItem?.(name);
-    changed(snapshotSecureStore());
+  store.deleteItemAsync.mockImplementation(async (name: string) => {
+    await remove?.(name);
+    kept.push(snapshot());
   });
+  return kept;
 }
 
 beforeEach(() => {
@@ -544,6 +552,41 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
     expect(server.live(user)).toBe(0);
   });
 
+  // One failed call does not cost the revoke (#880): the list is tried again before the token goes,
+  // and once more as its revoke leaves.
+  it.each([
+    ["one read of the list fails", () => failReads(REVOCATIONS_KEY, 1), "deleted"],
+    ["one write of the list fails", () => failWrites(REVOCATIONS_KEY, 1), "deleted"],
+    ["two reads in a row fail", () => failReads(REVOCATIONS_KEY, 2), "ended"],
+    ["two writes in a row fail", () => failWrites(REVOCATIONS_KEY, 2), "ended"],
+  ])(
+    "a logout whose revoke is never answered, and %s: the next start sends it",
+    async (_what, fail, killed) => {
+      const server = await signedInAsA();
+      const session = freshProcess();
+      await session.restoreSession(); // rotates A to "refresh-a1.2"
+      await settle();
+      server.dropLogouts = true;
+      fail();
+      const changes = watchStore();
+      void session.logout();
+      await settle();
+      const deleted = changes.find((now) => !now.has(REFRESH_TOKEN_KEY));
+      if (!deleted) throw new Error("the token was never deleted");
+      server.dropLogouts = false;
+
+      // Killed as the token's delete lands, or once the logout has done all it does.
+      const next = freshProcess(killed === "deleted" ? deleted : undefined);
+      await next.restoreSession();
+      await settle();
+
+      expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+      expect(revoked()).toEqual([{ refresh_token: "refresh-a1.2" }]);
+      expect(server.live(user)).toBe(0);
+      expect(device().storedRevocations()).toEqual([]);
+    },
+  );
+
   it("a sign-in answered after a logout began, its revoke answered 503: the next start revokes it", async () => {
     const server = await signedInAsA();
     server.logoutStatus = 503;
@@ -616,9 +659,10 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
       await signIn(ACCOUNT_B); // B's write puts A's "refresh-a1" on the list
       await settle();
       const kept = [snapshotSecureStore()];
-      watchStore((now) => kept.push(now));
+      const changes = watchStore();
       answer.resolve();
       await settle();
+      kept.push(...changes);
       // Every store write from the answer on: that one.
       expect(kept.map((store) => store.get(REVOCATIONS_KEY))).toEqual([
         '["refresh-a1"]',
@@ -638,20 +682,28 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
     },
   );
 
-  it("an old token the device cannot delete stays on the list with the new one: no start signs in from it (#880)", async () => {
-    await signedInAsA();
-    secureStoreMock.deleteItemAsync.mockRejectedValueOnce(new Error("keychain busy"));
-    await refreshTokenStorage.retire("refresh-a1", "refresh-a1.2");
-    expect(storedRefreshToken()).toBe("refresh-a1");
-    expect(storedRevocations()).toEqual(["refresh-a1", "refresh-a1.2"]);
+  it.each([
+    ["delete", secureStoreMock.deleteItemAsync],
+    ["read", secureStoreMock.getItemAsync], // it may be the stored one: nothing says it is not
+  ])(
+    "an old token the device cannot %s stays on the list with the new one: no start signs in from it (#880)",
+    async (_what, call) => {
+      await signedInAsA();
+      call.mockImplementationOnce(async () => {
+        throw new Error("keychain busy");
+      });
+      await refreshTokenStorage.retire("refresh-a1", "refresh-a1.2");
+      expect(storedRefreshToken()).toBe("refresh-a1");
+      expect(storedRevocations()).toEqual(["refresh-a1", "refresh-a1.2"]);
 
-    const next = freshProcess();
-    await next.restoreSession();
+      const next = freshProcess();
+      await next.restoreSession();
 
-    expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
-    expect(callsTo(fetchMock, REFRESH)).toEqual([]);
-    expect(device().storedRefreshToken()).toBeNull();
-  });
+      expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+      expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+      expect(device().storedRefreshToken()).toBeNull();
+    },
+  );
 
   it("the list keeps the newest 20 tokens: the oldest goes, said in the log without a token", async () => {
     for (let n = 1; n <= 20; n += 1) await revocationStorage.add(`refresh-old-${n}`);
@@ -724,7 +776,7 @@ describe("a revoke list the store cannot read is unknown, never empty (#876)", (
     const list = newList();
     await list.add("fixture-previous-entry");
     const before = bytes(REVOCATIONS_KEY);
-    failReads(REVOCATIONS_KEY, 2);
+    failReads(REVOCATIONS_KEY, 3); // the add's two tries, then the read's
 
     await list.add("fixture-next-entry");
     expect(bytes(REVOCATIONS_KEY)).toBe(before);
@@ -931,30 +983,30 @@ describe("a revoke list the device cannot use has a way back (#880 N1)", () => {
   });
 
   it.each([
-    ["the list's write fails", () => failWrites(REVOCATIONS_KEY, 1)],
+    ["the list's write fails", () => failWrites(REVOCATIONS_KEY)],
     // The start reads the token first; the set-aside, to list it.
-    ["the stored token's read fails", () => failReads(REFRESH_TOKEN_KEY, 1, 1)],
+    ["the stored token's read fails", () => failReads(REFRESH_TOKEN_KEY, Infinity, 1)],
     ["the app is killed before the list's write", null],
   ])(
     "a list that cannot be parsed, its set-aside cut off (%s): the next start ends the stored session, and the next sign-in is kept",
     async (_where, cut) => {
       const server = await signedInAsA();
-      let kept: ReturnType<typeof snapshotSecureStore> = keptWith(REVOCATIONS_KEY, "{oops");
-      const first = freshProcess(kept);
-      if (cut) {
-        cut();
-        await first.restoreSession();
-        await settle();
-        expect(first.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
-        kept = device().snapshotSecureStore();
-      } else {
-        kept = new Map([...kept, [UNPARSED_KEY, "{oops"]]);
-      }
+      const first = freshProcess(keptWith(REVOCATIONS_KEY, "{oops"));
+      server.dropLogouts = true; // killed: no revoke of its own is answered
+      const changes = watchStore();
+      cut?.();
+      await first.restoreSession();
+      await settle();
+      expect(first.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+      server.dropLogouts = false;
 
-      const second = freshProcess(kept);
+      const second = freshProcess(cut ? undefined : changes[0]);
+      expect(bytes(REVOCATIONS_KEY)).toBe("{oops");
+      expect(bytes(UNPARSED_KEY)).toBe("{oops");
       await second.restoreSession();
       await settle();
       expect(second.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+      expect(callsTo(fetchMock, REFRESH)).toEqual([]);
       expect(device().storedRefreshToken()).toBeNull();
       expect(device().storedRevocations()).toEqual([]);
       expect(bytes(UNPARSED_KEY)).toBe("{oops");
@@ -966,6 +1018,69 @@ describe("a revoke list the device cannot use has a way back (#880 N1)", () => {
       expect(third.sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
     },
   );
+
+  it("the write over a damaged list fails as the sign-in ends: its next refresh writes it, with the session it replaced, and the next start restores it", async () => {
+    const server = await signedInAsA();
+    server.dropLogouts = true; // the replaced session's revoke is not answered in this process
+    const first = start(keptWith(REVOCATIONS_KEY, DAMAGED));
+    await first.restoreSession();
+    const writable = failWrites(REVOCATIONS_KEY);
+    await signInOn(first, ACCOUNT_B);
+    await settle();
+    expect(bytes(REVOCATIONS_KEY)).toBe(DAMAGED);
+    writable();
+
+    await expect(first.refreshSession()).resolves.toBe("access-3");
+    expect(device().storedRevocations()).toEqual(["refresh-a1"]);
+    server.dropLogouts = false;
+
+    const next = start();
+    await next.restoreSession();
+    await settle();
+    expect(next.sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+    expect(server.live(user)).toBe(0);
+  });
+
+  it("a sign-in that cannot be committed does not write over a list that cannot be read", async () => {
+    await signedInAsA();
+    const first = freshProcess(keptWith(REVOCATIONS_KEY, '["refresh-earlier"]'));
+    failReads(REVOCATIONS_KEY);
+    failWrites(SESSION_GENERATION_KEY, 1);
+    await first.restoreSession();
+    await expect(signInOn(first, ACCOUNT_B)).rejects.toThrow("keychain busy");
+    await settle();
+
+    expect(bytes(REVOCATIONS_KEY)).toBe('["refresh-earlier"]');
+  });
+
+  it("a list that cannot be parsed, its set-aside finished by a sign-in: the new session is not on it", async () => {
+    serve();
+    const first = freshProcess(new Map([[REVOCATIONS_KEY, "{oops"]]));
+    failWrites(REVOCATIONS_KEY, 2); // the start reads the list twice, and sets it aside each time
+    await first.restoreSession();
+    await settle();
+    expect(bytes(REVOCATIONS_KEY)).toBe("{oops");
+
+    await signInOn(first, user);
+    expect(device().storedRevocations()).toEqual([]);
+    await expect(first.refreshSession()).resolves.toBe("access-2");
+  });
+
+  it("a session signed in here and let go of since is not refreshed while the list cannot be read", async () => {
+    await signedInAsA();
+    // A refused sign-in's token the device could neither list nor delete.
+    const session = freshProcess();
+    await signInOn(session, ACCOUNT_B);
+    failWrites(REVOCATIONS_KEY);
+    failWrites(REFRESH_TOKEN_KEY, 1);
+    await jest
+      .requireActual<typeof import("../tokenStorage")>("../tokenStorage")
+      .refreshTokenStorage.discard("refresh-b2");
+    failReads(REVOCATIONS_KEY);
+
+    await expect(session.refreshSession()).rejects.toMatchObject({ reason: "superseded" });
+    expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+  });
 
   it("a sign-in stored while the list can be neither parsed nor written is not taken for one it lists", async () => {
     const server = await signedInAsA();
@@ -1076,7 +1191,11 @@ describe("a refresh looks at the revoke list too, not the start alone (#880 N2)"
 });
 
 describe("a sign-in that could not replace the stored token (#880 N3)", () => {
-  it("leaves the session on screen, off the list as soon as it can be written: its next refresh does, and a start restores it", async () => {
+  /**
+   * A on screen, off the list again once B's token could not be stored; but from then on the store
+   * took no write of the list either, so it still names A and the removal waits.
+   */
+  async function removalWaiting() {
     const server = await signedInAsA();
     const session = freshProcess();
     await session.restoreSession();
@@ -1106,7 +1225,11 @@ describe("a sign-in that could not replace the stored token (#880 N3)", () => {
     busy = false;
     expect(session.sessionStore.getState()).toMatchObject({ status: "signedIn", user });
     expect(device().storedRevocations()).toEqual(["refresh-a1.2"]);
+    return { server, session };
+  }
 
+  it("leaves the session on screen, off the list as soon as it can be written: its next refresh does, and a start restores it", async () => {
+    const { server, session } = await removalWaiting();
     await session.refreshSession();
     expect(device().storedRevocations()).toEqual([]);
 
@@ -1118,26 +1241,78 @@ describe("a sign-in that could not replace the stored token (#880 N3)", () => {
     expect(server.live(user)).toBe(1);
   });
 
-  it("leaves on the list a token the device was already letting go of", async () => {
-    await signedInAsA();
-    // A refused sign-in's token whose delete failed: stored, and on the list.
-    secureStoreMock.deleteItemAsync.mockRejectedValueOnce(new Error("keychain busy"));
-    await refreshTokenStorage.discard("refresh-a1");
-    secureStoreMock.setItemAsync.mockRejectedValueOnce(new Error("keychain busy"));
+  it("a logout of that session before its removal is written keeps it on the list: the next start revokes it", async () => {
+    const { server, session } = await removalWaiting();
+    server.dropLogouts = true;
+    void session.logout();
+    await settle();
+    expect(device().storedRevocations()).toEqual(["refresh-a1.2"]);
+    server.dropLogouts = false;
+
+    await freshProcess().restoreSession();
+    await settle();
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1.2" }]);
+    expect(server.live(user)).toBe(0);
+  });
+
+  it("does not put it on a list that could not be read: nobody let go of that session, and the next start restores it", async () => {
+    const server = await signedInAsA();
+    const first = freshProcess();
+    const readable = failReads(REVOCATIONS_KEY);
+    await first.restoreSession();
+    const store = device().secureStoreMock;
+    const set = store.setItemAsync.getMockImplementation();
+    store.setItemAsync.mockImplementation(async (key: string, value: string) => {
+      if (key === REFRESH_TOKEN_KEY) {
+        readable(); // in time for the next step, B's revoke, which writes the list
+        throw new Error("keychain busy");
+      }
+      await set?.(key, value);
+    });
     await expect(
-      refreshTokenStorage.write(
-        "refresh-b2",
-        () => true,
-        true,
-        () => undefined,
-      ),
+      first.login({ email: ACCOUNT_B.email, password: "fixture-password" }),
     ).rejects.toThrow("keychain busy");
-    expect(storedRefreshToken()).toBe("refresh-a1");
-    expect(storedRevocations()).toEqual(["refresh-a1"]);
+    await settle();
 
     const next = freshProcess();
     await next.restoreSession();
-    expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
-    expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+    await settle();
+    expect(next.sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+    expect(server.live(user)).toBe(1);
   });
+
+  it.each([
+    ["on the list", 0, 0],
+    ["held, the list's writes having failed", 2, 0],
+    ["held, and the list cannot be read now either", 2, 2],
+  ])(
+    "leaves to its revoke a token the device was already letting go of: %s",
+    async (_where, listWrites, listReads) => {
+      await signedInAsA();
+      freshProcess();
+      const { refreshTokenStorage: tokens, revocationStorage: list } =
+        jest.requireActual<typeof import("../tokenStorage")>("../tokenStorage");
+      // A refused sign-in's token whose delete failed is still the stored one.
+      failWrites(REVOCATIONS_KEY, listWrites);
+      failWrites(REFRESH_TOKEN_KEY, 2); // that delete, then the write below
+      await tokens.discard("refresh-a1");
+      failReads(REVOCATIONS_KEY, listReads);
+      await expect(
+        tokens.write(
+          "refresh-b2",
+          () => true,
+          true,
+          () => undefined,
+        ),
+      ).rejects.toThrow("keychain busy");
+      await list.settle();
+      expect(device().storedRefreshToken()).toBe("refresh-a1");
+      expect(device().storedRevocations()).toEqual(["refresh-a1"]);
+
+      const next = freshProcess();
+      await next.restoreSession();
+      expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+      expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+    },
+  );
 });

@@ -359,10 +359,10 @@ async function applyAuth(
 
 /**
  * Asks the server to revoke a token family. Best effort: the device forgets it either way. Durable
- * (#804): the token is on the revoke list until the server answers, so a revoke that fails or is
- * cut off by a kill is sent again by the next start. A token the device let go of is on the list
- * already (taken, discarded or overwritten in the same step); one it never stored is put there in
- * the store's queue, while the request goes out at once: a revoke never waits for storage work
+ * (#804): the token is on the revoke list until the server answers for good, so a revoke that fails
+ * or is cut off by a kill is sent again by the next start. A token the device let go of is on the
+ * list already (taken, discarded or overwritten in the same step); one it never stored is put there
+ * in the store's queue, while the request goes out at once: a revoke never waits for storage work
  * ahead of it, and its removal is queued after its add.
  */
 async function revokeRemote(refreshToken: string): Promise<void> {
@@ -371,11 +371,14 @@ async function revokeRemote(refreshToken: string): Promise<void> {
 }
 
 /**
- * One revoke, of a token the revoke list already holds. The token leaves the list once the server
- * answered for good, in the store's queue: the answer is not held behind storage work either.
- * Resolves to false when the server refused it for its rate limit. Never rejects.
+ * One revoke, of a token already put on the revoke list. If the list could not take it then, it is
+ * tried again as the request leaves (#880): listing the token again could undo its removal. It
+ * leaves the list once the server answered for good, in the store's queue: the answer is not held
+ * behind storage work either. Resolves to false when the server refused it for its rate limit.
+ * Never rejects.
  */
 async function sendRevoke(refreshToken: string): Promise<boolean> {
+  void revocationStorage.settle();
   try {
     await sendRequest<undefined>("POST", "/v1/auth/logout", {
       body: { refresh_token: refreshToken },
@@ -407,8 +410,8 @@ async function revokeReplaced(token: string, startedIn: number): Promise<void> {
 
 /**
  * Sends, one at a time, the revokes a previous process left on the list (#804). Stops at the first
- * one refused for the rate limit (#880): the rest would be too, and would use up what the person's
- * own logout needs. They stay for the next start. Never rejects.
+ * one refused for the rate limit (#880): the rest would be refused too, or would use up the next
+ * window, which the person's own logout may need. They stay for the next start. Never rejects.
  */
 async function revokeLeftBehind(): Promise<void> {
   for (const token of (await revocationStorage.read()) ?? []) {
@@ -601,7 +604,7 @@ async function endSession(): Promise<void> {
   const { startedIn, unforgotten } = beginSignOut();
   try {
     const { token, deleted } = await forgetStoredToken(startedIn);
-    // On the revoke list since it was taken: not listed again, as in `revokeReplaced` (#880).
+    // Put on the revoke list as it was taken: not listed again, as in `revokeReplaced` (#880).
     if (token) await sendRevoke(token);
     if (!deleted && isCurrent(startedIn)) throw new LocalCleanupError();
   } finally {
