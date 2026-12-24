@@ -443,6 +443,7 @@ async def test_me_returns_signed_photo_and_member_since(
         "photo",
         "member_since",
         "terms_required",  # #97: the documents the account has still to accept
+        "password_change_required",  # #856: an admin's temporary password, to be replaced
     }
 
 

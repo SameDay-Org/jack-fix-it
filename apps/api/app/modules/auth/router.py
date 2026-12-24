@@ -4,12 +4,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Response, status
 
 from app.errors import ErrorResponse
 from app.modules.auth.dependencies import (
+    AuthenticatedUser,
     CurrentUser,
     get_auth_service,
     get_password_reset_service,
     get_phone_service,
     limit_login,
     limit_logout,
+    limit_password_change,
     limit_password_forgot,
     limit_password_reset,
     limit_phone_send,
@@ -18,12 +20,14 @@ from app.modules.auth.dependencies import (
     limit_refresh,
     limit_register,
 )
+from app.modules.auth.errors import PasswordLengthErrorResponse
 from app.modules.auth.password_reset import PasswordResetService
 from app.modules.auth.phone_service import PhoneVerificationService
 from app.modules.auth.schemas import (
     AuthResponse,
     LoginRequest,
     MeUpdateRequest,
+    PasswordChangeRequest,
     PasswordForgotRequest,
     PasswordResetRequest,
     PhoneSendRequest,
@@ -154,9 +158,15 @@ async def logout(
         ),
     },
 )
-async def me(user: CurrentUser, auth: Annotated[AuthService, Depends(get_auth_service)]) -> UserOut:
+async def me(
+    user: AuthenticatedUser, auth: Annotated[AuthService, Depends(get_auth_service)]
+) -> UserOut:
     """The caller's own account, with the ID card fields (#250): the public code, the home
-    city and state, the ID photo as a signed URL and the member-since date."""
+    city and state, the ID photo as a signed URL and the member-since date.
+
+    One of the routes an account with a temporary password may call (#856): its
+    `password_change_required` is then true, and every other route answers 403
+    password_change_required until the password is changed."""
     return auth.present(user, auth.prepare_photo(user), await auth.terms_required(user))
 
 
@@ -266,6 +276,45 @@ async def verify_phone(
     return auth.present(
         await phones.verify_code(user, data.phone, data.code), photo, terms_required
     )
+
+
+@router.post(
+    "/password/change",
+    response_model=AuthResponse,
+    summary="Change my password",
+    dependencies=[Depends(limit_password_change)],
+    responses={
+        status.HTTP_401_UNAUTHORIZED: _error(
+            "invalid_token: missing, invalid or expired access token, or its session ended. "
+            "invalid_credentials: the current password is wrong, or it is a temporary "
+            "password that has expired (the same answer)."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": PasswordLengthErrorResponse,
+            "description": (
+                "validation_error: a missing or extra field, or the new password's length. For "
+                "the length alone the error also says the limit: `min_length` (the server's "
+                "minimum) when it is shorter, `max_length` (128) when it is longer. "
+                "same_password: the new password is the current one."
+            ),
+        },
+        **_RATE_LIMITED,
+    },
+)
+async def change_password(
+    data: PasswordChangeRequest,
+    user: AuthenticatedUser,
+    auth: Annotated[AuthService, Depends(get_auth_service)],
+) -> AuthResponse:
+    """Replaces the caller's password with one they chose, their current one checked.
+
+    Every session of the account ends, this one included (its access token answers 401
+    invalid_token from now on), and the response carries a new one. For an account with a
+    temporary password (#856) this is the way out: afterwards `password_change_required` is
+    false and every route answers again. Tries are limited per caller address and per
+    account.
+    """
+    return await auth.change_password(user, data)
 
 
 @router.post(

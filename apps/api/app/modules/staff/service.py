@@ -17,6 +17,15 @@
   login answers 403 account_suspended) and revokes the open invite, so the link dies. A
   reactivation only makes the account active again: no session comes back. Both are audited.
 
+- temporary passwords (#856, Cesar 2026-12-23): the panel's way to make an agent. The admin
+  types the agent's password; nothing is emailed and PANEL_INVITE_URL is not needed.
+  create_with_temporary_password makes the account; set_temporary_password replaces an agent's
+  password, ends every session of theirs and removes their unaccepted invites (the link dies,
+  and the agent is from then on an account with a password, not one "invited, never accepted").
+  Either way the password works for TEMPORARY_PASSWORD_TTL, and until the agent chooses their
+  own (POST /v1/auth/password/change) their sessions reach nothing else
+  (auth.dependencies.get_current_user, from the account's row on every request).
+
 Lock order, for every writer of an invite: the agent's users row first (get_for_update), then
 the agent's staff_invites rows. The accept finds the invite by digest without a lock, locks the
 user, then reads the invite again FOR UPDATE. A status change takes the users row FOR NO KEY
@@ -24,7 +33,8 @@ UPDATE (get_for_status_change), then the agent's token families, then the invite
 refresh in flight, which holds its family and then inserts a row that references the user, is
 not made to wait for the row, so the two cannot deadlock (PR #784).
 
-Logs carry ids and reasons only: never the email, the names, the token, the link or a password.
+Logs and audit rows carry ids, states and times only: never the email, the names, the token,
+the link, a password or a hash.
 """
 
 import asyncio
@@ -54,7 +64,7 @@ from app.modules.audit.types import (
     timestamp,
 )
 from app.modules.auth import security
-from app.modules.auth.errors import PasswordTooShortError
+from app.modules.auth.errors import PasswordTooShortError, check_new_password_length
 from app.modules.auth.service import revoke_all_sessions
 from app.modules.staff.email_copy import staff_invite_email
 from app.modules.staff.errors import (
@@ -76,6 +86,7 @@ from app.modules.staff.schemas import (
     StaffMeOut,
     TeamListOut,
     TeamMemberOut,
+    TemporaryAgentIn,
 )
 from app.modules.staff.types import (
     ALL_PERMISSIONS,
@@ -84,13 +95,23 @@ from app.modules.staff.types import (
     sorted_permissions,
 )
 from app.modules.users.service import UserService
-from app.modules.users.types import UserAccount, UserRole, UserStatus
+from app.modules.users.types import (
+    PasswordState,
+    UserAccount,
+    UserRole,
+    UserStatus,
+    password_state,
+)
 from app.rate_limit import RateLimitedError
 
 logger = logging.getLogger(__name__)
 
 # The window of STAFF_INVITE_DAILY_LIMIT.
 DAILY_WINDOW = timedelta(hours=24)
+# How long a temporary password an admin typed works (#856, Cesar 2026-12-23): a rule of the
+# feature, fixed in code, not a setting. After it the password signs nobody in and the admin
+# sets another.
+TEMPORARY_PASSWORD_TTL = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -147,6 +168,7 @@ def _member_out(
         status=status,
         created_at=account.created_at,
         invite=_invite_out(invite, now) if invite is not None else None,
+        password_state=password_state(account, now),
         permissions=sorted_permissions(permissions),
     )
 
@@ -191,6 +213,17 @@ class AgentPermissions:
         """A new agent's starting permissions, in the caller's transaction (the invite that
         makes the account, the staff script). Ones the agent already has are left as they are."""
         await self._permissions.add_missing(user_id, DEFAULT_AGENT_PERMISSIONS, None)
+
+
+def _takes_temporary_password(account: UserAccount | None) -> bool:
+    """Whether an admin may set this account a temporary password (#856): an agent, active
+    or suspended. An admin, a customer, a pro, a deleted account and no account are all
+    the same "no"."""
+    return (
+        account is not None
+        and account.role is UserRole.AGENT
+        and account.status in (UserStatus.ACTIVE, UserStatus.SUSPENDED)
+    )
 
 
 def _audited(permissions: frozenset[Permission]) -> str:
@@ -322,7 +355,7 @@ class StaffInviteService:
         if account.role is not UserRole.AGENT or account.status is not UserStatus.ACTIVE:
             self._refuse("inactive", invite.id)
         password_hash = await asyncio.to_thread(security.hash_password, new_password)
-        await self._users.update_password_hash(account.id, password_hash)
+        await self._users.set_own_password(account.id, password_hash)
         if not await self._invites.accept(invite.id, now):
             self._refuse("accepted", invite.id)
         await revoke_all_sessions(self._session, account.id)
@@ -337,6 +370,124 @@ class StaffInviteService:
         logger.info(
             "staff_invite_accepted",
             extra={"user_id": str(account.id), "invite_id": str(invite.id)},
+        )
+
+    async def create_with_temporary_password(
+        self, admin: UserAccount, data: TemporaryAgentIn
+    ) -> AgentCreatedOut:
+        """The agent's account with the temporary password the admin typed, committed with
+        its audit row (#856). No invite and no email: the admin hands the password over. It
+        is hashed as every password is, works for TEMPORARY_PASSWORD_TTL, and must be replaced
+        at the first sign-in."""
+        check_new_password_length(data.temporary_password, self._config.password_min_length)
+        # Hashed before the transaction that writes: Argon2 never runs while a row is held.
+        password_hash = await asyncio.to_thread(security.hash_password, data.temporary_password)
+        await self._require_active_admin(admin)
+        expires_at = datetime.now(UTC) + TEMPORARY_PASSWORD_TTL
+        account = await self._users.create_user(
+            email=data.email,
+            password_hash=password_hash,
+            role=UserRole.AGENT,
+            locale=data.locale,
+            first_name=data.first_name,
+            last_name=data.last_name,
+            temporary_password_until=expires_at,
+        )
+        # The starting permissions, in the account's own transaction (#723).
+        await self._permissions.add_missing(account.id, DEFAULT_AGENT_PERMISSIONS, None)
+        try:
+            await self._audit.record(
+                Operator(user_id=admin.id),
+                AuditAction.STAFF_CREATE_TEMPORARY,
+                AuditEntity(AuditEntityType.USER, account.id),
+                {},
+                {
+                    "role": UserRole.AGENT.value,
+                    "password_state": PasswordState.TEMPORARY.value,
+                    "password_expires_at": timestamp(expires_at),
+                },
+            )
+        except OperatorNotAdminError:
+            raise ForbiddenError from None
+        await self._session.commit()
+        logger.info(
+            "staff_temporary_account_created",
+            extra={"user_id": str(account.id), "admin_id": str(admin.id)},
+        )
+        return AgentCreatedOut(
+            id=account.id,
+            first_name=data.first_name,
+            last_name=data.last_name,
+            email=account.email,
+            role=UserRole.AGENT,
+            status=account.status,
+            created_at=account.created_at,
+            invite=None,
+            invite_email_sent=False,
+        )
+
+    async def set_temporary_password(
+        self, admin: UserAccount, agent_id: uuid.UUID, temporary_password: str
+    ) -> None:
+        """Replaces an agent's password with a temporary one the admin typed, ends every
+        session of theirs and removes their unaccepted invites, with one audit row, in one
+        transaction (#856).
+
+        Only an agent: an admin (the caller's own account included: the caller was just read
+        as an active admin, so their id is never an agent's), a customer, a pro and an unknown
+        id are the same 404. A suspended agent gets the password and stays suspended.
+
+        Who is named is decided twice. First on a plain read, with no lock: whoever is not
+        an agent is refused there, their row never asked for. The caller holds their own
+        users row FOR SHARE from the admin check on, so asking for another admin's row FOR
+        NO KEY UPDATE would wait for that admin's own share lock, and two admins naming each
+        other (or one admin naming themselves twice) would wait on each other until Postgres
+        ended one: a 500 where the 404 is promised (PR #877). Then, for an agent, under the
+        row's lock and read again: an agent promoted or deleted between the two reads is
+        refused the same way, and nothing was written.
+
+        The lock order of every writer of a staff account: the agent's users row FOR NO KEY
+        UPDATE, then their token families, then their invite rows. The agent's access tokens
+        stop at their next request (their session is revoked) and a login in flight on the old
+        password finds the hash changed and is refused."""
+        check_new_password_length(temporary_password, self._config.password_min_length)
+        # Hashed before any row is held.
+        password_hash = await asyncio.to_thread(security.hash_password, temporary_password)
+        await self._require_active_admin(admin)
+        # No lock: an account that is not an agent is refused before its row is asked for.
+        if not _takes_temporary_password(await self._users.get_by_id(agent_id)):
+            raise NotFoundError
+        # The agent's row, held until the commit and read again as last committed.
+        credentials = await self._users.get_for_status_change(agent_id)
+        if credentials is None or not _takes_temporary_password(credentials.account):
+            raise NotFoundError
+        agent = credentials.account
+        now = datetime.now(UTC)
+        expires_at = now + TEMPORARY_PASSWORD_TTL
+        await self._users.set_temporary_password(agent.id, password_hash, expires_at)
+        await revoke_all_sessions(self._session, agent.id)
+        removed = await self._invites.remove_never_accepted(agent.id)
+        try:
+            await self._audit.record(
+                Operator(user_id=admin.id),
+                AuditAction.STAFF_SET_TEMPORARY_PASSWORD,
+                AuditEntity(AuditEntityType.USER, agent.id),
+                {
+                    "password_state": password_state(agent, now).value,
+                    "open_invite_id": None if removed.open_id is None else str(removed.open_id),
+                },
+                {
+                    "password_state": PasswordState.TEMPORARY.value,
+                    "password_expires_at": timestamp(expires_at),
+                    "removed_invites": removed.count,
+                },
+            )
+        except OperatorNotAdminError:
+            raise ForbiddenError from None
+        await self._session.commit()
+        logger.info(
+            "staff_temporary_password_set",
+            extra={"user_id": str(agent.id), "admin_id": str(admin.id)},
         )
 
     async def deactivate(

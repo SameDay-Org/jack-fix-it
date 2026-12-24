@@ -323,8 +323,13 @@ class UserService:
         locale: str,
         first_name: str | None = None,
         last_name: str | None = None,
+        temporary_password_until: datetime | None = None,
     ) -> UserAccount:
         """Inserts an active user. A taken email, even from a concurrent request, is a 409.
+
+        `temporary_password_until`: the hash is of a temporary password an admin typed (#856),
+        which works until then and must be changed at the first login; None for a password
+        the holder chose.
 
         The names are validated PersonName values, both or neither (callers check). The public
         code (#250) is drawn here, for every path that creates a user: a code another account
@@ -340,6 +345,8 @@ class UserService:
                 first_name=first_name,
                 last_name=last_name,
                 public_code=public_codes.generate_public_code(),
+                must_change_password=temporary_password_until is not None,
+                temp_password_expires_at=temporary_password_until,
             )
             savepoint = await self._session.begin_nested()
             try:
@@ -418,8 +425,36 @@ class UserService:
         await self._session.flush()
         return _to_account(user)
 
-    async def update_password_hash(self, user_id: uuid.UUID, password_hash: str) -> None:
-        await self._users.update_password_hash(user_id, password_hash)
+    async def rehash_password(self, user_id: uuid.UUID, password_hash: str) -> None:
+        """Stores the SAME password under the hasher's current parameters (a login's rehash):
+        the hash alone, so a temporary password stays temporary. A new password never comes
+        through here: set_own_password or set_temporary_password writes it with its kind."""
+        await self._users.rehash_password(user_id, password_hash)
+
+    async def set_own_password(self, user_id: uuid.UUID, password_hash: str) -> UserAccount:
+        """Stores a password the holder chose (the change of password, the emailed reset, an
+        invite's accept) and clears the temporary state with it (#856), in one UPDATE: no
+        path leaves an own password marked as temporary, or expiring. The caller holds the
+        row's lock and owns the commit; the account is answered as now stored."""
+        return await self._set_password(user_id, password_hash, None)
+
+    async def set_temporary_password(
+        self, user_id: uuid.UUID, password_hash: str, expires_at: datetime
+    ) -> UserAccount:
+        """Stores a temporary password an admin typed (#856): it works until `expires_at`, and
+        with it the holder may only choose their own. One UPDATE; the caller holds the row's
+        lock and owns the commit; the account is answered as now stored."""
+        return await self._set_password(user_id, password_hash, expires_at)
+
+    async def _set_password(
+        self, user_id: uuid.UUID, password_hash: str, temporary_until: datetime | None
+    ) -> UserAccount:
+        await self._users.set_password(user_id, password_hash, temporary_until=temporary_until)
+        # Read back from the row (never the session's copy), which this transaction holds.
+        user = await self._users.get_by_id_for_update(user_id)
+        if user is None:
+            raise LookupError("user not found")
+        return _to_account(user)
 
     async def set_status(self, user_id: uuid.UUID, status: UserStatus) -> None:
         """Writes the status in the caller's transaction, which holds the row
@@ -486,4 +521,6 @@ def _to_account(user: User) -> UserAccount:
         home_city=user.home_city,
         home_state=user.home_state,
         photo_key=user.photo_key,
+        must_change_password=user.must_change_password,
+        temp_password_expires_at=user.temp_password_expires_at,
     )

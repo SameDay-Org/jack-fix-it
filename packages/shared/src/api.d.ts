@@ -143,6 +143,10 @@ export interface paths {
          * Current user
          * @description The caller's own account, with the ID card fields (#250): the public code, the home
          *     city and state, the ID photo as a signed URL and the member-since date.
+         *
+         *     One of the routes an account with a temporary password may call (#856): its
+         *     `password_change_required` is then true, and every other route answers 403
+         *     password_change_required until the password is changed.
          */
         get: operations["me_v1_auth_me_get"];
         put?: never;
@@ -201,6 +205,32 @@ export interface paths {
          * @description Checks the code and stores the number as the user's verified phone (idempotent).
          */
         post: operations["verify_phone_v1_auth_phone_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/password/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change my password
+         * @description Replaces the caller's password with one they chose, their current one checked.
+         *
+         *     Every session of the account ends, this one included (its access token answers 401
+         *     invalid_token from now on), and the response carries a new one. For an account with a
+         *     temporary password (#856) this is the way out: afterwards `password_change_required` is
+         *     false and every route answers again. Tries are limited per caller address and per
+         *     account.
+         */
+        post: operations["change_password_v1_auth_password_change_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1970,8 +2000,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The team: agents and admins, with each invite's state
-         * @description Every agent and admin, any status, oldest first (at most 500).
+         * The team: agents and admins, with each invite's and password's state
+         * @description Every agent and admin, any status, oldest first (at most 500). `password_state` says
+         *     whether the account's password is a temporary one an admin typed, and whether that one
+         *     has expired (#856).
          */
         get: operations["list_staff_v1_admin_agents_get"];
         put?: never;
@@ -1982,6 +2014,55 @@ export interface paths {
          *     provider failed: the account stands, and the invite can be sent again.
          */
         post: operations["invite_agent_v1_admin_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/temporary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a BDC agent with a temporary password
+         * @description Creates the agent's account with the password the admin typed (#856). Nothing is
+         *     emailed and PANEL_INVITE_URL is not needed: the admin hands the password over. It signs
+         *     the agent in for 7 days, and at that first sign-in `password_change_required` is true:
+         *     the agent can only choose their own password (POST /v1/auth/password/change). The answer
+         *     is the invite's, with `invite` null and `invite_email_sent` false; it never carries the
+         *     password. Audited (`staff.create_with_temporary_password`).
+         */
+        post: operations["create_agent_with_temporary_password_v1_admin_agents_temporary_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{user_id}/temporary-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a new temporary password for an agent
+         * @description Replaces the agent's password with the one the admin typed (#856), valid 7 days. Every
+         *     session of the agent ends at once (access and refresh tokens), and at their next sign-in
+         *     they can only choose their own password. An invite the agent never accepted is removed:
+         *     its link stops working and it cannot be sent again (409 invite_not_pending). A suspended
+         *     agent gets the password and stays suspended. Audited (`staff.set_temporary_password`).
+         */
+        put: operations["set_agent_temporary_password_v1_admin_agents__user_id__temporary_password_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3144,10 +3225,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            invite: components["schemas"]["InviteOut"];
+            /** @description The invite that was emailed; null for an agent made with a temporary password (POST /v1/admin/agents/temporary, #856), who has none. */
+            invite: components["schemas"]["InviteOut"] | null;
             /**
              * Invite Email Sent
-             * @description False when the email provider failed: the account and invite stand, and POST /v1/admin/agents/{id}/invite sends it again.
+             * @description False when the email provider failed: the account and invite stand, and POST /v1/admin/agents/{id}/invite sends it again. Always false for an agent made with a temporary password: nothing is emailed.
              */
             invite_email_sent: boolean;
         };
@@ -5521,6 +5603,19 @@ export interface components {
              */
             text_redacted: boolean;
         };
+        /**
+         * PasswordChangeRequest
+         * @description POST /v1/auth/password/change (#856): the caller's current password and the next one.
+         */
+        PasswordChangeRequest: {
+            /** Current Password */
+            current_password: string;
+            /**
+             * New Password
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration, and not the current one. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
+             */
+            new_password: string;
+        };
         /** PasswordForgotRequest */
         PasswordForgotRequest: {
             /**
@@ -5528,6 +5623,33 @@ export interface components {
              * Format: email
              */
             email: string;
+        };
+        /**
+         * PasswordLengthDetail
+         * @description The `error` of a 422 for a NEW password outside the length rule (#856): the code
+         *     and the message of every invalid request, and the limit that was broken, so an app
+         *     can say it. One of the two, never both; no other 422 carries either. A limit that does
+         *     not apply is absent from the body, never null: the schema says so too.
+         */
+        PasswordLengthDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /**
+             * Min Length
+             * @description Only when the new password is shorter than the server's minimum (setting PASSWORD_MIN_LENGTH): that minimum.
+             */
+            min_length?: number;
+            /**
+             * Max Length
+             * @description Only when the new password is longer than the maximum: that maximum (128).
+             */
+            max_length?: number;
+        };
+        /** PasswordLengthErrorResponse */
+        PasswordLengthErrorResponse: {
+            error: components["schemas"]["PasswordLengthDetail"];
         };
         /** PasswordResetRequest */
         PasswordResetRequest: {
@@ -5547,6 +5669,12 @@ export interface components {
              */
             new_password: string;
         };
+        /**
+         * PasswordState
+         * @description Whose password an account holds (#856).
+         * @enum {string}
+         */
+        PasswordState: "temporary" | "temporary_expired" | "own";
         /**
          * PaymentCreate
          * @description No input: every amount comes from the accepted quote and the platform's take rate, read
@@ -8826,11 +8954,51 @@ export interface components {
             created_at: string;
             /** @description The latest invite, or null for an account that never had one. */
             invite: components["schemas"]["InviteOut"] | null;
+            /** @description `temporary`: an admin typed the password and it still works; the agent must replace it at their next sign-in. `temporary_expired`: its 7 days passed and it no longer signs in; set a new one (PUT /v1/admin/agents/{id}/temporary-password). `own`: any other account (#856). */
+            password_state: components["schemas"]["PasswordState"];
             /**
              * Permissions
              * @description What the account may do in the panel, sorted by name: an agent's stored permissions (#723), every permission for an admin.
              */
             permissions: components["schemas"]["Permission"][];
+        };
+        /**
+         * TemporaryAgentIn
+         * @description An agent made with a temporary password instead of an invite (#856): no email is sent,
+         *     the admin hands the password over. The role is not a field here either.
+         */
+        TemporaryAgentIn: {
+            /** First Name */
+            first_name: string;
+            /** Last Name */
+            last_name: string;
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /**
+             * Locale
+             * @default en
+             * @enum {string}
+             */
+            locale: "en" | "es";
+            /**
+             * Temporary Password
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
+             */
+            temporary_password: string;
+        };
+        /**
+         * TemporaryPasswordIn
+         * @description A new temporary password for an agent (#856).
+         */
+        TemporaryPasswordIn: {
+            /**
+             * Temporary Password
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
+             */
+            temporary_password: string;
         };
         /** TermsAcceptanceIn */
         TermsAcceptanceIn: {
@@ -9217,6 +9385,11 @@ export interface components {
              * @description True while a legal document in force for the account is not accepted in its version (GET /v1/me/terms): the app asks for it before anything else (#97). Absent from an API older than #97: read it as false.
              */
             terms_required?: boolean;
+            /**
+             * Password Change Required
+             * @description True while the account's password is a temporary one an admin typed (#856): the holder must choose their own (POST /v1/auth/password/change) before anything else. Until then every route that takes the access token answers 403 password_change_required, except that one and GET /v1/auth/me. Absent from an API older than #856: read it as false.
+             */
+            password_change_required?: boolean;
         };
         /**
          * UserRole
@@ -9854,6 +10027,59 @@ export interface operations {
             /** @description verification_unavailable: the SMS provider is unavailable. */
             503: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_password_v1_auth_password_change_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired access token, or its session ended. invalid_credentials: the current password is wrong, or it is a temporary password that has expired (the same answer). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a missing or extra field, or the new password's length. For the length alone the error also says the limit: `min_length` (the server's minimum) when it is shorter, `max_length` (128) when it is longer. same_password: the new password is the current one. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many requests from this client; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds until the current limit window ends. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15429,7 +15655,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only admins. */
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15480,7 +15706,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only admins. */
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15518,6 +15744,126 @@ export interface operations {
             };
         };
     };
+    create_agent_with_temporary_password_v1_admin_agents_temporary_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemporaryAgentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCreatedOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description email_already_registered: the email has an account. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a name or email that is invalid, an unknown locale, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field (the role cannot be chosen). For the password's length alone the error also says the limit: `min_length` or `max_length`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
+                };
+            };
+        };
+    };
+    set_agent_temporary_password_v1_admin_agents__user_id__temporary_password_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemporaryPasswordIn"];
+            };
+        };
+        responses: {
+            /** @description The temporary password is set; every session of the agent ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent with this id (an admin, the caller included, is not one). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field. For the password's length alone the error also says the limit: `min_length` or `max_length`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
+                };
+            };
+        };
+    };
     resend_invite_v1_admin_agents__user_id__invite_post: {
         parameters: {
             query?: never;
@@ -15547,7 +15893,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only admins. */
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15636,7 +15982,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only admins. */
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15707,7 +16053,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only admins. */
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15779,7 +16125,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only admins. */
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15835,7 +16181,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only staff. */
+            /** @description forbidden: only staff. password_change_required: the caller's password is a temporary one (#856): GET /v1/auth/me says so, this route does not answer. */
             403: {
                 headers: {
                     [name: string]: unknown;
