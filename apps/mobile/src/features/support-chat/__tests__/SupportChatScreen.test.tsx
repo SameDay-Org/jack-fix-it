@@ -1,7 +1,7 @@
 import openapi from "../../../../../../packages/shared/openapi.json";
 import i18n from "@/i18n";
 
-import { QueryClientProvider } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClientProvider } from "@tanstack/react-query";
 import { router, Slot, useLocalSearchParams, type Href } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { createElement } from "react";
@@ -14,7 +14,12 @@ import { dismissToast, toastStore } from "@/components/ui/toast";
 import { chatConfig, MESSAGE_MAX_LENGTH } from "@/features/chat/config";
 
 import { deferred } from "../../../api/__tests__/helpers";
-import { supportChatsQueryKey, type SupportChat } from "../api";
+import {
+  supportChatsQueryKey,
+  supportChatsQueryOptions,
+  unreadTotal,
+  type SupportChat,
+} from "../api";
 import { SupportChatScreen } from "../SupportChatScreen";
 import {
   supportThreadQueryKey,
@@ -1177,6 +1182,304 @@ describe("the list behind it", () => {
     expect(listed()?.unread_total).toBe(1);
   });
 
+  describe("answers that land late (#886 round 4)", () => {
+    const other = chat(1, { unread_count: 4 });
+    const LAST = supportMessage(1, { body: "All sorted. Closing this now." });
+    const ONE_LEFT = { ...CLOSED, unread_count: 1 };
+    const row = () => ({
+      status: listed()?.items[0]?.status,
+      unread: listed()?.items[0]?.unread_count,
+      total: listed()?.unread_total,
+    });
+    const KEPT = { status: "closed", unread: 1, total: 5 };
+    const tick = () => act(async () => jest.advanceTimersByTime(400));
+    const listAnswers = (list: () => Promise<unknown>) => {
+      const threadGet = jest.mocked(apiGet).getMockImplementation();
+      jest
+        .mocked(apiGet)
+        .mockImplementation(((path: string, options: never) =>
+          path === "/v1/support/chats"
+            ? list()
+            : threadGet?.(path as never, options)) as unknown as typeof apiGet);
+    };
+    const askHistory = async () => {
+      const history = deferred<ThreadAnswer>();
+      const next = api.read;
+      api.read = (query) => (query?.cursor ? history.promise : next(query));
+      await reachTop();
+      return history;
+    };
+
+    it("the mark of an earlier message, after the closing: the last reply is still unread, and is marked once when it shows", async () => {
+      hold([{ ...OPEN, unread_count: 1 }, other], 5, NOW - 60_000);
+      await openThread([HELLO], { unread_count: 1 });
+      const first = deferred<{ unread_count: number }>();
+      api.mark = (upTo) =>
+        upTo === HELLO.id ? first.promise : Promise.resolve({ unread_count: 0 });
+      await see(HELLO);
+      api.read = () => Promise.resolve(threadPage(ONE_LEFT, [LAST]));
+      await nextPoll();
+      await screen.findByText(LAST.body);
+
+      // The API marked the first message before the team wrote the last one.
+      await act(async () => first.resolve({ unread_count: 0 }));
+      await tick();
+      expect(row()).toEqual(KEPT);
+      expect(posts(READ)).toEqual([{ up_to: HELLO.id }]);
+
+      await see(LAST, HELLO);
+      await tick();
+      expect(posts(READ)).toEqual([{ up_to: HELLO.id }, { up_to: LAST.id }]);
+      expect(row()).toEqual({ status: "closed", unread: 0, total: 4 });
+    });
+
+    it.each(["poll", "mark"])(
+      "a %s from before the closing an older page told: the row keeps its unread reply",
+      async (late) => {
+        const unread = late === "mark" ? 1 : 0;
+        hold([{ ...OPEN, unread_count: unread }, other], 4 + unread, NOW - 60_000);
+        await openThread([HELLO], { unread_count: unread, next_cursor: "older" });
+        const mark = deferred<{ unread_count: number }>();
+        const poll = deferred<ThreadAnswer>();
+        api.mark = () => mark.promise;
+        api.read = () => poll.promise;
+        if (late === "mark") await see(HELLO);
+        else await nextPoll();
+        const history = await askHistory();
+        await act(async () => history.resolve(threadPage(ONE_LEFT, [supportMessage(50)])));
+        await tick();
+        expect(row()).toEqual(KEPT);
+
+        await act(async () => {
+          mark.resolve({ unread_count: 0 });
+          poll.resolve(threadPage({ ...OPEN, unread_count: 0 }));
+        });
+        await tick();
+        expect(row()).toEqual(KEPT);
+      },
+    );
+
+    it("a poll asked before a mark but written after it: the reply it brings is unread", async () => {
+      hold([{ ...OPEN, unread_count: 1 }, other], 5, NOW - 60_000);
+      await openThread([HELLO], { unread_count: 1 });
+      const poll = deferred<ThreadAnswer>();
+      api.read = () => poll.promise;
+      await nextPoll();
+      await see(HELLO);
+      await tick();
+      expect(row()).toEqual({ status: "open", unread: 0, total: 4 });
+
+      await act(async () => poll.resolve(threadPage({ ...OPEN, unread_count: 1 }, [LAST])));
+      await tick();
+      expect(row()).toEqual({ status: "open", unread: 1, total: 5 });
+    });
+
+    it.each(["its page", "another page"])(
+      "the list asked before the thread learned it, the row on %s: the thread's word stays",
+      async (where) => {
+        const old = { ...OPEN, unread_count: 0 };
+        hold([old, other], 4, NOW - 60_000);
+        const list = deferred<ReturnType<typeof chatsPage>>();
+        const threadGet = jest.mocked(apiGet).getMockImplementation();
+        jest
+          .mocked(apiGet)
+          .mockImplementation(((path: string, options: never) =>
+            path === "/v1/support/chats"
+              ? list.promise
+              : threadGet?.(path as never, options)) as unknown as typeof apiGet);
+        await openThread([HELLO], { unread_count: 0 });
+        await act(async () => {
+          client.infiniteQuery({ ...supportChatsQueryOptions(1), pages: 1 }).catch(() => undefined);
+        });
+        api.read = () => Promise.resolve(threadPage(ONE_LEFT, [LAST]));
+        await nextPoll();
+        await tick();
+        expect(row()).toEqual(KEPT);
+
+        const items = where === "its page" ? [old, other] : [other];
+        await act(async () => list.resolve(chatsPage(items, null, 4)));
+        await tick();
+        expect(listed()?.unread_total).toBe(5);
+        if (where === "its page") expect(row()).toEqual(KEPT);
+      },
+    );
+
+    it("the list asked after the thread learned it is the newer word, whatever the thread holds", async () => {
+      hold([OPEN, other], 6, NOW - 60_000);
+      await openThread();
+      await see(HELLO);
+      await tick();
+      expect(row()).toEqual({ status: "open", unread: 0, total: 4 });
+
+      listAnswers(() => Promise.resolve(chatsPage([{ ...OPEN, unread_count: 3 }, other])));
+      await act(async () => {
+        await client.infiniteQuery({ ...supportChatsQueryOptions(1), pages: 1 });
+      });
+      expect(row()).toEqual({ status: "open", unread: 3, total: 7 });
+    });
+
+    it("the closing told by an older page once the pro is back on the list: its row hears it", async () => {
+      hold([{ ...OPEN, unread_count: 0 }, other], 4, NOW - 60_000);
+      await openThread([HELLO], { unread_count: 0, next_cursor: "older" });
+      const history = await askHistory();
+      await act(async () => router.replace(LIST as Href));
+      expect(screen.queryByTestId("support-chat-screen")).toBeNull();
+
+      await act(async () => history.resolve(threadPage(ONE_LEFT, [supportMessage(50)])));
+      await tick();
+      expect(row()).toEqual(KEPT);
+    });
+
+    it("a mark confirmed once the pro is back on the list: its row hears it", async () => {
+      hold([{ ...OPEN, unread_count: 1 }, other], 5, NOW - 60_000);
+      await openThread([HELLO], { unread_count: 1 });
+      const mark = deferred<{ unread_count: number }>();
+      api.mark = () => mark.promise;
+      await see(HELLO);
+      await act(async () => router.replace(LIST as Href));
+      await act(async () => mark.resolve({ unread_count: 0 }));
+      await tick();
+      expect(row()).toEqual({ status: "open", unread: 0, total: 4 });
+    });
+
+    it("the list's next page, asked before the thread learned it: the rows above keep it", async () => {
+      const second = deferred<ReturnType<typeof chatsPage>>();
+      listAnswers(() => second.promise);
+      client.setQueryData(supportChatsQueryKey(1), {
+        pages: [chatsPage([{ ...OPEN, unread_count: 0 }], "2", 4)],
+        pageParams: [undefined],
+      });
+      await openThread([HELLO], { unread_count: 0 });
+      const list = new InfiniteQueryObserver(client, supportChatsQueryOptions(1));
+      await act(async () => {
+        list.fetchNextPage().catch(() => undefined);
+      });
+      api.read = () => Promise.resolve(threadPage(ONE_LEFT, [LAST]));
+      await nextPoll();
+      await tick();
+      expect(row()).toMatchObject({ status: "closed", unread: 1 });
+
+      // It lands on the pages as they were when it was asked.
+      await act(async () => second.resolve(chatsPage([other], null, 4)));
+      await tick();
+      expect(row()).toMatchObject({ status: "closed", unread: 1 });
+      expect(unreadTotal(client.getQueryData(supportChatsQueryKey(1)))).toBe(5);
+    });
+
+    it("a thread of another session changes nothing in this one's list", async () => {
+      const list = deferred<ReturnType<typeof chatsPage>>();
+      jest.mocked(apiGet).mockImplementation((() => list.promise) as unknown as typeof apiGet);
+      const read = client.infiniteQuery({ ...supportChatsQueryOptions(1), pages: 1 });
+      client.setQueryData<SupportThread>(supportThreadQueryKey(ID, 2), {
+        chat: CLOSED,
+        messages: [],
+        olderCursor: null,
+        unreadCount: 9,
+        ended: true,
+        told: { page: 1e9, whole: true, asked: 1e9, landed: 1e9 },
+      });
+      list.resolve(chatsPage([OPEN, other]));
+      expect((await read).pages).toMatchObject([chatsPage([OPEN, other])]);
+    });
+
+    it("the list says closed while the thread still says open: closed is for good", async () => {
+      hold([OPEN, other], 6, NOW - 60_000);
+      const list = deferred<ReturnType<typeof chatsPage>>();
+      listAnswers(() => list.promise);
+      await openThread();
+      await act(async () => {
+        client.infiniteQuery({ ...supportChatsQueryOptions(1), pages: 1 }).catch(() => undefined);
+      });
+      await see(HELLO);
+      await tick();
+      expect(row()).toEqual({ status: "open", unread: 0, total: 4 });
+
+      await act(async () => list.resolve(chatsPage([ONE_LEFT, other])));
+      await tick();
+      expect(row()).toEqual(KEPT);
+    });
+
+    it.each(["lands", "fails on its second page"])(
+      "the list says closed, and %s: the thread behind it closes at once, and still reads what is left",
+      async (end) => {
+        const second = deferred<ReturnType<typeof chatsPage>>();
+        const page = (item: SupportChat, next: string | null, total: number) =>
+          chatsPage([item], next, total);
+        client.setQueryData(supportChatsQueryKey(1), {
+          pages: [page({ ...OPEN, unread_count: 0 }, "2", 4), page(other, null, 4)],
+          pageParams: [undefined, "2"],
+        });
+        await openThread([HELLO], { unread_count: 0 });
+        const answers = [Promise.resolve(page(ONE_LEFT, "2", 5)), second.promise];
+        listAnswers(() => answers.shift()!);
+        api.read = () => new Promise(() => undefined);
+        await act(async () => {
+          client.infiniteQuery({ ...supportChatsQueryOptions(1), pages: 2 }).catch(() => undefined);
+        });
+        expect(await screen.findByText("The team closed this conversation")).toBeTruthy();
+        expect(screen.queryByTestId("chat-input")).toBeNull();
+        expect(row()).toMatchObject({ status: "closed", unread: 1 });
+
+        await act(async () =>
+          end === "lands"
+            ? second.resolve(page(other, null, 5))
+            : second.reject(new NetworkError(false)),
+        );
+        await tick();
+        expect(row()).toMatchObject({ status: "closed", unread: 1 });
+        expect(unreadTotal(client.getQueryData(supportChatsQueryKey(1)))).toBeGreaterThanOrEqual(5);
+
+        api.read = () => Promise.resolve(threadPage(ONE_LEFT, [LAST]));
+        await nextPoll();
+        expect(await screen.findByText(LAST.body)).toBeTruthy();
+      },
+    );
+
+    it("the list says closed while the thread's first read is on its way: it opens closed", async () => {
+      hold([{ ...OPEN, unread_count: 0 }, other], 4, NOW - 60_000);
+      const first = deferred<ThreadAnswer>();
+      api.read = () => first.promise;
+      await open();
+      listAnswers(() => Promise.resolve(chatsPage([ONE_LEFT, other])));
+      await act(async () => {
+        await client.infiniteQuery({ ...supportChatsQueryOptions(1), pages: 1 });
+      });
+      // Written before the closing, landed after it.
+      await act(async () => first.resolve(threadPage({ ...OPEN, unread_count: 0 }, [HELLO])));
+      expect(await screen.findByText(HELLO.body)).toBeTruthy();
+      expect(screen.getByText("The team closed this conversation")).toBeTruthy();
+      expect(screen.queryByTestId("chat-input")).toBeNull();
+      await tick();
+      expect(row()).toEqual(KEPT);
+
+      api.read = () => Promise.resolve(threadPage(ONE_LEFT, [LAST]));
+      await nextPoll();
+      expect(await screen.findByText(LAST.body)).toBeTruthy();
+    });
+
+    it("a list asked before the thread learned it never shows the old row, not even for a moment", async () => {
+      hold([{ ...OPEN, unread_count: 0 }, other], 4, NOW - 60_000);
+      await openThread([HELLO], { unread_count: 0 });
+      const list = deferred<ReturnType<typeof chatsPage>>();
+      listAnswers(() => list.promise);
+      await act(async () => {
+        client.infiniteQuery({ ...supportChatsQueryOptions(1), pages: 1 }).catch(() => undefined);
+      });
+      api.read = () => Promise.resolve(threadPage(ONE_LEFT, [LAST]));
+      await nextPoll();
+      await tick();
+      const seen = [row()];
+      const stop = client.getQueryCache().subscribe(() => void seen.push(row()));
+      await act(async () =>
+        list.resolve(chatsPage([{ ...OPEN, unread_count: 0 }, other], null, 4)),
+      );
+      await tick();
+      stop();
+      expect(seen.length).toBeGreaterThan(1);
+      expect(seen).toEqual(seen.map(() => KEPT));
+    });
+  });
+
   /** Read a while ago; the list has heard since of 21 new messages. The thread asks for them. */
   async function openBehindTheList(status: SupportChat, rest: Promise<ThreadAnswer>) {
     const unread = { ...status, unread_count: 21 };
@@ -1189,6 +1492,7 @@ describe("the list behind it", () => {
         unreadCount: 0,
         newestCursor: "held",
         ended: false,
+        told: { page: 0, whole: true, asked: 0, landed: 0 },
       },
       { updatedAt: NOW - 60_000 },
     );
@@ -1238,7 +1542,9 @@ describe("the list behind it", () => {
   });
 
   it("a newer answer of the list's own stays", async () => {
-    hold([{ ...OPEN, unread_count: 4 }], 4, NOW + 60_000);
+    // Asked after everything the thread is about to learn.
+    const newer = { ...chatsPage([{ ...OPEN, unread_count: 4 }]), asked: 1e9, landed: 1e9 };
+    client.setQueryData(supportChatsQueryKey(1), { pages: [newer], pageParams: [undefined] });
     await openThread();
     await see(HELLO);
     await waitFor(() => expect(posts(READ)).toHaveLength(1));

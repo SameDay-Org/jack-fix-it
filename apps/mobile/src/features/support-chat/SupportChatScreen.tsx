@@ -68,7 +68,7 @@ export function SupportChatScreen() {
   const gone = !valid || isChatGone(shownError);
   const older = useOlderSupportMessages(id, generation);
   const { listRef, toNewest, ...scroll } = useThreadScroll();
-  useKeepInList(thread, generation, dataUpdatedAt);
+  useKeepInList(thread, generation);
   useStatusAnnouncement(gone ? undefined : thread?.chat.status);
   const held = useHeldSupportChats();
 
@@ -90,9 +90,10 @@ export function SupportChatScreen() {
     deliver: sendSupportMessage,
     isClosed: isNotOpen,
   });
+  const messages = thread?.messages;
   const rows = useMemo(
-    () => (thread ? threadRows(thread.messages, queue.pending) : []),
-    [queue.pending, thread],
+    () => (messages ? threadRows(messages, queue.pending) : []),
+    [messages, queue.pending],
   );
   const visible = useNewestVisible(generation, rows, LIST_EDGE);
   useReadMarker(id, generation, thread, visible.newest, ignoreUnread, markSupportRead);

@@ -6,7 +6,6 @@ import type { Thread } from "@/features/chat/thread";
 import {
   changeThread,
   keepSent,
-  keepUnread,
   readThread,
   readUnlessGone,
   useOlderPages,
@@ -14,7 +13,18 @@ import {
   type OlderPages,
 } from "@/features/chat/threadApi";
 
-import { keepInList, type SupportChat } from "./api";
+import {
+  closedInList,
+  closeHeld,
+  isActive,
+  keepInList,
+  supportThreadQueryKey,
+  type SupportChat,
+} from "./api";
+import { toldByMark, toldByPage, type Told } from "./unread";
+import { tick, type When } from "./word";
+
+export { supportThreadQueryKey };
 
 type SupportThreadPage = GetResponse<"/v1/support/chats/{chat_id}/messages">;
 /** One message as the pro sees it: theirs (`me`) or the team's, whoever wrote it. */
@@ -30,34 +40,13 @@ export type SupportThread = Thread<SupportMessage> & {
    * read, for what the team wrote last.
    */
   ended: boolean;
+  /** What the answers so far say of `unreadCount`: no older one takes it back (`./unread`). */
+  told: Told;
 };
 
 const MESSAGES = "/v1/support/chats/{chat_id}/messages";
 
-const isClosed = (chat: SupportChat): boolean => chat.status === "closed";
-
-/**
- * One conversation's thread as the session that opened it sees it: the generation is part of the
- * key and pins every call. The key names ids only, never a subject.
- */
-export const supportThreadQueryKey = (chatId: string, generation: number) =>
-  ["support-chat", chatId, generation] as const;
-
-/**
- * Closes the thread held as soon as any page says the team closed the conversation: closed is for
- * good, and no message can be sent from then on, whatever is still to be read (`changeThread`). It
- * takes the unread count that came with it: the list behind hears this write as news
- * (`useKeepInList`), and an older count would show the team's last messages as read.
- */
-function closeHeld(client: QueryClient, generation: number, chat: SupportChat): void {
-  changeThread<SupportThread>(
-    client,
-    supportThreadQueryKey(chat.id, generation),
-    generation,
-    (thread) =>
-      isClosed(thread.chat) ? undefined : { ...thread, chat, unreadCount: chat.unread_count },
-  );
-}
+const isClosed = (chat: SupportChat): boolean => !isActive(chat);
 
 /** Whether the thread held says closed: read now, where a render may be behind it. */
 export function isThreadClosed(client: QueryClient, chatId: string, generation: number): boolean {
@@ -69,8 +58,9 @@ export function isThreadClosed(client: QueryClient, chatId: string, generation: 
  * The conversation as the API has it now (`readThread`). Every page says where the conversation
  * stands; the last one read is the newest word on it, except that closed is for good. A read of
  * several pages closes the thread at the first page that says so (`closeHeld`), even if the next
- * one is slow or never comes: the next poll reads the rest. And a read asked before the closing
- * can land after an older page told of it, and does not open it again.
+ * one is slow or never comes: the next poll reads the rest. A read that says open can land after an
+ * older page, or the list, told of the closing: it is the older word, so it brings its messages and
+ * nothing else.
  */
 export const supportThreadQueryOptions = (
   client: QueryClient,
@@ -84,21 +74,33 @@ export const supportThreadQueryOptions = (
       const pinned = { auth: true, signal, generation, params: { chat_id: chatId } } as const;
       // Every read asks for at least one page, so it is always set by the time it is used.
       let last!: SupportThreadPage;
+      let when!: When;
       const thread = await readUnlessGone(client, queryKey, generation, () =>
         readThread<SupportMessage>(
           () => client.getQueryData<SupportThread>(queryKey),
           async (query) => {
+            const asked = tick();
             last = await apiGet(MESSAGES, query ? { ...pinned, query } : pinned);
-            if (isClosed(last.chat)) closeHeld(client, generation, last.chat);
+            when = { asked, landed: tick() };
+            if (isClosed(last.chat)) closeHeld(client, generation, last.chat, when);
             return last;
           },
         ),
       );
-      const held = client.getQueryData<SupportThread>(queryKey)?.chat;
+      const held = client.getQueryData<SupportThread>(queryKey);
+      if (held && isClosed(held.chat) && !isClosed(last.chat)) {
+        const { chat, unreadCount, told } = held;
+        return { ...thread, chat, unreadCount, told, ended: false };
+      }
+      // The first read of a thread can be the older word too: the list told of the closing meanwhile.
+      const closed = isClosed(last.chat) ? undefined : closedInList(client, chatId, generation);
+      if (closed) last = { ...last, chat: closed, unread_count: closed.unread_count };
+      const whole = !last.more_after && !closed;
       return {
         ...thread,
-        chat: held && isClosed(held) && !isClosed(last.chat) ? held : last.chat,
-        ended: isClosed(last.chat) && !last.more_after,
+        ...toldByPage(held?.told, thread.messages, last.unread_count, whole, when),
+        chat: last.chat,
+        ended: isClosed(last.chat) && whole,
       };
     },
     retry: false,
@@ -120,23 +122,32 @@ export function useSupportThread(chatId: string, { enabled = true } = {}) {
 }
 
 /**
- * The conversation's older messages, a page at a time (`useOlderPages`). An older page that says the
- * team closed it closes it at once, even when its messages have no place in the thread any more;
- * open or waiting is the newest read's to say.
+ * A page of the conversation's history. One that says the team closed it closes it at once, even
+ * when its messages have no place in the thread any more; open or waiting is the newest read's to
+ * say.
  */
+export async function readOlderSupport(
+  client: QueryClient,
+  chatId: string,
+  generation: number,
+  cursor: string,
+): Promise<SupportThreadPage> {
+  const asked = tick();
+  const page = await apiGet(MESSAGES, {
+    auth: true,
+    generation,
+    params: { chat_id: chatId },
+    query: { cursor },
+  });
+  if (isClosed(page.chat)) closeHeld(client, generation, page.chat, { asked, landed: tick() });
+  return page;
+}
+
+/** The conversation's older messages, a page at a time (`useOlderPages`). */
 export function useOlderSupportMessages(chatId: string, generation: number): OlderPages {
   const client = useQueryClient();
   const ask = useCallback(
-    async (id: string, session: number, cursor: string) => {
-      const page = await apiGet(MESSAGES, {
-        auth: true,
-        generation: session,
-        params: { chat_id: id },
-        query: { cursor },
-      });
-      if (isClosed(page.chat)) closeHeld(client, session, page.chat);
-      return page;
-    },
+    (id: string, session: number, cursor: string) => readOlderSupport(client, id, session, cursor),
     [client],
   );
   return useOlderPages(chatId, generation, supportThreadQueryKey, ask);
@@ -169,36 +180,39 @@ export async function sendSupportMessage(
  */
 export const isNotOpen = (error: ApiError): boolean => error.status === 409;
 
-/** Moves the pro's read position up to `upTo`; the thread takes the count the API answers with. */
+/**
+ * Moves the pro's read position up to `upTo`. The thread takes the count the API answers with
+ * unless a page told a newer one while the mark was on its way (`toldByMark`).
+ */
 export async function markSupportRead(
   client: QueryClient,
   chatId: string,
   upTo: string,
   generation: number,
 ): Promise<number> {
+  const queryKey = supportThreadQueryKey(chatId, generation);
+  const asked = tick();
   const { unread_count: unread } = await apiPost(
     "/v1/support/chats/{chat_id}/read",
     { up_to: upTo },
     { auth: true, generation, params: { chat_id: chatId } },
   );
-  keepUnread(client, supportThreadQueryKey(chatId, generation), generation, unread);
+  const when = { asked, landed: tick() };
+  changeThread<SupportThread>(client, queryKey, generation, (thread) =>
+    toldByMark(thread, upTo, unread, when),
+  );
+  keepInList(client, generation);
   return unread;
 }
 
 /**
- * What the thread learns goes into the list the pro goes back to (`keepInList`): where the
- * conversation stands and what is still unread in it, as of the thread's own answer (`at`).
+ * What the thread's reads learn goes into the list the pro goes back to (`keepInList`): where the
+ * conversation stands and what is still unread in it.
  */
-export function useKeepInList(
-  thread: SupportThread | undefined,
-  generation: number,
-  at: number,
-): void {
+export function useKeepInList(thread: SupportThread | undefined, generation: number): void {
   const client = useQueryClient();
-  const chat = thread?.chat;
-  const unread = thread?.unreadCount;
+  const told = thread?.told;
   useEffect(() => {
-    if (chat === undefined || unread === undefined) return;
-    keepInList(client, generation, { ...chat, unread_count: unread }, at);
-  }, [at, chat, client, generation, unread]);
+    if (told) keepInList(client, generation);
+  }, [client, generation, told]);
 }

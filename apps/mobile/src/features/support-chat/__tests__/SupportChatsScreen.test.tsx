@@ -17,7 +17,7 @@ import { ApiError, apiGet, apiPost, NetworkError, useSession } from "@/api";
 import { dismissToast, toastStore } from "@/components/ui/toast";
 
 import { deferred } from "../../../api/__tests__/helpers";
-import type { SupportChatPage } from "../api";
+import { supportChatsQueryKey, unreadTotal, type SupportChat, type SupportChatPage } from "../api";
 import { SupportChatsScreen } from "../SupportChatsScreen";
 import {
   chat,
@@ -465,6 +465,53 @@ describe("SupportChatsScreen: into a conversation (#741)", () => {
     await fireEvent.press(screen.getByTestId("support-chat-start-action"));
     await waitFor(() => expect(push().mock.calls).toEqual([[to(7)]]));
   });
+
+  it.each(["the next page", "a pull"])(
+    "%s asked before the start lands after it: the started one stays, and no form comes back",
+    async (kind) => {
+      answers.set(undefined, chatsPage([chat(1)], "2"));
+      const post = deferred<SupportChat>();
+      jest.mocked(apiPost).mockImplementation((() => post.promise) as unknown as typeof apiPost);
+      await renderWithQuery(<SupportChatsScreen />);
+      await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+      const slow = deferred<SupportChatPage>();
+      mockApiGet.mockImplementation((() => slow.promise) as unknown as typeof apiGet);
+      await act(async () => (kind === "a pull" ? pullToRefresh() : void nearEnd()));
+      await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+      await act(async () => post.resolve(started));
+      expect(await screen.findByTestId(row(7))).toBeTruthy();
+
+      await act(async () => slow.resolve(chatsPage([chat(kind === "a pull" ? 1 : 2)])));
+      await act(async () => jest.advanceTimersByTime(400));
+      expect(screen.getByTestId(row(7))).toBeTruthy();
+      expect(screen.queryByTestId("support-chat-start")).toBeNull();
+      expect(toast()).toBeNull();
+    },
+  );
+
+  it.each([
+    ["open", "Payout question, Open, Today, 2 unread messages"],
+    ["closed", "Payout question, Closed, Today, 2 unread messages"],
+  ] as const)(
+    "the start answers after the list told that it is %s: the list's word stays",
+    async (status, label) => {
+      const post = deferred<SupportChat>();
+      jest.mocked(apiPost).mockImplementation((() => post.promise) as unknown as typeof apiPost);
+      const client = newQueryClient();
+      await renderWithQuery(<SupportChatsScreen />, client);
+      await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+      await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+      answers.set(undefined, chatsPage([{ ...OPEN, id: chatId(7), status }, chat(1)]));
+      await act(async () => pullToRefresh());
+      expect(await screen.findByLabelText(label)).toBeTruthy();
+
+      await act(async () => post.resolve(started));
+      await waitFor(() => expect(push().mock.calls).toEqual([[to(7)]]));
+      expect(screen.getByLabelText(label)).toBeTruthy();
+      expect(rowIds()).toEqual([row(7), row(1)]);
+      expect(unreadTotal(client.getQueryData(supportChatsQueryKey(1)))).toBe(2);
+    },
+  );
 
   it("one already going, started elsewhere (409): that one opens", async () => {
     answers.set(undefined, chatsPage([]));
