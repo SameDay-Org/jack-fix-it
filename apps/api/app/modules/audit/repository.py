@@ -21,7 +21,8 @@ class AuditRepository:
     ) -> Select[int]:
         """How many rows `actor_user_id` wrote from `since` on that one of `matches`
         takes, as a statement for another module's query: a number, never a row.
-        Postgres starts from the actor's rows (ix_audit_log_actor_user_id)."""
+        Postgres reads the actor's rows from `since` on and no older one
+        (ix_audit_log_actor_user_id_created_at, #795)."""
         taken = [
             AuditLog.action == match.action.value
             if match.after_key is None

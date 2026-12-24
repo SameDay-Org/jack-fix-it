@@ -19,7 +19,14 @@ class AuditLog(IdTimestampsMixin, Base):
     statuses, Stripe object ids and timestamps: never PII or secrets."""
 
     __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_log_entity", "entity_type", "entity_id"),)
+    __table_args__ = (
+        Index("ix_audit_log_entity", "entity_type", "entity_id"),
+        # One person's rows by time: an admin's read of their activity (#727), and the counts of
+        # what they did today (#777, #795, #829).
+        Index("ix_audit_log_actor_user_id_created_at", "actor_user_id", "created_at"),
+        # Everyone's rows by time: the audit search (#727), and the day's emails (#818).
+        Index("ix_audit_log_created_at", "created_at"),
+    )
 
     # The staff account that acted (an admin, or an agent where the action allows one): NOT
     # NULL, so no action is anonymous.
