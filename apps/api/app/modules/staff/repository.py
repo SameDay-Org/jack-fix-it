@@ -6,7 +6,7 @@ from sqlalchemy import CompoundSelect, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.staff.models import StaffInvite, StaffPermission
-from app.modules.staff.types import Permission
+from app.modules.staff.types import Permission, RemovedInvites
 
 
 def _never_accepted(user_ids: Collection[uuid.UUID] | None = None) -> CompoundSelect[uuid.UUID]:
@@ -124,6 +124,25 @@ class StaffInviteRepository:
             .returning(StaffInvite.id)
         )
         return (await self._session.scalars(statement)).one_or_none()
+
+    async def remove_never_accepted(self, user_id: uuid.UUID) -> RemovedInvites:
+        """Deletes every invite of an agent who never accepted one (open, expired or revoked)
+        and says how many there were and which was still open: an admin's temporary password
+        replaces the invite (#856), so the link dies and the agent stops being "invited, never
+        accepted" (never_accepted). An agent with an accepted invite keeps every row."""
+        accepted = (
+            select(StaffInvite.id)
+            .where(StaffInvite.user_id == user_id, StaffInvite.accepted_at.is_not(None))
+            .exists()
+        )
+        statement = (
+            delete(StaffInvite)
+            .where(StaffInvite.user_id == user_id, ~accepted)
+            .returning(StaffInvite.id, StaffInvite.revoked_at)
+        )
+        removed = (await self._session.execute(statement)).all()
+        still_open = [invite_id for invite_id, revoked_at in removed if revoked_at is None]
+        return RemovedInvites(count=len(removed), open_id=still_open[0] if still_open else None)
 
     async def never_accepted(self, user_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
         """The accounts among `user_ids` that were invited and never accepted an invite: their

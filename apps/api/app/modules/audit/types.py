@@ -105,6 +105,14 @@ class AuditAction(StrEnum):
     # An admin turned one of a BDC agent's permissions on or off (#723): the agent's sorted
     # permission set before and after.
     STAFF_SET_PERMISSION = "staff.set_permission"
+    # An admin made a BDC agent's account with a temporary password, or set a new temporary
+    # password for an agent (every session ended, the unaccepted invites removed) (#856). The
+    # kind of password and its expiry only: never a password or a hash.
+    STAFF_CREATE_TEMPORARY = "staff.create_with_temporary_password"
+    STAFF_SET_TEMPORARY_PASSWORD = "staff.set_temporary_password"  # noqa: S105 - an action name
+    # An account holder replaced their own password with one they chose, their current one
+    # checked (#856): the kind of password before and after.
+    PASSWORD_CHANGE = "user.change_password"  # noqa: S105 - an action name
 
 
 # The actions nobody took: the system did, on an event from outside (a received email). Their

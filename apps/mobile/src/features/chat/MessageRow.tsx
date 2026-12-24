@@ -7,7 +7,7 @@ import { ChatBubble, ReceiptTicks } from "@/components/ui";
 import { formatInstantDay, formatTimeOfDay } from "@/features/opportunities/format";
 import { formatLocale } from "@/features/quotes/format";
 
-import { receiptOf, type Row } from "./thread";
+import { receiptOf, type Row, type ThreadMessage } from "./thread";
 
 const DAY_MS = 24 * 60 * 60_000;
 // The line under a bubble: a failed send, or the masking note. The color is separate: two text
@@ -36,7 +36,7 @@ export function dayLabel(t: TFunction, at: number, now: number, locale = formatL
 }
 
 export type MessageRowProps = {
-  row: Row;
+  row: Row<ThreadMessage>;
   /** The other side's name as a sentence starts with it, for what a screen reader says. */
   peerName: string;
   /** The day headings are worded against this clock (the newest answer's time). */
@@ -44,6 +44,11 @@ export type MessageRowProps = {
   /** The chat is read-only: a failed send can no longer go, so it offers no retry. */
   closed: boolean;
   onRetry: (localId: string) => void;
+  /**
+   * Whether my stored messages say how far they got (sent, delivered, seen). Off for a chat whose
+   * messages carry no receipt: one on its way still shows its clock, and nothing once stored.
+   */
+  receipts?: boolean;
 };
 
 /**
@@ -60,6 +65,7 @@ export const MessageRow = memo(function MessageRow({
   now,
   closed,
   onRetry,
+  receipts = true,
 }: MessageRowProps) {
   const { t } = useTranslation();
   if (row.kind === "day") {
@@ -131,7 +137,7 @@ export const MessageRow = memo(function MessageRow({
   const { message } = row;
   const sender = mine ? t("chat.you") : peerName;
   const note = mine && message.redacted ? t("chat.redacted") : null;
-  const receipt = mine ? receiptOf(message) : null;
+  const receipt = mine && receipts ? receiptOf(message) : null;
   const label = [
     t("chat.bubble.label", { sender, time, text: message.body }),
     receipt ? t(`chat.receipt.${receipt}`) : null,

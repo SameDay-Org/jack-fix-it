@@ -6,6 +6,11 @@ next one. A spent token presented again means it leaked, so its whole family is 
 Every access token names its family (`sid`), and a request is refused once that family is
 revoked: logout, reuse detection and a password reset end the session's access tokens at the
 next request too, not when they expire (#161).
+
+A temporary password (#856: an admin typed it for a BDC agent) signs in like any other until it
+expires; after that it is a wrong password, at the login and at the change of password alike.
+The account's `password_change_required` says so, and the only thing its sessions may do is
+choose a password (change_password), which ends every session and starts a new one.
 """
 
 import asyncio
@@ -14,11 +19,14 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import NoReturn
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import REFRESH_ROTATION_SECRET_REQUIRED_IN, Settings
 from app.integrations.storage import StorageProvider
+from app.modules.audit.service import AuditService
+from app.modules.audit.types import AuditAction, AuditEntity, AuditEntityType
 from app.modules.auth import security
 from app.modules.auth.errors import (
     AccountSuspendedError,
@@ -26,6 +34,8 @@ from app.modules.auth.errors import (
     InvalidRefreshTokenError,
     InvalidTokenError,
     PasswordTooShortError,
+    SamePasswordError,
+    check_new_password_length,
 )
 from app.modules.auth.models import RefreshToken
 from app.modules.auth.repository import RefreshTokenRepository
@@ -33,6 +43,7 @@ from app.modules.auth.schemas import (
     AuthResponse,
     LoginRequest,
     MeUpdateRequest,
+    PasswordChangeRequest,
     RegisterRequest,
 )
 from app.modules.pros.service import ProService
@@ -40,7 +51,14 @@ from app.modules.terms.service import TermsService
 from app.modules.uploads.schemas import PhotoOut
 from app.modules.users.schemas import UserOut
 from app.modules.users.service import UserService
-from app.modules.users.types import KEEP, UserAccount, UserRole, UserStatus
+from app.modules.users.types import (
+    KEEP,
+    PasswordState,
+    UserAccount,
+    UserRole,
+    UserStatus,
+    password_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -176,9 +194,22 @@ class AuthService:
             else security.DUMMY_PASSWORD_HASH
         )
         matches = await asyncio.to_thread(security.verify_password, stored_hash, data.password)
-        if credentials is None or guest or not matches:
+        # A temporary password past its time (#856) is a wrong password. Decided here, after
+        # the one verify every path makes and before any lock: the refusal is the wrong
+        # password's own, in what it says and in what it costs, so it confirms nothing.
+        expired = credentials is not None and (
+            password_state(credentials.account, datetime.now(UTC))
+            is PasswordState.TEMPORARY_EXPIRED
+        )
+        if credentials is None or guest or not matches or expired:
             reason = (
-                "unknown_email" if credentials is None else "guest" if guest else "bad_password"
+                "unknown_email"
+                if credentials is None
+                else "guest"
+                if guest
+                else "bad_password"
+                if not matches
+                else "temporary_password_expired"
             )
             logger.info("auth_login_failed", extra={"reason": reason})
             raise InvalidCredentialsError
@@ -199,8 +230,73 @@ class AuthService:
             raise AccountSuspendedError
         if security.password_needs_rehash(stored_hash):
             new_hash = await asyncio.to_thread(security.hash_password, data.password)
-            await self._users.update_password_hash(user.id, new_hash)
+            # The same password: a temporary one stays temporary, with its expiry.
+            await self._users.rehash_password(user.id, new_hash)
         return await self._start_session(user)
+
+    async def change_password(self, user: UserAccount, data: PasswordChangeRequest) -> AuthResponse:
+        """Replaces the caller's password with one they chose, ends every session of theirs
+        and starts a new one (#856). The one way out of a temporary password.
+
+        - The new password passes the registration's length rule first; outside it the 422
+          names the limit (PasswordLengthError).
+        - The current one is checked as a login checks it: one Argon2 verify, before any
+          lock, and a wrong one and an expired temporary one both answer the login's own 401
+          invalid_credentials.
+        - The same password again is refused (SamePasswordError): nothing would change.
+        - Then the row is locked (FOR NO KEY UPDATE, the order of every writer of sessions:
+          the user, then the token families) and read again: a reset or another change that
+          committed since the check changed the hash, so this one is refused as a wrong
+          password. The hash is written with the temporary state cleared in one UPDATE,
+          every refresh token is revoked, and the new session is committed with them.
+        Logs and the audit row carry the user id, the role and the kind of password: never a
+        password or a hash.
+        """
+        check_new_password_length(data.new_password, self._config.password_min_length)
+        credentials = await self._users.credentials(user.id)
+        if credentials is None:
+            self._refuse_change(user, "unknown_user")
+        stored_hash = credentials.password_hash
+        matches = await asyncio.to_thread(
+            security.verify_password, stored_hash, data.current_password
+        )
+        state = password_state(credentials.account, datetime.now(UTC))
+        if not matches or state is PasswordState.TEMPORARY_EXPIRED:
+            self._refuse_change(user, "temporary_password_expired" if matches else "bad_password")
+        if data.new_password == data.current_password:
+            logger.info(
+                "auth_password_change_refused",
+                extra={"user_id": str(user.id), "reason": "same_password"},
+            )
+            raise SamePasswordError
+        # Hashed before the lock: Argon2 never runs while the row is held.
+        new_hash = await asyncio.to_thread(security.hash_password, data.new_password)
+        locked = await self._users.get_for_status_change(user.id)
+        if (
+            locked is None
+            or locked.account.status is not UserStatus.ACTIVE
+            or locked.password_hash != stored_hash
+        ):
+            self._refuse_change(user, "changed_during_change")
+        account = await self._users.set_own_password(user.id, new_hash)
+        await self._refresh_tokens.revoke_all_for_user(user.id, datetime.now(UTC))
+        await AuditService(self._session).record_party_action(
+            user.id,
+            AuditAction.PASSWORD_CHANGE,
+            AuditEntity(AuditEntityType.USER, user.id),
+            {"role": locked.account.role.value, "password_state": state.value},
+            {"password_state": PasswordState.OWN.value},
+        )
+        response = await self._start_session(account)
+        logger.info("auth_password_changed", extra={"user_id": str(user.id)})
+        return response
+
+    @staticmethod
+    def _refuse_change(user: UserAccount, reason: str) -> NoReturn:
+        logger.info(
+            "auth_password_change_refused", extra={"user_id": str(user.id), "reason": reason}
+        )
+        raise InvalidCredentialsError
 
     async def refresh(self, refresh_token: str) -> AuthResponse:
         """Rotates the refresh token: the old one is spent, its successor joins the family.

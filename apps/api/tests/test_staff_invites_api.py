@@ -761,6 +761,7 @@ async def test_the_team_list(
         "status",
         "created_at",
         "invite",
+        "password_state",  # #856: whose password the account holds
         "permissions",
     }
     created_at = [member["created_at"] for member in response.json()["staff"]]

@@ -1,7 +1,8 @@
 """Who may call a route: every /v1 route makes exactly one auth decision (D4.4, #124).
 
 - Public: listed in PUBLIC_ROUTES, with the reason. tests/test_route_permissions.py fails on any
-  /v1 route that is neither listed nor depends on get_current_user.
+  /v1 route that is neither listed nor takes the access token (get_current_user, which reads it
+  through get_authenticated_user).
 - Any signed-in user: `CurrentUser` (auth.dependencies).
 - By role: `AppUser`, `PanelUser`, `CustomerUser`, `ProUser`, `AdminUser`, or
   `Depends(require_roles(...))` for another combination. A wrong role is 403: the role is the
@@ -9,6 +10,10 @@
 - By owner: resources addressed by id call `ensure_owner`, which answers 404 to anyone else,
   so another user's resource is never revealed. Whether staff may see others' resources is a
   per-feature rule, never this helper's.
+- A temporary password (#856): an account whose password an admin typed is refused by all of
+  the above with 403 password_change_required (get_current_user, read from the account's row on
+  each request) until its holder chooses their own. PASSWORD_CHANGE_ROUTES lists the only
+  routes that take such an account; tests/test_password_change_gate.py calls every other one.
 """
 
 import uuid
@@ -79,6 +84,19 @@ PUBLIC_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         # (256 random bits, stored as a digest, single use, 72 hours) is the credential. One
         # refusal for every bad token; rate-limited per caller address.
         ("POST", "/v1/staff-invites/accept"),
+    }
+)
+
+
+# (method, path) of the routes that take an access token and still answer an account that
+# must change its password (#856): who is signed in, and the change itself. They depend on
+# get_authenticated_user where every other route depends on get_current_user. With the two
+# public routes that take the refresh token instead (POST /v1/auth/refresh and
+# POST /v1/auth/logout, in PUBLIC_ROUTES), these are the four things such an account can do.
+PASSWORD_CHANGE_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("GET", "/v1/auth/me"),
+        ("POST", "/v1/auth/password/change"),
     }
 )
 

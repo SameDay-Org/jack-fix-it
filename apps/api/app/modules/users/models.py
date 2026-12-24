@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, String
+from sqlalchemy import CheckConstraint, DateTime, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IdTimestampsMixin, str_enum
@@ -25,6 +25,11 @@ class User(IdTimestampsMixin, Base):
         CheckConstraint(
             "(status = 'deleted') = (deleted_at IS NOT NULL)", name="deleted_at_status"
         ),
+        # A temporary password (#856) has its expiry, and only a temporary one has.
+        CheckConstraint(
+            "must_change_password = (temp_password_expires_at IS NOT NULL)",
+            name="temp_password_together",
+        ),
     )
 
     email: Mapped[str] = mapped_column(String(320), unique=True)
@@ -33,6 +38,12 @@ class User(IdTimestampsMixin, Base):
     # Set when the phone was verified by SMS code (#26); NULL while unverified.
     phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_hash: Mapped[str] = mapped_column(String(255))
+    # The password is a temporary one an admin typed (#856): with it the account may only
+    # choose its own (auth.dependencies.get_current_user), and it stops working at
+    # temp_password_expires_at. Written together with the hash, by UserService alone:
+    # set_temporary_password and create_user set both, set_own_password clears both.
+    must_change_password: Mapped[bool] = mapped_column(server_default=text("false"))
+    temp_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     role: Mapped[UserRole] = mapped_column(str_enum(UserRole, "user_role"), index=True)
     # No CHECK: request schemas validate the locale, so adding one needs no migration.
     locale: Mapped[str] = mapped_column(String(8), server_default="en")

@@ -8,7 +8,11 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 
 from app.main import create_app
-from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.auth.dependencies import (
+    CurrentUser,
+    get_authenticated_user,
+    get_current_user,
+)
 from app.modules.auth.permissions import PUBLIC_ROUTES, AdminUser, require_roles
 from app.modules.users.types import UserAccount, UserRole
 from tests.conftest import make_settings
@@ -34,7 +38,10 @@ def v1_routes(app: FastAPI) -> dict[tuple[str, str], bool]:
             continue
         if context.path != V1_PREFIX and not context.path.startswith(f"{V1_PREFIX}/"):
             continue
-        authenticated = depends_on(context.dependant, get_current_user)
+        # get_authenticated_user reads the token; get_current_user, which every route but the
+        # two of PASSWORD_CHANGE_ROUTES takes, depends on it (#856,
+        # tests/test_password_change_gate.py).
+        authenticated = depends_on(context.dependant, get_authenticated_user)
         for method in context.methods or ():
             key = (method, context.path)
             routes[key] = routes.get(key, True) and authenticated

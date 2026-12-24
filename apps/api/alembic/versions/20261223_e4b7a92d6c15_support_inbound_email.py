@@ -1,7 +1,7 @@
 """support inbound email: a person's email answer on its ticket (#878)
 
 Revision ID: e4b7a92d6c15
-Revises: c5e8a1b94d27
+Revises: 9f48f8ee71d3
 Create Date: 2026-12-23 22:30:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e4b7a92d6c15"
-down_revision: str | Sequence[str] | None = "c5e8a1b94d27"
+down_revision: str | Sequence[str] | None = "9f48f8ee71d3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

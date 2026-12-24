@@ -60,6 +60,16 @@ class UserOut(BaseModel):
         "Absent from an API older than #97: read it as false.",
         json_schema_extra=_without_default,
     )
+    # Always sent, optional in the published schema, as terms_required.
+    password_change_required: bool = Field(
+        default=False,
+        description="True while the account's password is a temporary one an admin typed "
+        "(#856): the holder must choose their own (POST /v1/auth/password/change) before "
+        "anything else. Until then every route that takes the access token answers 403 "
+        "password_change_required, except that one and GET /v1/auth/me. Absent from an API "
+        "older than #856: read it as false.",
+        json_schema_extra=_without_default,
+    )
 
     @classmethod
     def from_account(
@@ -82,4 +92,5 @@ class UserOut(BaseModel):
             photo=photo,
             member_since=account.created_at.astimezone(UTC).date(),
             terms_required=terms_required,
+            password_change_required=account.must_change_password,
         )

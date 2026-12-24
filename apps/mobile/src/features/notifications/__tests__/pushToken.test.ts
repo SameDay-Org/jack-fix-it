@@ -1941,9 +1941,15 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
       /**
        * Each call: the app closed and opened again, a new process with every module loaded again
        * (nothing in memory) on the device's store as the last process left it, and the root
-       * layout's start (arm, restore, release).
+       * layout's start (arm, restore, release). `storeFaults` sets up the new process's store
+       * before its start (a read that fails).
        */
-      function processes(options: { notifications?: "granted" | "blocked" } = {}) {
+      function processes(
+        options: {
+          notifications?: "granted" | "blocked";
+          storeFaults?: (store: typeof secureStoreMock) => void;
+        } = {},
+      ) {
         let device = { snapshot: snapshotSecureStore };
         return async () => {
           const kept = device.snapshot();
@@ -1952,6 +1958,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
             "../../../api/__tests__/helpers",
           );
           helpers.restoreSecureStore(kept);
+          options.storeFaults?.(helpers.secureStoreMock);
           const notif =
             jest.requireMock<typeof import("../../../../__mocks__/expo-notifications")>(
               "expo-notifications",
@@ -1978,7 +1985,7 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
           push.armPushTokenRemoval();
           await session.restoreSession();
           await push.releasePushTokensLeftBehind();
-          return { session, push };
+          return { session, push, helpers };
         };
       }
 
@@ -2255,30 +2262,36 @@ describe("a removal that never reached the server, across a restart (#334 B1)", 
         async (_why, why) => {
           const server = await offlineLogoutOfA(false);
           await bHoldsTWithoutAnswer(server);
-          const read = secureStoreMock.getItemAsync.getMockImplementation();
           if (why === "503" || why === "429") {
             const status = Number(why);
             server.hooks.refresh = () => jsonResponse(status, { error: { code: "unavailable" } });
-          } else {
-            let reads = 0;
-            secureStoreMock.getItemAsync.mockImplementation(async (key: string) => {
-              // The start's own read fails, or only the refresh's after it (#768).
-              const failing =
-                why === "token"
-                  ? key === REFRESH_KEY
-                  : key === INTENT_KEY && (why === "intent" || (reads += 1) > 1);
-              if (failing) throw Object.assign(new Error("keystore"), { code: "E_STORE_READ" });
-              return read ? read(key) : null;
-            });
           }
+          // The start is a new process: the one that committed B's session trusts that commit
+          // over an intent it cannot read (#804), and a start never runs in it.
+          const start = processes({
+            storeFaults: (store) => {
+              if (why === "503" || why === "429") return;
+              const read = store.getItemAsync.getMockImplementation();
+              let reads = 0;
+              store.getItemAsync.mockImplementation(async (key: string) => {
+                // The start's own read fails, or only the refresh's after it (#768).
+                const failing =
+                  why === "token"
+                    ? key === REFRESH_KEY
+                    : key === INTENT_KEY && (why === "intent" || (reads += 1) > 1);
+                if (failing) throw Object.assign(new Error("keystore"), { code: "E_STORE_READ" });
+                return read ? read(key) : null;
+              });
+            },
+          });
 
-          await softStart();
+          const { session, helpers } = await start();
 
-          expect(sessionStore.getState()).toMatchObject({
+          expect(session.sessionStore.getState()).toMatchObject({
             status: "signedOut",
             restoreFailure: why === "503" ? "offline" : null,
           });
-          expect(storedRefreshToken()).not.toBeNull();
+          expect(helpers.storedRefreshToken()).not.toBeNull();
           expect(releasesOf(MOCK_PUSH_TOKEN)).toEqual([]);
           expect(server.holders.get(MOCK_PUSH_TOKEN)).toBe(userB.email);
         },

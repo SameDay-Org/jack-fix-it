@@ -5,6 +5,8 @@ stored in `staff_permissions`, one row per granted permission. A new agent start
 permission except the two that move money or decide a dispute.
 """
 
+import uuid
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
@@ -28,6 +30,15 @@ DEFAULT_AGENT_PERMISSIONS: Final = ALL_PERMISSIONS - {
     Permission.FINANCIAL_ACTIONS,
     Permission.RESOLVE_DISPUTES,
 }
+
+
+@dataclass(frozen=True)
+class RemovedInvites:
+    """The invites an admin's temporary password removed (#856): how many rows, and the one
+    that was still open (its link worked, or had only run out of time), if any."""
+
+    count: int
+    open_id: uuid.UUID | None
 
 
 def sorted_permissions(permissions: frozenset[Permission]) -> list[Permission]:

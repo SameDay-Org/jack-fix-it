@@ -1440,6 +1440,62 @@
       }
     }
   },
+  "supportChat": {
+    "menu": "Chat en vivo",
+    "unread_one": "{{count}} mensaje sin leer",
+    "unread_other": "{{count}} mensajes sin leer",
+    "title": "Chat en vivo",
+    "intro": "Habla con el equipo de John Got It, una conversación a la vez.",
+    "status": {
+      "requested": "Esperando al equipo",
+      "open": "Abierta",
+      "closed": "Cerrada"
+    },
+    "waiting": "Podrás escribir en cuanto alguien del equipo se una.",
+    "start": {
+      "title": "Inicia una conversación",
+      "subject": "Asunto",
+      "hint": "En pocas palabras, ¿con qué necesitas ayuda?",
+      "action": "Iniciar",
+      "started": "Conversación iniciada. Esperando al equipo.",
+      "missing": "Escribe primero un asunto.",
+      "invalid": "Ese asunto no se puede usar. Escríbelo con palabras sencillas.",
+      "failed": {
+        "busy": "Has iniciado varias conversaciones hace poco. Inténtalo más tarde.",
+        "offline": "Sin conexión. Revísala e inténtalo de nuevo.",
+        "generic": "La conversación no se inició. Inténtalo de nuevo."
+      }
+    },
+    "past": "Conversaciones anteriores",
+    "empty": {
+      "title": "Aún no hay conversaciones",
+      "body": "Inicia una arriba. Se queda aquí cuando el equipo la cierre."
+    },
+    "failure": {
+      "offline": {
+        "title": "Sin conexión",
+        "body": "Revisa tu conexión e inténtalo de nuevo."
+      },
+      "busy": {
+        "title": "Demasiados intentos",
+        "body": "Espera un momento e inténtalo de nuevo."
+      },
+      "generic": {
+        "title": "Tus conversaciones no cargaron",
+        "body": "Inténtalo de nuevo en un momento."
+      }
+    },
+    "refreshFailed": {
+      "offline": "Sin conexión. Tus conversaciones pueden estar desactualizadas.",
+      "busy": "Demasiados intentos. Espera un momento y desliza de nuevo.",
+      "generic": "Tus conversaciones no se actualizaron. Desliza para intentarlo de nuevo."
+    },
+    "retry": "Intentar de nuevo",
+    "loading": "Cargando más conversaciones",
+    "more": {
+      "failed": "No cargaron más conversaciones."
+    }
+  },
   "legal": {
     "title": "Legal",
     "lead": "Los documentos que se aplican a tu cuenta. Cada uno se abre en nuestro sitio web.",
