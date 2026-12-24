@@ -8,7 +8,7 @@ const HIDDEN = { includeHiddenElements: true };
 const NAMES = Object.keys(ACCOUNT_GLYPHS) as AccountGlyphName[];
 
 describe("ACCOUNT_GLYPHS", () => {
-  it("has the Account menu's eight glyphs", () => {
+  it("has the Account menu's ten glyphs", () => {
     expect(NAMES).toEqual([
       "settings",
       "addresses",
@@ -18,6 +18,7 @@ describe("ACCOUNT_GLYPHS", () => {
       "proProfile",
       "proDocuments",
       "proPayouts",
+      "liveChat",
       "logOut",
     ]);
   });

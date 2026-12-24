@@ -32,6 +32,7 @@ import { toastStore } from "@/components/ui/toast";
 import { myProProfileQueryKey, type ProProfile } from "@/features/pro-profile/api";
 import { joinFacts } from "@/features/quotes/format";
 import { myRatingKey, type MyRating } from "@/features/reviews/api";
+import { supportChatsQueryKey } from "@/features/support-chat/api";
 import i18n from "@/i18n";
 
 import { deferred, settle } from "../../../api/__tests__/helpers";
@@ -53,11 +54,20 @@ jest.mock("@/api", () => ({
   logout: jest.fn(),
 }));
 jest.mock("@/components/ui/focus", () => ({ moveAccessibilityFocus: jest.fn() }));
-jest.mock("expo-router", () => ({
-  router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true, replace: jest.fn() },
-  useIsFocused: jest.fn(() => true),
-  useScrollToTop: jest.fn(),
-}));
+jest.mock("expo-router", () => {
+  const useIsFocused = jest.fn(() => true);
+  return {
+    router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true, replace: jest.fn() },
+    useIsFocused,
+    // Runs the effect while the tab is focused and cleans it up on blur, as React Navigation does.
+    useFocusEffect: (effect: () => void | (() => void)) => {
+      const { useEffect } = jest.requireActual<typeof import("react")>("react");
+      const focused = useIsFocused();
+      useEffect(() => (focused ? effect() : undefined), [effect, focused]);
+    },
+    useScrollToTop: jest.fn(),
+  };
+});
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
 jest.mock(
   "react-native-safe-area-context",
@@ -147,6 +157,15 @@ const proProfileRead = (verification: ProProfile["verification_status"]) => {
   });
 };
 
+/** A pro's conversations with the team already read (the Live chat row's unread total, #740). */
+const liveChatRead = (unreadTotal: number) => {
+  queryClient.setQueryDefaults(["support-chats"], { staleTime: Infinity });
+  queryClient.setQueryData(supportChatsQueryKey(1), {
+    pages: [{ items: [], next_cursor: null, unread_total: unreadTotal }],
+    pageParams: [undefined],
+  });
+};
+
 /** How far the card's stage is translated down, from Reanimated's Jest style. */
 const stageShift = () => {
   const style = screen.getByTestId("account-card-stage").props.jestAnimatedStyle as {
@@ -185,6 +204,7 @@ beforeEach(() => {
   queryClient = newQueryClient();
   ratingRead({ average: null, count: 0 });
   proProfileRead("pending");
+  liveChatRead(0);
   jest.mocked(useSession).mockReturnValue(signedIn(ALEX));
   jest.mocked(useIsFocused).mockReturnValue(true);
   jest.mocked(useReducedMotion).mockReturnValue(false);
@@ -463,6 +483,8 @@ describe("AccountScreen", () => {
     // A cache with no rating yet.
     beforeEach(() => {
       queryClient = newQueryClient();
+      // The Live chat row reads again on each return to the tab too: read here, it asks nothing.
+      liveChatRead(0);
     });
     /** The rating endpoint answers `answer`; nothing else is asked. */
     const ratingAnswers = (answer: Promise<MyRating>) => {
@@ -662,6 +684,26 @@ describe("AccountScreen", () => {
       expect(router.push).toHaveBeenCalledWith("/pro/payouts");
     });
 
+    it("opens a pro's conversations with the team from the row between Payouts and Help (#740)", async () => {
+      await renderAccount();
+
+      const rows = screen
+        .getAllByRole("button")
+        .map((button) => button.props.accessibilityLabel as string);
+      const at = rows.indexOf("Live chat");
+      expect(rows.slice(at - 1, at + 2)).toEqual(["Payouts", "Live chat", "Help"]);
+      await fireEvent.press(screen.getByRole("button", { name: "Live chat" }));
+
+      expect(router.push).toHaveBeenCalledWith("/support/chats");
+    });
+
+    it("the Live chat row says how many of the team's messages are unread", async () => {
+      liveChatRead(3);
+      await renderAccount();
+
+      expect(screen.getByRole("button", { name: "Live chat, 3 unread messages" })).toBeTruthy();
+    });
+
     it("is not there for a customer", async () => {
       jest.mocked(useSession).mockReturnValue(signedIn({ ...ALEX, role: "customer" }));
       jest.mocked(apiGet).mockRejectedValue(new Error("offline"));
@@ -670,6 +712,9 @@ describe("AccountScreen", () => {
       expect(screen.queryByText("Pro profile")).toBeNull();
       expect(screen.queryByText("Documents")).toBeNull();
       expect(screen.queryByText("Payouts")).toBeNull();
+      // Live chat is a pro's (#740): no row, and nothing asked in a customer's name.
+      expect(screen.queryByText("Live chat")).toBeNull();
+      expect(apiGet).not.toHaveBeenCalledWith("/v1/support/chats", expect.anything());
     });
   });
 
