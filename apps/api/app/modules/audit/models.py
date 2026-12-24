@@ -1,11 +1,11 @@
 import uuid
 
-from sqlalchemy import ForeignKey, Index, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IdTimestampsMixin
-from app.modules.audit.types import AuditValue
+from app.modules.audit.types import SYSTEM_ACTIONS, AuditValue
 
 
 class AuditLog(IdTimestampsMixin, Base):
@@ -14,16 +14,28 @@ class AuditLog(IdTimestampsMixin, Base):
     takes too (#274: a support ticket's status; AuditService.record_staff_action), one staff
     management action (#721: an admin's invite of an agent; AuditService.record), or one
     money action a job's own customer or pro took (#69: a cancel;
-    AuditService.record_party_action).
+    AuditService.record_party_action), or one thing the system did on an event from outside,
+    with no actor (#878: a person's email answer stored on a support ticket;
+    AuditService.record_system_event, SYSTEM_ACTIONS only).
     Append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. before/after hold ids,
     statuses, Stripe object ids and timestamps: never PII or secrets."""
 
     __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_log_entity", "entity_type", "entity_id"),)
+    __table_args__ = (
+        Index("ix_audit_log_entity", "entity_type", "entity_id"),
+        # No action a person took is anonymous: only a system action's row may have no actor.
+        CheckConstraint(
+            "actor_user_id IS NOT NULL OR action IN ("
+            + ", ".join(f"'{action.value}'" for action in sorted(SYSTEM_ACTIONS))
+            + ")",
+            name="actor_or_system_action",
+        ),
+    )
 
-    # The staff account that acted (an admin, or an agent where the action allows one): NOT
-    # NULL, so no action is anonymous.
-    actor_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    # The account that acted (an admin, an agent where the action allows one, or a job's own
+    # party): set for every action a person took. NULL only for a system action (the CHECK
+    # above), which nobody took.
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     # What was done, as <entity>.<verb> (app.modules.audit.types.AuditAction).
     action: Mapped[str] = mapped_column(String(64))
     entity_type: Mapped[str] = mapped_column(String(32))

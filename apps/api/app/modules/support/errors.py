@@ -123,3 +123,30 @@ class ReplyDailyCapError(AppError):
     status_code = 429
     code = "support_reply_daily_cap"
     message = "Support has reached today's limit of replies. Try again later."
+
+
+class InboundSignatureError(AppError):
+    """A received-email delivery whose signature is missing, malformed, too old, too far ahead
+    or not this body's (#878). One body for every cause: the answer never tells which."""
+
+    status_code = 401
+    code = "invalid_signature"
+    message = "The signature does not match the body."
+
+
+class InboundPayloadError(AppError):
+    """A signed delivery that is not an event (#878)."""
+
+    status_code = 400
+    code = "invalid_payload"
+    message = "The body is not an event."
+
+
+class InboundUnavailableError(AppError):
+    """The mail could not be looked at NOW (#878): its content could not be read from the
+    provider, or everyone's read budget is spent or could not be counted. Nothing is stored; the
+    provider delivers the event again."""
+
+    status_code = 503
+    code = "inbound_unavailable"
+    message = "Try again later."

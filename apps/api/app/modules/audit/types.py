@@ -32,6 +32,10 @@ class AuditAction(StrEnum):
     # delivered (#775). Neither row carries the text.
     SUPPORT_TICKET_REPLY = "support_ticket.reply"
     SUPPORT_TICKET_REPLY_RESEND = "support_ticket.reply_resend"
+    # The person's email answer was stored on a ticket and the ticket went back to open (#878).
+    # No staff member did it: the row has NO actor (SYSTEM_ACTIONS). Ids, statuses and a count
+    # only: never the text or an address.
+    SUPPORT_TICKET_INBOUND_MESSAGE = "support_ticket.inbound_message"
     # The team's live support chat actions (#736): an accept (requested to open, assigned to
     # the staff member, with the first message), a message, a close, and an admin's hand-over
     # to another staff member. Ids and statuses only: never a subject or a body.
@@ -113,6 +117,12 @@ class AuditAction(StrEnum):
     # An account holder replaced their own password with one they chose, their current one
     # checked (#856): the kind of password before and after.
     PASSWORD_CHANGE = "user.change_password"  # noqa: S105 - an action name
+
+
+# The actions nobody took: the system did, on an event from outside (a received email). Their
+# rows, and only theirs, have no actor: the table's CHECK names the same actions, so a staff
+# action can never be written anonymously.
+SYSTEM_ACTIONS: Final = frozenset({AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE})
 
 
 class AuditEntityType(StrEnum):

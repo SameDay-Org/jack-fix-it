@@ -90,7 +90,12 @@ from app.modules.requests.models import (
 from app.modules.reviews.models import Review, ReviewAuthorRole
 from app.modules.service_areas.models import ServiceArea
 from app.modules.settings.service import SettingsService
-from app.modules.support.models import SupportTicket, TicketRole, TicketTopic
+from app.modules.support.models import (
+    SupportTicket,
+    SupportTicketInboundMessage,
+    TicketRole,
+    TicketTopic,
+)
 from app.modules.support_chat.erasure import SupportChatErasure, erase_support_chats
 from app.modules.support_chat.models import (
     SupportChat,
@@ -310,6 +315,8 @@ async def purge(
         "DELETE FROM job_cancellations WHERE job_id = ANY(:jobs)",
         "DELETE FROM job_photos WHERE job_id = ANY(:jobs)",
         "DELETE FROM job_events WHERE job_id = ANY(:jobs)",
+        "DELETE FROM support_ticket_inbound_messages WHERE ticket_id IN "
+        "(SELECT id FROM support_tickets WHERE user_id = ANY(:users) OR job_id = ANY(:jobs))",
         "DELETE FROM support_tickets WHERE user_id = ANY(:users) OR job_id = ANY(:jobs)",
         "DELETE FROM support_chat_reads WHERE user_id = ANY(:users) "
         "OR chat_id = ANY(:support_chats) OR last_read_message_id IN "
@@ -534,8 +541,26 @@ async def plant_everything(session: AsyncSession, world: World) -> Paid:
         )
     )
     paid = await add_job(session, world)
+    ticket = SupportTicket(
+        user_id=customer_id,
+        role=TicketRole.CUSTOMER,
+        topic=next(iter(TicketTopic)),
+        message=f"Please call me back, I am {world.sentinel}",
+    )
+    session.add(ticket)
+    await session.flush()
     session.add_all(
         [
+            # Their email answer to a staff reply (#878).
+            SupportTicketInboundMessage(
+                ticket_id=ticket.id,
+                provider_email_id=uuid.uuid4().hex,
+                sender_email=f"{world.sentinel}@example.com",
+                body=f"It is me, {world.sentinel}",
+                truncated=False,
+                attachment_count=0,
+                received_at=datetime.now(UTC),
+            ),
             RequestMedia(
                 request_id=paid.request.id,
                 kind=RequestMediaKind.PHOTO,
@@ -563,12 +588,6 @@ async def plant_everything(session: AsyncSession, world: World) -> Paid:
             ),
             WaitlistEntry(
                 zip_code="00010", email=world.customer.email, source=next(iter(WaitlistSource))
-            ),
-            SupportTicket(
-                user_id=customer_id,
-                role=TicketRole.CUSTOMER,
-                topic=next(iter(TicketTopic)),
-                message=f"Please call me back, I am {world.sentinel}",
             ),
             JobMessage(
                 job_id=paid.job.id,
@@ -659,7 +678,12 @@ async def test_a_customers_personal_data_is_gone_and_the_money_records_stay(worl
         }
         before = await row_values(session, User, world.customer.id)
         # Planted: the sweep sees it before.
-        assert ("users", "first_name") in await sweep(session, world.sentinel, world.phone)
+        planted = await sweep(session, world.sentinel, world.phone)
+        assert planted >= {
+            ("users", "first_name"),
+            ("support_ticket_inbound_messages", "body"),
+            ("support_ticket_inbound_messages", "sender_email"),
+        }
 
     response = await delete_account(world.client, world.customer)
 

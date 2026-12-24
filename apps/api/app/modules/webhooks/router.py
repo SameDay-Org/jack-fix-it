@@ -6,10 +6,19 @@ from starlette.requests import Request
 
 from app.config import Settings, get_app_settings
 from app.db import get_session
-from app.errors import ErrorResponse, PayloadTooLargeError
+from app.errors import ErrorResponse, NotFoundError, PayloadTooLargeError
+from app.integrations.resend_inbound import ReceivedEmailReader, get_received_email_reader
+from app.modules.support.inbound import InboundConfig, SignatureHeaders, SupportInboundService
 from app.modules.webhooks.schemas import WebhookReceived
 from app.modules.webhooks.service import StripeWebhookService, WebhookConfig
 from app.queue import JobQueue, get_job_queue
+from app.rate_limit import (
+    AdmittingRateLimiter,
+    RateLimiter,
+    client_ip,
+    enforce_limit,
+    get_rate_limiter,
+)
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -114,7 +123,87 @@ async def receive_stripe_connect_event(
     return WebhookReceived()
 
 
-RAW_BODY_ENDPOINTS: Final = frozenset({receive_stripe_event, receive_stripe_connect_event})
+INBOUND_RATE_SCOPE: Final = "support-inbound-webhook"
+
+
+def require_support_inbound(settings: Annotated[Settings, Depends(get_app_settings)]) -> None:
+    """404 while SUPPORT_INBOUND_ENABLED is off (#878): the route is not there, and nothing of
+    the request is read, counted or looked up."""
+    if not settings.support_inbound_enabled:
+        raise NotFoundError
+
+
+def get_support_inbound_service(
+    enabled: Annotated[None, Depends(require_support_inbound)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    reader: Annotated[ReceivedEmailReader, Depends(get_received_email_reader)],
+    limiter: Annotated[AdmittingRateLimiter, Depends(get_rate_limiter)],
+) -> SupportInboundService:
+    return SupportInboundService(session, InboundConfig.from_settings(settings), reader, limiter)
+
+
+@router.post(
+    "/resend/inbound",
+    summary="Receive a Resend received-email event",
+    dependencies=[Depends(require_support_inbound)],
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "description": "The event exactly as Resend sent it; the signature covers these bytes.",
+            "content": {"application/json": {"schema": {"type": "object"}}},
+        }
+    },
+    responses={
+        status.HTTP_400_BAD_REQUEST: _error("invalid_payload: the signed body is not an event."),
+        status.HTTP_401_UNAUTHORIZED: _error(
+            "invalid_signature: a svix-* header is missing or malformed, the signature does not "
+            "match the body, or its timestamp is too old or too far ahead."
+        ),
+        status.HTTP_404_NOT_FOUND: _error("not_found: email answers are not taken (the switch)."),
+        status.HTTP_413_CONTENT_TOO_LARGE: _error("payload_too_large: the body is too large."),
+        status.HTTP_429_TOO_MANY_REQUESTS: _error("rate_limited: too many deliveries."),
+        status.HTTP_503_SERVICE_UNAVAILABLE: _error(
+            "inbound_unavailable: the mail could not be read now; Resend delivers it again."
+        ),
+    },
+)
+async def receive_resend_inbound_event(
+    request: Request,
+    inbound: Annotated[SupportInboundService, Depends(get_support_inbound_service)],
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    svix_id: Annotated[str | None, Header(alias="svix-id")] = None,
+    svix_timestamp: Annotated[str | None, Header(alias="svix-timestamp")] = None,
+    svix_signature: Annotated[str | None, Header(alias="svix-signature")] = None,
+) -> WebhookReceived:
+    """A person's email answer to a staff reply (#878, support.inbound). No access token: the
+    Svix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A
+    person's mail to a ticket's reply address is stored on that ticket, once per received email.
+    A mail that is not (no ticket's address, an automatic one, an empty one, one over a cap on
+    stored answers or over its ticket's reads of the day) is acknowledged and stored nowhere, with
+    the same 200: it never tells what happened to a mail. A 503 stores nothing either and asks for
+    the event again: the mail could not be read now.
+    Limited per caller address before the signature is looked at; any non-2xx makes Resend deliver
+    the event again."""
+    await enforce_limit(
+        limiter,
+        INBOUND_RATE_SCOPE,
+        client_ip(request),
+        limit=settings.support_inbound_webhook_rate_limit,
+        window_seconds=settings.support_inbound_webhook_rate_window_seconds,
+        timeout_seconds=settings.rate_limit_timeout_seconds,
+    )
+    body = await read_body(request, settings.support_inbound_webhook_max_body_bytes)
+    await inbound.receive(
+        body,
+        SignatureHeaders(message_id=svix_id, timestamp=svix_timestamp, signature=svix_signature),
+    )
+    return WebhookReceived()
+
+
+STRIPE_RAW_BODY_ENDPOINTS: Final = frozenset({receive_stripe_event, receive_stripe_connect_event})
+RAW_BODY_ENDPOINTS: Final = STRIPE_RAW_BODY_ENDPOINTS | {receive_resend_inbound_event}
 
 
 def raw_body_limits(app: FastAPI, settings: Settings) -> dict[str, int]:
@@ -122,6 +211,10 @@ def raw_body_limits(app: FastAPI, settings: Settings) -> dict[str, int]:
     HTTP_MAX_BODY_BYTES (#523) gives way to it there. A route that is not mounted fails here,
     at startup."""
     return {
-        app.url_path_for(endpoint.__name__): settings.stripe_webhook_max_body_bytes
+        app.url_path_for(endpoint.__name__): (
+            settings.stripe_webhook_max_body_bytes
+            if endpoint in STRIPE_RAW_BODY_ENDPOINTS
+            else settings.support_inbound_webhook_max_body_bytes
+        )
         for endpoint in RAW_BODY_ENDPOINTS
     }

@@ -41,7 +41,7 @@ async def make_staff(
 
 @dataclass(frozen=True)
 class AuditRow:
-    actor_user_id: uuid.UUID
+    actor_user_id: uuid.UUID | None  # None: a system event (#878), no staff member
     action: str
     entity_type: str
     entity_id: uuid.UUID

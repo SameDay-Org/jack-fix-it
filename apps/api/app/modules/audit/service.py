@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.repository import AuditRepository
 from app.modules.audit.types import (
+    SYSTEM_ACTIONS,
     ActorNotStaffError,
     AuditAction,
     AuditEntity,
@@ -116,6 +117,17 @@ class AuditService:
         """Which of these entities `action` was ever taken on, by anyone (#724: the agents whose
         permissions an admin has set). Ids only: no row, value or reason leaves the log."""
         return await self._audit.entities_with(action, entity_type, entity_ids)
+
+    @staticmethod
+    def count_for_entity_since(
+        entity: AuditEntity,
+        since: datetime | ColumnElement[datetime],
+        actions: Sequence[AuditAction],
+    ) -> Select[int]:
+        """How many of `actions` were recorded about `entity` from `since` on, as a statement for
+        another module's query (#878: the email answers stored on one support ticket in the last
+        day). A count only: no row, value or reason leaves the log."""
+        return AuditRepository.count_for_entity_since(entity.type.value, entity.id, since, actions)
 
     async def admin_operator(self, email: str) -> uuid.UUID | None:
         """The user id of the active admin account with this email; None for anyone else
@@ -249,6 +261,27 @@ class AuditService:
             before=before,
             after=after,
             reason=reason,
+        )
+
+    async def record_system_event(
+        self, action: AuditAction, entity: AuditEntity, before: AuditState, after: AuditState
+    ) -> None:
+        """Adds the row of something the system did on an event from outside, with NO actor
+        (#878: a person's email answer stored on a support ticket), to the caller's transaction
+        and flushes it, so a failure surfaces before the caller commits the change it describes.
+        Only for SYSTEM_ACTIONS: any other action raises ValueError here, and the table's CHECK
+        refuses it too, so nothing a person did can be written without them. Ids, statuses and
+        counts only: never text or an address."""
+        if action not in SYSTEM_ACTIONS:
+            raise ValueError("not a system action")
+        await self._audit.add(
+            actor_user_id=None,
+            action=action.value,
+            entity_type=entity.type.value,
+            entity_id=entity.id,
+            before=before,
+            after=after,
+            reason=None,
         )
 
     async def record_read(
