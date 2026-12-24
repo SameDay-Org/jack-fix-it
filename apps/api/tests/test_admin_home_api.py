@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.config import Settings
 from app.integrations.storage import get_storage, get_storage_provider
 from app.modules.addresses.models import Address
-from app.modules.adminhome import service as home_service
 from app.modules.adminhome.repository import HomeRepository
 from app.modules.adminhome.router import get_home_clock
 from app.modules.adminhome.schemas import HomeCardKey
@@ -45,6 +44,8 @@ from app.modules.requests.models import RequestOrigin, RequestStatus, ServiceReq
 from app.modules.requests.queue_repository import RequestQueueRepository
 from app.modules.service_areas.models import ServiceArea
 from app.modules.service_areas.repository import ServiceAreaRepository
+from app.modules.staff.repository import StaffPermissionRepository
+from app.modules.staff.types import Permission
 from app.modules.support.models import SupportTicket, TicketRole, TicketStatus, TicketTopic
 from app.modules.support.repository import SupportTicketRepository
 from app.modules.users.models import User
@@ -67,6 +68,7 @@ from tests.job_world import (
     build_world,
     make_job,
 )
+from tests.staff_helpers import grant, revoke_all
 from tests.test_pros_profile_api import FakeStorage
 
 PATH: Final = "/v1/admin/home"
@@ -814,37 +816,146 @@ def test_a_target_outside_one_unit_to_thirty_days_stops_the_api_from_starting(
         assert targets.of(card) == timedelta(seconds=accepted * unit_seconds)
 
 
-async def test_home_cards_for_chooses_the_cards_that_are_read(
+# --- What an agent may open (#724) ---
+
+# The cards each permission opens, by hand and never from the code's own table: the disputes'
+# card is everyone's, as their list and detail are.
+OPENED_BY: Final[dict[Permission | None, tuple[str, ...]]] = {
+    None: (),
+    Permission.MANAGE_REQUESTS: ("requests_waiting", "requests_stalled", "followups_due"),
+    Permission.APPROVE_PROS: ("pros_pending", "documents_review"),
+    Permission.REVIEW_DOCUMENTS: ("pros_pending", "documents_review"),
+    Permission.SUPPORT_CHAT: ("support_open", "chats_waiting"),
+    Permission.FINANCIAL_ACTIONS: (),
+    Permission.RESOLVE_DISPUTES: (),
+    Permission.EDIT_PRO_FEE: (),
+}
+# The route the panel reads behind each page a row opens.
+PAGE_ROUTES: Final = {
+    "requests": "/v1/admin/requests/{}",
+    "pros": "/v1/admin/pros/{}",
+    "disputes": "/v1/admin/disputes/{}",
+    "support": "/v1/admin/support/tickets/{}",
+}
+one_permission = pytest.mark.parametrize(
+    "permission", list(OPENED_BY), ids=lambda permission: permission or "none"
+)
+
+
+async def hold(session: AsyncSession, agent: Party, *permissions: Permission | None) -> None:
+    """The agent has these permissions from now on and no other."""
+    await revoke_all(session, agent.id)
+    await grant(session, agent.id, permissions=[p for p in permissions if p is not None])
+    await session.commit()
+
+
+@one_permission
+async def test_an_agent_gets_the_cards_of_their_permissions_and_no_other_is_read(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    permission: Permission | None,
+) -> None:
+    await seed_board(db_session, world)
+    await hold(db_session, world.agent, permission)
+    asked: list[str] = []
+
+    def noted(key: str, source: Any) -> Any:
+        async def call(self: object, *args: object, **kwargs: object) -> Any:
+            asked.append(key)
+            return await source(self, *args, **kwargs)
+
+        return call
+
+    for key, (repository, method) in CARD_SOURCES.items():
+        monkeypatch.setattr(repository, method, noted(key, getattr(repository, method)))
+
+    body = await read(db_client, world.agent)
+
+    shown = [key for key in KEYS if key in (*OPENED_BY[permission], "disputes_open")]
+    assert [(card["key"], card["count"]) for card in body["cards"]] == [
+        (key, SEEDED_COUNTS.get(key, 0)) for key in shown
+    ]
+    assert asked == [key for key in shown if key in CARD_SOURCES]
+    # Their own numbers of the queue are the queue's; what they closed today is theirs.
+    own = 1 if permission is Permission.MANAGE_REQUESTS else None
+    assert body["me"] == {"claimed_open": own, "followups_due": own, "resolved_today": 0}
+
+
+async def test_an_admin_gets_every_card_with_no_permission_stored(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    body = await read(db_client, world.admin)
+
+    assert [card["key"] for card in body["cards"]] == KEYS
+    assert body["me"] == {"claimed_open": 0, "followups_due": 0, "resolved_today": 0}
+
+
+@one_permission
+async def test_a_row_is_on_an_agents_board_exactly_when_they_can_open_it(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    permission: Permission | None,
+) -> None:
+    """CARD_PERMISSIONS repeats what the routes ask for: here each row of the whole board is
+    opened by the agent, and the two must agree."""
+    await seed_board(db_session, world)
+    whole = await read(db_client, world.agent)
+    await hold(db_session, world.agent, permission)
+    mine = cards(await read(db_client, world.agent))
+    opened = []
+
+    for card in whole["cards"]:
+        for item in card["items"]:
+            _, _, page, row_id = item["href_path"].split("/")
+            response = await db_client.get(
+                PAGE_ROUTES[page].format(row_id), headers=world.agent.headers
+            )
+            expected = 200 if card["key"] in mine else 403
+            assert response.status_code == expected, (card["key"], response.text)
+            opened.append(card["key"])
+
+    assert set(opened) == set(CARD_SOURCES), "a card with no row proves nothing"
+
+
+async def test_the_version_says_nothing_of_what_an_agent_cannot_open(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """It is a digest of the cards shown: of those alone, or its changes would tell."""
+    await seed_board(db_session, world)
+    await hold(db_session, world.agent, Permission.SUPPORT_CHAT)
+    before = (await read(db_client, world.agent))["version"]
+    request = await add_request(db_session, world)
+    await add_followup(db_session, request, world.agent.id, NOW - timedelta(hours=2))
+    await add_document(db_session, await add_pro(db_session, "Nova"), ProDocumentType.LICENSE)
+    await db_session.commit()
+    unseen = (await read(db_client, world.agent))["version"]
+    await add_ticket(db_session, world)
+    await db_session.commit()
+
+    assert unseen == before
+    assert (await read(db_client, world.agent))["version"] != before
+
+
+async def test_without_the_permissions_there_is_no_board(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The seam for per-agent permissions (#723): a card it leaves out is neither listed nor
-    read."""
+    """Every other source that fails costs its own card. This one fails the whole read: a board
+    of all the cards, or of none, would be a wrong answer."""
     await seed_board(db_session, world)
-    asked: list[uuid.UUID] = []
+    monkeypatch.setattr(StaffPermissionRepository, "granted", broken)
 
-    def only_support(user: UserAccount) -> tuple[HomeCardKey, ...]:
-        asked.append(user.id)
-        return (HomeCardKey.SUPPORT_OPEN, HomeCardKey.CHATS_WAITING)
+    response = await db_client.get(PATH, headers=world.agent.headers)
 
-    async def never(self: object, *args: object, **kwargs: object) -> None:
-        raise AssertionError("a card that was left out was read")
-
-    monkeypatch.setattr(home_service, "home_cards_for", only_support)
-    for repository, method in OTHER_SOURCES:
-        monkeypatch.setattr(repository, method, never)
-
-    body = await read(db_client, world.agent)
-
-    assert asked == [world.agent.id]
-    assert [(card["key"], card["count"]) for card in body["cards"]] == [
-        ("support_open", 4),
-        ("chats_waiting", 0),
-    ]
-    # No follow-ups card: no number of its own either.
-    assert body["me"]["followups_due"] is None
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "internal_error", "message": "Internal server error."}
+    }
 
 
 # --- Badges ---
@@ -1015,8 +1126,6 @@ CARD_SOURCES: Final = {
     "disputes_open": (DisputeRepository, "open_board"),
     "support_open": (SupportTicketRepository, "open_board"),
 }
-# Everything but the tickets' card.
-OTHER_SOURCES: Final = [source for key, source in CARD_SOURCES.items() if key != "support_open"]
 SEEDED_COUNTS: Final = {
     "requests_waiting": 3,
     "followups_due": 1,
@@ -1234,7 +1343,8 @@ async def test_home_statement_budget(
     assert busy <= 12, statements
     # Read-only: nothing but SELECTs.
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in statements)
-    # The service's own share: six cards, the reader's numbers and three names.
+    # The service's own share: the agent's permissions, six cards, the reader's numbers and
+    # three names.
     counted.all.clear()
     event.listen(connection.sync_connection, "before_cursor_execute", counted.record)
     try:
@@ -1242,7 +1352,7 @@ async def test_home_statement_budget(
         await service.read(staff_account(world))
     finally:
         event.remove(connection.sync_connection, "before_cursor_execute", counted.record)
-    assert len(counted.all) == 10, counted.all
+    assert len(counted.all) == 11, counted.all
     # No N+1: seven more rows on every card cost nothing.
     for _ in range(7):
         request = await add_request(db_session, world)

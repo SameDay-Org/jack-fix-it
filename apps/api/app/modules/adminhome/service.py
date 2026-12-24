@@ -1,9 +1,9 @@
 """The panel's home board (#777): what needs the BDC now, in one read.
 
-- One read, at most ten statements, whatever the cards hold: one per card from the module that
-  owns its table (app.board: the count, the bounds and the rows shown come from one statement),
-  one for the reader's own two numbers, and one each for the names the rows shown need
-  (categories, cities, first names). Nothing is written.
+- One read, at most eleven statements, whatever the cards hold: one for an agent's permissions,
+  one per card from the module that owns its table (app.board: the count, the bounds and the
+  rows shown come from one statement), one for the reader's own two numbers, and one each for
+  the names the rows shown need (categories, cities, first names). Nothing is written.
 - Cards, in this order: `requests_waiting` (received or reviewing, held by no agent, not on
   hold for the customer; guests' web requests count); `requests_stalled`; `followups_due` (the
   reader's own, due by the end of today in BUSINESS_TIME_ZONE, overdue included: the nav
@@ -26,8 +26,13 @@
 - `version` is a digest of each card's availability, count, bounds, newest row and rows shown:
   ids and times only. It is the same while nothing changed, and it does not move when a badge
   turns urgent with time or when only the reader's own numbers change.
-- Access: staff only (the router). `home_cards_for` is where per-agent permissions (#723) will
-  choose the cards: a card it leaves out is neither listed nor read.
+- Access: any active staff member (the router), who sees the cards whose rows they may open
+  (#724): CARD_PERMISSIONS says which permission opens each, as the route behind its
+  href_path asks for. A card left out is neither listed nor read; nor is
+  `me.followups_due`, its card's count, and `me.claimed_open` is null to an agent who
+  cannot open a request. The permissions are read on every call; if that read fails the
+  whole board does, never one that shows more. `me.resolved_today` counts what the reader
+  did, and stays.
 
 Never logged: a name, a code or a label. Logs carry the staff member's id, the source's name
 and the error's class.
@@ -68,6 +73,8 @@ from app.modules.pros.service import ProDocumentType, ProService, ProVerificatio
 from app.modules.requests.queue import RequestQueueReader
 from app.modules.service_areas.schemas import zip5
 from app.modules.service_areas.service import ServiceAreaService
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.support.service import TicketStatus, TicketTopic, open_tickets_board
 from app.modules.users.service import UserService
 from app.modules.users.types import PartyNames, UserAccount
@@ -89,6 +96,23 @@ CARD_ORDER: Final = (
     HomeCardKey.CHATS_WAITING,
 )
 
+# The permissions that open a card's rows, any of them (#724): the ones the route behind the
+# row's href_path takes. None: every staff member opens them. Every card says one or the
+# other.
+_REQUESTS: Final = frozenset({Permission.MANAGE_REQUESTS})
+_PROS: Final = frozenset({Permission.APPROVE_PROS, Permission.REVIEW_DOCUMENTS})
+_SUPPORT: Final = frozenset({Permission.SUPPORT_CHAT})
+CARD_PERMISSIONS: Final[Mapping[HomeCardKey, frozenset[Permission] | None]] = {
+    HomeCardKey.REQUESTS_WAITING: _REQUESTS,
+    HomeCardKey.REQUESTS_STALLED: _REQUESTS,
+    HomeCardKey.FOLLOWUPS_DUE: _REQUESTS,
+    HomeCardKey.PROS_PENDING: _PROS,
+    HomeCardKey.DOCUMENTS_REVIEW: _PROS,
+    HomeCardKey.DISPUTES_OPEN: None,
+    HomeCardKey.SUPPORT_OPEN: _SUPPORT,
+    HomeCardKey.CHATS_WAITING: _SUPPORT,
+}
+
 # What a staff member closed (`me.resolved_today`; Cesar, 2026-12-20), as the audit log holds
 # it: a follow-up done, a dispute resolved, a pro approved or rejected, a ticket closed.
 CLOSING_ACTIONS: Final = (
@@ -107,10 +131,15 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def home_cards_for(user: UserAccount) -> tuple[HomeCardKey, ...]:
-    """The cards `user` may see, in the board's order: every card, for every staff member,
-    until per-agent permissions exist (#723). A card left out here is not read at all."""
-    return CARD_ORDER
+def home_cards_for(permissions: frozenset[Permission]) -> tuple[HomeCardKey, ...]:
+    """The cards a staff member with these permissions sees, in the board's order. A card
+    left out here is not read at all."""
+    return tuple(key for key in CARD_ORDER if _opens(key, permissions))
+
+
+def _opens(key: HomeCardKey, permissions: frozenset[Permission]) -> bool:
+    any_of = CARD_PERMISSIONS[key]
+    return any_of is None or not any_of.isdisjoint(permissions)
 
 
 @dataclass(frozen=True)
@@ -196,6 +225,7 @@ class AdminHomeService:
         self._areas = ServiceAreaService(session)
         self._users = UserService(session)
         self._home = HomeRepository(session)
+        self._permissions = AgentPermissions(session)
         # A card with no source has no data yet (see the module doc).
         self._sources: Mapping[HomeCardKey, _Source] = {
             HomeCardKey.REQUESTS_WAITING: self._requests_waiting,
@@ -211,7 +241,9 @@ class AdminHomeService:
         its transaction."""
         now = self._clock()
         try:
-            keys = home_cards_for(user)
+            # Not guarded: without the permissions there is no board to show.
+            permissions = await self._permissions.of(user)
+            keys = home_cards_for(permissions)
             read: dict[HomeCardKey, _Card | None] = {}
             for key in keys:
                 source = self._sources.get(key)
@@ -222,14 +254,17 @@ class AdminHomeService:
         finally:
             await self._session.rollback()
         followups = read.get(HomeCardKey.FOLLOWUPS_DUE)
+        claimed_open, resolved_today = (None, None) if own is None else own
+        if _REQUESTS.isdisjoint(permissions):
+            claimed_open = None
         return AdminHomeOut(
             generated_at=now,
             version=_version([(key, read.get(key)) for key in keys]),
             cards=[self._card_out(key, read.get(key), names, now) for key in keys],
             me=HomeMe(
-                claimed_open=None if own is None else own[0],
+                claimed_open=claimed_open,
                 followups_due=None if followups is None else followups.count,
-                resolved_today=None if own is None else own[1],
+                resolved_today=resolved_today,
             ),
         )
 
