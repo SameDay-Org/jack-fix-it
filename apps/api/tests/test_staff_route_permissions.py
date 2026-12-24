@@ -5,8 +5,8 @@
   OPEN_TO_ANY_STAFF). A route that makes none, or two, fails here the day it is added.
 - The matrix: ROUTES is #724's mapping, written by hand and not read from the code. Every route
   is called by every kind of caller. Whoever is refused gets the error alone and leaves nothing
-  behind; whoever is not gets the route's answer. The tables an allowed call writes are listed
-  too, so a refused call that wrote one would be seen.
+  behind; whoever is not gets the route's answer. What an allowed call writes, sends and signs
+  is listed too, which proves that a refused call that did it would be seen.
 - The permissions are read on every request: one an admin takes away is refused at the next.
 
 The home board's cards are in tests/test_admin_home_api.py, a staff member's own fee in
@@ -30,6 +30,8 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import PlainTextResponse
+from starlette.routing import Route as PlainRoute
+from starlette.routing import WebSocketRoute
 
 from app.config import Settings
 from app.integrations.email import get_email_sender
@@ -132,8 +134,9 @@ class Route:
     path: str  # after PREFIX, as the app registers it
     needs: Needs
     status: int = 200
-    # The tables an allowed call writes.
+    # The tables an allowed call writes, and what it does that no table shows (Outside).
     writes: frozenset[str] = frozenset()
+    outside: frozenset[str] = frozenset()
     body: Callable[[Scene], dict[str, object]] | None = None
     params: Mapping[str, str] = field(default_factory=dict)
     # A path parameter whose value is not the scene's id of that name -> the name of the one.
@@ -175,6 +178,11 @@ def new_agent(**extra: object) -> Callable[[Scene], dict[str, object]]:
 
 
 AUDIT: Final = "audit_log"
+EMAIL: Final = "an email"
+JOB: Final = "a job for the worker"
+LIMIT: Final = "a slot of a limit"
+STRIPE: Final = "a call to Stripe"
+FILES: Final = "a file's URL"
 REQUESTS: Final = frozenset({Permission.MANAGE_REQUESTS})
 SUPPORT: Final = frozenset({Permission.SUPPORT_CHAT})
 MONEY: Final = frozenset({Permission.FINANCIAL_ACTIONS})
@@ -195,7 +203,7 @@ ROUTES: Final[tuple[Route, ...]] = (
     Route("GET", "/me", Who.ANY_STAFF),
     Route("GET", "/home", Who.ANY_STAFF),
     Route("GET", "/staff", Who.ANY_STAFF),
-    Route("GET", "/metrics", Who.ANY_STAFF),
+    Route("GET", "/metrics", Who.ANY_STAFF, outside=frozenset({LIMIT})),
     Route("GET", "/disputes", Who.ANY_STAFF),
     Route("GET", "/disputes/{dispute_id}", Who.ANY_STAFF, writes=frozenset({AUDIT})),
     # Admins only.
@@ -203,9 +211,9 @@ ROUTES: Final[tuple[Route, ...]] = (
         "POST",
         "/disputes/{dispute_id}/resolve",
         Who.ADMINS,
-        # The job moves when the worker makes the transfer.
-        writes=frozenset({"disputes", AUDIT}),
-        body=says(decision="release", note="The photos show a finished job."),
+        writes=frozenset({"disputes", "refunds", "jobs", "job_events", AUDIT}),
+        body=says(decision="refund", note="The photos show an unfinished job."),
+        outside=frozenset({STRIPE, JOB}),
     ),
     Route(
         "PATCH",
@@ -222,6 +230,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         status=201,
         writes=frozenset({"users", "staff_invites", "staff_permissions", AUDIT}),
         body=new_agent(),
+        outside=frozenset({EMAIL}),
     ),
     Route(
         "POST",
@@ -237,6 +246,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         Who.ADMINS,
         writes=frozenset({"staff_invites", AUDIT}),
         where={"user_id": "invited_id"},
+        outside=frozenset({EMAIL}),
     ),
     Route("POST", "/agents/{user_id}/deactivate", Who.ADMINS, writes=frozenset({"users", AUDIT})),
     Route(
@@ -279,14 +289,18 @@ ROUTES: Final[tuple[Route, ...]] = (
         status=201,
         writes=frozenset({"request_notes", AUDIT}),
         body=says(body="Called twice, voicemail."),
+        outside=frozenset({LIMIT}),
     ),
-    Route("POST", f"{REQUEST}/contacted", REQUESTS, writes=CHANGED_REQUEST),
+    Route(
+        "POST", f"{REQUEST}/contacted", REQUESTS, writes=CHANGED_REQUEST, outside=frozenset({LIMIT})
+    ),
     Route(
         "POST",
         f"{REQUEST}/classify",
         REQUESTS,
         writes=CHANGED_REQUEST,
         body=names("category_id", "other_category_id"),
+        outside=frozenset({LIMIT}),
     ),
     Route(
         "POST",
@@ -294,14 +308,23 @@ ROUTES: Final[tuple[Route, ...]] = (
         REQUESTS,
         writes=CHANGED_REQUEST | {"request_notes"},
         body=says(question="Which floor is the unit on?"),
+        outside=frozenset({LIMIT}),
     ),
-    Route("POST", f"{REQUEST}/resume", REQUESTS, writes=CHANGED_REQUEST, where=WAITING),
+    Route(
+        "POST",
+        f"{REQUEST}/resume",
+        REQUESTS,
+        writes=CHANGED_REQUEST,
+        where=WAITING,
+        outside=frozenset({LIMIT}),
+    ),
     Route(
         "POST",
         f"{REQUEST}/status",
         REQUESTS,
         writes=CHANGED_REQUEST | {"request_notes"},
         body=says(to="cancelled", reason="The customer called to cancel."),
+        outside=frozenset({LIMIT}),
     ),
     Route(
         "POST",
@@ -309,6 +332,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         REQUESTS,
         writes=CHANGED_REQUEST | {"request_dispatches"},
         body=names("pro_id", "approved_pro_id"),
+        outside=frozenset({LIMIT, JOB}),
     ),
     Route(
         "POST",
@@ -320,18 +344,26 @@ ROUTES: Final[tuple[Route, ...]] = (
             "due_at": (datetime.now(UTC) + timedelta(hours=3)).isoformat(),
             "note": "Call back after 2 pm",
         },
+        outside=frozenset({LIMIT}),
     ),
     Route(
         "POST",
         f"{REQUEST}/followups/{{followup_id}}/done",
         REQUESTS,
         writes=frozenset({"request_followups", AUDIT}),
+        outside=frozenset({LIMIT}),
     ),
     # financial_actions.
     Route("GET", "/jobs/{job_id}/transfer", MONEY, writes=frozenset({AUDIT})),
     # The pros.
     Route("GET", "/pros", APPROVE | DOCUMENTS),
-    Route("GET", "/pros/{pro_id}", APPROVE | DOCUMENTS, writes=frozenset({AUDIT})),
+    Route(
+        "GET",
+        "/pros/{pro_id}",
+        APPROVE | DOCUMENTS,
+        writes=frozenset({AUDIT}),
+        outside=frozenset({FILES}),
+    ),
     Route(
         "POST",
         "/pros/{pro_id}/documents/{document_id}/review",
@@ -370,12 +402,14 @@ ROUTES: Final[tuple[Route, ...]] = (
         status=201,
         writes=frozenset({"support_ticket_replies", "support_tickets", AUDIT}),
         body=says(body="Thanks for writing. We are on it."),
+        outside=frozenset({EMAIL}),
     ),
     Route(
         "POST",
         "/support/tickets/{ticket_id}/replies/{reply_id}/resend",
         SUPPORT,
         writes=frozenset({"support_ticket_replies", AUDIT}),
+        outside=frozenset({EMAIL}),
     ),
     # support_chat: the live conversations.
     Route("GET", "/support/chats", SUPPORT, params={"group": "open"}),
@@ -395,6 +429,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         writes=SENT_MESSAGE,
         body=says(body="Hi, I am on it."),
         where={"chat_id": "requested_chat_id"},
+        outside=frozenset({JOB}),
     ),
     Route(
         "POST",
@@ -403,6 +438,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         status=201,
         writes=frozenset({"support_chats", "support_chat_messages", AUDIT}),
         body=says(body="Any news?"),
+        outside=frozenset({LIMIT, JOB}),
     ),
     Route("POST", f"{CHAT}/close", SUPPORT, writes=CHANGED_CHAT),
 )
@@ -432,6 +468,7 @@ class Registered:
     permissions: frozenset[frozenset[Permission]] = frozenset()
     admins: bool = False
     any_staff: bool = False
+    mounted: bool = False  # another app: it may serve any path below its own
 
     @property
     def key(self) -> tuple[str, str]:
@@ -439,6 +476,9 @@ class Registered:
 
     @property
     def under_prefix(self) -> bool:
+        """Whether it serves a path under PREFIX, or may: an app mounted above it."""
+        if self.mounted and PREFIX.startswith(f"{self.path.rstrip('/')}/"):
+            return True
         return self.path == PREFIX or self.path.startswith(f"{PREFIX}/")
 
     @property
@@ -469,9 +509,10 @@ def registered(app: FastAPI) -> list[Registered]:
     not an API route (a websocket, a mounted app) has no decision to show."""
     found: list[Registered] = []
     for context in iter_route_contexts(app.routes):
-        path = context.path or ""
-        if not isinstance(context.original_route, APIRoute):
-            found.append(Registered("ANY", path))
+        path, route = context.path or "", context.original_route
+        if not isinstance(route, APIRoute):
+            mounted = not isinstance(route, PlainRoute | WebSocketRoute)
+            found.append(Registered("ANY", path, mounted=mounted))
             continue
         calls = list(dependencies(context.dependant))
         found.extend(
@@ -606,7 +647,12 @@ def test_the_registry_sees_a_route_that_decides_nothing(monkeypatch: pytest.Monk
     async def pros_elsewhere(user: ProUser) -> None: ...
 
     app.include_router(elsewhere)
-    app.mount(f"{PREFIX}/mounted", PlainTextResponse("not an API route"))
+    # An app mounted under the prefix, and two above it that could answer for it. One beside
+    # it cannot, nor can a plain route above it.
+    other_app = PlainTextResponse("not an API route")
+    for path in (f"{PREFIX}/mounted", "/v1", "", "/v1/admin-tools"):
+        app.mount(path, other_app)
+    app.add_route("/", lambda request: other_app)
     fake_list = {
         ("GET", f"{PREFIX}/fake/listed"): "A fake route open to any staff member.",
         ("GET", f"{PREFIX}/fake/listed-but-not-open"): "A fake route that is not open.",
@@ -626,6 +672,8 @@ def test_the_registry_sees_a_route_that_decides_nothing(monkeypatch: pytest.Monk
         f"GET {PREFIX}/fake/listed-but-not-open": "in OPEN_TO_ANY_STAFF, but not open",
         f"ANY {PREFIX}/fake/socket": "makes no staff decision",
         f"ANY {PREFIX}/mounted": "makes no staff decision",
+        "ANY /v1": "makes no staff decision",
+        "ANY ": "makes no staff decision",
         f"GET {PREFIX}/me": "makes no staff decision",
         "GET /v1/elsewhere/staff": f"a staff route outside {PREFIX}",
         "GET /v1/elsewhere/permission": f"a staff route outside {PREFIX}",
@@ -660,16 +708,16 @@ class Outside:
     stripe: FakeStripeRefunds
     storage: FakeStorage
 
-    def seen(self) -> tuple[object, ...]:
-        """The emails, the jobs queued (pushes), the slots taken of every limit, the calls to
-        Stripe and the files' URLs signed so far."""
-        return (
-            len(self.sender.sent),
-            len(self.queue.jobs),
-            dict(self.limiter.counts),
-            len(self.stripe.creates) + len(self.stripe.lists) + len(self.stripe.retrieves),
-            len(self.storage.gets),
-        )
+    def seen(self) -> dict[str, object]:
+        """The emails sent, the jobs queued (a push is one), the slots taken of every limit, the
+        calls to Stripe and the files' URLs signed, so far."""
+        return {
+            EMAIL: len(self.sender.sent),
+            JOB: len(self.queue.jobs),
+            LIMIT: dict(self.limiter.counts),
+            STRIPE: len(self.stripe.creates) + len(self.stripe.lists) + len(self.stripe.retrieves),
+            FILES: len(self.storage.gets),
+        }
 
 
 @pytest.fixture
@@ -894,8 +942,8 @@ async def fingerprint(session: AsyncSession) -> dict[str, str]:
     return {name: digest for name, digest in rows}
 
 
-def changed(before: dict[str, str], after: dict[str, str]) -> set[str]:
-    return {table for table, digest in after.items() if digest != before[table]}
+def changed(before: Mapping[str, object], after: Mapping[str, object]) -> set[str]:
+    return {name for name, now in after.items() if now != before[name]}
 
 
 @pytest.mark.parametrize("route", ROUTES, ids=str)
@@ -913,7 +961,7 @@ async def test_a_refused_caller_gets_the_error_alone_and_leaves_nothing(
 
         assert (response.status_code, response.json()) == (status, body), caller.name
         assert changed(rows, await fingerprint(db_session)) == set(), caller.name
-        assert outside.seen() == others, caller.name
+        assert changed(others, outside.seen()) == set(), caller.name
 
 
 @pytest.mark.parametrize(
@@ -931,12 +979,13 @@ async def test_an_allowed_caller_is_served(
     assert caller.role is not None
     scene = await seed(db_session, caller.role)
     headers = await become(db_session, scene, caller)
-    before = await fingerprint(db_session)
+    rows, others = await fingerprint(db_session), outside.seen()
 
     response = await route.call(db_client, scene, headers)
 
     assert response.status_code == route.status, response.text
-    assert changed(before, await fingerprint(db_session)) == route.writes
+    assert changed(rows, await fingerprint(db_session)) == route.writes
+    assert changed(others, outside.seen()) == route.outside
 
 
 # --- an agent's whole panel --------------------------------------------------------------------
@@ -1030,8 +1079,10 @@ async def test_an_agent_without_support_chat_sees_nothing_of_a_conversation(
         assert marker.last_read_message_id == scene.ids["message_id"]
     elif path.endswith("/messages"):
         assert SUBJECT_BODY in served.text
+    elif path.endswith("/summary"):
+        assert served.json() == {"requested": 1, "unread_chats": 1}
     else:
-        assert served.json() != {}
+        assert [item["id"] for item in served.json()["items"]] == [str(scene.ids["chat_id"])]
 
 
 # --- read from the database on every request ---------------------------------------------------
