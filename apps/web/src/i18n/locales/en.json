@@ -1625,7 +1625,7 @@
         "label": "Temporary password",
         "show": "Show the temporary password",
         "generate": "Generate",
-        "generated": "Generated. It is shown in the field.",
+        "generated": "Password generated.",
         "copy": "Copy",
         "copied": "Copied.",
         "copyFailed": "We couldn't copy it. It is selected: copy it yourself."

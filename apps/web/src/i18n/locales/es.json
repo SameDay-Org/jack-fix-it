@@ -1625,7 +1625,7 @@
         "label": "Contraseña temporal",
         "show": "Mostrar la contraseña temporal",
         "generate": "Generar",
-        "generated": "Generada. Se ve en el campo.",
+        "generated": "Contraseña generada.",
         "copy": "Copiar",
         "copied": "Copiada.",
         "copyFailed": "No pudimos copiarla. Ya está seleccionada: cópiala a mano."
