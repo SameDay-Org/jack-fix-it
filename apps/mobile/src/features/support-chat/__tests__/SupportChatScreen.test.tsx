@@ -2,9 +2,9 @@ import openapi from "../../../../../../packages/shared/openapi.json";
 import i18n from "@/i18n";
 
 import { InfiniteQueryObserver, QueryClientProvider } from "@tanstack/react-query";
-import { router, Slot, useLocalSearchParams, type Href } from "expo-router";
+import { router, Slot, Stack, useLocalSearchParams, type Href } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { AccessibilityInfo, AppState, Text } from "react-native";
 import * as Reanimated from "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -106,21 +106,25 @@ const setAppState = (state: "active" | "background") =>
 const nextPoll = () => act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
 
 let client = newQueryClient();
-function Root() {
-  return createElement(
-    SafeAreaProvider,
-    { initialMetrics: METRICS },
-    createElement(QueryClientProvider, { client }, createElement(Slot)),
-  );
-}
+const underProviders = (navigator: () => ReactElement) =>
+  function Root() {
+    return createElement(
+      SafeAreaProvider,
+      { initialMetrics: METRICS },
+      createElement(QueryClientProvider, { client }, navigator()),
+    );
+  };
+const Root = underProviders(() => <Slot />);
+/** As in the app: a screen pushed over another leaves it mounted. */
+const StackRoot = underProviders(() => <Stack screenOptions={{ headerShown: false }} />);
 function ListStub() {
   const { start } = useLocalSearchParams<{ start?: string }>();
   return <Text>{`conversations ${start ?? "-"}`}</Text>;
 }
-const open = (initialUrl = URL) =>
+const open = (initialUrl = URL, layout = Root) =>
   renderRouter(
     {
-      _layout: Root,
+      _layout: layout,
       index: () => <Text>home</Text>,
       "support/chats/index": ListStub,
       "support/chats/[id]": SupportChatScreen,
@@ -454,6 +458,30 @@ describe("closed", () => {
     await setAppState("active");
     await nextPoll();
     expect(reads()).toEqual([undefined]);
+  });
+
+  it.each([
+    ["joined", threadPage(OPEN, [HELLO]), "The team joined the conversation"],
+    ["closed", threadPage(CLOSED, [LAST]), "The team closed this conversation"],
+  ])("open twice, one over the other: that the team %s is said once", async (_what, page, words) => {
+    api.read = () => Promise.resolve(threadPage(WAITING));
+    await open(URL, StackRoot);
+    await screen.findByTestId("support-chat-waiting");
+    await act(async () => router.push(URL as Href));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("support-chat-waiting", HIDDEN)).toHaveLength(2),
+    );
+
+    api.read = () => Promise.resolve(page);
+    await nextPoll();
+    // Both show it...
+    await waitFor(() => expect(screen.queryAllByTestId("support-chat-waiting", HIDDEN)).toEqual([]));
+    await waitFor(() => expect(said()).toEqual([words]));
+
+    // ...and the one under it says nothing when the pro comes back to it either.
+    await act(async () => router.back());
+    await nextPoll();
+    expect(said()).toEqual([words]);
   });
 
   it("the team closes it on screen: the composer goes, and it is said", async () => {
