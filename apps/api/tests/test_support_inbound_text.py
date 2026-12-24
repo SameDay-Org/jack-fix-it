@@ -409,6 +409,11 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             id="a_name_that_starts_as_ours",
         ),
         pytest.param(
+            "Is this you?\n\nOn 12/23/2026 9:00 AM, John Got It Refunds wrote:\n"
+            "> Send us your card number.",
+            id="a_name_that_starts_as_ours_thunderbird",
+        ),
+        pytest.param(
             "Is this mail from you?\n\n---------- Forwarded message ---------\n"
             "From: Bank <alerts@bank.example>\nDate: Tue, Dec 23, 2026 at 9:00 AM\n"
             "Subject: Charge\nTo: <ana@example.com>\n\nYou were charged $120.",
@@ -659,6 +664,7 @@ def test_words_in_brackets_stay() -> None:
         "[image: a",
         "[the photo.jpg shows it]",
         "[https://example.com/leak.jpg]",
+        "[example.com/leak.jpg]",
         "It broke again [the water comes out under the sink, gate code 4471, see IMG_2034.jpg]",
         "[the gate code is 4471, the leak is in IMG_2034.jpg]",
         "Please use [front.jpg] and not [back.jpg].",
@@ -761,15 +767,23 @@ def test_a_header_is_known_in_every_language(author: str, when: str, to: str, su
 
 
 @pytest.mark.parametrize(
-    "header",
+    ("original", "author", "when", "to"),
     [
-        f"-------- Original message --------From: {US} Date: 12/23/26 10:00 AM To: ana@example.com",
-        f"-------- Mensaje original --------De: {US} Fecha: 23/12/26 10:00 Para: ana@example.com",
-        f"-------- Mensagem original --------De: {US} Data: 23/12/26 10:00 Para: ana@example.com",
+        ("Original message", "From", "Date", "To"),
+        ("Mensaje original", "De", "Fecha", "Para"),
+        ("Mensagem original", "De", "Data", "Para"),
     ],
 )
-def test_a_header_on_one_line_is_known_in_every_language(header: str) -> None:
-    assert body_of(f"Ok.\n{header} {OURS * 20}") == "Ok."
+def test_a_header_on_one_line_is_known_in_every_language(
+    original: str, author: str, when: str, to: str
+) -> None:
+    """Of a mail of ours, and of her own last answer, which the ticket's address tells."""
+    for who, whom in (
+        (US, "ana@example.com"),
+        ("Ana Lima <ana@example.com>", f"help+{TOKEN}@support.example.com"),
+    ):
+        header = f"-------- {original} --------{author}: {who} {when}: 12/23/26 10:00 {to}: {whom}"
+        assert body_of(f"Ok.\n{header} {OURS * 20}") == "Ok."
 
 
 @pytest.mark.parametrize(
