@@ -616,18 +616,21 @@ describe("gone stays gone (#886 round 2)", () => {
 
       // Were it asked again, the answer would never come: only what the late one does shows.
       api.read = () => deferred<ThreadAnswer>().promise;
+      const isStillGone = () => {
+        expect(screen.getByTestId("support-chat-gone")).toBeTruthy();
+        expect(screen.queryByTestId("chat-list")).toBeNull();
+        expect(screen.queryByText(HELLO.body)).toBeNull();
+        expect(screen.queryByTestId("chat-composer")).toBeNull();
+        expect(screen.queryByTestId("support-chat-closed")).toBeNull();
+        expect(reads()).toHaveLength(asked);
+      };
       await act(async () => late[how]());
       await nextPoll();
+      isStillGone();
       await setAppState("background");
       await setAppState("active");
       await nextPoll();
-
-      expect(screen.getByTestId("support-chat-gone")).toBeTruthy();
-      expect(screen.queryByTestId("chat-list")).toBeNull();
-      expect(screen.queryByText(HELLO.body)).toBeNull();
-      expect(screen.queryByTestId("chat-composer")).toBeNull();
-      expect(screen.queryByTestId("support-chat-closed")).toBeNull();
-      expect(reads()).toHaveLength(asked);
+      isStillGone();
       expect(posts(READ)).toHaveLength(marked);
     },
   );
