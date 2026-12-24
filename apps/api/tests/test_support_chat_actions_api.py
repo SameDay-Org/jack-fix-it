@@ -204,8 +204,9 @@ def stamp(value: str | None) -> datetime | None:
 async def test_a_staff_member_accepts_a_requested_chat_with_the_first_message(
     db_client: httpx.AsyncClient, db_session: AsyncSession, team: Team, who: str, name: str
 ) -> None:
-    """Any agent may accept, an admin too: the chat is open, assigned to the caller, with the
-    first message, accepted_at and last_message_at at one clock read; one audit row."""
+    """An agent with support_chat may accept, an admin too: the chat is open, assigned to the
+    caller, with the first message, accepted_at and last_message_at at one clock read; one
+    audit row."""
     at = await clock(db_session)
     [pro] = await pros(db_session, 1)
     chat = await chat_of(db_session, pro, REQUESTED, at=at(0))

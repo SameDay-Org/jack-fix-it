@@ -4,8 +4,8 @@ rules are in support_chat.models; the pro's side is support_chat.service.
 
 - Who: an admin, or an agent with support_chat (#724: the routes' SupportStaff, read from
   the database on every request, before any conversation is looked up); pros and customers get
-  a 403. They read every conversation, in every status: the team reaches a chat by that
-  permission, never through a read marker or a message row.
+  a 403. The team reads every conversation, in every status, by that permission, never
+  through a read marker or a message row.
 - The inbox: one group at a time. requested: oldest first by (created_at, id), the queue to
   accept; open: latest message first by (last_message_at, id); closed: latest closed first by
   (closed_at, id). Each order is its index's. The cursor names its group, so a cursor of another

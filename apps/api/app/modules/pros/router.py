@@ -232,10 +232,11 @@ async def staff_list_pros(
     cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> StaffProPage:
     """The pros in one verification status (pending when left out), newest profile first, for
-    the BDC and admins: first name and last initial, categories, how many ZIPs they serve and
-    their documents by status, plus how many pros each status has. Pending, the work to do,
-    leaves out pros who deleted their account, in its items and its count; approved and
-    rejected keep them (`pro_deleted`). Never an email, a phone, a last name or an address."""
+    admins and the agents with approve_pros or review_documents: first name and last initial,
+    categories, how many ZIPs they serve and their documents by status, plus how many pros each
+    status has. Pending, the work to do, leaves out pros who deleted their account, in its
+    items and its count; approved and rejected keep them (`pro_deleted`). Never an email, a
+    phone, a last name or an address."""
     return await reviews.staff_list(status=status_filter, limit=limit, cursor=cursor)
 
 

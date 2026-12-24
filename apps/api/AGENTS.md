@@ -16,10 +16,11 @@ rules apply.
 - Access (`app/modules/auth/permissions.py`): every new `/v1` route picks exactly one of public
   (added to `PUBLIC_ROUTES` with a reason), `CurrentUser`, `AppUser` (customer, pro),
   `PanelUser` (agent, admin), `CustomerUser`, `ProUser`, `AdminUser` or `require_roles(...)`. A
-  wrong role is 403. A `/v1/admin` route an agent may call asks for a permission instead
-  (#724, `staff/permissions.py`, "Permissions on the routes" below). Resources addressed by
-  id call `ensure_owner` (404 for anyone else) or a feature rule, and carry a test proving
-  user A cannot read or change user B's.
+  wrong role is 403. A `/v1/admin` route an agent may call asks for a permission instead, or
+  is listed as open to any staff member with its reason (#724, `staff/permissions.py`,
+  "Permissions on the routes" below). Resources addressed by id call `ensure_owner` (404 for
+  anyone else) or a feature rule, and carry a test proving user A cannot read or change user
+  B's.
   `tests/test_route_permissions.py` fails CI on a route with no decision. Never
   `AuthenticatedUser` on a new route: it lets in an account that must change its password
   (#856, below), and `tests/test_password_change_gate.py` fails on it.
@@ -468,8 +469,8 @@ them idempotent: they can run twice.
   (a new agent, or a customer or pro promoted to agent, through `AgentPermissions.grant_defaults`),
   and the migration, which backfilled every agent that existed (any status; it keeps its own
   copy of both lists, and a test pins them to the code's). Always read from the database,
-  never cached or put in the token: `AgentPermissions.of(account)` is the one reader other
-  modules use. `PUT /v1/admin/agents/{id}/permissions/{perm}`
+  never cached or put in the token. Other modules read them through `AgentPermissions` alone:
+  `of(account)`, or `holder_ids(permission)` inside a query. `PUT /v1/admin/agents/{id}/permissions/{perm}`
   (`AdminUser`, body `{granted}`): the target must be an agent (404 otherwise), an unknown
   permission is 422, the agent's users row is locked FOR NO KEY UPDATE first (as a status change:
   two toggles, and a toggle and a deactivation, run one after the other), a request for the

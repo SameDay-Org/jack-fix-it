@@ -184,10 +184,10 @@ async def mark_read(job_id: uuid.UUID, data: ChatReadIn, user: AppUser, chat: Ch
 async def staff_list_messages(
     job_id: uuid.UUID, user: RequestsStaff, chat: Chat, limit: Limit = None, cursor: Cursor = None
 ) -> StaffChatPage:
-    """Any job's messages, newest first, for the BDC and admins, with the original of each
-    redacted message while it is kept, and every message's receipt. Read-only: no marker moves,
-    and the parties' unread counts and receipts do not change. A response that carries an
-    original is recorded in the audit log."""
+    """Any job's messages, newest first, for admins and the agents with manage_requests, with
+    the original of each redacted message while it is kept, and every message's receipt.
+    Read-only: no marker moves, and the parties' unread counts and receipts do not change. A
+    response that carries an original is recorded in the audit log."""
     return await chat.staff_messages(user, job_id, limit=limit, cursor=cursor)
 
 

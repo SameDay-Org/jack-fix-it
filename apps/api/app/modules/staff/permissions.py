@@ -38,13 +38,14 @@ logger = logging.getLogger(__name__)
 # (method, path) of the /v1/admin routes any active agent or admin may call, whatever their
 # permissions, each with the reason. Every other one asks for a permission or for an admin.
 OPEN_TO_ANY_STAFF: Final[Mapping[tuple[str, str], str]] = {
-    ("GET", "/v1/admin/me"): "Who is asking and what they may do: the panel builds its menu by it.",
+    ("GET", "/v1/admin/me"): "Who is asking and what they may do, for the panel's menu (#726).",
     ("GET", "/v1/admin/home"): "The first page: its cards are the ones the caller may open.",
     ("GET", "/v1/admin/staff"): "First names and roles of the team, for the assignee pickers.",
     ("GET", "/v1/admin/metrics"): "The dashboard's totals: no name, contact or id.",
     ("GET", "/v1/admin/disputes"): "Every staff member follows the disputes; an admin decides.",
     ("GET", "/v1/admin/disputes/{dispute_id}"): (
-        "As the list, with the job's payment, refund and transfer. Every read is audited."
+        "As the list, with both sides' text and photos and the job's payment, refund and "
+        "transfer. Every read is audited."
     ),
 }
 

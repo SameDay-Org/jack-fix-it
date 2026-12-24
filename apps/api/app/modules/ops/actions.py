@@ -30,7 +30,7 @@ takes, so two staff members acting on one request take turns), and in that trans
   not apply to marking one done: the follow-up is its assignee's.
 - Who reads a follow-up (#499 round 1 B2): an agent only those assigned to them, an admin
   every one, on the request's card and in the list alike (repository.followups_visible_to).
-  Internal notes stay shared by all staff.
+  Internal notes stay shared by everyone who may open the request.
 - Due: the caller's follow-ups not done, due before the end of today in BUSINESS_TIME_ZONE
   (overdue included) or whenever, by due time, cursor paged. Only an admin may name an
   assignee (another staff member's, or their own): an agent naming one, even themselves, gets

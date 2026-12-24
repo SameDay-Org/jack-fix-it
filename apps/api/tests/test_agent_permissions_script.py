@@ -152,9 +152,9 @@ def grant_to(agent_id: uuid.UUID, *extra: str) -> tuple[str, ...]:
 
 
 def reading(session: AsyncSession) -> str:
-    """The first line of a check: the database it reads, as the test's session does."""
+    """The first line of a check: the database it read, as the test's session does."""
     url = session.get_bind().engine.url
-    return f"Reading postgresql://{url.host}:{url.port}/{url.database}.\n"
+    return f"Read from postgresql://{url.host}:{url.port}/{url.database}.\n"
 
 
 async def everything(session: AsyncSession) -> tuple[int, int, list[AuditRow]]:
@@ -218,14 +218,15 @@ async def test_check_says_when_there_is_nothing_to_do(
     )
 
 
-async def test_a_check_that_fails_names_the_database_and_that_nothing_changed(
+async def test_a_check_that_fails_says_that_nothing_changed_and_shows_no_address(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """From a checkout, with a DATABASE_URL only Railway can reach: the host shows, the user and
-    the password never, and there is no agent to go and look at."""
+    """There is no agent to go and look at. The password here has an @ nobody escaped, so it
+    ends there for the parser and the rest of it is the database's name."""
     engine = create_async_engine(
-        "postgresql+asyncpg://zq-user:zq-secret@127.0.0.1:1/zq-base?ssl=disable"
+        "postgresql+asyncpg://zq-user:zq-one@127.0.0.1:1/zq-two@db.invalid/zq-base?ssl=disable"
     )
+    assert "zq-two" in str(engine.url.database)
     terminal = Terminal()
     try:
         with caplog.at_level(logging.DEBUG):
@@ -235,12 +236,10 @@ async def test_a_check_that_fails_names_the_database_and_that_nothing_changed(
 
     assert code == 1
     assert re.fullmatch(
-        r"Reading postgresql://127\.0\.0\.1:1/zq-base\.\n"
         r"Error: the run failed \(error_class=\w+\)\. It only reads: nothing changed\.\n",
         terminal.text,
     ), terminal.text
-    assert "zq-user" not in caplog.text
-    assert "zq-secret" not in caplog.text
+    assert "zq-" not in caplog.text
 
 
 async def test_check_misses_nobody_past_the_team_lists_limit(db_session: AsyncSession) -> None:

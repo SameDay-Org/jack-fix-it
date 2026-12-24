@@ -11,7 +11,8 @@ reads are support_chat.inbox (#735); the pro's side is support_chat.service.
 - Who may be an assignee: an active agent or admin as last committed who is a team member,
   so not an invited account that never accepted its invite (#722,
   InviteAcceptanceService.never_accepted): 422 invalid_assignee for the hand-over's target and
-  for an accept by such an account. The inbox's badge reads the same rule (support_chat.inbox).
+  for an accept by such an account. Permissions are not looked at: a chat handed to an agent
+  without support_chat is on the admins' badge (support_chat.inbox, #724).
 - Accept: a `requested` conversation becomes `open`, assigned to the caller, with
   `accepted_at`, the caller's first message and `last_message_at` all at one database clock
   read. The first accept wins: the slower of two reads the conversation open under its lock and

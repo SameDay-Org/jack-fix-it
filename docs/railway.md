@@ -694,9 +694,9 @@ page carries none of them.
   The script ships with that deploy, so the running image does not have it. Before the
   merge, run it from a checkout of the branch to merge (`apps/api`, with `uv run`), in a
   terminal with the api service's variables and a `DATABASE_URL` that reaches that
-  environment's Postgres from outside Railway; `check` says first which database it reads. Or
-  right after the deploy, from a shell in the service (`railway ssh --service api`): until
-  then those agents are refused; admins never are.
+  environment's Postgres from outside Railway; the first line of `check` is the database it
+  read. Or right after the deploy, from a shell in the service (`railway ssh --service api`):
+  until then those agents are refused; admins never are.
 
   Where the query fails because `staff_permissions` does not exist, no build with #723 has
   run yet: that same deploy creates the table and gives the permissions to the agents of that
@@ -704,11 +704,12 @@ page carries none of them.
 
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
-- Rolling the api back to a build with #723 and without #724 is safe: that build does not ask
-  for the agents' permissions, so every agent may again call every staff route, as before. The
-  stored permissions stay, and are in force again once a build with #724 serves. A build older
-  than #723 stores none for the agents made while it serves: after one, run `check` before a
-  build with #724 serves again.
+- Rolling the api back to a build with #723 and without #724 is safe for the permissions (one
+  older than #877 has the next point to look at): that build does not ask for them, so every
+  agent may again call every route their role allows, as before. The stored permissions stay,
+  and are in force again once a build with #724 serves. A build older than #723 stores none
+  for the agents made while it serves: after one, run `check` before a build with #724 serves
+  again.
 - Do not roll the api back to a build older than PR #877 while any agent has a temporary
   password: `SELECT id, status FROM users WHERE must_change_password` lists them. The older build
   ignores the flag and the expiry, so that password, even an expired one, signs in with no forced

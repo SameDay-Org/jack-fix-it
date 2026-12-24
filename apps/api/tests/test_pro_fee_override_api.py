@@ -386,8 +386,8 @@ async def test_the_service_refuses_a_rate_above_the_maximum_whatever_the_body_le
 
 
 async def pro_on_the_team(session: AsyncSession, role: UserRole) -> Pro:
-    """A pro made staff since (scripts/create_staff_user.py --promote changes the role only): the
-    account keeps its pro profile. An agent holds edit_pro_fee and nothing else."""
+    """A pro made staff since: scripts/create_staff_user.py --promote leaves the account its pro
+    profile. An agent here holds edit_pro_fee and nothing else."""
     pro = await make_pro(session)
     await session.execute(
         update(User)

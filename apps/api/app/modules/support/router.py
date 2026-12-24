@@ -318,8 +318,9 @@ async def staff_list_tickets(
     limit: Limit = None,
     cursor: Cursor = None,
 ) -> StaffSupportTicketPage:
-    """Every ticket, newest first, for the BDC and admins: the writer's first name and role,
-    the topic, the job and the status. The message is in the ticket's detail only."""
+    """Every ticket, newest first, for admins and the agents with support_chat: the writer's
+    first name and role, the topic, the job and the status. The message is in the ticket's
+    detail only."""
     return await tickets.staff_list(status=status_filter, limit=limit, cursor=cursor)
 
 

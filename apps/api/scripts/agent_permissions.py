@@ -7,9 +7,9 @@ permission_required). An agent made while #723's release was going out, by the A
 has none stored and is locked out of nearly the whole panel. Run `check` before the merge that
 deploys #724 (docs/railway.md, "Deploys"), and `grant` for each agent it says to.
 
-- `check`: says which database it reads, then lists the agents with no permission stored, by
-  user id, with the account's status and the day it was made. One whose permissions an admin
-  turned off is listed apart: nothing to repair. Reads only, and takes no operator.
+- `check`: says which database it read and lists the agents with no permission stored, by user
+  id, with the account's status and the day it was made. One whose permissions an admin turned
+  off is listed apart: nothing to repair. Reads only, and takes no operator.
 - `grant --agent <user id> --operator <admin email>`: gives that agent the permissions a new one
   starts with. Refused for an account that is not an agent and for an agent whose permissions
   an admin turned off. An agent with a permission stored already is left as they are, so running
@@ -20,8 +20,8 @@ audit_log row (operator, before and after, the optional --reason) in the same tr
 permissions (app.modules.staff.backfill); a refusal or an unconfirmed run writes nothing. It
 prints what it will do and asks to confirm (--yes skips that, non-interactive).
 
-Prints user ids, statuses, days and the database's address: never an email, a name or the
-database's user or password.
+Prints user ids, statuses, days and, once it has answered, the database's address: never an
+email, a name or the database's user or password.
 """
 
 import argparse
@@ -127,8 +127,9 @@ async def run(argv: Sequence[str], sessions: SessionFactory, io: Io) -> int:
     try:
         async with sessions() as session:
             if reads_only:
-                print(f"Reading {_address(session)}.", file=io.out)
-                _print_check(await PermissionBackfill(session).agents_without_any(), io.out)
+                agents = await PermissionBackfill(session).agents_without_any()
+                print(f"Read from {_address(session)}.", file=io.out)
+                _print_check(agents, io.out)
                 return 0
             return await _grant(session, args, io)
     except BackfillRefusedError as refusal:
@@ -142,8 +143,10 @@ async def run(argv: Sequence[str], sessions: SessionFactory, io: Io) -> int:
 
 
 def _address(session: AsyncSession) -> URL:
-    """The database the session reads: a checkout falls back to the developer's own, where
-    nobody is missing anything either."""
+    """The database the session has read: a checkout falls back to the developer's own, where
+    nobody is missing anything either. Only for one that answered: a DATABASE_URL with an
+    unescaped @ in its password is cut there, and what is left of the password would show as
+    its host or its name."""
     url = session.get_bind().engine.url
     return URL.create("postgresql", host=url.host, port=url.port, database=url.database)
 

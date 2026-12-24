@@ -1,4 +1,5 @@
-"""The operator of a staff script that changes money (#58, Vault round 1 B2; app.modules.audit).
+"""The operator of a staff script that changes money (#58, Vault round 1 B2; app.modules.audit)
+or an agent's permissions (#724).
 
 scripts/resolve_payment_intent.py and scripts/resolve_payout_account.py take a required
 --operator (the email of an active admin account) and an optional --reason. The operator is

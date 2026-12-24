@@ -157,10 +157,10 @@ async def staff_list_requests(
     limit: Annotated[int | None, Query(gt=0, description="Page size; capped.")] = None,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> QueuePage:
-    """The requests for the BDC and admins. Each is in one bucket, by precedence: problems,
-    urgent, new, waiting_customer, waiting_pro, quote_ready, scheduled_today. Inside a bucket
-    the request waiting longest comes first; `all` lists every request, newest first. Never a
-    phone, an email, a last name or a street."""
+    """The requests, for admins and the agents with manage_requests. Each is in one bucket, by
+    precedence: problems, urgent, new, waiting_customer, waiting_pro, quote_ready,
+    scheduled_today. Inside a bucket the request waiting longest comes first; `all` lists every
+    request, newest first. Never a phone, an email, a last name or a street."""
     return await queue.page(
         user,
         bucket=bucket,

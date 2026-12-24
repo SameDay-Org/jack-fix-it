@@ -525,10 +525,11 @@ export interface paths {
         /**
          * List pros by verification status (staff)
          * @description The pros in one verification status (pending when left out), newest profile first, for
-         *     the BDC and admins: first name and last initial, categories, how many ZIPs they serve and
-         *     their documents by status, plus how many pros each status has. Pending, the work to do,
-         *     leaves out pros who deleted their account, in its items and its count; approved and
-         *     rejected keep them (`pro_deleted`). Never an email, a phone, a last name or an address.
+         *     admins and the agents with approve_pros or review_documents: first name and last initial,
+         *     categories, how many ZIPs they serve and their documents by status, plus how many pros each
+         *     status has. Pending, the work to do, leaves out pros who deleted their account, in its
+         *     items and its count; approved and rejected keep them (`pro_deleted`). Never an email, a
+         *     phone, a last name or an address.
          */
         get: operations["staff_list_pros_v1_admin_pros_get"];
         put?: never;
@@ -1330,10 +1331,10 @@ export interface paths {
         };
         /**
          * Read a job's chat (staff)
-         * @description Any job's messages, newest first, for the BDC and admins, with the original of each
-         *     redacted message while it is kept, and every message's receipt. Read-only: no marker moves,
-         *     and the parties' unread counts and receipts do not change. A response that carries an
-         *     original is recorded in the audit log.
+         * @description Any job's messages, newest first, for admins and the agents with manage_requests, with
+         *     the original of each redacted message while it is kept, and every message's receipt.
+         *     Read-only: no marker moves, and the parties' unread counts and receipts do not change. A
+         *     response that carries an original is recorded in the audit log.
          */
         get: operations["staff_list_messages_v1_admin_jobs__job_id__messages_get"];
         put?: never;
@@ -1685,8 +1686,9 @@ export interface paths {
         };
         /**
          * List support tickets (staff)
-         * @description Every ticket, newest first, for the BDC and admins: the writer's first name and role,
-         *     the topic, the job and the status. The message is in the ticket's detail only.
+         * @description Every ticket, newest first, for admins and the agents with support_chat: the writer's
+         *     first name and role, the topic, the job and the status. The message is in the ticket's
+         *     detail only.
          */
         get: operations["staff_list_tickets_v1_admin_support_tickets_get"];
         put?: never;
@@ -2237,10 +2239,10 @@ export interface paths {
         };
         /**
          * The operations queue (staff)
-         * @description The requests for the BDC and admins. Each is in one bucket, by precedence: problems,
-         *     urgent, new, waiting_customer, waiting_pro, quote_ready, scheduled_today. Inside a bucket
-         *     the request waiting longest comes first; `all` lists every request, newest first. Never a
-         *     phone, an email, a last name or a street.
+         * @description The requests, for admins and the agents with manage_requests. Each is in one bucket, by
+         *     precedence: problems, urgent, new, waiting_customer, waiting_pro, quote_ready,
+         *     scheduled_today. Inside a bucket the request waiting longest comes first; `all` lists every
+         *     request, newest first. Never a phone, an email, a last name or a street.
          */
         get: operations["staff_list_requests_v1_admin_requests_get"];
         put?: never;
