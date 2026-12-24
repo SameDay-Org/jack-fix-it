@@ -229,6 +229,17 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             f"He sent me this.\n\n{LUIS_WROTE}\n> I will not come back.",
             id="signature_under_a_mail_that_stays",
         ),
+        # What only looks like the start of a mail does not decide: the quote under it goes.
+        pytest.param(
+            f"On Dec 20 at 10:00 my neighbor (Luis) wrote:\nno water.\n\n{GMAIL}\n> {OURS}",
+            "On Dec 20 at 10:00 my neighbor (Luis) wrote:\nno water.",
+            id="a_sentence_with_a_name_in_brackets",
+        ),
+        pytest.param(
+            f"It only says:\n--- Original message ---\nand then nothing.\n\n{GMAIL}\n> {OURS}",
+            "It only says:\n--- Original message ---\nand then nothing.",
+            id="an_original_message_from_nobody",
+        ),
         pytest.param("Listo.\n\nEnviado desde mi iPhone", "Listo.", id="device_line"),
         pytest.param("Yes.\n\nSent from Yahoo Mail for iPhone", "Yes.", id="yahoo_phone"),
         pytest.param("First\n\n\n\n\nSecond", "First\n\nSecond", id="blank_lines"),
@@ -468,6 +479,22 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "Hola.\nEl 20.12.2026 John Got It (help@support.example.com) escribió:\n"
             "el técnico va en camino.\nNadie vino.",
             id="a_sentence_with_our_address",
+        ),
+        pytest.param(  # it has a time, and no brackets
+            "Hi.\nOn Dec 20 at 10:00 no-reply@mail.example.com wrote:\nyour pro is on the way.\n"
+            "Nobody came.",
+            id="a_sentence_with_our_address_and_a_time",
+        ),
+        # A mail with no marks under the person's signature, and marked lines above it.
+        pytest.param(
+            "> Which unit?\n402.\n\n-- \nAna\n\n"
+            f"From: {LUIS}\nSent: Monday\nTo: Ana\nSubject: x\n\nI will not come back.",
+            id="a_mail_under_the_signature",
+        ),
+        pytest.param(
+            f"See it.\n\n{GMAIL}\n> {OURS}\n\n-- \nAna\n\n"
+            f"From: {LUIS}\nSent: Monday\nTo: Ana\nSubject: x\n\nI will not come back.",
+            id="a_mail_under_the_quote_and_the_signature",
         ),
         pytest.param(  # the words that say it, broken by the app or joined for good
             f"I wrote my answers in\nred.\n\n{OUTLOOK}\n\n{OURS} A Pixel.", id="in_a_color_broken"
