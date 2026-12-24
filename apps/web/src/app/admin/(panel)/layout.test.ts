@@ -193,6 +193,36 @@ describe("the panel shell", () => {
   });
 
   it.each([
+    ["en", "Agents", "Go to Agents"],
+    ["es", "Agentes", "Ir a Agentes"],
+  ])(
+    "gives the team's page to an admin, and no trace of it to an agent (%s, #857)",
+    async (locale, name, goTo) => {
+      path.current = "/admin/agents";
+      const admin = await render({ role: "admin", locale });
+      expect(links(admin)).toEqual([
+        "/admin",
+        "/admin/queue",
+        "/admin/followups",
+        "/admin/pros",
+        "/admin/support",
+        "/admin/disputes",
+        "/admin/agents",
+        "/admin/kpis",
+      ]);
+      const own = link(admin, "/admin/agents");
+      expect(own).toContain(`<span class="truncate">${name}</span>`);
+      expect(own).toMatch(/<kbd [^>]*>a<\/kbd>/);
+      expect(current(admin)).toEqual(["/admin/agents"]);
+      expect(admin).toMatch(new RegExp(`<span aria-current="page"[^>]*>${name}</span>`));
+      expect(admin).toContain(goTo);
+
+      const agent = await render({ role: "agent", locale });
+      for (const trace of ["/admin/agents", name]) expect(agent).not.toContain(trace);
+    },
+  );
+
+  it.each([
     ["agent", "en", 3, "3 due today"],
     ["admin", "en", 1, "1 due today"],
     ["agent", "es", 2, "2 para hoy"],
