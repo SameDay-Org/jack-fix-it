@@ -135,20 +135,16 @@ export function mergeAfter<M extends ThreadMessage>(
   };
 }
 
-/** An older page added behind what the screen holds; the cursor moves on to the page after it. */
+/**
+ * An older page added behind what the screen holds; the cursor moves on to the page after it. The
+ * rest stays: an older page never moves the position the next poll asks from, and never shows my
+ * sent messages still unconfirmed by a newest page.
+ */
 export function appendOlder<M extends ThreadMessage>(
   held: Thread<M>,
   page: ThreadPage<M>,
 ): Thread<M> {
-  return {
-    messages: union(held.messages, page.items),
-    olderCursor: page.next_cursor,
-    unreadCount: held.unreadCount,
-    // The next poll still asks from the newest position held: an older page never moves it.
-    ...(held.newestCursor ? { newestCursor: held.newestCursor } : {}),
-    // My sent messages still unconfirmed by a newest page stay so (an older page never shows them).
-    ...(held.local ? { local: held.local } : {}),
-  };
+  return { ...held, messages: union(held.messages, page.items), olderCursor: page.next_cursor };
 }
 
 /** A message the API just stored for the caller, shown at once without waiting for the next poll. */
