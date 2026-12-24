@@ -693,8 +693,7 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   its own key, with no transaction and no lock held. Resend's field names are in that module,
   from its docs: check them there before changing one.
 - **Dropped is 200.** Every mail the api does not store is answered like one it stored, stores
-  nothing, and logs a reason and the provider's email id. Only what a later delivery can fix is a
-  503. Never send anything back to the sender.
+  nothing, and logs a reason and the provider's email id. Only what a later delivery can fix is a 503. Never send anything back to the sender.
 - **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
   (`tests/test_support_inbound_races.py`). The caps count audit rows, as the replies' do.
 - **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is

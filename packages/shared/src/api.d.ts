@@ -1476,6 +1476,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhooks/resend/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a Resend received-email event
+         * @description A person's email answer to a staff reply (#878, support.inbound). No access token: the
+         *     Svix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A mail
+         *     sent to a ticket's reply address is stored on that ticket, once per received email; every
+         *     other mail is acknowledged and stored nowhere. The answer is the same 200 either way: it
+         *     never tells what happened to a mail. Limited per caller address before the signature is
+         *     looked at; any non-2xx makes Resend deliver the event again.
+         */
+        post: operations["receive_resend_inbound_event_v1_webhooks_resend_inbound_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/addresses": {
         parameters: {
             query?: never;
@@ -8218,6 +8243,16 @@ export interface components {
              * @description How many replies staff sent on the ticket (#775): the panel shows it as answered when above zero.
              */
             reply_count: number;
+            /**
+             * Inbound Count
+             * @description How many email answers of the person are stored on the ticket (#878).
+             */
+            inbound_count: number;
+            /**
+             * Needs Reply
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored after the latest staff reply (#878).
+             */
+            needs_reply: boolean;
         };
         /** StaffSupportTicketOut */
         StaffSupportTicketOut: {
@@ -8271,6 +8306,16 @@ export interface components {
              */
             reply_count: number;
             /**
+             * Inbound Count
+             * @description How many email answers of the person are stored on the ticket (#878).
+             */
+            inbound_count: number;
+            /**
+             * Needs Reply
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored after the latest staff reply (#878).
+             */
+            needs_reply: boolean;
+            /**
              * Message
              * @description The writer's text, as typed: it may hold contact details.
              */
@@ -8308,6 +8353,11 @@ export interface components {
              * @description When the latest reply was written; null without one (#775).
              */
             last_reply_at: string | null;
+            /**
+             * Inbound Messages
+             * @description The person's email answers to the staff replies, oldest first; at most 100, the newest kept (#878). Each is as stored when it arrived (`created_at`): show them with `replies`, by time.
+             */
+            inbound_messages: components["schemas"]["SupportInboundMessageOut"][];
         };
         /** StaffSupportTicketPage */
         StaffSupportTicketPage: {
@@ -8673,6 +8723,50 @@ export interface components {
              * @description The team's messages after the caller's read position in this conversation (all of it, not only this page).
              */
             unread_count: number;
+        };
+        /**
+         * SupportInboundMessageOut
+         * @description One email answer of the person (#878). A stranger's text: show it as text, never as
+         *     markup, and its address as what the mail claims.
+         */
+        SupportInboundMessageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Body
+             * @description The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted history and the signature are taken off where they could be told.
+             */
+            body: string;
+            /**
+             * Truncated
+             * @description True when the mail's text was longer than what is kept: the whole mail is in the support mailbox.
+             */
+            truncated: boolean;
+            /**
+             * Sender Email
+             * @description The address the mail claims to come from. UNVERIFIED: the mail reached the ticket because it was sent to the ticket's reply address, which says nothing about who wrote it. Label it so.
+             */
+            sender_email: string;
+            /**
+             * Received At
+             * Format: date-time
+             * @description When the provider received the mail.
+             */
+            received_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             * @description When it was stored on the ticket.
+             */
+            created_at: string;
+            /**
+             * Attachment Count
+             * @description How many files came with the mail. None is stored or served: they are in the support mailbox.
+             */
+            attachment_count: number;
         };
         /** SupportReplyIn */
         SupportReplyIn: {
@@ -13667,6 +13761,98 @@ export interface operations {
                 };
             };
             /** @description not_configured: the signing secret is not set; Stripe delivers it again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    receive_resend_inbound_event_v1_webhooks_resend_inbound_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "svix-id"?: string | null;
+                "svix-timestamp"?: string | null;
+                "svix-signature"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The event exactly as Resend sent it; the signature covers these bytes. */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookReceived"];
+                };
+            };
+            /** @description invalid_payload: the signed body is not an event. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_signature: a svix-* header is missing or malformed, the signature does not match the body, or its timestamp is too old or too far ahead. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: email answers are not taken (the switch). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description payload_too_large: the body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many deliveries. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description inbound_unavailable: the mail could not be read now; Resend delivers it again. */
             503: {
                 headers: {
                     [name: string]: unknown;
