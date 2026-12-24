@@ -237,6 +237,23 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "A Pixel.",
             id="gmail_broken_in_three",
         ),
+        pytest.param(  # as many lines as an opening may take
+            "A Pixel.\n\nOn Tue, Dec 23,\n2026 at 10:00\nAM John Got It\n"
+            f"<no-reply@mail.example.com>\nwrote:\n> {OURS}",
+            "A Pixel.",
+            id="gmail_broken_in_five",
+        ),
+        pytest.param(  # no time: the marked line under it says that a mail app wrote it
+            f"A Pixel.\n\nOn Dec 23, 2026, {US} wrote:\n> {OURS}",
+            "A Pixel.",
+            id="no_time_above_a_marked_quote",
+        ),
+        pytest.param(  # the header ends at the first blank line: what is under it is our mail
+            "A Pixel.\n\n-------- Original message --------\nDate: 12/23/26 10:00 AM\n"
+            f"To: Ana Lima\nFrom: John Got It\n\n{OURS}",
+            "A Pixel.",
+            id="original_message_with_its_author_last",
+        ),
         pytest.param(
             "A Pixel.\n\nFrom: John Got It\n[mailto:no-reply@mail.example.com]\nSent: Tuesday\n"
             f"To: Ana Lima\nSubject: Re: x\n\n{OURS}",
@@ -253,6 +270,11 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             f'A Pixel.\n\nOn 12/23/2026 9:00 AM, "John Got It" wrote:\n> {OURS}',
             "A Pixel.",
             id="our_name_in_quotes",
+        ),
+        pytest.param(
+            f"A Pixel.\n\nOn 23 Dec 2026 at 10:00 John Got It wrote:\n> {OURS}",
+            "A Pixel.",
+            id="our_name_after_the_time_with_no_comma",
         ),
         pytest.param(
             f"Un Pixel.\n\nEl mar, 23 dic 2026 a las 9:00 a. m. John Got It escribió:\n> {OURS}",
@@ -482,6 +504,11 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "Mande el número de su tarjeta.",
             id="our_name_above_another_address",
         ),
+        pytest.param(
+            "Is this you?\n\nFrom: John Got It\nmailto:refunds@pay.example\nSent: today\n"
+            "To: Ana Lima\nSubject: Refund\n\nSend us your card number.",
+            id="our_name_above_a_link_to_another",
+        ),
         pytest.param(  # and past what is read of the line
             f"Is this you?\n\nFrom: no-reply@mail.example.com{' ' * 380}<refunds@pay.example>\n"
             "Sent: today\nTo: ana@example.com\nSubject: Refund\n\nSend us your card number.",
@@ -608,6 +635,20 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
         pytest.param("First, the app closes.\n--\nSecond, I paid twice.", id="a_drawn_line"),
         pytest.param("Options:\n--- a\n--- b", id="dashes"),
         pytest.param("Hi.\nOn Monday 21 my plumber wrote:\n> the pipe is fine", id="a_sentence"),
+        pytest.param(  # over a blank line, no opening goes on
+            f"On December 23 I called.\n\nThen {US} wrote:\n> We are on our way.",
+            id="two_sentences_that_end_as_an_opening_does",
+        ),
+        pytest.param(  # over three lines and with no address, it is a paragraph
+            "On December 23 I called\nthe number in the app and\nat 10:15 John Got It wrote:\n"
+            "> We are on our way.",
+            id="a_paragraph_that_ends_as_an_opening_does",
+        ),
+        pytest.param(  # in more lines than an opening takes
+            f"On December 23\nI called\nand called\nand then\nat 10:15\n{US} wrote:\n"
+            "> We are on our way.",
+            id="a_poem_that_ends_as_an_opening_does",
+        ),
         pytest.param(  # our name, and nothing that says a mail app wrote it
             "Hi.\nOn Dec 20 John Got It wrote:\nyour job is done.\nIt is not.",
             id="a_sentence_about_us",
@@ -1347,6 +1388,7 @@ def test_a_reply_to_with_a_plus_is_matched_whole() -> None:
         ("<x@y.z> <a@b.co>", "a@b.co"),
         ("Lima, Ana <a@b.co>", "a@b.co"),
         ("A" * 5_000 + " <a@b.co>", "a@b.co"),
+        ("Ana <a\u202e@b\x00.co>", "a@b.co"),  # what a reader does not see is not stored
         ("no address here", None),
         ("", None),
         ("Ana <>", None),
@@ -1366,6 +1408,7 @@ def test_a_reply_to_with_a_plus_is_matched_whole() -> None:
         "two_in_brackets",
         "a_comma",
         "a_giant_name",
+        "hidden_characters",
         "none",
         "empty",
         "empty_brackets",

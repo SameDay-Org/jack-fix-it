@@ -178,8 +178,9 @@ enable the webhook too, and check again.
 
 What to know when it runs:
 
-- **Which emails take answers:** every new reply written with the switch on. One sent before, and
-  its resend while the ticket has no newer reply, carries the plain mailbox: write a new reply.
+- **Which emails take answers:** every reply written with the switch on. One written before it has
+  the plain mailbox, and still has it when sent again, unless the ticket got a new reply since: to
+  take answers there, write a new reply.
 - **What is stored:** the text (10,000 characters at most; the mail it quotes and the signature are
   left out where they can be told), the sender's address as the mail claims it (nobody verified
   it), the time and how many files came with it. A mail of files where no text was found besides the
