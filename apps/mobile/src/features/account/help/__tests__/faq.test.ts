@@ -43,8 +43,8 @@ describe("the FAQ", () => {
     expect(Object.keys(help.sections).sort()).toEqual([...FAQ_SECTIONS].sort());
   });
 
-  // The cancellation and refund rule (#3), the take rate (#2) and the problem window (#4) are
-  // open or live in settings: copy that names an amount or a length of time would state them.
+  // The cancellation fee (#3) and the take rate (#2) live in settings and the problem window (#4)
+  // is open: copy that names an amount or a length of time would state them.
   it.each(CATALOGS)("%s answers state no number, price, percentage or deadline", (_, help) => {
     const stated =
       /[\d$%]|\b(hours?|horas?|percent|por ciento|fifteen|twenty|forty|quince|veinte|cuarenta)\b/i;
@@ -65,6 +65,23 @@ describe("the FAQ", () => {
     expect(text(es.help)).not.toMatch(
       /garant|asegur|\bseguros?\b|reembols|devolvemos|fideicomiso|protegid|licenc/i,
     );
+  });
+
+  // The rule Cesar decided (#3), as the API applies it: free while the job is scheduled, a fee once
+  // the pro is on the way, no cancel once the work has started (#903). It names the job page's own
+  // button, and leaves the amount to the cancel screen.
+  it.each([
+    ["en", en, /until the work starts/, /free until your pro is on the way; after that, .* fee/],
+    ["es", es, /hasta que empiece el trabajo/, /gratis hasta que .* en camino; después, .* cargo/],
+  ] as const)("%s says what cancelling costs, as Cancel job does", (_, catalog, until, cost) => {
+    const { answer } = catalog.help.faq.cancel;
+
+    expect(answer).toMatch(until);
+    expect(answer).toMatch(cost);
+    expect(answer).toContain(catalog.cancellation.entry);
+    expect(answer).toMatch(/before you confirm|antes de confirmar/);
+    expect(answer).toContain(catalog.help.contact.action);
+    expect(answer).not.toMatch(/case by case|individual|caso por caso/i);
   });
 
   // The language is chosen in Account > Settings > Language and saved to the account (#218): the

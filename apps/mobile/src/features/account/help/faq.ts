@@ -26,10 +26,11 @@ const entry = (id: FaqId, section: FaqSection): FaqEntry => ({
  * The FAQ, in reading order. A new question is one line here plus its `question` and `answer`
  * under `help.faq.<id>` in en.json and es.json (faq.test.ts fails on strings no entry shows).
  *
- * The answers state only what the product docs decide and the app does today. The cancellation and
- * refund rule (#3) and the problem window (#4) are still open, so `cancel` says the team decides
- * case by case and `problem` that the team reviews it; no answer names a price, a fee or a number
- * of hours, or says that money is held, released or returned (legal copy rule). Contacts are
+ * The answers state only what the product docs decide and the app does today. `cancel` gives the
+ * decided rule (#3) as Cancel job applies it: free until the pro is on the way, then a fee, and
+ * not once the work has started. Its rate is the API's setting, shown on that screen. The problem
+ * window (#4) is still open, so `problem` says that the team reviews it. No answer names an amount,
+ * a rate or a number of hours, or says that money is held, released or returned (legal copy rule). Contacts are
  * never exchanged: `chat` and `privacy` send people to the job's chat, which opens after booking.
  */
 export const FAQ: readonly FaqEntry[] = [

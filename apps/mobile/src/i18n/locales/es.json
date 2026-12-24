@@ -1326,7 +1326,7 @@
       },
       "cancel": {
         "question": "¿Puedo cancelar después de reservar?",
-        "answer": "Los planes cambian. Escríbenos desde Habla con John, al final de esta página. Por ahora, el equipo de John Got It revisa cada cancelación de forma individual, y lo que pasa con tu pago se decide caso por caso."
+        "answer": "Sí, hasta que empiece el trabajo. En la página de tu trabajo, toca Cancelar trabajo: ves el costo antes de confirmar. Es gratis hasta que tu profesional esté en camino; después, hay un cargo. Si no puedes cancelar ahí, escríbenos desde Habla con John, al final de esta página."
       },
       "whenPay": {
         "question": "¿Cuándo pago?",
