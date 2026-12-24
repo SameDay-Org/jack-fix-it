@@ -83,7 +83,10 @@ rules apply.
   a pro's fee override (#716, the one money action the BDC takes: its service checks the
   role's range before it writes), written in the change's transaction the same way. The staff read of a pro for
   review (`GET /v1/admin/pros/{id}`: the legal name and the documents' URLs) writes its row
-  through `record_read` and commits it before answering.
+  through `record_read` and commits it before answering. A row names its actor, always, with one
+  exception: a `SYSTEM_ACTIONS` action (today a person's email answer stored on a ticket, #878),
+  written by `record_system_event` with a NULL actor, which the table's CHECK allows for those
+  actions alone. A new one needs a migration of that CHECK.
 
 ## Operations queue (#81)
 
@@ -678,7 +681,8 @@ them idempotent: they can run twice.
   token, moved by every claim): a late answer of an older claim never overwrites a newer one,
   and every UPDATE of the reply row carries that guard (a test fails on any other). The full
   state x event table is in `support/replies.py`.
-  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
+  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, with the ticket's
+  token added while `SUPPORT_INBOUND_ENABLED` is on (#878), never typed text; the
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
@@ -759,6 +763,54 @@ again, and announces pushes through `AfterCommit`. `account.updated`
 (`payouts/webhook_handlers.py`) never trusts the event: under the profile's row lock it reads
 the account from Stripe (`store_payouts_enabled`, shared with the payouts status) and tells an
 approved pro once payouts turn on. An account no profile holds is acknowledged.
+
+## Email answers to support replies (#878)
+
+`POST /v1/webhooks/resend/inbound` (`support/inbound.py`, whose doc has the whole order) stores a
+person's email answer to a staff reply on its ticket. Behind `SUPPORT_INBOUND_ENABLED`, off by
+default: 404, and the outbound `Reply-To` is the plain mailbox.
+
+- **The token is the only key.** `support_tickets.reply_token` (128 random bits) goes out in the
+  `Reply-To` (`support/addresses.py`) and is matched among the recipients. Never match on the
+  sender's address, the subject or a ticket id: anyone can write those. Never log the token, put
+  it in a URL or return it from the api. Only a NEW reply makes one, under the ticket's row lock;
+  a resend holds the reply's row and must never write the ticket (the account deletion takes the
+  tickets first, then the replies).
+- **The event has no body.** `integrations/resend_inbound.py` reads the content from Resend with
+  its own key, with no transaction and no lock held. Resend's field names are in that module,
+  from its docs: check them there before changing one.
+- **Dropped is 200.** Every mail the api does not store is answered like one it stored, stores
+  nothing, and logs a reason and the provider's email id. Only what a later delivery can fix is a
+  503 (the provider down, everyone's reads of the hour spent). Never send anything back to the
+  sender.
+- **A ticket's reads are counted in mails, not in deliveries.** `rate_limit.admit_closed` lets a
+  mail in or refuses it in one step: one let in keeps its place while Resend delivers it again, and
+  every copy of one refused is refused too, until the ticket has room again. Never two counters,
+  one per mail and one per ticket: between them a copy passes for a mail that was let in.
+- **Not in `webhook_events`**, unlike Stripe's: an event names the person and holds the ticket's
+  token, and most of them are mails that nothing is kept of. The unique `provider_email_id` makes
+  a mail stored once.
+- **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
+  (`tests/test_support_inbound_races.py`). The caps on stored answers count audit rows, as the
+  replies' daily cap does.
+- **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
+  linear in its input, with no unbounded backtracking. The panel shows it as text. HTML is read as
+  its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
+  `html_to_text` says why.
+- **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
+  is of this thread and no words of the person's are found in it. Of this thread is a mail from
+  our address (from our name, when no address is shown), and the sender's own to the ticket's
+  address; "On ..., Ana wrote:" does not say to whom, and counts only when marked with ">" and
+  with no third person's mail inside. People type "On Monday at 10:00 John Got It (help@...)
+  wrote:" too: a line like it is a mail's only with nothing but our name and our address after the
+  date, or with a short name and our address in "<...>". A mail passed on stays whole. What no
+  rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
+  sentence taken out is an answer nobody reads. A new mail app's form goes into
+  `tests/test_support_inbound_text.py` first.
+- **No text is null.** A mail of files where no text was found besides the quote (a photo sent
+  alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
+  never says that the person wrote nothing. The names of a mail's files are never stored, served or
+  logged, and what a mail app writes in the text in a file's place goes where it is known.
 
 ## Tests
 

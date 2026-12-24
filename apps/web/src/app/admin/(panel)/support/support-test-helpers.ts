@@ -36,6 +36,8 @@ export function item(extra: Partial<TicketItem> = {}): TicketItem {
     status: "open",
     created_at: "2026-11-07T14:30:00Z",
     reply_count: 0,
+    inbound_count: 0,
+    needs_reply: false,
     ...extra,
   };
 }
@@ -67,6 +69,7 @@ export function ticket(extra: Partial<Ticket> = {}): Ticket {
     updated_at: "2026-11-07T14:30:00Z",
     replies: [],
     last_reply_at: null,
+    inbound_messages: [],
     ...extra,
   };
 }
