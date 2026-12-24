@@ -503,8 +503,9 @@ them idempotent: they can run twice.
   else on the team acts on it. The decision on it, the review of its documents and its fee
   override answer its owner 403 `own_pro_profile_not_allowed`, an admin too, whatever they ask,
   and write nothing (`pros/review.py`, `pros/fee_override_service.py`). They still read it. A
-  new staff route that changes a pro's profile takes the same rule: the registry's test calls
-  every one of `ROUTES` under `/pros/{pro_id}` as the profile's owner.
+  new staff route that changes a pro takes the same rule: that test calls, as the profile's
+  owner, every one of `ROUTES` that writes a `pro_*` table or is under `/pros/{pro_id}`, the
+  read apart.
 - **Agents with no permission stored (#724).** An agent the API of before #723 made while that
   release was going out has no row, and is refused nearly the whole panel.
   `scripts/agent_permissions.py` finds and repairs them (`staff/backfill.py`): `check` lists
@@ -785,8 +786,9 @@ of 10. The maximum is the policy's, for every role: at 10000 a payout is 0 and t
 be transferred nor have its dispute resolved. One transaction: the profile FOR UPDATE, then the
 caller's account as last committed (`AuditService.current_staff`: the role decided with is that
 read's, never the token's), their own pro profile (403 `own_pro_profile_not_allowed`, an admin
-too, #724), the role rule (403 `fee_override_not_allowed`), a deleted pro (409 `pro_deleted`), then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old
-and the new rate, the reason) together. The same value again writes nothing. It applies to quotes
+too, #724), the role rule (403 `fee_override_not_allowed`), a deleted pro (409 `pro_deleted`),
+then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old and the new
+rate, the reason) together. The same value again writes nothing. It applies to quotes
 created after its commit; a quote without a stored rate still reads the base, never the override.
 Logs carry ids only, never a rate or the reason; no answer to a pro or a customer carries the
 override. A rate above 1500 contradicts Terms 7.2 and Pro Agreement 4.3 until they are revised

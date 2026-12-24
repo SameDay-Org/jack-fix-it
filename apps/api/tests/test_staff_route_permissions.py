@@ -997,9 +997,13 @@ OWN_PRO_PROFILE: Final = {
         "message": "This is your own pro profile: someone else on the team has to do this.",
     }
 }
-# Every route that changes the pro profile its path names: a new one in ROUTES is here too.
+# Every route that changes a pro: one that writes a pro's rows, wherever it is, and one under a
+# pro's path, whatever it writes. A new one in ROUTES is here too.
 CHANGES_A_PRO: Final = tuple(
-    route for route in ROUTES if route.path.startswith("/pros/{pro_id}") and route.method != "GET"
+    route
+    for route in ROUTES
+    if any(table.startswith("pro_") for table in route.writes)
+    or (route.path.startswith("/pros/{pro_id}") and route.method != "GET")
 )
 
 

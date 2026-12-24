@@ -1316,11 +1316,17 @@ async def test_nobody_reviews_the_documents_of_their_own_pro_profile(
     status: ProDocumentStatus,
     body: dict[str, str],
 ) -> None:
-    """Whatever the review and whatever the document's status, the same review again included.
-    Under another pro's id the document is not found."""
+    """Whatever the review and whatever the document's status, the same review again and a
+    document that does not exist included. Under another pro's id the document is not
+    found."""
     own, other = await make_pro(db_session), await make_pro(db_session)
     document = await add_document(db_session, own, ProDocumentType.ID, status)
-    document_id, urls = document.id, (review_url(own, document), review_url(other, document))
+    document_id = document.id
+    urls = (
+        review_url(own, document),
+        f"{STAFF}/{own.profile_id}/documents/{uuid.uuid4()}/review",
+        review_url(other, document),
+    )
     staff = await on_the_team(db_session, own, role)
     before = await review_fields(db_session, document_id)
 
@@ -1329,12 +1335,15 @@ async def test_nobody_reviews_the_documents_of_their_own_pro_profile(
 
     assert [(r.status_code, r.json()) for r in responses] == [
         (403, OWN_PROFILE),
+        (403, OWN_PROFILE),
         (404, DOCUMENT_NOT_FOUND),
     ]
     assert responses[0].headers["cache-control"] == "no-store"
     assert await review_fields(db_session, document_id) == before
     assert await audit_rows(db_session) == []
-    assert own_profile_lines(caplog) == [(str(own.profile_id), str(staff.id), "document_review")]
+    assert (
+        own_profile_lines(caplog) == [(str(own.profile_id), str(staff.id), "document_review")] * 2
+    )
 
 
 @pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
@@ -1357,6 +1366,22 @@ async def test_a_staff_member_with_a_pro_profile_still_reviews_the_other_pros(
     assert sorted(str(row.actor_user_id) for row in await audit_rows(db_session)) == sorted(
         [str(staff.id)] * 2 + [str(world.agent.id)] * 2
     )
+
+
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
+async def test_a_staff_member_still_reads_their_own_pro_profile(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, role: UserRole
+) -> None:
+    """Its `user_id` is the `id` of /me: how the panel can tell that the profile is theirs."""
+    own = await make_pro(db_session)
+    staff = await on_the_team(db_session, own, role)
+
+    detail = await db_client.get(f"{STAFF}/{own.profile_id}", headers=staff.headers)
+    me = await db_client.get("/v1/admin/me", headers=staff.headers)
+
+    assert (detail.status_code, me.status_code) == (200, 200), detail.text
+    assert detail.json()["id"] == str(own.profile_id)
+    assert detail.json()["user_id"] == me.json()["id"] == str(staff.id)
 
 
 # --- A deleted pro (#607) ----------------------------------------------------------------------

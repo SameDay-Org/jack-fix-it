@@ -454,6 +454,25 @@ async def test_an_agent_with_a_pro_profile_still_changes_another_pros_fee(
     )
 
 
+async def test_staff_members_with_a_pro_profile_change_each_others_fee(
+    db_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    """The refusal is for the owner alone: someone else on the team sets the rate."""
+    agent = await pro_on_the_team(db_session, UserRole.AGENT)
+    admin = await pro_on_the_team(db_session, UserRole.ADMIN)
+
+    responses = [
+        await post(db_client, agent, admin, 1000),
+        await post(db_client, admin, agent, 1200),
+    ]
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert (await stored(db_session, admin), await stored(db_session, agent)) == (1000, 1200)
+    assert unordered(await audit_rows(db_session)) == unordered(
+        [row(agent, admin, None, 1000), row(admin, agent, None, 1200)]
+    )
+
+
 # --- The body ----------------------------------------------------------------------------------
 
 

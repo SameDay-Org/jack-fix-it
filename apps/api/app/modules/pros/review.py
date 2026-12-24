@@ -17,8 +17,8 @@ reject the profile. Only an approved profile (with payouts enabled) receives req
   later. The same decision with the same reason again changes and writes nothing.
 - Nobody reviews themselves (#724): a pro who became staff keeps their pro profile, and on that
   one a decision and a document's review are 403 `own_pro_profile_not_allowed`, an admin's too,
-  whatever they ask, a replay included. Checked before a row is locked or anything else is
-  answered. They still read it.
+  whatever they ask, a replay included. Checked before anything else is answered. They still
+  read it.
 - A deleted pro (#97) keeps their profile and its status (pros/erasure.py), so the Pending list
   and its count leave deleted accounts out: that tab is the work to do. Approved and Rejected
   keep them as history. A decision on a deleted pro is a 409 `pro_deleted`, whatever the

@@ -191,7 +191,8 @@ Reviews = Annotated[ProReviewService, Depends(get_pro_review_service)]
 _INVALID_TOKEN = _error("invalid_token: missing, invalid or expired token.")
 
 
-# Nobody changes their own pro profile (#724): every staff route that changes one says it.
+# No staff member changes their own pro profile (#724): every staff route that changes one
+# says it.
 _OWN_PROFILE = "own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too)."
 
 
