@@ -29,6 +29,7 @@ from app.modules.users.models import User
 from app.modules.users.types import UserAccount, UserRole
 from tests.conftest import Committed
 from tests.job_world import JobWorld, Party, headers_for, record_pushes
+from tests.staff_helpers import grant, revoke_all
 from tests.test_ops_actions_api import FOLLOWUPS, NOW, Clock, _followup, clock, staff
 from tests.test_ops_queue_api import BASE, FORBIDDEN, HELD, make_request, storage, world
 
@@ -71,6 +72,7 @@ async def team(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
         ]
         session.add_all([customer, *members])
         await session.flush()
+        await grant(session, *(m.id for m in members if m.role is UserRole.AGENT))
         address = Address(
             user_id=customer.id, line1="1 Revoke Road", city="Orlando", state="FL", zip_code="32801"
         )
@@ -97,6 +99,7 @@ async def team(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
             await session.execute(delete(RequestNote).where(RequestNote.request_id == request.id))
             await session.execute(delete(ServiceRequest).where(ServiceRequest.id == request.id))
             await session.execute(delete(Address).where(Address.id == address.id))
+            await revoke_all(session, *(m.id for m in members))
             await session.execute(delete(User).where(User.id.in_([m.id for m in members])))
             await session.commit()
 
@@ -447,6 +450,8 @@ async def test_reads_follow_the_current_role_not_the_token_s(
     assert card.status_code == 200, card.text
     assert card.json()["followups"] == []
     assert card.json()["actions_allowed"] is False
+    # An agent with manage_requests (#724): what refuses the list below is their role.
+    await grant(db_session, world.admin.id)
     named = await db_client.get(
         FOLLOWUPS, params={"assignee": str(world.agent.id)}, headers=world.admin.headers
     )

@@ -28,6 +28,7 @@ from tests.conftest import (
     wait_until_blocked,
 )
 from tests.job_world import Party, headers_for
+from tests.staff_helpers import grant
 from tests.test_account_deletion import World, delete_account, world
 from tests.test_staff_deactivation_api import deactivate
 from tests.test_support_chat_actions_api import ALREADY_ACCEPTED, ROUTES, act
@@ -86,6 +87,9 @@ async def staff(world: World, role: UserRole = UserRole.AGENT) -> Party:
             email=f"staff-{uuid.uuid4().hex[:12]}@example.com", password_hash="x", role=role
         )
         session.add(user)
+        await session.flush()
+        if role is UserRole.AGENT:
+            await grant(session, user.id)
         await session.commit()
         user_id = user.id
     world.users.append(user_id)

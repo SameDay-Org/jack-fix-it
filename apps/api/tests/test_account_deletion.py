@@ -124,6 +124,7 @@ from tests.conftest import (
 )
 from tests.helpers import as_status_writer
 from tests.job_world import build_world, headers_for
+from tests.staff_helpers import grant
 from tests.test_payment_methods_api import FakeStripePaymentMethods
 from tests.test_profile_photo_copies import add_copy, candidate_keys
 from tests.test_requests_api import RecordingQueue
@@ -223,6 +224,7 @@ async def world(
             agent = User(email=f"agent-{tag}@example.com", password_hash="x", role=UserRole.AGENT)
             session.add_all([category, agent])
             await session.flush()
+            await grant(session, agent.id)
             categories.append(category.id)
             users.append(agent.id)
             profile = ProProfile(
@@ -338,6 +340,7 @@ async def purge(
         "DELETE FROM refresh_tokens WHERE user_id = ANY(:users)",
         "DELETE FROM terms_acceptances WHERE user_id = ANY(:users)",
         "DELETE FROM account_deletions WHERE user_id = ANY(:users)",
+        "DELETE FROM staff_permissions WHERE user_id = ANY(:users)",
         "DELETE FROM users WHERE id = ANY(:users)",
         "DELETE FROM categories WHERE id = ANY(:categories)",
         "DELETE FROM launch_interest WHERE email = ANY(:emails)",

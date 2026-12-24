@@ -2,9 +2,10 @@
 any conversation's thread, and each staff member's own read position. The tables and their
 rules are in support_chat.models; the pro's side is support_chat.service.
 
-- Who: staff only (agent and admin). The role is the account's own (auth reads it on every
-  request); pros and customers get a 403. Every staff member reads every conversation, in every
-  status: the team reaches a chat by role, never through a read marker or a message row.
+- Who: an admin, or an agent with support_chat (#724: the routes' SupportStaff, read from
+  the database on every request, before any conversation is looked up); pros and customers get
+  a 403. They read every conversation, in every status: the team reaches a chat by that
+  permission, never through a read marker or a message row.
 - The inbox: one group at a time. requested: oldest first by (created_at, id), the queue to
   accept; open: latest message first by (last_message_at, id); closed: latest closed first by
   (closed_at, id). Each order is its index's. The cursor names its group, so a cursor of another
@@ -203,8 +204,8 @@ class SupportChatInboxService:
 
 
 def _ensure_staff(user: UserAccount) -> None:
-    """The routes take staff only (PanelUser); the service says so too, so no other caller of
-    it can read the inbox for another role."""
+    """The routes take staff with support_chat (SupportStaff); the service refuses another
+    role too, so no other caller of it can read the inbox for a pro or a customer."""
     if user.role not in _STAFF_ROLES:
         raise ForbiddenError
 

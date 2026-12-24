@@ -9,7 +9,7 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.storage import Storage, get_storage
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import PanelUser, ProUser
+from app.modules.auth.permissions import ProUser
 from app.modules.categories.service import CategoryService
 from app.modules.dispatch.kicks import RedispatchKick
 from app.modules.pros.documents import ProDocumentService
@@ -39,6 +39,12 @@ from app.modules.pros.schemas import (
 )
 from app.modules.pros.service import ProProfileConfig, ProProfileService
 from app.modules.service_areas.service import ServiceAreaService
+from app.modules.staff.permissions import (
+    ProDecisionStaff,
+    ProDocumentStaff,
+    ProFeeStaff,
+    ProReviewStaff,
+)
 from app.queue import JobQueue, get_job_queue
 
 router = APIRouter(prefix="/pros", tags=["pros"])
@@ -182,10 +188,20 @@ def get_pro_review_service(
 
 
 Reviews = Annotated[ProReviewService, Depends(get_pro_review_service)]
-_STAFF_ACCESS: dict[int | str, dict[str, Any]] = {
-    status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
-    status.HTTP_403_FORBIDDEN: _error("forbidden: only agents and admins."),
-}
+_INVALID_TOKEN = _error("invalid_token: missing, invalid or expired token.")
+
+
+def _staff_access(permissions: str) -> dict[int | str, dict[str, Any]]:
+    """The 401 and 403 of a staff route that asks for `permissions`."""
+    return {
+        status.HTTP_401_UNAUTHORIZED: _INVALID_TOKEN,
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only agents and admins. permission_required: an agent without "
+            f"{permissions}."
+        ),
+    }
+
+
 _PRO_NOT_FOUND = _error("pro_not_found: no pro profile with this id.")
 _REVIEW_BODY = (
     "validation_error: an unknown decision, rejected without a reason, approved with one, a "
@@ -199,14 +215,14 @@ _REVIEW_BODY = (
     response_model=StaffProPage,
     summary="List pros by verification status (staff)",
     responses={
-        **_STAFF_ACCESS,
+        **_staff_access("approve_pros or review_documents"),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
             "validation_error: an unknown status, a bad cursor or limit."
         ),
     },
 )
 async def staff_list_pros(
-    user: PanelUser,
+    user: ProReviewStaff,
     reviews: Reviews,
     status_filter: Annotated[
         ProVerificationStatus,
@@ -228,14 +244,14 @@ async def staff_list_pros(
     response_model=StaffProOut,
     summary="Read a pro for review (staff)",
     responses={
-        **_STAFF_ACCESS,
+        **_staff_access("approve_pros or review_documents"),
         status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
             "validation_error: a pro_id that is not a UUID."
         ),
     },
 )
-async def staff_get_pro(pro_id: uuid.UUID, user: PanelUser, reviews: Reviews) -> StaffProOut:
+async def staff_get_pro(pro_id: uuid.UUID, user: ProReviewStaff, reviews: Reviews) -> StaffProOut:
     """One pro: the profile with the legal name (to match the ID document), the documents with
     short-lived presigned URLs, the types required and missing, and what an approval still
     needs. Every read is recorded in the audit log with the staff member who made it."""
@@ -247,7 +263,7 @@ async def staff_get_pro(pro_id: uuid.UUID, user: PanelUser, reviews: Reviews) ->
     response_model=StaffDocumentReviewOut,
     summary="Approve or reject a pro's document (staff)",
     responses={
-        **_STAFF_ACCESS,
+        **_staff_access("review_documents"),
         status.HTTP_404_NOT_FOUND: _error(
             "document_not_found: this pro has no document with this id."
         ),
@@ -262,7 +278,7 @@ async def staff_review_document(
     pro_id: uuid.UUID,
     document_id: uuid.UUID,
     data: ProReviewIn,
-    user: PanelUser,
+    user: ProDocumentStaff,
     reviews: Reviews,
 ) -> StaffDocumentReviewOut:
     """Reviews a pending document. A rejection needs a reason, which the pro reads. The same
@@ -276,7 +292,7 @@ async def staff_review_document(
     response_model=StaffProDecisionOut,
     summary="Approve or reject a pro (staff)",
     responses={
-        **_STAFF_ACCESS,
+        **_staff_access("approve_pros"),
         status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
         status.HTTP_409_CONFLICT: _error(
             "pro_deleted: the pro deleted their account; their profile is never decided "
@@ -290,7 +306,7 @@ async def staff_review_document(
     },
 )
 async def staff_decide_pro(
-    pro_id: uuid.UUID, data: ProReviewIn, user: PanelUser, reviews: Reviews
+    pro_id: uuid.UUID, data: ProReviewIn, user: ProDecisionStaff, reviews: Reviews
 ) -> StaffProDecisionOut:
     """Approves or rejects the profile. Only an approved pro (with payouts enabled) receives
     requests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected
@@ -310,12 +326,13 @@ def get_fee_override_service(
     response_model=ProFeeOverrideOut,
     summary="Set or clear a pro's platform fee override (staff)",
     responses={
-        status.HTTP_401_UNAUTHORIZED: _STAFF_ACCESS[status.HTTP_401_UNAUTHORIZED],
+        status.HTTP_401_UNAUTHORIZED: _INVALID_TOKEN,
         status.HTTP_403_FORBIDDEN: _error(
             "forbidden: only agents and admins, as their account is now. "
-            "fee_override_not_allowed: the caller's role may not make this change: the value "
-            "is outside what the role sets, or the stored override is outside what the role may "
-            "change or clear."
+            "permission_required: an agent without edit_pro_fee. "
+            "fee_override_not_allowed: the pro profile is the caller's own (an admin's too), or "
+            "the caller's role may not make this change: the value is outside what the role "
+            "sets, or the stored override is outside what the role may change or clear."
         ),
         status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
         status.HTTP_409_CONFLICT: _error(
@@ -335,13 +352,14 @@ def get_fee_override_service(
 async def staff_set_fee_override(
     pro_id: uuid.UUID,
     data: ProFeeOverrideIn,
-    user: PanelUser,
+    user: ProFeeStaff,
     overrides: Annotated[ProFeeOverrideService, Depends(get_fee_override_service)],
 ) -> ProFeeOverrideOut:
     """Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes
     before the pro's tier and the default rate, and applies to quotes created after the
     change: a quote already made keeps the rate it was created with. Each role has its own
-    range, and an agent changes or clears only an override inside theirs. The same value again
-    changes nothing. Each change is recorded in the audit log with the staff member, the old
-    and the new rate and the reason. The pro is not told."""
+    range, and an agent changes or clears only an override inside theirs. Nobody changes
+    the fee of their own pro profile. The same value again changes nothing. Each change is
+    recorded in the audit log with the staff member, the old and the new rate and the
+    reason. The pro is not told."""
     return await overrides.set(user, pro_id, data)

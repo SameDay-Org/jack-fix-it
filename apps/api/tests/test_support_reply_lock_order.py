@@ -60,6 +60,7 @@ from tests.conftest import (
     wait_until_blocked,
 )
 from tests.job_world import Party, headers_for
+from tests.staff_helpers import revoke_all
 from tests.test_account_deletion import World, delete_account, world
 from tests.test_support_replies_api import (
     REPLY,
@@ -330,6 +331,7 @@ async def other_staff(
             await session.execute(
                 delete(SupportTicketReply).where(SupportTicketReply.staff_user_id == staff_id)
             )
+            await revoke_all(session, staff_id)
             await session.execute(delete(User).where(User.id == staff_id))
             await session.commit()
 
@@ -564,6 +566,7 @@ async def erasable(world: World, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
                     SupportTicketReply.ticket_id.in_([ticket.id for ticket in tickets])
                 )
             )
+            await revoke_all(session, second_id)
             await session.execute(delete(User).where(User.id == second_id))
             await session.commit()
 
