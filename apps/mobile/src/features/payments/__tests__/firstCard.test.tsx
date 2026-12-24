@@ -359,19 +359,19 @@ describe("a customer with no saved card adds one first (#565)", () => {
       "the API cannot prepare the card (503)",
       () => (api.setup = () => Promise.reject(new ApiError(503, "not_configured"))),
       "We couldn't open the card form",
-      "No charge was made. Please try again in a moment.",
+      "Please try again in a moment.",
     ],
     [
       "too many cards asked for (429)",
       () => (api.setup = () => Promise.reject(new ApiError(429, "rate_limited"))),
       "We couldn't open the card form",
-      "No charge was made. Please try again in a moment.",
+      "Please try again in a moment.",
     ],
     [
       "any other refusal of the card (502)",
       () => (api.setup = () => Promise.reject(new ApiError(502, "stripe_error"))),
       "We couldn't open the card form",
-      "No charge was made. Please try again in a moment.",
+      "Please try again in a moment.",
     ],
     [
       "no connection when the card is asked for",
@@ -386,7 +386,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
           error: { code: PaymentSheetError.Failed, message: "No such seti_123" },
         }),
       "We couldn't open the card form",
-      "No charge was made. Please try again in a moment.",
+      "Please try again in a moment.",
     ],
     [
       "a card Stripe could not save",
@@ -397,7 +397,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
             sheetFailed(PaymentSheetError.Failed, "Your card 4000 0000 0000 9995 was declined"),
           ),
       "Your card wasn't saved",
-      "No charge was made. Try again, or use another card.",
+      "Try again, or use another card.",
     ],
     [
       "the card's sheet timing out",
@@ -406,7 +406,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
           .mocked(presentPaymentSheet)
           .mockResolvedValueOnce(sheetFailed(PaymentSheetError.Timeout, "Timed out for jane@x.io")),
       "Saving your card took too long",
-      "No charge was made. Please try again.",
+      "Please try again.",
     ],
   ])("%s: says so, charges nothing, and Pay stays", async (_, arrange, title, body) => {
     arrange();
@@ -555,7 +555,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
       "the card form could not open",
       () => (api.setup = () => Promise.reject(new ApiError(503, "not_configured"))),
       "No pudimos abrir el formulario de la tarjeta",
-      "No se hizo ningún cargo. Inténtalo de nuevo en un momento.",
+      "Inténtalo de nuevo en un momento.",
       [],
     ],
     [
@@ -565,7 +565,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
           .mocked(presentPaymentSheet)
           .mockResolvedValueOnce(sheetFailed(PaymentSheetError.Failed, "declined")),
       "Tu tarjeta no se guardó",
-      "No se hizo ningún cargo. Inténtalo de nuevo o usa otra tarjeta.",
+      "Inténtalo de nuevo o usa otra tarjeta.",
       ["Primero, agrega una tarjeta. Después confirmarás el pago."],
     ],
     [
@@ -575,7 +575,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
           .mocked(presentPaymentSheet)
           .mockResolvedValueOnce(sheetFailed(PaymentSheetError.Timeout, "timeout")),
       "Guardar tu tarjeta tardó demasiado",
-      "No se hizo ningún cargo. Inténtalo de nuevo.",
+      "Inténtalo de nuevo.",
       ["Primero, agrega una tarjeta. Después confirmarás el pago."],
     ],
   ])("speaks Spanish when %s", async (_, arrange, title, body, announced) => {
@@ -668,6 +668,30 @@ describe("a wallet that could not be read (#565, #874)", () => {
     await pressPay();
     expect(await screen.findByText(CONFIRMING)).toBeTruthy();
     expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2);
+  });
+
+  it.each([
+    ["Try again", () => pressRetry()],
+    ["Pay", () => pressPay()],
+  ])("%s on a notice left by the last session acts for the one signed in now", async (_, press) => {
+    api.wallet = () => Promise.reject(cardsNotLoaded());
+    await openUnpaid();
+    await pressPay();
+    await waitFor(() => expect(failure()).not.toBeNull());
+
+    // Another session begins with this screen, and its notice, still up.
+    session.generation += 1;
+    api.wallet = () => Promise.resolve([VISA]);
+    await press();
+    expect(await screen.findByText(CONFIRMING)).toBeTruthy();
+
+    expect(callsTo(apiGet, WALLET_PATH)).toEqual([
+      [WALLET_PATH, { auth: true, generation: 1 }],
+      [WALLET_PATH, { auth: true, generation: 2 }],
+    ]);
+    expect(callsTo(apiPost, PAYMENT_PATH).map(([, , options]) => options)).toEqual([
+      expect.objectContaining({ generation: 2 }),
+    ]);
   });
 
   it("Try again with no card saved: the card first, then the payment", async () => {
