@@ -559,7 +559,8 @@
         "not_accepted": "Una de estas contraseñas es demasiado corta o demasiado larga. Revísalas y vuelve a intentarlo.",
         "rate_limited_in": "Demasiados intentos. Vuelve a intentarlo en {{minutes}}\u00a0min.",
         "rate_limited": "Demasiados intentos. Vuelve a intentarlo más tarde.",
-        "unavailable": "No pudimos guardar tu contraseña. Vuelve a intentarlo en un momento."
+        "unavailable": "No pudimos guardar tu contraseña. Vuelve a intentarlo en un momento.",
+        "unconfirmed": "No pudimos confirmar que tu contraseña se guardó. Vuelve a intentarlo. Si tienes que ingresar de nuevo, usa primero la nueva contraseña."
       }
     },
     "nav": {

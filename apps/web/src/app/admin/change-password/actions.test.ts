@@ -40,6 +40,8 @@ import { changePassword } from "./actions";
 import type { PasswordField, Refusal } from "./change";
 
 const CHANGE = "/v1/auth/password/change";
+/** The account the page was drawn for, whose session the cookies are. */
+const ACCOUNT = user("agent").id;
 /** What was typed: spaces and signs included, since a password is sent exactly as it is. */
 const CURRENT = " temporary probe-4821 ";
 const CHOSEN = "chosen+probe&7730 ñ ";
@@ -71,19 +73,27 @@ afterEach(() => {
 });
 
 const flagged = () => Response.json(user("agent", { password_change_required: true }));
+type Answer = () => Response | Promise<Response>;
 const refused =
-  (status: number, error: Record<string, unknown>, headers?: Record<string, string>) => () =>
+  (status: number, error: Record<string, unknown>, headers?: Record<string, string>): Answer =>
+  () =>
     Response.json({ error: { message: "the API's own words", ...error } }, { status, headers });
+const silent =
+  (failure: Error = new TypeError("fetch failed")): Answer =>
+  () =>
+    Promise.reject(failure);
 
-/** The API: who is signed in, and what it answers to the change. */
+/** The API: who is signed in, and what it answers to the change and to a refresh. */
 function api(
-  change: () => Response | Promise<Response> = () => Response.json(auth("agent")),
-  me: () => Response | Promise<Response> = flagged,
+  change: Answer = () => Response.json(auth("agent")),
+  me: Answer = flagged,
+  refresh: Answer = refused(401, { code: "invalid_token" }),
 ): void {
   fetchMock.mockImplementation(
     routeFetch({
       "/v1/auth/me": me,
       [CHANGE]: change,
+      "/v1/auth/refresh": refresh,
       "/v1/auth/logout": () => new Response(null, { status: 204 }),
     }),
   );
@@ -96,9 +106,9 @@ function form(typed: Partial<Record<PasswordField, string>> = {}): FormData {
   return data;
 }
 
-async function submit(data: FormData = form()) {
+async function submit(data: FormData = form(), page = ACCOUNT) {
   try {
-    return { state: await changePassword(data), redirectedTo: null };
+    return { state: await changePassword(page, data), redirectedTo: null };
   } catch (signal) {
     if (signal instanceof RedirectSignal) return { state: null, redirectedTo: signal.url };
     throw signal;
@@ -174,7 +184,7 @@ describe("the change of a temporary password (#857)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each<[string, () => Response | Promise<Response>, Refusal]>([
+  it.each<[string, Answer, Refusal]>([
     [
       "a wrong or expired current password",
       refused(401, { code: "invalid_credentials" }),
@@ -220,10 +230,12 @@ describe("the change of a temporary password (#857)", () => {
       refused(503, { code: "unavailable" }),
       { error: "unavailable", amount: null },
     ],
+    // It may have saved it: never said as "not saved".
+    ["an API that does not answer", silent(), { error: "unconfirmed", amount: null }],
     [
-      "an API that does not answer",
-      () => Promise.reject(new TypeError("fetch failed")),
-      { error: "unavailable", amount: null },
+      "an API that is too late",
+      silent(new DOMException("The operation timed out.", "TimeoutError")),
+      { error: "unconfirmed", amount: null },
     ],
   ])("says %s, still signed in", async (_, answer, state) => {
     api(answer);
@@ -235,11 +247,42 @@ describe("the change of a temporary password (#857)", () => {
   });
 
   it("answers in the form when the API cannot say who is asking: nothing is sent", async () => {
-    for (const me of [refused(500, { code: "x" }), () => Promise.reject(new TypeError("down"))]) {
+    for (const me of [refused(500, { code: "x" }), silent()]) {
       api(undefined, me);
       expect((await submit()).state).toEqual({ error: "unavailable", amount: null });
     }
     expect(calledPaths()).toEqual(["/v1/auth/me", "/v1/auth/me"]);
+    expect(cookies.deletes).toEqual([]);
+  });
+
+  it.each<[string, Answer]>([
+    ["429", refused(429, { code: "rate_limited" }, { "Retry-After": "2" })],
+    ["503", refused(503, { code: "unavailable" })],
+    ["no answer", silent()],
+  ])(
+    "and when it is too busy to renew the session (%s): never on another page",
+    async (_, busy) => {
+      // The access token's cookie has expired: the page was left open.
+      cookies.reset({ [SESSION_COOKIE]: MARKER, [REFRESH_COOKIE]: bound("rt-1") });
+      api(undefined, undefined, busy);
+
+      expect(await submit()).toEqual({
+        state: { error: "unavailable", amount: null },
+        redirectedTo: null,
+      });
+      expect(calledPaths()).toEqual(["/v1/auth/refresh"]);
+      expect([...cookies.values.keys()].sort()).toEqual([REFRESH_COOKIE, SESSION_COOKIE].sort());
+    },
+  );
+
+  it("changes nothing for another account than the page's, which is drawn again", async () => {
+    // Signed in since, in another tab, with a temporary password too.
+    api();
+
+    const { redirectedTo } = await submit(form(), "9b0e6c1e-0000-4000-8000-00000000000a");
+    expect(redirectedTo).toBe("/admin/change-password");
+    expect(calledPaths()).toEqual(["/v1/auth/me"]);
+    expect(cookies.sets).toEqual([]);
     expect(cookies.deletes).toEqual([]);
   });
 
@@ -276,7 +319,7 @@ describe("the change of a temporary password (#857)", () => {
       refused(422, { code: "validation_error", message: CHOSEN, input: CURRENT }),
       refused(429, { code: "rate_limited" }, { "Retry-After": "60" }),
       refused(500, { code: CHOSEN, message: CURRENT }),
-      () => Promise.reject(new TypeError(`fetch failed ${CURRENT}`)),
+      silent(new TypeError(`fetch failed ${CURRENT}`)),
     ];
     for (const answer of answers) {
       cookies.reset(SIGNED_IN);
@@ -288,12 +331,13 @@ describe("the change of a temporary password (#857)", () => {
         cookies.sets,
         cookies.deletes,
         fetchMock.mock.calls.map(([input]) => String(input)),
-        spies.flatMap((spy) => spy.mock.calls).map(String),
       ]);
       for (const typed of TYPED) {
         expect(out).not.toContain(JSON.stringify(typed).slice(1, -1));
         expect(out).not.toContain(encodeURIComponent(typed));
       }
     }
+    // Nothing at all: a form in a log prints what it holds, and no search of the call shows it.
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });

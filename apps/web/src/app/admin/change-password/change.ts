@@ -22,7 +22,9 @@ export type ChangeError =
   | "not_accepted"
   | "rate_limited_in"
   | "rate_limited"
-  | "unavailable";
+  | "unavailable"
+  // No answer came back: the change may have gone through.
+  | "unconfirmed";
 
 /**
  * What a refusal says. `amount` is the number in its sentence, when it has one: the characters
@@ -46,6 +48,7 @@ export const FIELD_OF: Readonly<Record<ChangeError, PasswordField | null>> = {
   rate_limited_in: null,
   rate_limited: null,
   unavailable: null,
+  unconfirmed: null,
 };
 
 /**

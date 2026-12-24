@@ -1,7 +1,7 @@
 "use client";
 
 import { Eye, EyeOff } from "lucide-react";
-import { unstable_rethrow } from "next/navigation";
+import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
 import { type FormEvent, type Ref, useEffect, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -40,12 +40,11 @@ const AUTOCOMPLETE: Record<PasswordField, string> = {
  * What is typed lives in the inputs and nowhere else: not in React's state, not in the markup,
  * and the action never sends it back. A refusal keeps it there (`emptiedBy` says what it takes
  * away), shows its sentence under the field it is about and puts the focus in that field. So
- * does a request that never came back: trying again is safe, since a change that did go through
- * ended this session, and the next try ends at the sign-in.
+ * does a request that never came back, whose change may have gone through: trying again is safe,
+ * since it ended this session then, and the next try ends at the sign-in.
  *
  * It posts, never a GET, and its presses wait for the script (#750). A form the browser posts by
- * itself would get nowhere: the panel's pages send no Referer, so it has no origin to show, and
- * Next refuses it.
+ * itself would get nowhere: Next would only draw the page again, with what was typed gone.
  */
 export function ChangeForm({
   action,
@@ -86,7 +85,10 @@ export function ChangeForm({
         refusal = await action(form);
       } catch (failure) {
         unstable_rethrow(failure); // the answer is another page: the panel, or the sign-in
-        refusal = { error: "unavailable", amount: null };
+        // The page is older than the deploy that answers, which does not know its action: no try
+        // from here can work, and the error screen's reads the page again.
+        if (unstable_isUnrecognizedActionError(failure)) throw failure;
+        refusal = { error: "unconfirmed", amount: null };
       }
       for (const name of emptiedBy(refusal.error)) {
         const input = inputs.current[name];

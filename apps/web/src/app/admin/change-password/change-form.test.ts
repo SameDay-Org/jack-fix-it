@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
 import { redirect } from "next/navigation";
 import { act, Component, createElement, type ReactNode } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
@@ -38,6 +39,7 @@ const TEXT: ChangeFormText = {
     rate_limited_in: `in ${AMOUNT} min`,
     rate_limited: "later",
     unavailable: "could not save",
+    unconfirmed: "may be saved",
   },
 };
 const TYPED: Record<PasswordField, string> = {
@@ -273,15 +275,26 @@ describe("sending", () => {
     expect(host.textContent).toBe("another page");
   });
 
-  it("a request that never comes back says so, and what was typed stays", async () => {
+  it("a request that never comes back is never said as not saved, and what was typed stays", async () => {
     await type(TYPED);
     action.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await press(save());
 
-    expect(alerts()).toEqual(["could not save"]);
+    expect(alerts()).toEqual(["may be saved"]);
     expect(values()).toEqual(TYPED);
     expect(caught).not.toHaveBeenCalled();
     expect(save().hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("a page older than the deploy that answers goes to the error screen, which reads it again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await type(TYPED);
+    const unknown = new UnrecognizedActionError("Server Action was not found on the server.");
+    action.mockRejectedValueOnce(unknown);
+    await press(save());
+
+    expect(caught.mock.calls).toEqual([[unknown]]);
+    expect(host.textContent).toBe("another page");
   });
 });
 
@@ -293,6 +306,7 @@ describe("a refusal", () => {
     ["mismatch", null, "not the same", "repeat_password"],
     ["not_accepted", null, "not accepted", null],
     ["unavailable", null, "could not save", null],
+    ["unconfirmed", null, "may be saved", null],
   ])("%s keeps everything that was typed", async (error, amount, said, about) => {
     await answered(error, amount);
 
@@ -347,7 +361,10 @@ describe("a refusal", () => {
 });
 
 describe("what was typed", () => {
-  it("is never in the markup: not typed, shown, sent or refused", async () => {
+  it("is never in the markup, nor in the console: not typed, shown, sent or refused", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
     const secrets = [TYPED.current_password, TYPED.new_password];
     const unseen = (when: string) => {
       for (const secret of secrets) {
@@ -362,5 +379,10 @@ describe("what was typed", () => {
       await answered(error, 12);
       unseen(error);
     }
+    await type(TYPED);
+    action.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(save());
+    unseen("lost");
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });

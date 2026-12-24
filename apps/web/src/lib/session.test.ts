@@ -354,6 +354,8 @@ describe("an account with a temporary password (#857)", () => {
   const unauthorized = () => Response.json({ error: { code: "invalid_token" } }, { status: 401 });
   const temporary = (role: "agent" | "admin" | "customer" = "agent") =>
     Response.json(user(role, { password_change_required: true }));
+  /** The change's credentials, asked for by a page drawn for the account signed in. */
+  const changeAuth = () => passwordChangeAuth(user("agent").id);
   /** The account's own password: said so, or not said at all (an API older than #856). */
   const own = [
     ["false", { password_change_required: false }],
@@ -399,7 +401,7 @@ describe("an account with a temporary password (#857)", () => {
     );
 
     expect(await redirectOf(requirePasswordChange)).toBe(PANEL_PATH);
-    expect(await redirectOf(passwordChangeAuth)).toBe(PANEL_PATH);
+    expect(await redirectOf(changeAuth)).toBe(PANEL_PATH);
     // And the panel takes it, as ever.
     expect((await requireStaff()).role).toBe("agent");
     expect(new Headers((await staffActionAuth()).headers).get("Authorization")).toBe("Bearer at-1");
@@ -429,7 +431,7 @@ describe("an account with a temporary password (#857)", () => {
       authorization: "Bearer a-token-the-browser-made-up",
     });
 
-    const init = await passwordChangeAuth();
+    const init = await changeAuth();
 
     expect(Object.fromEntries(new Headers(init.headers))).toEqual({
       authorization: "Bearer at-1",
@@ -449,29 +451,40 @@ describe("an account with a temporary password (#857)", () => {
       }),
     );
 
-    const init = await passwordChangeAuth();
+    const init = await changeAuth();
 
     expect(new Headers(init.headers).get("Authorization")).toBe(`Bearer ${TOKENS.access_token}`);
     expect(calledPaths()).toEqual(["/v1/auth/refresh", "/v1/auth/me"]);
     expect(cookies.get(SESSION_COOKIE)?.value).toBe(MARKER);
   });
 
-  it("the change ends a session that is over, and waits for a busy API still signed in", async () => {
+  it("the change is for the account its page was drawn for, and no other", async () => {
+    const another = "9b0e6c1e-0000-4000-8000-00000000000a";
+    expect(await redirectOf(() => passwordChangeAuth(another))).toBe(CHANGE_PATH);
+    expect(calledPaths()).toEqual(["/v1/auth/me"]);
+    expect(cookies.sets).toEqual([]);
+    expect(cookies.deletes).toEqual([]);
+  });
+
+  it("the change ends a session that is over", async () => {
     fetchMock.mockImplementation(
       routeFetch({ "/v1/auth/me": unauthorized, "/v1/auth/refresh": unauthorized }),
     );
-    expect(await redirectOf(passwordChangeAuth)).toBe(LOGIN_PATH);
+    expect(await redirectOf(changeAuth)).toBe(LOGIN_PATH);
     expect([...cookies.values.keys()]).toEqual([]);
+  });
 
+  it("a busy API at the refresh is the change's own to say: no busy page, still signed in", async () => {
     cookies.reset({ [SESSION_COOKIE]: MARKER, [REFRESH_COOKIE]: bound("rt-old") });
-    incoming.current = new Headers({ [PATH_HEADER]: CHANGE_PATH });
     fetchMock.mockImplementation(
       routeFetch({
         "/v1/auth/refresh": () =>
           Response.json({ error: { code: "x" } }, { status: 429, headers: { "Retry-After": "2" } }),
       }),
     );
-    expect(await redirectOf(passwordChangeAuth)).toBe(`${BUSY_PATH}?wait=2`);
+    await expect(changeAuth()).rejects.toThrow("too busy to renew the session");
+    // The panel's actions have no form of their own to say it in.
+    expect(await redirectOf(staffActionAuth)).toBe(`${BUSY_PATH}?wait=2`);
     expect([...cookies.values.keys()].sort()).toEqual([REFRESH_COOKIE, SESSION_COOKIE].sort());
   });
 });

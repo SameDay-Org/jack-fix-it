@@ -559,7 +559,8 @@
         "not_accepted": "One of these passwords is too short or too long. Check them and try again.",
         "rate_limited_in": "Too many tries. Try again in {{minutes}}\u00a0min.",
         "rate_limited": "Too many tries. Try again later.",
-        "unavailable": "We couldn't save your password. Try again in a moment."
+        "unavailable": "We couldn't save your password. Try again in a moment.",
+        "unconfirmed": "We couldn't confirm that your password was saved. Try again. If you have to sign in again, use the new password first."
       }
     },
     "nav": {

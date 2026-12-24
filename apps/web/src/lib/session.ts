@@ -199,9 +199,10 @@ export function mayChangeSession(request: NextRequest): boolean {
 }
 
 /**
- * What the panel's auth calls (login, refresh, logout) add for the API's per-address limits
- * (#530): the web service's key and the visitor's address from the edge's header, built here on
- * the server. Nothing the browser sent is passed on. Only in a server action or a route handler.
+ * What the panel's auth calls (login, refresh, logout, the password's change) add for the API's
+ * per-address limits (#530): the web service's key and the visitor's address from the edge's
+ * header, built here on the server. Nothing the browser sent is passed on. Only in a server
+ * action or a route handler.
  */
 export async function visitorForwarding(): Promise<RequestInit> {
   return { headers: forwardingHeaders(await headers()) };
@@ -306,13 +307,15 @@ export async function staffAuth(): Promise<RequestInit> {
   return bearer(accessToken);
 }
 
-/** The access token of the staff member a server action is for, or a redirect (`staffActionAuth`). */
-async function actionToken(purpose: Purpose): Promise<string> {
+/** The staff member a server action is for, with their token, or a redirect (`staffActionAuth`). */
+async function actionSession(purpose: Purpose): Promise<StaffSession> {
   let session = await readStaffSession();
   if (session === REFRESH_PATH) {
     const refreshed = await refreshStaffSession();
-    // The API is busy: the session stays, and the person waits on the busy page (#530).
+    // The API is busy: the session stays, and the person waits on the busy page (#530). Not the
+    // one at the change: its form says so itself, and keeps what was typed (#857).
     if (typeof refreshed !== "string") {
+      if (purpose === "change") throw new Error("the API is too busy to renew the session");
       redirect(busyPath(await requestedPanelPath(), refreshed.retryAfterSeconds));
     }
     // Renewed: REFRESHED_COOKIE is set now, so a token still refused ends the session.
@@ -323,7 +326,7 @@ async function actionToken(purpose: Purpose): Promise<string> {
     redirect(LOGIN_PATH);
   }
   redirectUnlessFor(purpose, session.user);
-  return session.accessToken;
+  return session;
 }
 
 /**
@@ -337,16 +340,21 @@ async function actionToken(purpose: Purpose): Promise<string> {
  * page.
  */
 export async function staffActionAuth(): Promise<RequestInit> {
-  return bearer(await actionToken("panel"));
+  return bearer((await actionSession("panel")).accessToken);
 }
 
 /**
- * The credentials of the one call an account with a temporary password may make: its change
- * (#857). `staffActionAuth()` with the accounts the other way round (one whose password is its
- * own goes to the panel), plus the visitor's address: the API counts the tries per caller.
+ * The credentials for the change of a temporary password (#857): `staffActionAuth()` with the
+ * accounts the other way round (one whose password is its own goes to the panel), plus the
+ * visitor's address, since the API counts the tries per caller. Two more differences:
+ * - They are for `userId` alone, the account the page was drawn for. When another one has signed
+ *   in since, in another tab, the page is drawn again for it: what was typed is not its own.
+ * - It throws when the API is too busy to renew the session, which stays.
  */
-export async function passwordChangeAuth(): Promise<RequestInit> {
-  return bearer(await actionToken("change"), await visitorForwarding());
+export async function passwordChangeAuth(userId: string): Promise<RequestInit> {
+  const { user, accessToken } = await actionSession("change");
+  if (user.id !== userId) redirect(CHANGE_PATH);
+  return bearer(accessToken, await visitorForwarding());
 }
 
 /**

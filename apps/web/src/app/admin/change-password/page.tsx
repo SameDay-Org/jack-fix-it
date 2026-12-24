@@ -45,7 +45,7 @@ export default async function ChangePasswordPage() {
             </p>
           </div>
           <ChangeForm
-            action={changePassword}
+            action={changePassword.bind(null, user.id)}
             email={user.email}
             text={{
               fields: {
@@ -78,6 +78,7 @@ export default async function ChangePasswordPage() {
                 }),
                 rate_limited: t("admin.changePassword.errors.rate_limited"),
                 unavailable: t("admin.changePassword.errors.unavailable"),
+                unconfirmed: t("admin.changePassword.errors.unconfirmed"),
               },
             }}
           />

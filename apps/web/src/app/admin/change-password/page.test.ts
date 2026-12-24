@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { bound, FakeCookieJar, MARKER, routeFetch, user } from "@/lib/test-helpers";
 
-const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
+const { jar, changePassword } = vi.hoisted(() => ({
+  jar: { current: null as unknown },
+  changePassword: vi.fn(),
+}));
 
 vi.mock("next/headers", () => ({
   cookies: async () => jar.current,
@@ -20,6 +23,8 @@ vi.mock("next/navigation", async () => {
     unstable_rethrow: () => undefined,
   };
 });
+
+vi.mock("./actions", () => ({ changePassword }));
 
 import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 
@@ -48,6 +53,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   fetchMock.mockReset();
+  changePassword.mockReset();
 });
 
 /** Who `/me` says is signed in: an agent with a temporary password unless told otherwise. */
@@ -67,9 +73,9 @@ function find<P>(node: ReactNode, type: (props: P) => ReactNode): ReactElement<P
   return null;
 }
 
-/** The sentences the page hands to its form. */
-async function handed(): Promise<ChangeFormText> {
-  return find(await ChangePasswordPage(), ChangeForm)!.props.text;
+/** What the page hands to its form. */
+async function handed() {
+  return find(await ChangePasswordPage(), ChangeForm)!.props;
 }
 
 describe("the page where a temporary password is changed (#857)", () => {
@@ -98,6 +104,7 @@ describe("the page where a temporary password is changed (#857)", () => {
     const forms = html.match(/<form[^>]*>/g) ?? [];
     expect(forms).toHaveLength(2);
     expect(forms[0]).toContain('method="post"');
+    expect(forms[1]).toContain('action="');
     expect(html).not.toMatch(/method="get"/i);
     // Save, Log out and the three that show a password.
     const buttons = html.match(/<button[^>]*>/g) ?? [];
@@ -138,46 +145,81 @@ describe("the page where a temporary password is changed (#857)", () => {
     ]);
   });
 
-  it.each([
+  it("ties its change to the account it was drawn for", async () => {
+    signedIn();
+    const form = new FormData();
+    await (await handed()).action(form);
+
+    // Another account may sign in meanwhile, in another tab: the action asks for this one.
+    expect(changePassword.mock.calls).toEqual([[user("agent").id, form]]);
+  });
+
+  it.each<["en" | "es", ChangeFormText]>([
     [
       "en",
       {
-        current_missing: "Enter the current password.",
-        new_missing: "Enter a new password.",
-        mismatch: "The two new passwords are not the same.",
-        wrong_or_expired:
-          "The current password is wrong or has expired. If it expired, ask an admin for a new one.",
-        same: "Choose a password other than the current one.",
-        too_short: `Use at least ${AMOUNT} characters.`,
-        too_long: `Use up to ${AMOUNT} characters.`,
-        not_accepted: "One of these passwords is too short or too long. Check them and try again.",
-        rate_limited_in: `Too many tries. Try again in ${AMOUNT}\u00a0min.`,
-        rate_limited: "Too many tries. Try again later.",
-        unavailable: "We couldn't save your password. Try again in a moment.",
+        fields: {
+          current_password: { label: "Current password", show: "Show the current password" },
+          new_password: { label: "New password", show: "Show the new password" },
+          repeat_password: { label: "Repeat the new password", show: "Show the repeated password" },
+        },
+        submit: "Save and continue",
+        submitting: "Saving…",
+        errors: {
+          current_missing: "Enter the current password.",
+          new_missing: "Enter a new password.",
+          mismatch: "The two new passwords are not the same.",
+          wrong_or_expired:
+            "The current password is wrong or has expired. If it expired, ask an admin for a new one.",
+          same: "Choose a password other than the current one.",
+          too_short: `Use at least ${AMOUNT} characters.`,
+          too_long: `Use up to ${AMOUNT} characters.`,
+          not_accepted:
+            "One of these passwords is too short or too long. Check them and try again.",
+          rate_limited_in: `Too many tries. Try again in ${AMOUNT}\u00a0min.`,
+          rate_limited: "Too many tries. Try again later.",
+          unavailable: "We couldn't save your password. Try again in a moment.",
+          unconfirmed:
+            "We couldn't confirm that your password was saved. Try again. If you have to sign in again, use the new password first.",
+        },
       },
     ],
     [
       "es",
       {
-        current_missing: "Escribe la contraseña actual.",
-        new_missing: "Escribe una contraseña nueva.",
-        mismatch: "Las dos contraseñas nuevas no coinciden.",
-        wrong_or_expired:
-          "La contraseña actual es incorrecta o venció. Si venció, pide una nueva a un administrador.",
-        same: "Elige una contraseña distinta de la actual.",
-        too_short: `Usa al menos ${AMOUNT} caracteres.`,
-        too_long: `Usa hasta ${AMOUNT} caracteres.`,
-        not_accepted:
-          "Una de estas contraseñas es demasiado corta o demasiado larga. Revísalas y vuelve a intentarlo.",
-        rate_limited_in: `Demasiados intentos. Vuelve a intentarlo en ${AMOUNT}\u00a0min.`,
-        rate_limited: "Demasiados intentos. Vuelve a intentarlo más tarde.",
-        unavailable: "No pudimos guardar tu contraseña. Vuelve a intentarlo en un momento.",
+        fields: {
+          current_password: { label: "Contraseña actual", show: "Mostrar la contraseña actual" },
+          new_password: { label: "Nueva contraseña", show: "Mostrar la nueva contraseña" },
+          repeat_password: {
+            label: "Repite la nueva contraseña",
+            show: "Mostrar la contraseña repetida",
+          },
+        },
+        submit: "Guardar y continuar",
+        submitting: "Guardando…",
+        errors: {
+          current_missing: "Escribe la contraseña actual.",
+          new_missing: "Escribe una contraseña nueva.",
+          mismatch: "Las dos contraseñas nuevas no coinciden.",
+          wrong_or_expired:
+            "La contraseña actual es incorrecta o venció. Si venció, pide una nueva a un administrador.",
+          same: "Elige una contraseña distinta de la actual.",
+          too_short: `Usa al menos ${AMOUNT} caracteres.`,
+          too_long: `Usa hasta ${AMOUNT} caracteres.`,
+          not_accepted:
+            "Una de estas contraseñas es demasiado corta o demasiado larga. Revísalas y vuelve a intentarlo.",
+          rate_limited_in: `Demasiados intentos. Vuelve a intentarlo en ${AMOUNT}\u00a0min.`,
+          rate_limited: "Demasiados intentos. Vuelve a intentarlo más tarde.",
+          unavailable: "No pudimos guardar tu contraseña. Vuelve a intentarlo en un momento.",
+          unconfirmed:
+            "No pudimos confirmar que tu contraseña se guardó. Vuelve a intentarlo. Si tienes que ingresar de nuevo, usa primero la nueva contraseña.",
+        },
       },
     ],
-  ])("has a sentence for every refusal, with room for its number (%s)", async (locale, errors) => {
-    signedIn({ locale: locale as "en" | "es" });
+  ])("hands the form every word it says, with room for the numbers (%s)", async (locale, text) => {
+    signedIn({ locale });
 
-    expect((await handed()).errors).toEqual(errors);
+    expect((await handed()).text).toEqual(text);
   });
 
   it("is for a temporary password only: any other account goes to the panel", async () => {
