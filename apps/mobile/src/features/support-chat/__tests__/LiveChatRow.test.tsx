@@ -1,6 +1,7 @@
 import "@/i18n";
 
-import { act, fireEvent, screen } from "@testing-library/react-native";
+import { notifyManager, type QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { AppState, type AppStateStatus } from "react-native";
 
@@ -38,6 +39,18 @@ function appMoves(state: AppStateStatus): void {
     if (type !== "change" || subscription?.remove.mock.calls.length) return;
     (listener as (next: AppStateStatus) => void)(state);
   });
+}
+
+/** Waits until the list's read has ended with `status` and the row has been told of it. */
+async function readEnds(client: QueryClient, status: "success" | "error"): Promise<void> {
+  await waitFor(() =>
+    expect(client.getQueryState(supportChatsQueryKey(1))).toMatchObject({
+      status,
+      fetchStatus: "idle",
+    }),
+  );
+  // React Query tells its screens through one queue: what is queued now runs after the row's news.
+  await act(() => new Promise<void>((told) => notifyManager.schedule(told)));
 }
 
 beforeEach(() => {
@@ -85,17 +98,20 @@ describe("LiveChatRow", () => {
   it("says nothing under its name with nothing unread, while it loads, or when the read failed", async () => {
     const first = deferred<SupportChatPage>();
     mockApiGet.mockImplementation((() => first.promise) as unknown as typeof apiGet);
-    const view = await renderWithQuery(<LiveChatRow />);
+    const client = newQueryClient();
+    const view = await renderWithQuery(<LiveChatRow />, client);
     expect(rowLabel()).toBe("Live chat");
 
     await act(async () => first.resolve(chatsPage([chat(1)])));
+    await readEnds(client, "success");
     expect(rowLabel()).toBe("Live chat");
     await view.unmount();
 
     answers.set(undefined, new NetworkError(false, new Error("down")));
     routeChats(mockApiGet, answers);
-    await renderWithQuery(<LiveChatRow />);
-    await act(async () => undefined);
+    const offline = newQueryClient();
+    await renderWithQuery(<LiveChatRow />, offline);
+    await readEnds(offline, "error");
     expect(rowLabel()).toBe("Live chat");
     // Still the way in: the screen it opens says what went wrong.
     await fireEvent.press(screen.getByTestId("account-live-chat"));
@@ -104,13 +120,17 @@ describe("LiveChatRow", () => {
 
   it("back on the tab, it reads the first page again and alone, however deep the list went", async () => {
     const client = newQueryClient();
+    answers.set(undefined, chatsPage([chat(1)], "c1", 0));
+    answers.set("c1", chatsPage([chat(2)], null, 0));
     // The conversations screen loaded two pages before the pro came back.
     client.setQueryData(supportChatsQueryKey(1), {
       pages: [chatsPage([chat(1)], "c1", 0), chatsPage([chat(2)], null, 0)],
       pageParams: [undefined, "c1"],
     });
     await renderWithQuery(<LiveChatRow />, client);
-    await act(async () => undefined);
+    // Both pages are read anew as the row first shows: the list is still two pages deep.
+    await waitFor(() => expect(chatCursors(mockApiGet)).toStrictEqual([undefined, "c1"]));
+    await readEnds(client, "success");
     mockApiGet.mockClear();
 
     // The team answered while the pro was elsewhere.

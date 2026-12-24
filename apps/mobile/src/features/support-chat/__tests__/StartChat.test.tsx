@@ -136,8 +136,9 @@ describe("starting a conversation", () => {
     await openForm();
     await type("Payout question");
     const button = () => screen.getByTestId("support-chat-start-action");
-    // Two taps with nothing drawn between them: an act draws only once it ends, so the second tap
-    // meets the button the first one met (not busy yet), and only the form's own lock stops it.
+    // Two taps with nothing drawn between them: two awaited presses in one act are microtasks
+    // apart, and React Query says a start is pending on a timer. The second tap meets a button not
+    // busy yet, and only the form's own lock stops it.
     await act(async () => {
       await fireEvent.press(button());
       await fireEvent.press(button());
