@@ -315,8 +315,8 @@ describe("an account is not left on screen with nothing behind it (N2)", () => {
     expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
     expect(storedRefreshToken()).toBeNull();
     expect(server.liveSessions(user)).toBe(0);
-    // A's session went by the token its refresh was answered. The one it spent was not listed as
-    // it was signed out: no start revokes A again (#880).
+    // A's session went by the token its refresh was answered. The one it spent is off the list
+    // again: no start revokes A again (#880).
     expect(revoked()).toEqual([{ refresh_token: "refresh-b2" }, { refresh_token: "refresh-a1.3" }]);
     expect(storedRevocations()).toEqual([]);
   });
@@ -538,6 +538,34 @@ describe("a refused refresh leaves one token to revoke: the one it was answered 
       expect(storedRevocations()).toEqual([]);
     },
   );
+
+  it("A's logout could not read A's token, and the list fails once as the answer lands: the new token is on it before its revoke is answered", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    failNextRead(REFRESH_TOKEN_KEY);
+    const leavingA = logout();
+    await settle();
+    expect(storedRefreshToken()).toBeNull(); // only the token of the answer can end A now
+    failNextRead(REVOCATIONS_KEY);
+    await answered();
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1.2" }]);
+    expect(storedRevocations()).toEqual(["refresh-a1.2"]);
+    revokes.release();
+    await refused();
+    await leavingA;
+  });
+
+  it("its revoke does not wait for the store", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    await signIn(ACCOUNT_B);
+    await settle();
+    const write = holdNextWrite(REVOCATIONS_KEY);
+    await answered();
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1" }, { refresh_token: "refresh-a1.3" }]);
+    expect(storedRevocations()).toEqual(["refresh-a1"]);
+    write.resolve();
+    revokes.release();
+    await refused();
+  });
 
   it("A's logout took A's token before the answer: its revoke does not put that token back on the list", async () => {
     const { answered, refused, revokes } = await refreshingA();

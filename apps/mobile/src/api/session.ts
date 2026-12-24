@@ -372,10 +372,10 @@ async function revokeRemote(refreshToken: string): Promise<void> {
 
 /**
  * One revoke, of a token already put on the revoke list. If the list could not take it then, it is
- * tried again as the request leaves (#880): listing the token again could undo its removal. It
- * leaves the list once the server answered for good, in the store's queue: the answer is not held
- * behind storage work either. Resolves to false when the server refused it for its rate limit.
- * Never rejects.
+ * tried again as the request leaves, and again when no final answer came (#880): listing the token
+ * again could undo its removal. It leaves the list once the server answered for good, in the
+ * store's queue: the answer is not held behind storage work either. Resolves to false when the
+ * server refused it for its rate limit. Never rejects.
  */
 async function sendRevoke(refreshToken: string): Promise<boolean> {
   void revocationStorage.settle();
@@ -388,7 +388,10 @@ async function sendRevoke(refreshToken: string): Promise<boolean> {
     // answer, or none, does not say the session is over (a 401, 403 or 404 comes from something in
     // front of the API): the token stays for the next start (#880).
     const status = error instanceof ApiError ? error.status : null;
-    if (status === null || !REVOKE_REFUSED.has(status)) return status !== TOO_MANY_REQUESTS;
+    if (status === null || !REVOKE_REFUSED.has(status)) {
+      void revocationStorage.settle();
+      return status !== TOO_MANY_REQUESTS;
+    }
   }
   void revocationStorage.remove(refreshToken);
   return true;
@@ -672,8 +675,8 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
   // A logout of the stored session is still to finish (#768): only that logout refreshes it. A
   // start that has not checked the intent yet, or a background one (a location fix), gets nothing.
   // An intent that cannot be read counts as one, as it does for the restore. So does a revoke
-  // list that cannot be read: the token may be on it (#876). One that is on it was being let go
-  // of when the app died: it is the start's to end (#880).
+  // list that cannot be read: the token may be on it (#876). One that is on it is being let go of:
+  // it is the start's to end (#880).
   const lettingGo = revoking === null || (refreshToken !== null && revoking.includes(refreshToken));
   if ((intent !== "none" || lettingGo) && !isLeaving(startedIn)) {
     throw new SessionExpiredError("superseded");
@@ -708,6 +711,9 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
     await sendRevoke(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
+  // The list names the token this one replaced, or may, and a logout is ending the session: the new
+  // token takes its place there before that logout takes it off the device (#804, #880).
+  if (lettingGo) void refreshTokenStorage.retire(refreshToken, auth.refresh_token);
   return auth.access_token;
 }
 
@@ -751,19 +757,14 @@ async function retryCleanup(startedIn: number): Promise<void> {
  * them (the push token's removal), and the session ends as a logout ends it: token deleted,
  * revoked with what is stored, intent cleared. Without credentials (offline, or the server ended
  * the session) the tasks are skipped and the device still forgets the session, as a logout does.
- * `stored`: the token the start found. A refresh rotates it, so it leaves the revoke list (#804):
- * the logout takes and revokes the token that replaced it, which ends the same session, and a kill
- * before then leaves that token and the intent for the next start.
+ * `stored`: the token the start found; with none there is nothing to refresh. The token its refresh
+ * stores takes its place on the revoke list too, if it is there or may be (#804): the logout takes
+ * and revokes the new one, which ends the same session, and a kill before then leaves it and the
+ * intent for the next start.
  */
 async function finishLostLogout(startedIn: number, stored: string | null): Promise<void> {
   leavingIn = startedIn;
-  if (stored !== null) {
-    const rotated = await refreshSession().then(
-      () => true,
-      () => false,
-    );
-    if (rotated) await revocationStorage.remove(stored);
-  }
+  if (stored !== null) await refreshSession().catch(() => undefined);
   // The server rejected the session: that sign-out already took the token and the intent.
   if (!isCurrent(startedIn)) return;
   // A failed delete is already recorded (`cleanupPending`); the intent stays for the next start.

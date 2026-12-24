@@ -63,7 +63,7 @@ let storedSignIns = 0;
 // commit, so the one on the device is older (the commit deleted it, or tried to).
 let committedHere: string | null = null;
 
-/** Whether the stored session is the one this process committed. */
+/** Whether the stored session is the one this process committed, no logout asked for it since. */
 async function isCommittedHere(): Promise<boolean> {
   if (committedHere === null) return false;
   const stored = await SecureStore.getItemAsync(SESSION_GENERATION_KEY).catch(() => null);
@@ -180,12 +180,14 @@ async function settleRevocations(overUnread = false): Promise<void> {
 /**
  * Puts `token` on the revoke list, inside a queued step. One failed call does not keep it off, so
  * it is there before the device lets go of it (#880): a failed read is tried once more, as a write
- * is. Best effort: never throws. Resolves to whether it was on the list before, null when that
- * cannot be read: the token is only held then.
+ * is. Best effort: never throws. Resolves to whether the device was letting go of it already: on
+ * the list or held for it, and not while its removal waits. `null` when the list cannot be read and
+ * nothing held says: the token is only held then.
  */
 async function keepToRevoke(token: string): Promise<boolean | null> {
   const stored = (await readRevocations()) ?? (await readRevocations());
-  const listed = merged(stored ?? []).includes(token) || (stored === null ? null : false);
+  const unknown = stored === null && !heldDrops.has(token);
+  const listed = merged(stored ?? []).includes(token) || (unknown ? null : false);
   holdAdd(token);
   if (stored !== null) await writeRevocations(stored);
   return listed;
@@ -198,10 +200,19 @@ function dropFromRevocations(token: string): Promise<void> {
 }
 
 /**
+ * For a token that leaves the device unread: a removal still waiting may be its own, and its place
+ * on the list is then all that can end its session (#880). None is made: an entry too many only
+ * sends a revoke twice.
+ */
+function forgetHeldDrops(): void {
+  heldDrops = new Set();
+}
+
+/**
  * The list as it stands, with what is held written into it, so a removal that failed is not left
- * for the next start to find (#880). `null` when it cannot be read, unless the stored session is
- * the one this process committed: only this process could have listed it since, and it knows what
- * it listed. The list is written over then, as at the commit, whose own write may have failed.
+ * for the next start to find (#880). `null` when it cannot be read, unless `isCommittedHere`: only
+ * this process could have listed the stored session since, and it knows what it listed. The list is
+ * written over then, as at the commit, whose own write may have failed.
  */
 async function currentRevocations(): Promise<string[] | null> {
   const stored = await readRevocations();
@@ -230,14 +241,14 @@ export const refreshTokenStorage = {
    * stored until then: the earlier token while the new one is not written, the new one once it is.
    * After the commit, the intent names no stored session and goes, best effort. So a write that
    * fails or is cut off at any step never leaves the earlier token without its intent. A failed
-   * commit rejects and takes the new token off the device, best effort. `replaced` hears the token
-   * the new one overwrote, as soon as it is overwritten (#804): that session has no copy left on
-   * the device, whatever becomes of the new one. It is on the revoke list before the overwrite,
-   * and off it again if the overwrite fails, unless it was on it before: that session was being
-   * let go of, and still is (#880). An entry that could not be read may have held a token:
-   * `replaced` hears null then (fail closed, #854 review), since that session lost its token too.
-   * A revoke list that cannot be read is written over after the commit (#880), or every later
-   * start would refuse the new session: no earlier one is left on the device to be found on it.
+   * commit rejects and takes the new token off the device, best effort, on the revoke list first.
+   * `replaced` hears the token the new one overwrote, as soon as it is overwritten (#804): that
+   * session has no copy left on the device, whatever becomes of the new one. It is on the revoke
+   * list before the overwrite, and off it again if the overwrite fails, unless the device was
+   * letting go of it already: that session still is (#880). An entry that could not be read may have
+   * held a token: `replaced` hears null then (fail closed, #854 review), since that session lost its
+   * token too. A revoke list that cannot be read is written over after the commit (#880), or every
+   * later start would refuse the new session: no earlier one is left on the device to be found on it.
    */
   write: (
     token: string,
@@ -259,17 +270,19 @@ export const refreshTokenStorage = {
       try {
         await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token, WRITE_OPTIONS);
       } catch (error) {
-        // A list that could not be read may name it: it is only held, and no longer.
+        // A list that could not be read may name it: only what was held here is taken back.
         if (listed === null) heldAdds = heldAdds.filter((item) => item !== previous);
         else if (previous !== null && !listed) await dropFromRevocations(previous);
         throw error;
       }
+      if (unread) forgetHeldDrops();
       if (previous !== null || unread) replaced?.(previous);
       if (!newSession) return true;
       const generation = newGeneration();
       try {
         await SecureStore.setItemAsync(SESSION_GENERATION_KEY, generation, WRITE_OPTIONS);
       } catch (error) {
+        await keepToRevoke(token);
         await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY).catch(() => undefined);
         throw error;
       }
@@ -293,9 +306,9 @@ export const refreshTokenStorage = {
     serialized(() => discardStored(token)).catch(() => undefined),
 
   /**
-   * Lets go of a session whose refresh was answered too late to be kept (#880): the server rotated
-   * `spent` to `successor`. The old token goes off the device first, as in `discard`, if a sign-in
-   * that failed left it there. Then the new one takes its place on the revoke list in one write:
+   * After a refresh of a session the device is letting go of (#880): the server rotated `spent` to
+   * `successor`. The old token goes off the device first, as in `discard`, if a failed sign-in or a
+   * failed delete left it there. Then the new one takes its place on the revoke list in one write:
    * either one's revoke ends their session, so no kill leaves both to be sent. An old token that
    * could not be taken off, or not read, is on the list too: the server still honours it for a
    * while, and no start may sign in from it. Never throws.
@@ -319,7 +332,10 @@ export const refreshTokenStorage = {
    */
   take: (): Promise<TakenToken> =>
     serialized(async () => {
-      const token = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null);
+      const token = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => {
+        forgetHeldDrops();
+        return null;
+      });
       if (token !== null) await keepToRevoke(token);
       const deleted = await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY).then(
         () => true,
@@ -337,8 +353,8 @@ export const refreshTokenStorage = {
  */
 export const revocationStorage = {
   /**
-   * `null`: the list cannot be read, so the stored token's place on it is not known (#876). Under a
-   * session this process committed it is known, and the list is written over (#880).
+   * `null`: the list cannot be read, so the stored token's place on it is not known (#876). While
+   * `isCommittedHere` it is known, and the list is written over (#880).
    */
   read: (): Promise<string[] | null> => serialized(currentRevocations).catch(() => null),
   add: (token: string): Promise<void> =>
