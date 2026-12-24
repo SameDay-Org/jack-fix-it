@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,7 @@ import {
 } from "@/features/chat/ChatScreen";
 import { Composer, useBarBottom } from "@/features/chat/Composer";
 import { threadRows } from "@/features/chat/thread";
-import { isChatGone } from "@/features/chat/threadApi";
+import { isChatGone, isThreadGone } from "@/features/chat/threadApi";
 import { LIST_EDGE, ThreadList, useThreadScroll } from "@/features/chat/ThreadList";
 import { useNewestVisible } from "@/features/chat/useNewestVisible";
 import { useReadMarker } from "@/features/chat/useReadMarker";
@@ -27,6 +28,7 @@ import {
   isNotOpen,
   markSupportRead,
   sendSupportMessage,
+  supportThreadQueryKey,
   useKeepInList,
   useOlderSupportMessages,
   useSupportThread,
@@ -51,6 +53,7 @@ const ignoreUnread = () => undefined; // The list takes the count from the threa
 export function SupportChatScreen() {
   const { t } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const client = useQueryClient();
   const valid = isUuid(id);
   const {
     data: thread,
@@ -77,7 +80,9 @@ export function SupportChatScreen() {
     [t],
   );
   const queue = useSendQueue(id, generation, {
-    onClosed: () => void refetch(),
+    onClosed: () => {
+      if (!isThreadGone(client, supportThreadQueryKey(id, generation))) void refetch();
+    },
     onDone,
     deliver: sendSupportMessage,
     isClosed: isNotOpen,

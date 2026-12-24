@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Slot } from "expo-router";
+import { router, Slot, type Href } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { createElement, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, FlatList, Text } from "react-native";
@@ -1495,7 +1495,6 @@ describe("the chat's shared pieces in the job chat (#886 round 2)", () => {
       await act(async () => answer());
       await flush();
       await act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
-      await act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
 
       expect(screen.getByTestId("chat-not-found")).toBeTruthy();
       expect(screen.queryByText(FIRST.body)).toBeNull();
@@ -1503,6 +1502,29 @@ describe("the chat's shared pieces in the job chat (#886 round 2)", () => {
       expect(getCalls(MESSAGES_PATH)).toHaveLength(asked);
     },
   );
+
+  it.each<[string, Error]>([
+    ["no connection", new NetworkError(false)],
+    ["a server error (502)", new ApiError(502, "bad_gateway")],
+  ])("gone, then reopened with %s: still not found, and nothing polls", async (_, failure) => {
+    await openChat();
+    mockApi.messages = () => Promise.reject(new ApiError(404, "not_found"));
+    await act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
+    await fireEvent.press(await screen.findByTestId("chat-not-found-action"));
+    await screen.findByTestId("home-stub");
+
+    mockApi.messages = () => Promise.reject(failure);
+    await act(async () => router.push(CUSTOMER_URL as Href));
+    expect(await screen.findByTestId("chat-not-found")).toBeTruthy();
+    await flush();
+    const asked = getCalls(MESSAGES_PATH).length;
+    await act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
+
+    expect(screen.getByTestId("chat-not-found")).toBeTruthy();
+    expect(screen.queryByText(FIRST.body)).toBeNull();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    expect(getCalls(MESSAGES_PATH)).toHaveLength(asked);
+  });
 });
 
 describe("round 1 (#74): the session and the viewport bound what the chat does", () => {

@@ -8,6 +8,7 @@ import {
   keepSent,
   keepUnread,
   readThread,
+  readUnlessGone,
   useOlderPages,
   useThread,
   type OlderPages,
@@ -58,13 +59,15 @@ export const supportThreadQueryOptions = (
       const pinned = { auth: true, signal, generation, params: { chat_id: chatId } } as const;
       // Every read asks for at least one page, so it is always set by the time it is used.
       let chat!: SupportChat;
-      const thread = await readThread<SupportMessage>(
-        () => client.getQueryData<SupportThread>(queryKey),
-        async (query) => {
-          const page = await apiGet(MESSAGES, query ? { ...pinned, query } : pinned);
-          chat = page.chat;
-          return page;
-        },
+      const thread = await readUnlessGone(client, queryKey, generation, () =>
+        readThread<SupportMessage>(
+          () => client.getQueryData<SupportThread>(queryKey),
+          async (query) => {
+            const page = await apiGet(MESSAGES, query ? { ...pinned, query } : pinned);
+            chat = page.chat;
+            return page;
+          },
+        ),
       );
       const ended = isClosed(chat);
       const held = client.getQueryData<SupportThread>(queryKey)?.chat;

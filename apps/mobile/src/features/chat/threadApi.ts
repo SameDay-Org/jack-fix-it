@@ -30,6 +30,30 @@ import {
 export const isChatGone = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 404;
 
+/** Whether the thread at this key ended on that 404: read now, where a render may be behind it. */
+export const isThreadGone = (client: QueryClient, queryKey: QueryKey): boolean =>
+  isChatGone(client.getQueryState(queryKey)?.error);
+
+/**
+ * A thread's read that leaves a gone chat gone. The query keeps its last error only, and the
+ * messages it held: a read after the 404 that fails for another reason (offline, a 5xx) would put
+ * its error in the 404's place and bring them back. It fails with the 404 again; only an answer
+ * from the API opens the chat again.
+ */
+export async function readUnlessGone<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  generation: number,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    const last = client.getQueryState(queryKey)?.error;
+    throw isCurrentGeneration(generation) && isChatGone(last) ? last : error;
+  }
+}
+
 /** The API refused the position the poll asked from (422): an old or malformed cursor. */
 const isStaleCursor = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 422;
@@ -124,7 +148,7 @@ export function changeThread<T>(
   generation: number,
   change: (thread: T) => T | undefined,
 ): void {
-  if (!isCurrentGeneration(generation) || isChatGone(client.getQueryState(queryKey)?.error)) return;
+  if (!isCurrentGeneration(generation) || isThreadGone(client, queryKey)) return;
   client.setQueryData<T>(queryKey, (thread) => (thread === undefined ? undefined : change(thread)));
 }
 

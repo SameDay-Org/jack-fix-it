@@ -19,7 +19,7 @@ import {
   type ThreadMessage,
   type ThreadPage,
 } from "../thread";
-import { keepSent, keepUnread, readThread, useOlderPages } from "../threadApi";
+import { keepSent, keepUnread, readThread, readUnlessGone, useOlderPages } from "../threadApi";
 import { LIST_EDGE, ThreadList, useThreadScroll } from "../ThreadList";
 import { useNewestVisible } from "../useNewestVisible";
 import { useReadMarker } from "../useReadMarker";
@@ -220,6 +220,23 @@ describe("a chat that is gone (404), at the chat's key", () => {
 
     expect(client.getQueryState(KEY)).toMatchObject({ status: "error", error: gone });
     expect(cached()).toBe(before);
+  });
+
+  it("a read that fails for another reason ends on the 404 again; an answer is taken", async () => {
+    const offline = new NetworkError(false);
+    const fails = () => Promise.reject(offline);
+    await lastReadFailed(gone);
+
+    await expect(readUnlessGone(client, KEY, 1, fails)).rejects.toBe(gone);
+    await expect(readUnlessGone(client, KEY, 1, () => Promise.resolve("back"))).resolves.toBe(
+      "back",
+    );
+    // A session that is over has its own error to tell, and a chat that is not gone its own.
+    jest.mocked(isCurrentGeneration).mockReturnValue(false);
+    await expect(readUnlessGone(client, KEY, 1, fails)).rejects.toBe(offline);
+    jest.mocked(isCurrentGeneration).mockReturnValue(true);
+    await lastReadFailed(new ApiError(502, "bad_gateway"));
+    await expect(readUnlessGone(client, KEY, 1, fails)).rejects.toBe(offline);
   });
 
   it("any other error is not the end: the answers still count", async () => {

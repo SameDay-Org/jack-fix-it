@@ -7,6 +7,7 @@ import {
   keepSent,
   keepUnread,
   readThread,
+  readUnlessGone,
   useOlderPages,
   useThread,
   type OlderPages,
@@ -38,18 +39,22 @@ export const chatQueryKey = (jobId: string, generation: number) =>
 const MESSAGES = "/v1/jobs/{job_id}/messages";
 
 /** The job's thread as the API has it now (`readThread`). The page size is the API's own default. */
-export const chatQueryOptions = (client: QueryClient, jobId: string, generation: number) =>
-  queryOptions({
-    queryKey: chatQueryKey(jobId, generation),
+export const chatQueryOptions = (client: QueryClient, jobId: string, generation: number) => {
+  const queryKey = chatQueryKey(jobId, generation);
+  return queryOptions({
+    queryKey,
     queryFn: ({ signal }): Promise<Thread> => {
       const pinned = { auth: true, signal, generation, params: { job_id: jobId } } as const;
-      return readThread(
-        () => client.getQueryData<Thread>(chatQueryKey(jobId, generation)),
-        (query) => apiGet(MESSAGES, query ? { ...pinned, query } : pinned),
+      return readUnlessGone(client, queryKey, generation, () =>
+        readThread(
+          () => client.getQueryData<Thread>(queryKey),
+          (query) => apiGet(MESSAGES, query ? { ...pinned, query } : pinned),
+        ),
       );
     },
     retry: false,
   });
+};
 
 /** The job's chat, kept fresh while it is on screen (`useThread`). */
 export function useChat(jobId: string, { enabled = true } = {}) {

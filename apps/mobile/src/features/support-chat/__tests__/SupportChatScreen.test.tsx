@@ -16,7 +16,12 @@ import { chatConfig, MESSAGE_MAX_LENGTH } from "@/features/chat/config";
 import { deferred } from "../../../api/__tests__/helpers";
 import { supportChatsQueryKey, type SupportChat } from "../api";
 import { SupportChatScreen } from "../SupportChatScreen";
-import { supportThreadQueryKey, type SupportMessage, type SupportThread } from "../thread";
+import {
+  supportThreadQueryKey,
+  supportThreadQueryOptions,
+  type SupportMessage,
+  type SupportThread,
+} from "../thread";
 import {
   chat,
   chatId,
@@ -636,9 +641,97 @@ describe("gone stays gone (#886 round 2)", () => {
   );
 });
 
+describe("a read that fails after the 404 (#886 round 2)", () => {
+  const FAILURES: [string, Error][] = [
+    ["no connection", new NetworkError(false)],
+    ["a server error (502)", new ApiError(502, "bad_gateway")],
+    ["too many reads (429)", new ApiError(429, "rate_limited")],
+  ];
+  const stillGone = async () => {
+    expect(await screen.findByTestId("support-chat-gone")).toBeTruthy();
+    expect(screen.queryByText(HELLO.body)).toBeNull();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+  };
+  /** The conversation was open, a poll found it gone, and the pro went back to the list. */
+  async function goneAndLeft() {
+    await open(LIST);
+    api.read = () => Promise.resolve(threadPage(OPEN, [HELLO]));
+    await act(async () => router.push(URL as Href));
+    await screen.findByTestId("chat-list");
+    api.read = () => Promise.reject(new ApiError(404, "not_found"));
+    await nextPoll();
+    await fireEvent.press(await screen.findByTestId("support-chat-gone-action"));
+    await screen.findByText("conversations -");
+  }
+
+  it.each(FAILURES)("reopened with %s, it is still gone and nothing polls", async (_, failure) => {
+    await goneAndLeft();
+    api.read = () => Promise.reject(failure);
+    await act(async () => router.push(URL as Href));
+    await stillGone();
+    expect(reads()).toHaveLength(3);
+
+    await nextPoll();
+    await stillGone();
+    expect(reads()).toHaveLength(3);
+  });
+
+  it("reopened with an answer, it is a conversation again", async () => {
+    await goneAndLeft();
+    api.read = () => Promise.resolve(threadPage(OPEN));
+    await act(async () => router.push(URL as Href));
+
+    expect(await screen.findByTestId("chat-composer")).toBeTruthy();
+    expect(screen.getByText(HELLO.body)).toBeTruthy();
+    expect(screen.queryByTestId("support-chat-gone")).toBeNull();
+  });
+
+  it("a push for it, tapped with no connection, does not bring it back", async () => {
+    await openThread();
+    api.read = () => Promise.reject(new ApiError(404, "not_found"));
+    await nextPoll();
+    await stillGone();
+    const asked = reads().length;
+
+    // The push's own check of the conversation (`deepLinks`), on the same key.
+    api.read = () => Promise.reject(new NetworkError(false));
+    await act(async () => {
+      await expect(
+        client.fetchQuery(supportThreadQueryOptions(client, ID, 1)),
+      ).rejects.toMatchObject({ status: 404 });
+    });
+    await nextPoll();
+    await stillGone();
+    expect(reads()).toHaveLength(asked + 1);
+  });
+
+  it("a send refused (409) as the 404 lands asks nothing, before the screen redraws too", async () => {
+    await openThread();
+    const refusal = deferred<SupportMessage>();
+    api.send = () => refusal.promise;
+    await send("On its way");
+    const poll = deferred<ThreadAnswer>();
+    api.read = () => poll.promise;
+    await nextPoll();
+    const asked = reads().length;
+
+    await act(async () => {
+      poll.reject(new ApiError(404, "not_found"));
+      // The query holds the 404; its observers hear it on the next timer.
+      while (client.getQueryState(supportThreadQueryKey(ID, 1))?.status !== "error")
+        await Promise.resolve();
+      refusal.reject(new ApiError(409, "support_chat_closed"));
+    });
+    await stillGone();
+    await nextPoll();
+    expect(reads()).toHaveLength(asked);
+  });
+});
+
 describe("closed, told by an older page (#886 round 2)", () => {
   const LAST = supportMessage(1, { body: "All sorted. Closing this now." });
   const OLDER = supportMessage(48);
+  const DAY = 24 * 60 * 60_000;
 
   /** The conversation open on screen, its older page on its way. */
   async function askingOlder(first: Partial<ThreadAnswer> = {}) {
@@ -708,6 +801,31 @@ describe("closed, told by an older page (#886 round 2)", () => {
     await act(async () => older.resolve(threadPage(CLOSED, [OLDER])));
     await isReadOnly();
     expect(screen.queryByText(OLDER.body)).toBeNull();
+  });
+
+  it("an ended conversation's older pages wake no poll", async () => {
+    api.read = (query) =>
+      Promise.resolve(
+        query?.cursor
+          ? threadPage(CLOSED, [OLDER])
+          : threadPage(CLOSED, [LAST, HELLO], { next_cursor: "older" }),
+      );
+    await open();
+    await isReadOnly();
+    await reachTop();
+    expect(await screen.findByText(OLDER.body)).toBeTruthy();
+    await nextPoll();
+    await nextPoll();
+    expect(reads()).toEqual([undefined, { cursor: "older" }]);
+  });
+
+  it("an older page that says open changes nothing: the newest read has that word", async () => {
+    const { older } = await askingOlder();
+    await act(async () =>
+      older.resolve(threadPage({ ...OPEN, last_message_at: at(-DAY) }, [OLDER])),
+    );
+    expect(await screen.findByText(OLDER.body)).toBeTruthy();
+    expect(client.getQueryData<SupportThread>(supportThreadQueryKey(ID, 1))?.chat).toEqual(OPEN);
   });
 
   it("a message not sent can no longer be tried again", async () => {
