@@ -39,6 +39,7 @@ import {
 import { paymentStore, type PaymentSheetOut } from "../paymentStore";
 import { claimSheet } from "../sheetLock";
 import { usePayQuote } from "../usePayQuote";
+import { jobQueryKey } from "../useRequestJob";
 import {
   ACCEPT_PATH,
   ACCEPTED,
@@ -898,6 +899,37 @@ describe("'No charge was made' is true wherever the cards could not be loaded (#
     expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     expect(opened()).not.toContain("payment");
     expect(retry()).toBeEnabled();
+  });
+
+  /** The quote may be paid and booked already, and only the look at the job would have said so. */
+  it.each([
+    ["refused (503)", () => new ApiError(503, "unavailable")],
+    ["with too many tries (429)", () => new ApiError(429, "rate_limited")],
+    ["with no connection", () => new NetworkError(false)],
+  ])("not said while the look at the job failed, %s", async (_, error) => {
+    walletFails();
+    api.job = () => Promise.reject(error());
+    const { client } = await openUnpaid();
+    await pressPay();
+    expect(await says()).toBe("try again");
+    expect(heard(CARDS_NOT_LOADED)).toEqual([`${CARDS_NOT_LOADED}. Please try again.`]);
+    expect(screen.queryByText(/No charge/)).toBeNull();
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
+
+    // The API answers that nothing is booked: now it is known.
+    api.job = () => Promise.reject(new ApiError(404, "not_found"));
+    await act(() => client.refetchQueries({ queryKey: jobQueryKey(REQUEST_ID) }));
+    expect(await screen.findByText(NO_CHARGE)).toBeTruthy();
+  });
+
+  it("not said when the job was not there before, and the last look at it failed", async () => {
+    walletFails();
+    const { client } = await openUnpaid();
+    api.job = () => Promise.reject(new ApiError(503, "unavailable"));
+    await act(() => client.refetchQueries({ queryKey: jobQueryKey(REQUEST_ID) }));
+    await pressPay();
+    expect(await screen.findByText("Please try again.")).toBeTruthy();
+    expect(screen.queryByText(/No charge/)).toBeNull();
   });
 
   it("not said once a payment's sheet has opened: one that timed out may have charged", async () => {
