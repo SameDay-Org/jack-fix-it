@@ -1776,6 +1776,14 @@ async def test_html_script_giant_lines_and_header_injection_are_stored_inert(
         "endless-number": content(text=None, html=f"<p>Hi &#{'1' * 4_301}; there</p>"),
     }
     reader.by_id = cases
+    # The name a stranger gives themselves, in a header's form.
+    names = [
+        '"Evil <script>alert(1)</script>"',
+        '"Evil\r\nBcc: victim@example.org"',
+        "Evil\r\nBcc: victim@example.org\r\n\r\n",
+        '"' + "A" * 5_000 + '"',
+        "\u202eliVE\x00, victim@example.org",
+    ]
     for number, email_id in enumerate(cases):  # two tickets: one may not take all four in a day
         response = await deliver(
             db_client,
@@ -1783,7 +1791,7 @@ async def test_html_script_giant_lines_and_header_injection_are_stored_inert(
                 address if number % 2 == 0 else second_address,
                 email_id=email_id,
                 subject="x\r\nBcc: victim@example.org",
-                **{"from": '"Evil <script>" <attacker.zq878@example.org>'},
+                **{"from": f"{names[number]} <attacker.zq878@example.org>"},
             ),
         )
         assert response.status_code == 200, response.text
@@ -1805,8 +1813,9 @@ async def test_html_script_giant_lines_and_header_injection_are_stored_inert(
     assert {m["body"] for each in shown for m in each["inbound_messages"]} == {
         message.body for message in bodies.values()
     }
-    # The subject is never stored or shown.
+    # The subject and the sender's name are never stored or shown.
     assert "victim@example.org" not in json.dumps(shown)
+    assert "Evil" not in json.dumps(shown)
 
 
 # --- 9. Erasure -------------------------------------------------------------------------------

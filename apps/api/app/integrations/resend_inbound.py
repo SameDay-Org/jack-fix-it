@@ -40,8 +40,6 @@ _EMAIL_ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # The addresses of an event that are looked at, and the attachments counted, at most.
 RECIPIENTS_MAX: Final = 100
 ATTACHMENTS_MAX: Final = 999
-# The longest sender taken from an event: an address is 254 characters at most (RFC 5321).
-SENDER_MAX_LENGTH: Final = 320
 _RECIPIENT_FIELDS: Final = ("to", "cc", "bcc", "received_for")
 
 
@@ -53,7 +51,8 @@ class InvalidPayloadError(Exception):
 @dataclass(frozen=True)
 class ReceivedEvent:
     """An `email.received` event, as far as the api uses it. Every string is the provider's own
-    and UNVERIFIED as to who wrote the mail: `sender` is the address the mail claims."""
+    and UNVERIFIED as to who wrote the mail: `sender` is what the mail claims, an address that may
+    come after a name of any length and content (`support.addresses.address_of` takes it)."""
 
     email_id: str
     sender: str | None = field(repr=False)
@@ -89,7 +88,7 @@ def parse_event(body: bytes) -> ReceivedEvent | None:
     attachments = data.get("attachments")
     return ReceivedEvent(
         email_id=email_id,
-        sender=sender if isinstance(sender, str) and 0 < len(sender) <= SENDER_MAX_LENGTH else None,
+        sender=sender if isinstance(sender, str) else None,
         recipients=tuple(recipients[:RECIPIENTS_MAX]),
         received_at=_instant(data.get("created_at")),
         attachment_count=_count(attachments),

@@ -178,16 +178,19 @@ enable the webhook too, and check again.
 
 What to know when it runs:
 
+- **Which emails take answers:** every new reply written with the switch on. One sent before, and
+  its resend while the ticket has no newer reply, carries the plain mailbox: write a new reply.
 - **What is stored:** the text (10,000 characters at most; the mail it quotes and the signature are
   left out where they can be told), the sender's address as the mail claims it (nobody verified
   it), the time and how many files came with it. A mail of files where no text was found besides the
   quote, a photo sent alone, is stored with no text and its number of files. The whole mail, its
   files, and every mail the api drops are in Resend's mailbox.
-- **What is dropped:** a mail with no ticket's token, for a ticket whose writer deleted their
-  account, from a delivery system or marked as automatic, with no text and no file, too large to
-  read (over 2 MB of text), one Resend does not give (below), a second copy, or over a cap. Resend
-  gets a 200 for each, and the api logs `support_inbound_dropped` or `support_inbound_over_cap`
-  with Resend's email id and a reason. Nothing is ever sent back.
+- **What is dropped:** a mail with no ticket's token, or with the tokens of two tickets, for a
+  ticket whose writer deleted their account, from a delivery system, from our own address or from
+  no address at all, marked as automatic, with no text and no file, too large to read (over 2 MB of
+  text), one Resend does not give (below), a second copy, or over a cap. Resend gets a 200 for
+  each, and the api logs `support_inbound_dropped` or `support_inbound_over_cap` with Resend's
+  email id and a reason. Nothing is ever sent back.
 - **Caps** (optional variables, with their defaults): answers stored per ticket per rolling day,
   `SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY` (20), and for all tickets per rolling hour,
   `SUPPORT_INBOUND_HOURLY_CAP` (60). Mails read from Resend, stored or not,

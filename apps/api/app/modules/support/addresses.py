@@ -7,7 +7,6 @@ which is how a mailbox is given a tag. Nothing here logs."""
 
 import re
 from collections.abc import Iterable
-from email.utils import parseaddr
 from typing import Final
 
 from app.config import SUPPORT_REPLY_TOKEN_LENGTH
@@ -19,9 +18,8 @@ _TOKEN: Final = re.compile(rf"[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}")
 UNSAFE_CHARACTERS: Final = re.compile(
     "[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\u202a-\u202e\u2066-\u2069\ufeff]"
 )
-# The longest string looked at for an address: one is 254 characters at most (RFC 5321), a
-# display name comes on top.
-_ADDRESS_MAX: Final = 320
+# An address, whole: one "@", no space and no bracket.
+_ADDRESS: Final = re.compile(r"[^\s<>@]+@[^\s<>@]+")
 # A plus as it is written in an address, or in a link to one.
 _PLUS: Final = r"(?:\+|%2b)"
 # What may stand between two characters of an address that a mail app broke: a line break with the
@@ -55,18 +53,18 @@ def reply_tokens(recipients: Iterable[str], reply_to: str) -> set[str]:
 
 def address_of(value: str) -> str | None:
     """The address alone in `value` ("a@b.c" or "Name <a@b.c>"), as written; None without one.
-    A display name is dropped here and goes nowhere: it is a stranger's free text."""
-    if len(value) > _ADDRESS_MAX:
-        return None
-    address = clean_line(parseaddr(value)[1], max_chars=_ADDRESS_MAX)
-    return address if "@" in address and " " not in address else None
+    The display name, all that stands before the last "<", is dropped here and goes nowhere: it is
+    a stranger's free text, whatever it holds (a line break, a comma, another address)."""
+    line = clean_line(value, max_chars=len(value))
+    address = line.rpartition("<")[2].partition(">")[0].strip()
+    return address if _ADDRESS.fullmatch(address) else None
 
 
 def without_tokens(text: str, reply_to: str, token: str) -> str:
     """`text` without the reply tokens a mail app copies into it (a quoted mail's "To:" line):
     of any ticket, after SUPPORT_REPLY_TO's local part, which stays, whatever comes next (some
     apps show that part alone, as the name); and `token`, the ticket's own, wherever it is and
-    however it is broken. Letter case is ignored."""
+    however `_BROKEN` breaks it. Letter case is ignored."""
     local = _PLUS.join(re.escape(part) for part in reply_to.rpartition("@")[0].split("+"))
     text = re.sub(
         rf"({local}){_PLUS}[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}(?![0-9a-f])",
@@ -74,7 +72,9 @@ def without_tokens(text: str, reply_to: str, token: str) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    return re.sub(_BROKEN.join(token), "", text, flags=re.IGNORECASE)
+    own = re.compile(_BROKEN.join(token), re.IGNORECASE)
+    # Again, with a mark in its place: one typed around another closed up when that one went.
+    return own.sub("\ufffd", own.sub("", text))
 
 
 def clean_line(value: str, *, max_chars: int) -> str:

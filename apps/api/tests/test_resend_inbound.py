@@ -157,8 +157,15 @@ def test_what_the_event_lacks_is_read_as_missing_not_refused() -> None:
     assert (bare.sender, bare.recipients, bare.attachment_count) == (None, (), 0)
 
 
-@pytest.mark.parametrize("sender", ["", "x" * 321, 7, ["a@b.co"]])
-def test_a_sender_that_is_not_a_short_string_is_no_sender(sender: object) -> None:
+def test_a_sender_is_taken_whole_whatever_its_name_holds() -> None:
+    sender = '"' + "A" * 5_000 + '\r\nBcc: x@y.z" <a@b.co>'
+    received = parse_event(event(**{"from": sender}))
+    assert received is not None
+    assert received.sender == sender
+
+
+@pytest.mark.parametrize("sender", [None, 7, ["a@b.co"], {"email": "a@b.co"}])
+def test_a_sender_that_is_not_a_string_is_no_sender(sender: object) -> None:
     received = parse_event(event(**{"from": sender}))
     assert received is not None
     assert received.sender is None

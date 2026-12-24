@@ -8,7 +8,7 @@ the id is the same when a delivery is sent again. Written with `hmac` and `hashl
 test suite checks it against the vector on that page.
 
 A pure module (no settings, no I/O): `app.config` checks a configured secret's shape with
-`signing_key`, and `app.integrations.resend_inbound` verifies a delivery with `verify_signature`.
+`signing_key`, and `app.modules.support.inbound` verifies a delivery with `verify_signature`.
 The errors carry nothing about the request.
 """
 

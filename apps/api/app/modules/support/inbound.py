@@ -20,8 +20,8 @@ receives the person's answer and tells the api with a signed `email.received` we
      files where no text of the person's was found (a photo sent alone, above the quote of our
      mail) is stored with no text and its number of files;
   6. the write, in one transaction: the ticket's row locked, the token compared again under the
-     lock, the duplicate and both caps checked again (exact now), the answer inserted, the
-     ticket back to open, one audit row with no actor and no text.
+     lock, the duplicate and the ticket's cap checked again and the hourly cap checked (exact
+     now), the answer inserted, the ticket back to open, one audit row with no actor and no text.
 - THE ANSWER to the provider: 200 for a stored mail AND for every mail that is dropped (one
   body: it never tells what happened to a mail, or whether a token exists); 401 for a signature
   that does not hold, 400 for a signed body that is not an event; 503 only when a later

@@ -15,8 +15,9 @@ sentence taken out is an answer nobody reads. So:
 - the FIRST mail quoted decides, and goes only when it is one of THIS thread: ours, or the
   person's to the ticket's own address, token and all. Its author's address says whose it is, our
   name only when no address is shown (anyone can write our name, or our address as a name). A
-  mail the person passes on, an exchange with a third person, a list with "From: 12 Main St" stay
-  whole, with the signature at their end;
+  mail the person passes on stays, to its end. So does an exchange with a third person, and with
+  it, when no ">" marks where it ends, the signature under it: it may be that person's. A list
+  with "From: 12 Main St" is no mail;
 - a quote with lines marked with ">" goes only when nothing was written under it or between its
   lines. One with none (Outlook, Yahoo) runs to the end of the mail. Either stays when the words
   above it say that the answer is below, or in another color;
@@ -38,6 +39,7 @@ import re
 import string
 import unicodedata
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import Final
 
 from app.modules.support.addresses import UNSAFE_CHARACTERS, without_tokens
@@ -47,7 +49,7 @@ from app.modules.support.addresses import UNSAFE_CHARACTERS, without_tokens
 PARSE_INPUT_MAX: Final = 200_000
 # The elements of an HTML part that are walked: far above a real mail's few thousand.
 MARKUP_STEPS_MAX: Final = 50_000
-# The characters of a line that are compared with a mark: longer, it is text.
+# The characters of a line that are compared with a mark; `_mark` says when there are more.
 _MARK_LINE_MAX: Final = 400
 
 _BLANK_LINES: Final = re.compile(r"\n{3,}")
@@ -57,10 +59,13 @@ _LINE_BREAKS: Final = re.compile("\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
 # What a mail app writes in the text part in a picture's place: Gmail "[image: IMG_2034.png]" (the
 # name may hold brackets of its own, and a long one is broken over two or three lines), Outlook
 # "[cid:image001.png@01DB]", Apple U+FFFC. Outlook also writes the name alone, "[IMG_2034.png]",
-# and Apple Mail "<IMG_2034.jpeg>" where a quoted mail had a file: a person may type both in a
+# and Apple Mail "<lease.pdf>" where a quoted mail had a file: a person may type both in a
 # sentence, so they are a mail app's only on a line with nothing else but a quote's marks.
 _FILE_NAME: Final = r"(?:[^\[\]\n]|\[[^\[\]\n]{0,40}\])"
-_FILE_TYPE: Final = r"\.(?:jpe?g|png|gif|heic|webp|pdf|mov|mp4)"
+_FILE_TYPE: Final = (
+    r"\.(?:jpe?g|png|gif|hei[cf]|webp|tiff?|bmp|mov|mp4|m4[av]|3gp|webm|avi|mp3|wav|aac|ogg"
+    r"|pdf|docx?|xlsx?|pptx?|odt|rtf|txt|csv|pages|numbers|zip|eml|vcf|ics)"
+)
 _PICTURE: Final = re.compile(
     rf"\ufffc|\[(?:image|cid):{_FILE_NAME}{{0,300}}(?:\n{_FILE_NAME}{{1,300}}){{0,2}}\]"
     r"|^([> \t]*)(?:(?:"
@@ -80,7 +85,12 @@ _ATTRIBUTION_ENDS: Final = (
     "a écrit :",
     "a écrit:",
 )
+_ATTRIBUTION_LINES: Final = 5  # the most it is broken into
 _TIME: Final = re.compile(r"\d ?[:h] ?\d\d")
+# Its author's address, in brackets at the end (the last one may be lost with a quote's marks).
+_IN_BRACKETS: Final = re.compile(r"[<(][^<>()@]*@[^<>()]*[>)]?$")
+# How its date ends, right before a name: "..., ", "10:00 ", "10:00 a. m. ".
+_DATE_END: Final = re.compile(r"(?:[,\d]|[ap]\.? ?m\.?)$")
 _ORIGINAL_MESSAGE: Final = ("original message", "mensaje original", "mensagem original")
 # The header of a quoted mail: "From: ..." then "Sent: ..." and "To: ..." or "Subject: ...".
 _HEADER_FROM: Final = ("from:", "de:", "de :")
@@ -96,10 +106,14 @@ _HEADER_WHEN: Final = (
     "fecha:",
     "data:",
     "envoyé :",
+    "envoyé:",
 )
-_HEADER_TO: Final = ("to:", "para:", "à :")
-_HEADER_SUBJECT: Final = ("subject:", "asunto:", "assunto:", "objet :")
+_HEADER_TO: Final = ("to:", "para:", "à :", "à:")
+_HEADER_SUBJECT: Final = ("subject:", "asunto:", "assunto:", "objet :", "objet:")
 _HEADER_LINES: Final = 5
+# How any line of a header starts ("Cc:", "Enviado el:", "Reply-To:"). One that does not is the
+# rest of the line above it, a long one that the app broke ("From: Ana Lima", "[mailto:a@b.c]").
+_HEADER_LINE: Final = re.compile(r"(?!mailto:)[a-zà-ÿ-]+(?: [a-zà-ÿ]{1,2})? ?:")
 # A field of a header written on one line.
 _HEADER_FIELD: Final = re.compile(
     r"(?<![a-z])(?:from|de|sent|date|enviado|fecha|data|to|para|subject|asunto|assunto) ?:"
@@ -113,6 +127,8 @@ _FORWARDED: Final = (
     "mensagem encaminhada",
     "início da mensagem encaminhada",
     "message transféré",
+    "début du message transféré",
+    "début du message réexpédié",
 )
 # What says, above a quote, that the answer is inside it.
 _COLORS: Final = "red|blue|green|yellow|orange|purple|bold|caps|capitals"
@@ -121,10 +137,12 @@ _COLORS_ES_PT: Final = (
     "|amarel[ao]s?|laranja|roxo|negrito"
 )
 _BELOW: Final = re.compile(
-    r"\b(?:below|underneath|in[- ]?line|between the lines|capital letters|abajo|debajo"
-    r"|a continuaci[oó]n|entre l[ií]neas|may[uú]sculas|abaixo|a seguir|entre as linhas"
-    rf"|mai[uú]sculas|caixa alta|in (?:{_COLORS})"
-    rf"|(?:en|em|color|cor|letras?) (?:{_COLORS_ES_PT}))\b",
+    r"\b(?:below|beneath|underneath|in[- ]?line|between the lines|capital letters|upper ?case"
+    r"|abajo|debajo|a continuaci[oó]n|entre l[ií]neas|abaixo|embaixo|a seguir|entre as linhas"
+    r"|may[uú]sculas?|mai[uú]sculas?|caixa alta|ci-dessous|majuscules?"
+    rf"|in (?:all |dark |light |bright )?(?:{_COLORS})|(?:another|other|different) colou?r"
+    rf"|(?:en|em|color|cor|letras?) (?:{_COLORS_ES_PT})|en (?:rouge|bleu|vert)"
+    r"|(?:otro|distinto|diferente|outra) (?:color|cor)|(?:color|cor) (?:distint[oa]|diferente))\b",
     re.IGNORECASE,
 )
 # The signature delimiter (RFC 3676). Without its space, "--" is a line a person draws.
@@ -163,6 +181,8 @@ class _Opening:
     length: int  # in lines
     author: str = field(repr=False)
     to: str | None = field(repr=False)  # None when it has no place for it ("On ..., ... wrote:")
+    # False for a line that a person may have typed: enough for a mail to stay, not for it to go.
+    sure: bool = True
 
 
 @dataclass(frozen=True)
@@ -185,8 +205,9 @@ class Thread:
         if self.name is None:
             return False
         name = opening.author.strip("\"' ")
-        if opening.to is None:
-            return name.endswith(self.name)  # after the date
+        if opening.to is None:  # the name comes right after the date, and is ours alone
+            date = name.removesuffix(self.name).rstrip("\"' ")
+            return name.endswith(self.name) and _DATE_END.search(date) is not None
         return name == self.name and opening.to != ""
 
 
@@ -210,9 +231,11 @@ def message_text(
     own = _without_tokens("\n".join(_own_lines(whole.split("\n"), thread)), thread)
     has_own = _has_words(own)
     kept = own if has_own else _without_tokens(whole, thread)
-    if not _has_words(kept):
+    first = next((number for number, char in enumerate(kept) if _shows(char)), None)
+    if first is None:
         return None
-    kept = _BLANK_LINES.sub("\n\n", kept).strip()
+    # From the first character that shows: what is cut to a length must not be a blank.
+    kept = _BLANK_LINES.sub("\n\n", kept[first:]).rstrip()
     return MessageText(body=kept[:max_chars].rstrip(), truncated=len(kept) > max_chars, own=has_own)
 
 
@@ -226,23 +249,25 @@ def _clean(text: str) -> str:
 
 
 def _has_words(text: str) -> bool:
-    """Whether anything in `text` shows: a character that is not a space, a control or a format
-    mark (a zero-width space is none of the first two and still shows nothing). One that this
-    Python's Unicode does not know yet, a new emoji, shows."""
-    return any(
-        not char.isspace() and unicodedata.category(char) not in ("Cc", "Cf", "Cs") for char in text
-    )
+    return any(map(_shows, text))
+
+
+def _shows(char: str) -> bool:
+    """Whether a reader sees `char`: it is not a space, a control or a format mark (a zero-width
+    space is none of the first two and still shows nothing). One that this Python's Unicode does
+    not know yet, a new emoji, shows."""
+    return not char.isspace() and unicodedata.category(char) not in ("Cc", "Cf", "Cs")
 
 
 def _own_lines(lines: list[str], thread: Thread) -> list[str]:
     """`lines` without the quoted mail, the signature (under the quote or above it) and the line
     a phone adds."""
-    first = _first_mail(lines)
+    first = _first_mail(lines, thread)
     if first is not None:
         index, opening = first
         if opening is not None and _goes(lines, index, opening, thread):
             lines = _trimmed(lines[:index], _RULE)
-        elif not any(map(_is_quoted, lines)):
+        elif opening is None or not _quoted_next(lines, index + opening.length):
             return _trimmed(lines)  # what ends the mail that stays may be its own author's
     return _without_ending(lines)
 
@@ -280,14 +305,15 @@ def _is_device_line(line: str) -> bool:
     return len(line) <= _MARK_LINE_MAX and _DEVICE_LINE.fullmatch(_mark(line)) is not None
 
 
-def _first_mail(lines: list[str]) -> tuple[int, _Opening | None] | None:
+def _first_mail(lines: list[str], thread: Thread) -> tuple[int, _Opening | None] | None:
     """Where the first mail in `lines` starts, with its opening: None for one that is passed on,
-    whoever wrote it. None alone when there is no mail in them."""
+    whoever wrote it. None alone when there is no mail in them. A line that may be the person's
+    own sentence about a mail of the thread is passed over."""
     for index, line in enumerate(lines):
         if _mark(line).lstrip("-_ ").startswith(_FORWARDED):
             return index, None
         opening = _opening(lines, index)
-        if opening is not None:
+        if opening is not None and (opening.sure or not thread.holds(opening)):
             return index, opening
     return None
 
@@ -314,25 +340,25 @@ def _opening(lines: list[str], index: int) -> _Opening | None:
 
 
 def _attribution(lines: list[str], index: int) -> _Opening | None:
-    """ "On <date>, <author> wrote:", which a mail app breaks in two when it is long. A person
-    writes sentences like it: this one is a mail app's, for a marked line comes next, or it says
-    the time and the author's address stands in brackets right before the verb."""
+    """ "On <date>, <author> wrote:", which a mail app breaks over a few lines when it is long. A
+    person writes sentences like it: this one is a mail app's when a marked line comes next, or
+    when it says the time and the author's address stands in brackets right before the verb. With
+    that address and no time it is not `sure`; broken in three or more, it must have it."""
     said, length = _mark(lines[index]), 1
     if not _starts_attribution(said):
         return None
-    if not said.endswith(_ATTRIBUTION_ENDS):
-        under = "".join(_mark(line) for line in lines[index + 1 : index + 2])
-        if _starts_attribution(under):
-            return None  # a whole one, right under a sentence ("On Monday 21 works for me.")
-        said, length = f"{said} {under}", 2
-    verb = next((end for end in _ATTRIBUTION_ENDS if said.endswith(end)), None)
-    if verb is None:
+    while not said.endswith(_ATTRIBUTION_ENDS):
+        under = "".join(lines[index + length : index + length + 1])
+        if length == _ATTRIBUTION_LINES or not under.strip() or _starts_attribution(_mark(under)):
+            return None  # a sentence ("On Monday 21 works for me."), maybe right above a whole one
+        said, length = f"{said} {_mark(under)}", length + 1
+    author = said.removesuffix(next(end for end in _ATTRIBUTION_ENDS if said.endswith(end)))
+    author = author.rstrip(", ")
+    in_brackets = _IN_BRACKETS.search(author) is not None
+    marked = _quoted_next(lines, index + length)
+    if not in_brackets and (length > 2 or not marked):
         return None
-    author = said.removesuffix(verb).rstrip(", ")
-    in_brackets = author.endswith((">", ")")) and bool(_addresses(author))
-    if not (in_brackets and _TIME.search(author)) and not _quoted_next(lines, index + length):
-        return None
-    return _Opening(length, author, to=None)
+    return _Opening(length, author, to=None, sure=marked or _TIME.search(author) is not None)
 
 
 def _starts_attribution(mark: str) -> bool:
@@ -364,9 +390,13 @@ def _header(lines: list[str], index: int) -> _Opening | None:
 
 
 def _field(fields: list[str], names: tuple[str, ...]) -> str | None:
-    """What the first of `fields` that starts with one of `names` says."""
-    found = next((line for line in fields if line.startswith(names)), None)
-    return None if found is None else found.partition(":")[2].strip()
+    """What the first of `fields` that starts with one of `names` says, with the rest of it on the
+    lines under it: a name alone would hide the address that an app put on the next line."""
+    start = next((number for number, line in enumerate(fields) if line.startswith(names)), None)
+    if start is None:
+        return None
+    rest = takewhile(lambda line: line and not _HEADER_LINE.match(line), fields[start + 1 :])
+    return " ".join([fields[start].partition(":")[2], *rest]).strip()
 
 
 def _addresses(said: str) -> set[str]:
@@ -398,8 +428,10 @@ def _says_below(lines: list[str]) -> bool:
 
 def _mark(line: str) -> str:
     """The start of the line as the marks are compared with it: without a quote's ">" and the
-    stars of bold text, its spaces (a no-break one too) made single, in lower case."""
-    return " ".join(line[:_MARK_LINE_MAX].lstrip("> \t").replace("*", "").split()).lower()
+    stars of bold text, its spaces (a no-break one too) made single, in lower case. When the line
+    goes on, an "@" at the end: what is not read may be an address, and nobody's name is alone."""
+    read = " ".join(line[:_MARK_LINE_MAX].lstrip("> \t").replace("*", "").split()).lower()
+    return read if len(line) <= _MARK_LINE_MAX else f"{read} @"
 
 
 # The elements whose content is not text a person wrote. (Not `head`: its end tag is optional.)
