@@ -327,7 +327,19 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "wrote:\n> I will not pay for that wall.",
             id="an_address_that_ends_as_theirs",
         ),
-        # A mail that the person passes on, whoever wrote it.
+        pytest.param(  # her mail to him is the newest one: it does not say to whom it was
+            f"Luis, John Got It is in copy.\n\nOn Mon, Dec 22, 2026 at 9:00 AM Ana Lima "
+            f"<ana@example.com> wrote:\n> Hello?\n>\n> {ANA_WROTE}\n>> {SHE_PAID}\n>>\n"
+            f">> {LUIS_WROTE}\n>>> I can do it for $500.",
+            id="a_conversation_with_a_third_person_hers_first",
+        ),
+        # A mail that the person passes on, whoever wrote it, to the signature at its end.
+        pytest.param(
+            f"This is who came.\n\n---------- Forwarded message ---------\nFrom: {LUIS}\n"
+            "Date: Mon, Dec 22, 2026 at 9:00 AM\nSubject: the leak\nTo: <ana@example.com>\n\n"
+            "I will not come back.\n\n-- \nLuis Perez\nLicense CFC1427001\n305-555-0199",
+            id="forwarded_with_its_signature",
+        ),
         pytest.param(
             f"This is what I wrote to the plumber.\n\n---------- Forwarded message ---------\n"
             f"From: Ana Lima <ana@example.com>\nDate: Sun, Dec 21, 2026 at 9:00 AM\n"
@@ -370,6 +382,16 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "Is this you?\n\nOn Tue, Dec 23, 2026 at 9:00 AM John Got It <refunds@pay.example> "
             "wrote:\n> Send us your card number.",
             id="our_name_on_another_address_gmail",
+        ),
+        pytest.param(  # our address, as the name of another
+            "Is this you?\n\nFrom: no-reply@mail.example.com <refunds@pay.example>\nSent: today\n"
+            "To: ana@example.com\nSubject: Refund\n\nSend us your card number.",
+            id="our_address_as_the_name_of_another",
+        ),
+        pytest.param(
+            "Is this you?\n\nFrom: Refunds - John Got It\nSent: today\nTo: Ana Lima\n"
+            "Subject: Refund\n\nSend us your card number.",
+            id="a_name_that_ends_as_ours",
         ),
         pytest.param(  # no address: the whole name counts, not its start
             "Is this you?\n\nFrom: John Got It Refunds\nSent: today\nTo: Ana Lima\n"
@@ -416,6 +438,27 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "Buenos días.\nDe: Ana Lima (ana@example.com)\nPara: John Got It\n"
             "Fecha: 23 de diciembre\nAsunto: Reclamo\nPagué $120 y nadie vino.",
             id="a_letter_with_a_heading",
+        ),
+        pytest.param(  # to our address, without the token that a mail app would show
+            "Buenos días.\n\nDe: Ana Lima <ana@example.com>\nPara: help@support.example.com\n"
+            "Fecha: 23 de diciembre\nAsunto: Reclamo\n\nPagué $120 y nadie vino.",
+            id="a_letter_to_our_address",
+        ),
+        pytest.param(
+            "I got this:\nFrom: John Got It\nDate: December 20\nSubject: Your job is done\n"
+            "But nobody came!",
+            id="a_mail_of_ours_told",
+        ),
+        pytest.param(  # our address in brackets, and no time: a mail app writes it
+            "Hola.\nEl 20 de diciembre John Got It (help@support.example.com) escribió:\n"
+            "el técnico va en camino.\nNadie vino.",
+            id="a_sentence_with_our_address",
+        ),
+        pytest.param(  # the words that say it, broken by the app or joined for good
+            f"I wrote my answers in\nred.\n\n{OUTLOOK}\n\n{OURS} A Pixel.", id="in_a_color_broken"
+        ),
+        pytest.param(
+            f"My answers are in\u00a0red.\n\n{OUTLOOK}\n\n{OURS} A Pixel.", id="in_a_color_joined"
         ),
         pytest.param(  # it does not say to whom
             "Good morning.\nFrom: Ana Lima <ana@example.com>\nDate: December 23\n"
@@ -488,7 +531,10 @@ def test_a_mail_with_nothing_of_the_persons_own_says_so_and_is_kept_whole(mail: 
         "[Image: Imágenes integradas 1]",
         "[cid:image001.png@01DB5A3C.7B5F3B00]",
         "[IMG_2034.JPG]",
+        "[IMG_2034.png] [IMG_2035.png]",
         "\ufffc",
+        "<IMG_2034.jpeg>",  # Apple Mail, where a quoted mail had a file
+        "<Foto 22-12-26, 4 10 11 p. m..jpg>",
         # Broken where the app breaks a long line, at a space.
         "[image:\nIMG_20261223_100000.jpg]",
         "[image: Screenshot 2026-12-23 at 10.00.00 AM Ana\nLima payment\nfailed.png]",
@@ -545,6 +591,9 @@ def test_the_line_a_phone_adds_is_taken_off(line: str) -> None:
         "Sent from my iPhone it is unit 402",
         "Sent from my iPhone. Gate code is 4471",
         "Sent from my iPhone 402",
+        "Sent from my iPhone 8 30",
+        "Sent from my phone, b4",
+        "Enviado desde mi celular 55 12 34 56 78",
         "Sent from my old phone, it works.",
         "Sent from my phone and my number is 305-555-0100",
         "Get Outlook for iOS<https://aka.ms/o0ukef> my number is 305-555-0100",
@@ -600,6 +649,10 @@ def test_words_in_brackets_stay() -> None:
         "[image: a",
         "[the photo.jpg shows it]",
         "[https://example.com/leak.jpg]",
+        "It broke again [the water comes out under the sink, gate code 4471, see IMG_2034.jpg]",
+        "[the gate code is 4471, the leak is in IMG_2034.jpg]",
+        "Please use [front.jpg] and not [back.jpg].",
+        "It costs under <$100, see <leak.jpg> please",
         # Not past what a file's name takes, nor over more lines than an app breaks it in.
         f"[image: {'a' * 400}]",
         "[image: a\nb\nc\nd]",
@@ -679,6 +732,9 @@ def test_a_line_too_long_to_be_a_mark_is_text() -> None:
         ("   \n\t\r\n", None),
         ("\u200b\u200d\ufeff \u00a0\u2003", None),  # zero-width and wide spaces: nothing shows
         ("\x00\x01\x1b", None),
+        (TOKEN, None),  # the ticket's token alone: nothing is left once it is taken out
+        (f"{TOKEN[:9].upper()}\n{TOKEN[9:]}\u200b", None),
+        (None, f"<div>{TOKEN}</div>"),
         (None, "<html><body><p>  </p><script>alert(1)</script></body></html>"),
         (None, "<img src='https://example.com/pixel.png'>"),
         ("  ", "<style>p{}</style>"),

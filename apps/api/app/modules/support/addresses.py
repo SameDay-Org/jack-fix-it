@@ -25,8 +25,8 @@ _ADDRESS_MAX: Final = 320
 # A plus as it is written in an address, or in a link to one.
 _PLUS: Final = r"(?:\+|%2b)"
 # What may stand between two characters of an address that a mail app broke: a line break with the
-# marks of a quote, a soft break of quoted-printable, a hyphen or a space that does not show.
-_BROKEN: Final = "[\\s>=\u00ad\u200b-\u200d\u2060]*"
+# marks of a quote, a soft break of quoted-printable, or a character that does not show.
+_BROKEN: Final = "[\\s>=\u00ad\u200b-\u200f\u2060]*"
 
 
 def reply_address(reply_to: str, token: str) -> str:

@@ -13,16 +13,18 @@ the quote of our mail, or with the line a phone adds. What a mail app writes in 
 TAKING THE QUOTE OFF is best effort, and errs on keeping it: a quote left in is noise, a person's
 sentence taken out is an answer nobody reads. So:
 - the FIRST mail quoted decides, and goes only when it is one of THIS thread: ours, or the
-  person's to us. Its author's address says which, our name only when no address is shown (anyone
-  can write our name). A mail the person forwards, a third person's with the person's own inside
-  it, a list with "From: 12 Main St" stay whole;
+  person's to the ticket's own address, token and all. Its author's address says whose it is, our
+  name only when no address is shown (anyone can write our name, or our address as a name). A
+  mail the person passes on, an exchange with a third person, a list with "From: 12 Main St" stay
+  whole, with the signature at their end;
 - a quote with lines marked with ">" goes only when nothing was written under it or between its
   lines. One with none (Outlook, Yahoo) runs to the end of the mail. Either stays when the words
   above it say that the answer is below, or in another color;
 - when nothing is left, the whole text stays.
 What no rule can tell: an answer typed inside a quote that is not marked, with nothing above it
 that says so; words typed under the signature; a mail of ours that Outlook forwards, which looks
-like the quote of a reply. The whole mail is in the support mailbox.
+like the quote of a reply; the person's own mail to somebody else in the form that does not say to
+whom ("On ..., Ana wrote:"), alone. The whole mail is in the support mailbox.
 
 A quoted header may hold the ticket's reply address: its token, a secret, is taken out.
 
@@ -54,18 +56,24 @@ _BLANK_LINES: Final = re.compile(r"\n{3,}")
 _LINE_BREAKS: Final = re.compile("\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
 # What a mail app writes in the text part in a picture's place: Gmail "[image: IMG_2034.png]" (the
 # name may hold brackets of its own, and a long one is broken over two or three lines), Outlook
-# "[cid:image001.png@01DB]" or "[IMG_2034.png]", Apple U+FFFC.
+# "[cid:image001.png@01DB]", Apple U+FFFC. Outlook also writes the name alone, "[IMG_2034.png]",
+# and Apple Mail "<IMG_2034.jpeg>" where a quoted mail had a file: a person may type both in a
+# sentence, so they are a mail app's only on a line with nothing else but a quote's marks.
 _FILE_NAME: Final = r"(?:[^\[\]\n]|\[[^\[\]\n]{0,40}\])"
+_FILE_TYPE: Final = r"\.(?:jpe?g|png|gif|heic|webp|pdf|mov|mp4)"
 _PICTURE: Final = re.compile(
     rf"\ufffc|\[(?:image|cid):{_FILE_NAME}{{0,300}}(?:\n{_FILE_NAME}{{1,300}}){{0,2}}\]"
-    r"|\[[^\[\]\n/]{1,200}\.(?:jpe?g|png|gif|heic|webp)\]",
-    re.IGNORECASE,
+    r"|^([> \t]*)(?:(?:"
+    rf"\[[^\[\]\n/:;,?!$]{{1,120}}{_FILE_TYPE}\]|<[^<>\n/@]{{1,200}}{_FILE_TYPE}>"
+    r")[ \t]*)+$",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 # "On Tue, 23 Dec 2026 at 10:00, Name <address> wrote:", as mail apps write it above a quote, in
 # English, Spanish, Portuguese and French.
 _ATTRIBUTION_STARTS: Final = ("on ", "el ", "em ", "le ")
 _ATTRIBUTION_ENDS: Final = ("wrote:", "escribió:", "escribio:", "escreveu:", "a écrit :", "écrit:")
+_TIME: Final = re.compile(r"\d ?[:h] ?\d\d")
 _ORIGINAL_MESSAGE: Final = ("original message", "mensaje original", "mensagem original")
 # The header of a quoted mail: "From: ..." then "Sent: ..." and "To: ..." or "Subject: ...".
 _HEADER_FROM: Final = ("from:", "de:", "de :")
@@ -118,17 +126,18 @@ _SIGNATURE_LINES_MAX: Final = 12
 # What the line that a mail app draws above a quote is made of ("________").
 _RULE: Final = "_-="
 # The line a phone or a mail app adds under an answer, whole: with a word more ("Sent from my
-# wife's phone, 305-555-0100", "Sent from my iPhone it is unit 402") it is the person's.
+# wife's phone, 305-555-0100", "Sent from my iPhone it is unit 402") it is the person's. One short
+# number may follow a device, as its model ("Galaxy S21").
 _PHONE: Final = (
     "iphone|ipad|ipod|mac|macbook|galaxy|samsung|android|pixel|google|motorola|moto|lg|huawei"
     "|xiaomi|redmi|oneplus|sony|xperia|nokia|blackberry|windows|verizon|t-mobile|at&t|cricket"
     "|claro|movistar|cell|phone|cellphone|smartphone|mobile|device|tablet|wireless|tel[eé]fono"
     r"|celular|m[oó]vil|dispositivo|aparelho|pro|max|plus|mini|ultra|note|edge|lte|[45]g"
-    r"|[a-z]{0,2}\d{1,2}|an|de|with k-9 mail"
+    "|an|de|with k-9 mail"
 )
 _DEVICE_LINE: Final = re.compile(
     "(?:(?:sent from my|sent via the|enviado desde mi|enviado do meu|envoyé de mon)"
-    rf"(?:,? (?:{_PHONE})){{1,9}}(?:\. please excuse my brevity)?\.?"
+    rf"(?:,? (?:{_PHONE})(?: [a-z]{{0,2}}\d{{1,2}})?){{1,9}}(?:\. please excuse my brevity)?\.?"
     "|(?:get|obtener|obter o|obtenha o) outlook (?:for|para) (?:ios|android)"
     "|(?:sent from|enviado desde|enviado do)"
     " (?:outlook|mail|correo|yahoo mail|aol|proton ?mail|samsung mobile)"
@@ -160,14 +169,18 @@ class Thread:
     token: str = field(repr=False)  # the ticket's
 
     def holds(self, opening: _Opening) -> bool:
-        """Whether the mail under `opening` is one of the thread: ours, or the person's to us."""
+        """Whether the mail under `opening` is one of the thread: ours, or the person's to the
+        ticket's address, which a mail app shows with its token and a typed heading does not."""
         authors = _addresses(opening.author)
-        if not authors:
-            return self.name is not None and opening.author.strip("\"' ").endswith(self.name)
-        if authors & self.ours:
-            return True
-        to_us = opening.to is None or not self.ours.isdisjoint(_addresses(opening.to))
-        return self.person in authors and to_us
+        if authors:  # every one of them: the name shown may be somebody else's address
+            to_us = opening.to is None or self.token in opening.to
+            return authors <= self.ours or (authors == {self.person} and to_us)
+        if self.name is None:
+            return False
+        name = opening.author.strip("\"' ")
+        if opening.to is None:
+            return name.endswith(self.name)  # after the date
+        return name == self.name and opening.to != ""
 
 
 @dataclass(frozen=True)
@@ -187,18 +200,22 @@ def message_text(
     whole = _clean(text or "")
     if not _has_words(whole):
         whole = _clean(html_to_text(html_body or ""))
-    if not _has_words(whole):
-        return None
-    whole = without_tokens(whole, thread.reply_to, thread.token)
-    own = "\n".join(_own_lines(whole.split("\n"), thread))
+    own = _without_tokens("\n".join(_own_lines(whole.split("\n"), thread)), thread)
     has_own = _has_words(own)
-    kept = _BLANK_LINES.sub("\n\n", own if has_own else whole).strip()
+    kept = own if has_own else _without_tokens(whole, thread)
+    if not _has_words(kept):
+        return None
+    kept = _BLANK_LINES.sub("\n\n", kept).strip()
     return MessageText(body=kept[:max_chars].rstrip(), truncated=len(kept) > max_chars, own=has_own)
+
+
+def _without_tokens(text: str, thread: Thread) -> str:
+    return without_tokens(text, thread.reply_to, thread.token)
 
 
 def _clean(text: str) -> str:
     text = _LINE_BREAKS.sub("\n", text[:PARSE_INPUT_MAX])
-    return _PICTURE.sub("", UNSAFE_CHARACTERS.sub("", text))
+    return _PICTURE.sub(r"\1", UNSAFE_CHARACTERS.sub("", text))
 
 
 def _has_words(text: str) -> bool:
@@ -213,9 +230,13 @@ def _has_words(text: str) -> bool:
 def _own_lines(lines: list[str], thread: Thread) -> list[str]:
     """`lines` without the quoted mail, the signature (under the quote or above it) and the line
     a phone adds."""
-    start = _quote_start(lines, thread)
-    if start < len(lines):
-        lines = _trimmed(lines[:start], _RULE)
+    first = _first_mail(lines)
+    if first is not None:
+        index, opening = first
+        if opening is not None and _goes(lines, index, opening, thread):
+            lines = _trimmed(lines[:index], _RULE)
+        elif not any(map(_is_quoted, lines)):
+            return _trimmed(lines)  # what ends the mail that stays may be its own author's
     return _without_ending(lines)
 
 
@@ -252,24 +273,32 @@ def _is_device_line(line: str) -> bool:
     return len(line) <= _MARK_LINE_MAX and _DEVICE_LINE.fullmatch(_mark(line)) is not None
 
 
-def _quote_start(lines: list[str], thread: Thread) -> int:
-    """The index of the line that opens a quoted mail of the thread; len(lines) when none does,
-    when the first mail in it is another one, or when the person's words are, or may be, inside
-    the quote."""
+def _first_mail(lines: list[str]) -> tuple[int, _Opening | None] | None:
+    """Where the first mail in `lines` starts, with its opening: None for one that is passed on,
+    whoever wrote it. None alone when there is no mail in them."""
     for index, line in enumerate(lines):
         if _mark(line).lstrip("-_ ").startswith(_FORWARDED):
-            break
+            return index, None
         opening = _opening(lines, index)
-        if opening is None:
-            continue
-        if not thread.holds(opening) or _says_below(lines[:index]):
-            break
-        # Marked anywhere: the person may have written right under the opening line.
-        marked = any(_is_quoted(quoted) for quoted in lines[index:])
-        if marked and _has_own_words(_without_ending(lines[index + opening.length :])):
-            break
-        return index
-    return len(lines)
+        if opening is not None:
+            return index, opening
+    return None
+
+
+def _goes(lines: list[str], index: int, opening: _Opening, thread: Thread) -> bool:
+    """Whether the mail that `opening` opens at `index` is taken off, with all that is under it:
+    it is of the thread, and none of the person's words are, or may be, inside it."""
+    if not thread.holds(opening) or _says_below(lines[:index]):
+        return False
+    under = lines[index + opening.length :]
+    # "On ..., Ana wrote:" does not say to whom. With a third person's mail inside, it was to them.
+    if opening.to is None and thread.person in _addresses(opening.author):
+        inside = (_opening(under, number) for number in range(len(under)))
+        if not all(mail is None or thread.holds(mail) for mail in inside):
+            return False
+    # Marked anywhere: the person may have written right under the opening line.
+    marked = any(map(_is_quoted, lines[index:]))
+    return not (marked and _has_own_words(_without_ending(under)))
 
 
 def _opening(lines: list[str], index: int) -> _Opening | None:
@@ -279,8 +308,8 @@ def _opening(lines: list[str], index: int) -> _Opening | None:
 
 def _attribution(lines: list[str], index: int) -> _Opening | None:
     """ "On <date>, <author> wrote:", which a mail app breaks in two when it is long. A person
-    writes sentences like it: this one is a mail app's, for a marked line comes next, or the
-    author's address stands in brackets right before the verb."""
+    writes sentences like it: this one is a mail app's, for a marked line comes next, or it says
+    the time and the author's address stands in brackets right before the verb."""
     said, length = _mark(lines[index]), 1
     if not _starts_attribution(said):
         return None
@@ -294,7 +323,7 @@ def _attribution(lines: list[str], index: int) -> _Opening | None:
         return None
     author = said.removesuffix(verb).rstrip(", ")
     in_brackets = author.endswith((">", ")")) and bool(_addresses(author))
-    if not in_brackets and not _quoted_next(lines, index + length):
+    if not (in_brackets and _TIME.search(author)) and not _quoted_next(lines, index + length):
         return None
     return _Opening(length, author, to=None)
 
@@ -356,7 +385,8 @@ def _has_own_words(lines: list[str]) -> bool:
 
 
 def _says_below(lines: list[str]) -> bool:
-    return _BELOW.search("\n".join(lines)) is not None
+    # On one line, its spaces made single: an app breaks "in red" in two, or joins it for good.
+    return _BELOW.search(" ".join(" ".join(lines).split())) is not None
 
 
 def _mark(line: str) -> str:
