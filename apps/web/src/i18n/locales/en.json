@@ -570,6 +570,7 @@
       "queue": "Queue",
       "pros": "Pros",
       "disputes": "Disputes",
+      "agents": "Agents",
       "kpis": "KPIs",
       "followups": "Follow-ups",
       "followupsDue": "{{count}} due today"
@@ -1585,6 +1586,125 @@
           "offline": "You're offline. Connect, then try again.",
           "unconfirmed": "We couldn't confirm the result. Check the dispute before trying again.",
           "unavailable": "Something went wrong. Check the dispute before trying again."
+        }
+      }
+    },
+    "agents": {
+      "title": "Agents",
+      "subtitle": "Who can sign in to the panel, and how.",
+      "loading": "Loading the team…",
+      "loadError": "We couldn't load the team. Try again in a moment.",
+      "retry": "Try again",
+      "empty": {
+        "title": "No agents yet",
+        "body": "Create the first one with New agent."
+      },
+      "columns": {
+        "person": "Name and email",
+        "email": "Email",
+        "role": "Role",
+        "status": "Status",
+        "password": "Password"
+      },
+      "you": "You",
+      "status": {
+        "active": "Active",
+        "off": "Deactivated"
+      },
+      "passwords": {
+        "temporary": "Temporary",
+        "temporary_expired": "Temporary expired",
+        "own": "Own password",
+        "invite_pending": "Invite pending",
+        "invite_expired": "Invite expired",
+        "none": "No password yet"
+      },
+      "manage": "Manage",
+      "mailbox": "Use a real mailbox of the agent or of the company. If the agent later forgets the password, the reset code is sent to this address.",
+      "password": {
+        "label": "Temporary password",
+        "show": "Show the temporary password",
+        "generate": "Generate",
+        "generated": "Generated. It is shown in the field.",
+        "copy": "Copy",
+        "copied": "Copied.",
+        "copyFailed": "We couldn't copy it. It is selected: copy it yourself."
+      },
+      "create": {
+        "open": "New agent",
+        "firstName": "First name",
+        "lastName": "Last name",
+        "emailHelp": "The agent logs in with this address. No email is sent now.",
+        "language": "Email language",
+        "languageHelp": "The panel opens in this language too.",
+        "submit": "Create agent",
+        "submitting": "Creating…",
+        "done": "Agent created",
+        "share": "Share it with the agent safely. They must choose their own password at the first login."
+      },
+      "handover": {
+        "copy": "Copy password",
+        "once": "The password is shown only now.",
+        "done": "Done"
+      },
+      "setPassword": {
+        "action": "Set a new temporary password",
+        "title": "New temporary password for {{name}}",
+        "effect": "{{name}} is signed out everywhere and must choose a new password at the next login.",
+        "staysDeactivated": "The account stays deactivated.",
+        "submit": "Set password",
+        "done": "{{name}} has a new temporary password",
+        "share": "Share it with the agent safely. They must choose their own password at the next login.",
+        "stillDeactivated": "{{name}} is still deactivated. When you are done here, reactivate the account so they can sign in."
+      },
+      "deactivate": {
+        "action": "Deactivate",
+        "title": "Deactivate {{name}}?",
+        "effect": "{{name}} is signed out everywhere and can't sign in until reactivated.",
+        "submit": "Yes, deactivate",
+        "done": "{{name}} is deactivated."
+      },
+      "reactivate": {
+        "action": "Reactivate",
+        "title": "Reactivate {{name}}?",
+        "effect": {
+          "own": "{{name}} can sign in again with the password from before, until you set a new temporary one. Their old sessions don't come back.",
+          "temporary": "{{name}} can sign in again with the last temporary password that was set. Their old sessions don't come back.",
+          "none": "{{name}} has no password that works: you'll need to set a temporary one."
+        },
+        "submit": "Yes, reactivate",
+        "done": "{{name}} is active again",
+        "now": {
+          "own": "They can sign in with the password from before. Set a new temporary password now, so the old one stops working.",
+          "temporary": "They can sign in with the last temporary password that was set. If that was before the account was deactivated, set a new one now.",
+          "none": "They have no password that works. Set a temporary password so they can sign in."
+        },
+        "later": "Not now"
+      },
+      "reason": {
+        "label": "Reason (optional)",
+        "hint": "Only kept in the audit log. The agent never sees it. Up to {{max}} characters."
+      },
+      "saving": "Saving…",
+      "cancel": "Cancel",
+      "errors": {
+        "first_name": "Enter the first name, in letters.",
+        "last_name": "Enter the last name, in letters.",
+        "email": "Enter an email like name@example.com.",
+        "temporary_password": "Type a temporary password or generate one.",
+        "email_taken": "This email already has an account.",
+        "too_short": "Use at least {{amount}} characters.",
+        "too_long": "Use up to {{amount}} characters.",
+        "not_accepted": "One of these fields wasn't accepted. Check them and try again.",
+        "forbidden": "Only an admin can do this.",
+        "not_found": "This person is no longer an agent. Nothing was changed.",
+        "already_inactive": "{{name}} was already deactivated.",
+        "already_active": "{{name}} was already active.",
+        "unavailable": "We couldn't save it. Try again in a moment.",
+        "unconfirmed": {
+          "create": "We couldn't confirm that the agent was created. Try again: if it was, you'll see that this email already has an account.",
+          "password": "We couldn't confirm that the password was set. Set it again.",
+          "status": "We couldn't confirm it. Try again: if it went through, you'll see it here."
         }
       }
     },

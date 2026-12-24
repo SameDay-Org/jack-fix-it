@@ -1,0 +1,339 @@
+// @vitest-environment jsdom
+import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
+import { act, Component, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => ({ refresh }),
+}));
+
+import {
+  type Act,
+  alerts,
+  buttonIn,
+  clipboard,
+  described,
+  escape,
+  find,
+  held,
+  KEYS,
+  ok,
+  press,
+  refusedWith,
+  type,
+  TYPED,
+  whereIs,
+} from "./agents-test-helpers";
+import type { AgentError, AgentField } from "./agents";
+import { CreateAgent } from "./create-agent";
+import { createText } from "./text";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const LOGIN = "ana.probe@example.com";
+const NEW: Record<AgentField, string> = {
+  first_name: "Ana",
+  last_name: "Pérez",
+  email: LOGIN,
+  temporary_password: TYPED,
+};
+const FIELDS = Object.keys(NEW) as AgentField[];
+
+const create = vi.fn() as Act<[form: FormData], { login: string }>;
+const caught = vi.fn<(error: unknown) => void>();
+class Boundary extends Component<{ children?: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  override componentDidCatch(error: unknown): void {
+    caught(error);
+  }
+  override render(): ReactNode {
+    return this.state.failed ? "another page" : this.props.children;
+  }
+}
+
+let host: HTMLDivElement;
+let root: Root;
+const tree = () =>
+  createElement(Boundary, null, createElement(CreateAgent, { create, text: createText(KEYS) }));
+
+beforeEach(async () => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root.render(tree()));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  for (const mock of [create, caught, refresh]) mock.mockReset();
+  vi.restoreAllMocks();
+});
+
+const opener = () => buttonIn(host, "create.open");
+const field = (name: AgentField) => find<HTMLInputElement>(host, `[name="${name}"]`);
+const submit = () => find<HTMLButtonElement>(host, '[type="submit"]');
+const sentencesOf = (name: AgentField) => described(field(name));
+async function fill(typed: Partial<Record<AgentField, string>> = NEW): Promise<void> {
+  await press(opener());
+  for (const name of FIELDS) if (typed[name] !== undefined) await type(field(name), typed[name]);
+}
+/** The form sent and the agent made, with their login and password on screen. */
+async function made(login = LOGIN): Promise<void> {
+  await fill();
+  create.mockResolvedValueOnce(ok({ login }));
+  await press(submit());
+}
+
+describe("the way to a new agent (#857)", () => {
+  it("is one button until it is pressed: the server's HTML has no form to send by itself", () => {
+    const html = renderToString(tree());
+    expect(html).toContain("create.open");
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("<input");
+    expect(host.querySelector("form")).toBeNull();
+  });
+
+  it("opens the form in the button's place, ready to type", async () => {
+    await press(opener());
+    expect(document.activeElement).toBe(field("first_name"));
+    expect([...host.querySelectorAll("button")].map((button) => button.textContent)).not.toContain(
+      "create.open",
+    );
+    expect(document.getElementById(find(host, "form").getAttribute("aria-labelledby")!)).toBe(
+      find(host, "h2"),
+    );
+    // Nothing is said to be wrong yet, nor announced.
+    expect(alerts(host)).toEqual([]);
+    expect(host.querySelectorAll("[aria-invalid]")).toHaveLength(0);
+  });
+
+  it("asks for a name, a login, a language and a password, each by its name", async () => {
+    await press(opener());
+    const labels = [...host.querySelectorAll("label")].map((label) => {
+      const control = document.getElementById(label.htmlFor) as HTMLInputElement;
+      return [label.textContent, control.name, control.type, control.required];
+    });
+    expect(labels).toEqual([
+      ["create.firstName", "first_name", "text", true],
+      ["create.lastName", "last_name", "text", true],
+      ["columns.email", "email", "email", true],
+      ["create.language", "locale", "select-one", false],
+      ["password.label", "temporary_password", "password", true],
+    ]);
+    // What the address is for, in the Foreman's order: the login first, then the Vault's sentence.
+    expect(sentencesOf("email")).toEqual(["create.emailHelp", "mailbox"]);
+    const language = find<HTMLSelectElement>(host, "select");
+    expect([...language.options].map(({ value, lang }) => [value, lang])).toEqual([
+      ["en", "en"],
+      ["es", "es"],
+    ]);
+    expect(described(language)).toEqual(["create.languageHelp"]);
+  });
+
+  it("asks the browser to keep no copy of what is shown, and to take the password for no one's", async () => {
+    await press(opener());
+    const form = find<HTMLFormElement>(host, "form");
+    // Shown, the password is a text field: without this Edge writes it to its profile, in clear.
+    expect(form.getAttribute("autocomplete")).toBe("off");
+    expect(field("temporary_password").autocomplete).toBe("new-password");
+    expect(form.getAttribute("method")).toBe("post");
+  });
+
+  it("is left by Cancel, with nothing sent and nothing kept", async () => {
+    await fill();
+    // A key that is pressed by mistake does not throw away a form half filled in.
+    await escape(field("email"));
+    expect(field("email").value).toBe(LOGIN);
+    await press(buttonIn(host, "cancel"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(document.activeElement).toBe(opener());
+    expect(create).not.toHaveBeenCalled();
+    expect(whereIs(TYPED, host)).toEqual([]);
+    await press(opener());
+    expect(FIELDS.map((name) => field(name).value)).toEqual(["", "", "", ""]);
+  });
+});
+
+describe("before anything is sent", () => {
+  it("names every field that is wrong at once, and reads out the first", async () => {
+    await press(opener());
+    await press(submit());
+    expect(create).not.toHaveBeenCalled();
+    expect(FIELDS.map((name) => sentencesOf(name)[0])).toEqual([
+      "errors.first_name",
+      "errors.last_name",
+      "errors.email",
+      "errors.temporary_password",
+    ]);
+    expect(FIELDS.map((name) => field(name).getAttribute("aria-invalid"))).toEqual(
+      FIELDS.map(() => "true"),
+    );
+    // What the address is for is still tied to it, after what is wrong with it.
+    expect(sentencesOf("email")).toEqual(["errors.email", "create.emailHelp", "mailbox"]);
+    // One at a time: the others are read when their field is reached.
+    expect(alerts(host)).toEqual(["errors.first_name"]);
+    expect(document.activeElement).toBe(field("first_name"));
+  });
+
+  it("goes to the first one that is wrong, and what is right stays", async () => {
+    await fill({ ...NEW, email: "ana.probe", temporary_password: "" });
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.email"]);
+    expect(document.activeElement).toBe(field("email"));
+    expect(field("first_name").hasAttribute("aria-invalid")).toBe(false);
+    expect(field("first_name").value).toBe("Ana");
+  });
+});
+
+describe("sending it", () => {
+  it("goes once, with what was typed, and says so while it is out", async () => {
+    await fill();
+    await press(buttonIn(host, "password.show"));
+    const answer = held(create);
+    await press(submit());
+    expect(submit().textContent).toBe("create.submitting");
+    expect(submit().getAttribute("aria-disabled")).toBe("true");
+    expect(submit().disabled).toBe(false);
+    // Hidden again as it leaves, and none of it can change under way.
+    expect(field("temporary_password").type).toBe("password");
+    expect(FIELDS.every((name) => field(name).readOnly)).toBe(true);
+
+    await press(submit());
+    await press(buttonIn(host, "cancel"));
+    await press(buttonIn(host, "password.generate"));
+    expect(field("temporary_password").value).toBe(TYPED);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(Object.fromEntries(create.mock.calls[0]![0])).toEqual({ ...NEW, locale: "en" });
+    await answer(ok({ login: LOGIN }));
+  });
+
+  it.each<[AgentError, number | null, string, AgentField | null]>([
+    ["email_taken", null, "errors.email_taken", "email"],
+    ["too_short", 14, "errors.too_short 14", "temporary_password"],
+    ["too_long", 128, "errors.too_long 128", "temporary_password"],
+    ["not_accepted", null, "errors.not_accepted", null],
+    ["forbidden", null, "errors.forbidden", null],
+    ["unavailable", null, "errors.unavailable", null],
+    ["unconfirmed", null, "errors.unconfirmed.create", null],
+  ])("%s: says so where it is, and keeps everything typed", async (error, amount, said, at) => {
+    await fill();
+    create.mockResolvedValueOnce(refusedWith(error, amount));
+    await press(submit());
+    expect(alerts(host)).toEqual([said]);
+    expect(FIELDS.filter((name) => field(name).hasAttribute("aria-invalid"))).toEqual(
+      at === null ? [] : [at],
+    );
+    if (at !== null) {
+      expect(document.activeElement).toBe(field(at));
+      expect(sentencesOf(at)[0]).toBe(said);
+    }
+    expect(Object.fromEntries(FIELDS.map((name) => [name, field(name).value]))).toEqual(NEW);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("a request that never came back may have made the agent, until the API answers another", async () => {
+    await fill();
+    create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
+    create.mockResolvedValueOnce(refusedWith("unavailable"));
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
+    // The way to know: the API says that the address has an account.
+    create.mockResolvedValueOnce(refusedWith("email_taken"));
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.email_taken"]);
+    expect(caught).not.toHaveBeenCalled();
+  });
+
+  it("a page older than the deploy that answers goes to the error screen", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await fill();
+    const unknown = new UnrecognizedActionError("Server Action was not found on the server.");
+    create.mockRejectedValueOnce(unknown);
+    await press(submit());
+    expect(caught.mock.calls).toEqual([[unknown]]);
+  });
+});
+
+describe("the agent is made", () => {
+  it("shows the login the API stored and the password once, and only Done takes them away", async () => {
+    await made("stored.probe@example.com");
+    expect(host.querySelector("form")).toBeNull();
+    expect(document.activeElement).toBe(find(host, "h2"));
+    expect(find(host, "h2").textContent).toBe("create.done");
+    expect(described(find(host, "h2"))).toEqual(["handover.oncecreate.share"]);
+    expect([...host.querySelectorAll("dt")].map((name) => name.textContent)).toEqual([
+      "columns.email",
+      "password.label",
+    ]);
+    expect([...host.querySelectorAll("dd")].map((value) => value.textContent)).toEqual([
+      "stored.probe@example.com",
+      TYPED,
+    ]);
+    await escape(find(host, "h2"));
+    expect(find(host, "code").textContent).toBe(TYPED);
+    // The list is asked for only once the password is off the page: see `actions.ts`.
+    expect(refresh).not.toHaveBeenCalled();
+
+    await press(buttonIn(host, "handover.done"));
+    expect(host.querySelector("section")).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(opener());
+  });
+
+  it("copies the password exactly, and says so without it", async () => {
+    const writeText = clipboard();
+    await made();
+    await press(buttonIn(host, "handover.copy"));
+    expect(writeText.mock.calls).toEqual([[TYPED]]);
+    expect(find(host, '[role="status"]').textContent).toBe("password.copied");
+  });
+});
+
+describe("where the password is", () => {
+  it("only in its field, then only in the one place to read it, and nowhere once Done is pressed", async () => {
+    const printed = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+    await fill();
+    expect(whereIs(TYPED, host)).toEqual(["fields"]);
+    await press(buttonIn(host, "password.show"));
+    expect(whereIs(TYPED, host)).toEqual(["fields"]);
+    create.mockResolvedValueOnce(ok({ login: LOGIN }));
+    await press(submit());
+    // On screen now, so React has it too: this look does find what is there.
+    expect(whereIs(TYPED, host)).toEqual(["markup", "react"]);
+
+    await press(buttonIn(host, "handover.done"));
+    expect(whereIs(TYPED, host)).toEqual([]);
+    for (const print of printed) expect(print).not.toHaveBeenCalled();
+  });
+
+  it("after a refusal, with the form and as long as the form", async () => {
+    await fill();
+    create.mockResolvedValueOnce(refusedWith("too_short", 14));
+    await press(submit());
+    // React keeps what a form was sent with while that form is there (`useFormStatus`).
+    expect(whereIs(TYPED, host)).toEqual(["fields", "react"]);
+    await press(buttonIn(host, "cancel"));
+    expect(whereIs(TYPED, host)).toEqual([]);
+  });
+
+  it("no longer in what was sent, which Next keeps, once the answer is in", async () => {
+    await fill();
+    const answer = held(create);
+    await press(submit());
+    const form = create.mock.calls[0]![0];
+    expect(form.get("temporary_password")).toBe(TYPED);
+    await answer(refusedWith("email_taken"));
+    expect(form.has("temporary_password")).toBe(false);
+    // What is still in the form can be sent again.
+    expect(field("temporary_password").value).toBe(TYPED);
+  });
+});

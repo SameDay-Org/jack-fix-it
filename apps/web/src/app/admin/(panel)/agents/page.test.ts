@@ -1,0 +1,243 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import en from "@/i18n/locales/en.json";
+import es from "@/i18n/locales/es.json";
+import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
+
+const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
+vi.mock("next/headers", () => ({
+  cookies: async () => jar.current,
+  headers: async () => new Headers(),
+}));
+vi.mock("next/navigation", async () => {
+  const { RedirectSignal: Signal } = await import("@/lib/test-helpers");
+  return {
+    redirect: (url: string) => {
+      throw new Signal(url);
+    },
+    notFound: () => {
+      throw new Error("not found");
+    },
+    useRouter: () => ({ refresh: () => undefined }),
+  };
+});
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+
+import { classesAt, layout } from "../loading-test-helpers";
+import { ACCESS_TOKEN, decoded, requestsTo, signIn } from "../support/support-test-helpers";
+import type { TeamMember } from "./agents";
+import AgentsLayout from "./layout";
+import AgentsLoading from "./loading";
+import AgentsPage from "./page";
+
+const TEAM_PATH = "/v1/admin/agents";
+const VIEWER = user("admin").id;
+const AT = "2026-12-01T10:00:00Z";
+const fetchMock = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  const cookies = new FakeCookieJar();
+  jar.current = cookies;
+  signIn(cookies);
+  vi.stubEnv("API_INTERNAL_URL", "http://api.test.invalid:8000");
+  vi.stubEnv("API_TIMEOUT_MS", "1000");
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  fetchMock.mockReset();
+});
+
+const member = (n: number, extra: Partial<TeamMember> = {}): TeamMember => ({
+  id: `3c1e0f3a-2222-4333-8444-00000000000${n}`,
+  first_name: `Name${n}`,
+  last_name: "Probe",
+  email: `name${n}.probe@example.com`,
+  role: "agent",
+  status: "active",
+  created_at: AT,
+  invite: null,
+  password_state: "own",
+  permissions: ["support_chat"],
+  ...extra,
+});
+const TEAM = [
+  member(1, { id: VIEWER, role: "admin" }),
+  member(2, { role: "admin" }),
+  member(3, { password_state: "temporary" }),
+  member(4, { status: "suspended", first_name: null, last_name: null }),
+];
+
+/** The API: who asks, and the team; null when it does not answer that. */
+function api(staff: TeamMember[] | null, role: "agent" | "admin" = "admin", locale = "en"): void {
+  fetchMock.mockImplementation(
+    routeFetch({
+      "/v1/auth/me": () => Response.json(user(role, { locale: locale as "en" | "es" })),
+      [TEAM_PATH]: () =>
+        staff === null
+          ? Response.json({ error: { code: "x" } }, { status: 503 })
+          : Response.json({ staff }),
+    }),
+  );
+}
+const page = async () => decoded(renderToStaticMarkup(await AgentsPage()));
+const loading = async () => decoded(renderToStaticMarkup(await AgentsLoading()));
+/** The words of each row, tags and hidden markup aside. */
+const rows = (html: string) =>
+  [...html.matchAll(/<li .*?<\/li>/gs)].map(([row]) =>
+    row
+      .replace(/<[^>]+>/g, "|")
+      .split("|")
+      .map((words) => words.trim())
+      .filter(Boolean)
+      .join(" | "),
+  );
+
+describe("the team's page (#857)", () => {
+  it.each([
+    [
+      "en",
+      en,
+      [
+        "Name1 Probe | You | Email: | name1.probe@example.com | Role | Admin | Status | Active | Password | Own password",
+        "Name2 Probe | Email: | name2.probe@example.com | Role | Admin | Status | Active | Password | Own password",
+        "Name3 Probe | Email: | name3.probe@example.com | Role | Agent | Status | Active | Password | Temporary | Manage | Name3 Probe",
+        "name4.probe@example.com | Email: | name4.probe@example.com | Role | Agent | Status | Deactivated | Password | Own password | Manage | name4.probe@example.com",
+      ],
+    ],
+    [
+      "es",
+      es,
+      [
+        "Name1 Probe | Tú | Correo electrónico: | name1.probe@example.com | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
+        "Name2 Probe | Correo electrónico: | name2.probe@example.com | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
+        "Name3 Probe | Correo electrónico: | name3.probe@example.com | Rol | Agente | Estado | Activa | Contraseña | Temporal | Gestionar | Name3 Probe",
+        "name4.probe@example.com | Correo electrónico: | name4.probe@example.com | Rol | Agente | Estado | Desactivada | Contraseña | Contraseña propia | Gestionar | name4.probe@example.com",
+      ],
+    ],
+  ] as const)("lists the team as the API orders it, in %s", async (locale, words, expected) => {
+    api(TEAM, "admin", locale);
+    const html = await page();
+    expect(rows(html)).toEqual(expected);
+    expect(html).toContain(`>${words.admin.agents.title}</h1>`);
+    expect(html).toContain(words.admin.agents.subtitle);
+    expect(html).toContain(`>${words.admin.agents.create.open}</button>`);
+    expect(html).not.toContain(words.admin.agents.empty.title);
+    expect(html).not.toContain(words.admin.agents.loadError);
+    // The table's header is for the eye: every row says its facts' names itself.
+    expect(html).toMatch(/<div aria-hidden="true" data-part="head"/);
+
+    const asked = requestsTo(fetchMock.mock.calls, TEAM_PATH);
+    expect(asked).toHaveLength(1);
+    expect(new Headers(asked[0]!.init?.headers).get("authorization")).toBe(
+      `Bearer ${ACCESS_TOKEN}`,
+    );
+  });
+
+  it("is no page to an agent, whichever way it is asked for, and the team is never read", async () => {
+    api(TEAM, "agent");
+    await expect(AgentsPage()).rejects.toThrow("not found");
+    await expect(AgentsLayout({ children: "the page" })).rejects.toThrow("not found");
+    expect(requestsTo(fetchMock.mock.calls, TEAM_PATH)).toHaveLength(0);
+  });
+
+  it("is an admin's: the segment lets them through", async () => {
+    api(TEAM);
+    const shown = await AgentsLayout({ children: createElement("p", null, "the page") });
+    expect(renderToStaticMarkup(createElement("div", null, shown))).toBe(
+      "<div><p>the page</p></div>",
+    );
+  });
+
+  it("asks someone who is not signed in to sign in", async () => {
+    api(TEAM);
+    jar.current = new FakeCookieJar();
+    await expect(AgentsPage()).rejects.toBeInstanceOf(RedirectSignal);
+    await expect(AgentsLayout({ children: null })).rejects.toBeInstanceOf(RedirectSignal);
+  });
+
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "says that the team could not be read, with a way to retry (%s)",
+    async (locale, { admin }) => {
+      api(null, "admin", locale);
+      const html = await page();
+      expect(html).toContain(admin.agents.loadError);
+      expect(html).toMatch(new RegExp(`<a href="/admin/agents"[^>]*>${admin.agents.retry}</a>`));
+      // A list that was not read is not an empty one, and an agent can still be made.
+      expect(html).not.toContain(admin.agents.empty.title);
+      expect(html).toContain(`>${admin.agents.create.open}</button>`);
+    },
+  );
+
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)("says what to do when there is no agent yet (%s)", async (locale, { admin }) => {
+    api(TEAM.slice(0, 2), "admin", locale);
+    const html = await page();
+    expect(html).toContain(admin.agents.empty.title);
+    expect(html).toContain(admin.agents.empty.body);
+    // It names the button by the button's own words.
+    expect(admin.agents.empty.body).toContain(admin.agents.create.open);
+    expect(rows(html)).toHaveLength(2);
+  });
+});
+
+describe("the words of the page", () => {
+  it.each([
+    [
+      en,
+      "The agent logs in with this address. No email is sent now.",
+      "Use a real mailbox of the agent or of the company. If the agent later forgets the password, the reset code is sent to this address.",
+    ],
+    [
+      es,
+      "El agente entra con este correo. Ahora no se envía ningún correo.",
+      "Usa un buzón real del agente o de la empresa. Si más adelante el agente olvida la contraseña, el código para restablecerla se enviará a este correo.",
+    ],
+  ])("say what the address is for, as it was agreed word for word", ({ admin }, help, mailbox) => {
+    expect(admin.agents.create.emailHelp).toBe(help);
+    expect(admin.agents.mailbox).toBe(mailbox);
+  });
+});
+
+describe("while the team is being read", () => {
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "the page's title is there, and a screen reader hears that it loads (%s)",
+    async (locale, { admin }) => {
+      api(TEAM, "admin", locale);
+      const html = await loading();
+      expect(html).toMatch(/<div aria-busy="true"/);
+      expect(html).toContain(`>${admin.agents.title}</h1>`);
+      expect(html).toContain(`<p role="status" class="sr-only">${admin.agents.loading}</p>`);
+      // Nothing to press, and its placeholders are not read out.
+      expect(html).not.toMatch(/<(a|button|input) /);
+      expect(html).toMatch(/<div aria-hidden="true" data-part="list"/);
+      // It asks the API who this is, and nothing else.
+      expect(requestsTo(fetchMock.mock.calls, TEAM_PATH)).toHaveLength(0);
+    },
+  );
+
+  it("is laid out as the page it turns into", async () => {
+    api(TEAM);
+    const [shown, waiting] = [await page(), await loading()];
+    const part = (name: string) => new RegExp(`<div [^>]*data-part="${name}"[^>]*>`);
+    for (const box of [/^<div[^>]*>/, part("list"), /<ul[^>]*>/, /<li[^>]*>/]) {
+      expect(layout(classesAt(waiting, box)), String(box)).toEqual(layout(classesAt(shown, box)));
+    }
+    for (const name of ["head", "facts", "manage"]) {
+      expect(layout(classesAt(waiting, part(name))), name).toEqual(
+        layout(classesAt(shown, part(name))),
+      );
+    }
+  });
+});
