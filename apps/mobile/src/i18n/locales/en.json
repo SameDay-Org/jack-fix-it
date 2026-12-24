@@ -836,8 +836,9 @@
         "body": "Please try again in a moment."
       },
       "walletUnknown": {
-        "title": "We couldn't check your saved cards",
-        "body": "No charge was made. Please try again."
+        "title": "We couldn't load your cards",
+        "body": "Please try again.",
+        "retry": "Try again"
       },
       "cardUnavailable": {
         "title": "We couldn't open the card form",
