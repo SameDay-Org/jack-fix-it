@@ -622,7 +622,9 @@ export interface paths {
          *     change: a quote already made keeps the rate it was created with. Each role has its own
          *     range, and an agent changes or clears only an override inside theirs. The same value again
          *     changes nothing. Each change is recorded in the audit log with the staff member, the old
-         *     and the new rate and the reason. The pro is not told.
+         *     and the new rate and the reason. Nobody is notified, and no answer to the pro says that
+         *     staff changed their fee: a quote sent with the rate they were shown before is refused with
+         *     the new one (409 `fee_rate_changed`).
          */
         post: operations["staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post"];
         delete?: never;
@@ -733,7 +735,9 @@ export interface paths {
          * @description A fixed-price quote: the price in cents, what it includes, optionally how the pro will
          *     do the job, the estimated duration and a proposed start. It expires after the platform's
          *     quote lifetime. The first quote on a request makes it Quote Ready for the customer. The
-         *     response shows the pro what they will receive: the price minus the platform's fee.
+         *     response shows the pro what they will receive: the price minus the platform's fee. Send the
+         *     rate the form showed them (`fee_rate_bps`), so a fee that changed meanwhile is theirs to
+         *     review before the quote is stored.
          */
         post: operations["submit_quote_v1_pros_me_opportunities__dispatch_id__quote_post"];
         delete?: never;
@@ -5550,7 +5554,7 @@ export interface components {
             media_pending: number;
             /**
              * Take Rate Bps
-             * @description The rate this pro's quote would be charged at now, in basis points (1500 = 15%), for the quote form's live 'you'll receive' preview only: the quote's response carries the amounts that count.
+             * @description The rate this pro's quote would be charged at now, in basis points (1500 = 15%), for the quote form's live 'you'll receive' preview: the quote's response carries the amounts that count. Send it back with the quote (`fee_rate_bps`): one that changed meanwhile is then refused, never stored.
              * @example 1500
              */
             take_rate_bps: number;
@@ -6708,6 +6712,28 @@ export interface components {
             first_contact_sla_minutes: number;
         };
         /**
+         * QuoteConflictDetail
+         * @description The `error` of a 409 when a pro sends a quote: the code, the message and, with
+         *     `fee_rate_changed` alone, the rate now. With any other code the rate is absent from the
+         *     body, never null: the schema says so too.
+         */
+        QuoteConflictDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /**
+             * Fee Rate Bps
+             * @description Only with `fee_rate_changed`: the platform's rate for the caller now, in basis points (1500 = 15%).
+             * @example 1500
+             */
+            fee_rate_bps?: number;
+        };
+        /** QuoteConflictResponse */
+        QuoteConflictResponse: {
+            error: components["schemas"]["QuoteConflictDetail"];
+        };
+        /**
          * QuoteCreate
          * @description A pro's fixed-price quote (#50). The server sets the status, the expiry, the pro and the
          *     request; a client sending any of them gets a 422.
@@ -6739,6 +6765,12 @@ export interface components {
              * @description When the pro proposes to start.
              */
             proposed_start_at: string;
+            /**
+             * Fee Rate Bps
+             * @description The platform's rate the app showed the pro with this price, in basis points (1500 = 15%): the opportunity's `take_rate_bps`, as the app read it. It only confirms the rate, and nothing is computed from it: when it is not the pro's rate now, nothing is stored (409 `fee_rate_changed`, with the rate now). Without it the quote is fixed at the rate now, unchecked: for apps built before #884.
+             * @example 1500
+             */
+            fee_rate_bps?: number;
         };
         /**
          * QuoteOut
@@ -11730,16 +11762,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description quote_exists: the caller already quoted this request; not_quotable: the opportunity was declined or expired, or the request is no longer open for quotes. */
+            /** @description quote_exists: the caller already quoted this request; not_quotable: the opportunity was declined or expired, or the request is no longer open for quotes; fee_rate_changed: `fee_rate_bps` was sent and is not the caller's rate now, which this error alone carries. Nothing was stored: show the pro the new rate, and let them review the quote and send it again. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["QuoteConflictResponse"];
                 };
             };
-            /** @description validation_error: amount or duration not a positive integer or above the platform's cap, scope empty or too long, approach too long or with a NUL character, proposed_start_at not a future time with a time zone, or a field the server sets (status, expires_at, pro or request). */
+            /** @description validation_error: amount or duration not a positive integer or above the platform's cap, scope empty or too long, approach too long or with a NUL character, proposed_start_at not a future time with a time zone, fee_rate_bps not a whole number from 0 to 10000 (null included), or a field the server sets (status, expires_at, pro or request). */
             422: {
                 headers: {
                     [name: string]: unknown;
