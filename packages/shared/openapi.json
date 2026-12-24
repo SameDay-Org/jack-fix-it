@@ -6162,7 +6162,7 @@
           "webhooks"
         ],
         "summary": "Receive a Resend received-email event",
-        "description": "A person's email answer to a staff reply (#878, support.inbound). No access token: the\nSvix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A\nperson's mail to a ticket's reply address is stored on that ticket, once per received email.\nA mail that is not (no ticket's address, an automatic one, an empty one, one over a cap) is\nacknowledged and stored nowhere, with the same 200: it never tells what happened to a mail.\nA 503 stores nothing either and asks for the event again: the mail could not be read now.\nLimited per caller address before the signature is looked at; any non-2xx makes Resend deliver\nthe event again.",
+        "description": "A person's email answer to a staff reply (#878, support.inbound). No access token: the\nSvix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A\nperson's mail to a ticket's reply address is stored on that ticket, once per received email.\nA mail that is not (no ticket's address, an automatic one, an empty one, one over a cap on\nstored answers or over its ticket's reads of the day) is acknowledged and stored nowhere, with\nthe same 200: it never tells what happened to a mail. A 503 stores nothing either and asks for\nthe event again: the mail could not be read now.\nLimited per caller address before the signature is looked at; any non-2xx makes Resend deliver\nthe event again.",
         "operationId": "receive_resend_inbound_event_v1_webhooks_resend_inbound_post",
         "parameters": [
           {

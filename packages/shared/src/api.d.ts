@@ -1545,9 +1545,10 @@ export interface paths {
          * @description A person's email answer to a staff reply (#878, support.inbound). No access token: the
          *     Svix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A
          *     person's mail to a ticket's reply address is stored on that ticket, once per received email.
-         *     A mail that is not (no ticket's address, an automatic one, an empty one, one over a cap) is
-         *     acknowledged and stored nowhere, with the same 200: it never tells what happened to a mail.
-         *     A 503 stores nothing either and asks for the event again: the mail could not be read now.
+         *     A mail that is not (no ticket's address, an automatic one, an empty one, one over a cap on
+         *     stored answers or over its ticket's reads of the day) is acknowledged and stored nowhere, with
+         *     the same 200: it never tells what happened to a mail. A 503 stores nothing either and asks for
+         *     the event again: the mail could not be read now.
          *     Limited per caller address before the signature is looked at; any non-2xx makes Resend deliver
          *     the event again.
          */
