@@ -787,14 +787,18 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   token, and most of them are mails that nothing is kept of. The unique `provider_email_id` makes
   a mail stored once.
 - **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
-  (`tests/test_support_inbound_races.py`). The caps count audit rows, as the replies' do.
+  (`tests/test_support_inbound_races.py`). The caps on stored answers count audit rows, as the
+  replies' daily cap does.
 - **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
   linear in its input: no HTML parser, no unbounded backtracking. The panel shows it as text. The
-  first mail quoted decides: it is taken off only when it is of this thread and nothing is written
-  in it. Of this thread is a mail from our address (from our name, when no address is shown), and
-  the sender's own to the ticket's address; "On ..., Ana wrote:" does not say to whom, and counts
-  unless a third person's mail is inside. A mail passed on stays whole. A quote left in is noise, a
-  sentence taken out is an answer nobody reads. A new mail app's form goes into
+  first mail quoted decides: it is taken off only when it is of this thread and no words of the
+  person's are found in it. Of this thread is a mail from our address (from our name, when no
+  address is shown), and the sender's own to the ticket's address; "On ..., Ana wrote:" does not
+  say to whom, and counts only when marked with ">" and with no third person's mail inside. People
+  type "On Monday at 10:00 John Got It wrote:" too: a line like it is a mail's only when nothing
+  but the name and the address stands after the date. A mail passed on stays whole. What no rule
+  can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a sentence
+  taken out is an answer nobody reads. A new mail app's form goes into
   `tests/test_support_inbound_text.py` first.
 - **No text is null.** A mail of files where no text was found besides the quote (a photo sent
   alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and

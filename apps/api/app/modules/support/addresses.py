@@ -52,11 +52,15 @@ def reply_tokens(recipients: Iterable[str], reply_to: str) -> set[str]:
 
 
 def address_of(value: str) -> str | None:
-    """The address alone in `value` ("a@b.c" or "Name <a@b.c>"), as written; None without one.
-    The display name, all that stands before the last "<", is dropped here and goes nowhere: it is
-    a stranger's free text, whatever it holds (a line break, a comma, another address)."""
+    """The address alone in `value` ("a@b.c", "Name <a@b.c>" or the old "a@b.c (Name)"), as
+    written; None without one. The display name, all that stands before the last "<", is dropped
+    here and goes nowhere: it is a stranger's free text, whatever it holds (a line break, a comma,
+    another address)."""
     line = clean_line(value, max_chars=len(value))
-    address = line.rpartition("<")[2].partition(">")[0].strip()
+    if "<" in line:
+        address = line.rpartition("<")[2].partition(">")[0].strip()
+    else:
+        address = line.partition(" (")[0]
     return address if _ADDRESS.fullmatch(address) else None
 
 

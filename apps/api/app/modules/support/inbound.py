@@ -26,9 +26,9 @@ receives the person's answer and tells the api with a signed `email.received` we
   body: it never tells what happened to a mail, or whether a token exists); 401 for a signature
   that does not hold, 400 for a signed body that is not an event; 503 only when a later
   delivery may do better (the content could not be read, everyone's read budget is spent or could
-  not be counted). A dropped mail stores NOTHING and stays in the support mailbox. Nothing is
-  ever sent back to the mail's sender: an automatic answer to a mail is how two mailboxes talk to
-  each other forever.
+  not be counted). A dropped mail stores NOTHING and stays in the support mailbox (but for the
+  text of one above the provider's quota, which nobody gets). Nothing is ever sent back to the
+  mail's sender: an automatic answer to a mail is how two mailboxes talk to each other forever.
 - LOCKS: the ticket's row (as a reply and a status change take it first), then the hourly cap's
   advisory lock, last. No staff budget, no replies' cap, no reply's row: a send, a resend, a
   status change and an account deletion never wait for more than the ticket's row here, and

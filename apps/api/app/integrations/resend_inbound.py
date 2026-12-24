@@ -12,7 +12,8 @@ provider. Each part is typed at the edge:
   `attachments`. `html_format=cid` keeps images as references instead of inlining them.
 
 Nothing here logs or keeps a body, a subject, an address, a header value or a signature: the
-errors carry nothing, and a log line has the status and a documented error name at most.
+errors carry nothing, and a log line has at most a status, a documented error name, the type of an
+exception, a size and a fixed word.
 """
 
 import asyncio

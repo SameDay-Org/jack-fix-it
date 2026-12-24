@@ -185,18 +185,21 @@ What to know when it runs:
   left out where they can be told), the sender's address as the mail claims it (nobody verified
   it), the time and how many files came with it. A mail of files where no text was found besides the
   quote, a photo sent alone, is stored with no text and its number of files. The whole mail, its
-  files, and every mail the api drops are in Resend's mailbox.
+  files, and every mail the api drops are in Resend's mailbox (one above the quota without its
+  text: below).
 - **What is dropped:** a mail with no ticket's token, or with the tokens of two tickets, for a
   ticket whose writer deleted their account, from a delivery system, from our own address or from
   no address at all, marked as automatic, with no text and no file, too large to read (over 2 MB of
-  text), one Resend does not give (below), a second copy, or over a cap. Resend gets a 200 for
-  each, and the api logs `support_inbound_dropped` or `support_inbound_over_cap` with Resend's
-  email id and a reason. Nothing is ever sent back.
+  text), one Resend does not give (below), a second copy, over a cap on stored answers, or over its
+  ticket's reads of the day. Resend gets a 200 for each, and the api logs
+  `support_inbound_dropped` or `support_inbound_over_cap` with Resend's email id and a reason.
+  Nothing is ever sent back.
 - **Caps** (optional variables, with their defaults): answers stored per ticket per rolling day,
   `SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY` (20), and for all tickets per rolling hour,
   `SUPPORT_INBOUND_HOURLY_CAP` (60). Mails read from Resend, stored or not,
   `SUPPORT_INBOUND_FETCH_MAX_PER_TICKET_PER_DAY` (40) and `SUPPORT_INBOUND_FETCH_HOURLY_CAP` (120),
-  never below the first two. The other `SUPPORT_INBOUND_*` limits are in `apps/api/.env.example`.
+  never below the first two. Over the hour's reads nothing is dropped: Resend gets a 503 and
+  delivers again (below). The other `SUPPORT_INBOUND_*` limits are in `apps/api/.env.example`.
 - **An answer over the hourly cap** (`support_inbound_over_cap`, reason `global_cap`, ERROR) may be
   of a person who did nothing wrong. Resend was told 200 and does not send it again by itself: an
   hour later, replay that event from the webhook's page in Resend, and it is stored.
@@ -209,7 +212,8 @@ What to know when it runs:
   daily ones of the free plan), the same ones the reset codes and the replies are sent from, and
   anyone can write to a catch-all domain. That holds with the switch off too. An answer that
   arrives above the quota never reaches its ticket, for Resend does not give its text, then or
-  later: the api logs `received_email_gone` (ERROR, `email_above_quota`). Raise the plan.
+  later: the api logs `received_email_gone` (ERROR, `email_above_quota`). Raise the plan, and ask
+  that person to write again.
 
 #### Chat originals (#72)
 
