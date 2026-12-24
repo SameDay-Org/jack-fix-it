@@ -30,10 +30,8 @@ function errors(t: TFunction, asked: "create" | "password" | "status"): Record<A
 
 const copying = (t: TFunction) => ({
   copied: t("admin.agents.password.copied"),
-  /** Said with the password selected, for the person to copy it. */
+  /** Said whether or not the password is selected for the person to copy it. */
   copyFailed: t("admin.agents.password.copyFailed"),
-  /** Said to someone who has gone on to something else: nothing is selected under them. */
-  notCopied: t("admin.agents.password.notCopied"),
 });
 
 const passwordField = (t: TFunction) => ({

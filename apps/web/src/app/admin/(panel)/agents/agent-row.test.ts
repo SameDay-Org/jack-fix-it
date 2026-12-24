@@ -26,6 +26,7 @@ import {
   OTHER,
   PERSON,
   press,
+  pressInSafari,
   refusedWith,
   slowClipboard,
   submissions,
@@ -382,24 +383,32 @@ describe("a new temporary password", () => {
     expect(badges()).toEqual([]);
   });
 
-  it.each(["copies", "refuses"] as const)(
-    "a clipboard that %s it late says and does nothing to the one typed since (#889)",
-    async (end) => {
+  describe.each(["copies", "refuses"] as const)("a clipboard that %s it late (#889)", (end) => {
+    async function copied(meanwhile: () => Promise<void>) {
       await read(PERSON);
       await open("setPassword");
       await type(password(), TYPED);
       const slow = slowClipboard();
       await press(buttonIn(host, "password.copy"));
       expect(slow.writeText.mock.calls).toEqual([[TYPED]]);
-      await type(password(), "another one");
+      await meanwhile();
       submit().focus();
       await slow[end]();
       expect(document.activeElement).toBe(submit());
       expect(password().type).toBe("password");
       const lines = [...opened()!.querySelectorAll('[role="status"]')];
-      expect(lines.map((line) => line.textContent)).toEqual(["", "", ""]);
-    },
-  );
+      return lines.map((line) => line.textContent);
+    }
+
+    it("says nothing of the password that was typed since", async () => {
+      expect(await copied(() => type(password(), "another one"))).toEqual(["", "", ""]);
+    });
+
+    it("says how it went to someone who only went on to the button", async () => {
+      const line = end === "copies" ? "password.copied" : "password.copyFailed";
+      expect(await copied(async () => undefined)).toEqual(["", line, ""]);
+    });
+  });
 
   it("is copied exactly, and what is said of it never repeats it", async () => {
     const writeText = clipboard();
@@ -530,7 +539,6 @@ describe("two rows at once", () => {
     const answer = await away("setPassword");
     await answer(ok(true));
     const slow = slowClipboard();
-    buttonIn(first, "handover.copy").focus();
     await press(buttonIn(first, "handover.copy"));
     await open("deactivate", second);
     const typing = find<HTMLTextAreaElement>(second, "textarea");
@@ -539,7 +547,54 @@ describe("two rows at once", () => {
     expect(document.activeElement).toBe(typing);
     expect(getSelection()?.toString()).toBe("");
     const lines = [...find(first, '[data-part="open"]').querySelectorAll('[role="status"]')];
-    expect(lines.at(-1)?.textContent).toBe("password.notCopied");
+    expect(lines.at(-1)?.textContent).toBe("password.copyFailed");
+  });
+
+  describe("with a password in each, the page has one clipboard (#889)", () => {
+    const password = (row: ParentNode) =>
+      find<HTMLInputElement>(row, '[name="temporary_password"]');
+    const copy = (row: ParentNode) => buttonIn(row, "password.copy");
+    const line = (row: ParentNode) =>
+      [...find(row, "form").querySelectorAll('[role="status"]')].at(1)?.textContent;
+    beforeEach(async () => {
+      for (const [row, value] of [[first, "for Ana"] as const, [second, "for Beto"] as const]) {
+        await open("setPassword", row);
+        await type(password(row), value);
+      }
+    });
+
+    it("only the newest copy says that it is in it", async () => {
+      const slow = slowClipboard();
+      await press(copy(first));
+      await slow.copies(0);
+      expect([line(first), line(second)]).toEqual(["password.copied", ""]);
+      // From the press on: which password is in it is not known until the answer.
+      await press(copy(second));
+      expect([line(first), line(second)]).toEqual(["", ""]);
+      await slow.copies(1);
+      expect([line(first), line(second)]).toEqual(["", "password.copied"]);
+
+      // An answer that is still out when the other one is copied says nothing either.
+      await press(copy(first));
+      await press(copy(second));
+      await slow.copies(2);
+      await slow.copies(3);
+      expect([line(first), line(second)]).toEqual(["", "password.copied"]);
+
+      // What is said of anything else stays.
+      await press(buttonIn(first, "password.generate"));
+      await press(copy(second));
+      expect(line(first)).toBe("password.generated");
+    });
+
+    it("an older copy that is refused shows and selects nothing, in Safari either", async () => {
+      const slow = slowClipboard();
+      await pressInSafari(copy(first));
+      await pressInSafari(copy(second));
+      await slow.refuses(0);
+      expect([password(first).type, line(first)]).toEqual(["password", ""]);
+      expect(document.activeElement).toBe(document.body);
+    });
   });
 
   it("each one waits for its own answer only", async () => {

@@ -283,22 +283,67 @@ describe("sending it", () => {
     expect(create.mock.calls[1]![0].get("locale")).toBe("en");
   });
 
-  it.each(["copies", "refuses"] as const)(
-    "a clipboard that %s the password late says and does nothing to the one typed since (#889)",
-    async (end) => {
+  it.each(["not_accepted", "forbidden", "unavailable", "unconfirmed"] as const)(
+    "sent with Return from the language, which is then locked, it can be sent again after '%s'",
+    async (error) => {
+      await fill();
+      const language = find<HTMLSelectElement>(host, "select");
+      language.focus(); // Return on a list that is closed sends the form, on a Mac
+      const answer = held(create);
+      await act(async () => find<HTMLFormElement>(host, "form").requestSubmit());
+      expect([language.disabled, document.activeElement]).toEqual([true, submit()]);
+      await answer(refusedWith(error));
+      expect(document.activeElement).toBe(submit());
+    },
+  );
+
+  it("sent with Enter from a field, the focus stays there", async () => {
+    await fill();
+    field("email").focus();
+    const answer = held(create);
+    await act(async () => find<HTMLFormElement>(host, "form").requestSubmit());
+    expect(document.activeElement).toBe(field("email"));
+    await answer(refusedWith("unavailable"));
+    expect(document.activeElement).toBe(field("email"));
+  });
+
+  describe.each(["copies", "refuses"] as const)("a clipboard that %s it late (#889)", (end) => {
+    /** The password copied, and what the page says of it once the clipboard has answered. */
+    async function copied(meanwhile: () => Promise<void>) {
       await fill();
       const slow = slowClipboard();
       await press(buttonIn(host, "password.copy"));
       expect(slow.writeText.mock.calls).toEqual([[TYPED]]);
-      await type(field("temporary_password"), "another one");
+      await meanwhile();
       field("last_name").focus();
       await slow[end]();
+      // Nobody is taken out of their field, and the password is neither shown nor selected.
       expect(document.activeElement).toBe(field("last_name"));
       expect(field("temporary_password").type).toBe("password");
-      const lines = [...host.querySelectorAll('[role="status"]')].map((line) => line.textContent);
-      expect(lines).toEqual(["", ""]);
-    },
-  );
+      return find(host, '[role="status"]').textContent;
+    }
+
+    it("says nothing of the password that was typed since", async () => {
+      expect(await copied(() => type(field("temporary_password"), "another one"))).toBe("");
+    });
+
+    it("says how it went to someone who only went on to another field", async () => {
+      const line = end === "copies" ? "password.copied" : "password.copyFailed";
+      expect(await copied(async () => undefined)).toBe(line);
+    });
+  });
+
+  it("a copy that is refused while the agent is being created shows nothing, then or later", async () => {
+    await fill();
+    clipboard().mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    const answer = held(create);
+    await press(submit());
+    await press(buttonIn(host, "password.copy"));
+    expect(field("temporary_password").type).toBe("password");
+    await answer(refusedWith("email_taken"));
+    expect(field("temporary_password").type).toBe("password");
+    expect(document.activeElement).toBe(field("email"));
+  });
 
   it.each<[AgentError, number | null, string, AgentField | null]>([
     ["email_taken", null, "errors.email_taken", "email"],

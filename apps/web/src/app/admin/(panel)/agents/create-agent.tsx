@@ -129,6 +129,11 @@ function NewAgent({
       return;
     }
     setProblems([]);
+    // The language is about to be `disabled`, which takes the focus off it. On a Mac, Return sends
+    // the form from there; the button is where it can be sent again from.
+    if (document.activeElement === event.currentTarget.elements.namedItem("locale")) {
+      event.currentTarget.querySelector<HTMLElement>('[type="submit"]')?.focus();
+    }
     send(typed, create, ({ done, problem }) => {
       if (problem !== null) setProblems([problem]);
       else setMade({ login: done.login, password: agent.temporary_password });

@@ -1,7 +1,8 @@
 "use client";
 
 import { Eye, EyeOff } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { Button } from "@/components/panel/button";
 import { Input, Label } from "@/components/panel/field";
@@ -39,18 +40,13 @@ export function PasswordField({
   const input = useRef<HTMLInputElement>(null);
   const [visible, setVisible] = useState(false);
   const [empty, setEmpty] = useState(true);
-  // How many times the copy failed: each one selects the password, once it is readable, since
-  // nothing can be copied from a hidden field.
-  const [failures, setFailures] = useState(0);
-  const { said, say, replaced, copy } = useCopy(text, () => {
-    setVisible(true);
-    setFailures((count) => count + 1);
+  const { said, replaced, copy } = useCopy(text, () => {
+    const field = input.current;
+    if (!field || field.readOnly) return; // it stays hidden while it is being sent
+    flushSync(() => setVisible(true)); // nothing can be copied from a hidden field
+    field.focus(); // not every browser does it with the selection
+    field.select();
   });
-  useEffect(() => {
-    if (failures === 0) return;
-    input.current?.focus(); // not every browser does it with the selection
-    input.current?.select();
-  }, [failures]);
   const shown = visible && !pending;
   const Icon = shown ? EyeOff : Eye;
   // What Generate has written since is not what was refused.
@@ -96,9 +92,9 @@ export function PasswordField({
               aria-label={text.show}
               aria-pressed={shown}
               aria-controls={id}
+              aria-disabled={pending ? true : undefined}
               onClick={() => {
-                setVisible((now) => !now);
-                say(""); // what was said may be of a field that shows it
+                if (!pending) setVisible((now) => !now);
               }}
               className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-sm text-panel-muted hover:text-panel-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-panel-brand-ink"
             >

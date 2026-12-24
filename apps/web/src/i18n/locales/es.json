@@ -1628,8 +1628,7 @@
         "generated": "Contraseña generada.",
         "copy": "Copiar",
         "copied": "Copiada.",
-        "copyFailed": "No pudimos copiarla. Ya está seleccionada: cópiala a mano.",
-        "notCopied": "No pudimos copiar la contraseña."
+        "copyFailed": "No pudimos copiarla. Cópiala a mano."
       },
       "create": {
         "open": "Agregar agente",

@@ -59,7 +59,18 @@ export function buttonIn(root: ParentNode, name: string): HTMLButtonElement {
   if (!found) throw new Error(`no button ${name} in ${buttons.map((b) => b.textContent).join()}`);
   return found;
 }
-export const press = (button: HTMLElement) => act(async () => button.click());
+/** A press as Edge and Chrome do it: the button takes the focus too. */
+export const press = (button: HTMLElement) =>
+  act(async () => {
+    button.focus();
+    button.click();
+  });
+/** The same in Safari: where the person was loses the focus, and the button does not get it. */
+export const pressInSafari = (button: HTMLElement) =>
+  act(async () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    button.click();
+  });
 export const escape = (from: Element) =>
   act(async () => {
     from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -98,12 +109,15 @@ export function submissions() {
   return { byTheBrowser, stop: () => window.removeEventListener("submit", listen) };
 }
 
-/** The fields of a form that someone can still change, by name. */
+/**
+ * The fields of a form that someone can still change, by name. One that is typed in is locked with
+ * `readOnly`: `disabled` would take the focus of someone who sends the form with Enter from it.
+ */
 export const changeable = (form: HTMLFormElement): string[] =>
   [...form.elements].flatMap((field) => {
     if (field instanceof HTMLSelectElement) return field.disabled ? [] : [field.name];
     const typed = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-    return typed && !field.readOnly && !field.disabled ? [field.name] : [];
+    return typed && !field.readOnly ? [field.name] : [];
   });
 
 export const alerts = (root: ParentNode) =>
@@ -165,13 +179,18 @@ export function clipboard() {
 
 /** One that answers when the test says, each copy by its number: the first is 0. */
 export function slowClipboard() {
-  const asked: { yes: () => void; no: (why: DOMException) => void }[] = [];
+  const asked: { yes: () => void; no: () => void }[] = [];
   const writeText = clipboard();
-  writeText.mockImplementation(() => new Promise((yes, no) => asked.push({ yes, no })));
+  writeText.mockImplementation(
+    () =>
+      new Promise((yes, no) =>
+        asked.push({ yes, no: () => no(new DOMException("no", "NotAllowedError")) }),
+      ),
+  );
   return {
     writeText,
+    asked,
     copies: (index = 0) => act(async () => asked[index]!.yes()),
-    refuses: (index = 0) =>
-      act(async () => asked[index]!.no(new DOMException("no", "NotAllowedError"))),
+    refuses: (index = 0) => act(async () => asked[index]!.no()),
   };
 }

@@ -1,7 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ComponentProps, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { Button } from "@/components/panel/button";
 import { cn } from "@/lib/utils";
@@ -141,8 +148,8 @@ export function FormButtons({
   );
 }
 
-/** What a press came to, and how many times something was said. */
-type Said = { words: string; times: number };
+/** What a press came to, how many times something was said, and the copy it is about: 0 is none. */
+type Said = { words: string; times: number; copy: number };
 
 /**
  * The line that says it: always there, empty while there is nothing to say, so what it says is
@@ -156,28 +163,42 @@ export function SaidLine({ said: { words, times } }: { said: Said }) {
   );
 }
 
+// The page has one clipboard, whatever is open in it: the number of its newest copy, and who asks.
+let newest = 0;
+const boxes = new Set<() => void>();
+function nextCopy(): number {
+  newest += 1;
+  for (const box of boxes) box();
+  return newest;
+}
+function followCopies(box: () => void): () => void {
+  boxes.add(box);
+  return () => boxes.delete(box);
+}
+const newestCopy = (): number => newest;
+
 /**
  * Copies to the clipboard and says how that went, never what was copied. `select`: what to do when
  * the browser says no (no permission, or a browser inside another app), so that the person can.
  *
- * The browser may answer late. Only the newest copy is heard, and only while what it copied is
- * still there: `replaced` is for when it no longer is, with what to say of that. And a refusal
- * selects nothing once the person has gone on to something else: they would type over it.
+ * The browser may answer late. Only the newest copy of the page is heard, and only while what it
+ * copied is still there: `replaced` is for when it no longer is, with what to say of that. And a
+ * refusal selects nothing once the person has gone on to something else: they would type over it.
  */
-export function useCopy(
-  text: { copied: string; copyFailed: string; notCopied: string },
-  select: () => void,
-) {
-  const [said, setSaid] = useState<Said>({ words: "", times: 0 });
-  const say = (words: string) => setSaid(({ times }) => ({ words, times: times + 1 }));
-  const latest = useRef(0);
+export function useCopy(text: { copied: string; copyFailed: string }, select: () => void) {
+  const [said, setSaid] = useState<Said>({ words: "", times: 0, copy: 0 });
+  const say = (words: string, copy: number) =>
+    setSaid(({ times }) => ({ words, times: times + 1, copy }));
+  const last = useSyncExternalStore(followCopies, newestCopy, newestCopy);
+  const mine = useRef(0); // the copy whose answer is still of what is there
+
   const replaced = (words: string) => {
-    latest.current += 1;
-    say(words);
+    mine.current = 0;
+    say(words, 0);
   };
   const copy = async (value: string): Promise<void> => {
-    replaced("");
-    const mine = latest.current;
+    const number = nextCopy();
+    mine.current = number;
     const at = document.activeElement; // the button, in a browser whose press gives it the focus
     let copied = true;
     try {
@@ -185,13 +206,11 @@ export function useCopy(
     } catch {
       copied = false;
     }
-    if (mine !== latest.current) return;
-    if (copied) say(text.copied);
-    else if (document.activeElement !== at) say(text.notCopied);
-    else {
-      select();
-      say(text.copyFailed);
-    }
+    if (number !== newest || number !== mine.current) return;
+    if (!copied && document.activeElement === at) select();
+    say(copied ? text.copied : text.copyFailed, number);
   };
-  return { said, say, replaced, copy };
+  // "Copied." of an older copy is no longer so: another password has taken its place.
+  const now = said.copy === 0 || said.copy === last ? said : { ...said, words: "" };
+  return { said: now, replaced, copy };
 }

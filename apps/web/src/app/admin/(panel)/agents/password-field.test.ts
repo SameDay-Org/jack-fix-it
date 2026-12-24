@@ -10,6 +10,7 @@ import {
   find,
   KEYS,
   press,
+  pressInSafari,
   slowClipboard,
   type,
   TYPED,
@@ -39,7 +40,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
-  host.remove();
+  document.body.replaceChildren();
   vi.restoreAllMocks();
 });
 
@@ -87,13 +88,11 @@ describe("the temporary password's field (#857)", () => {
     expect(input().value).not.toBe(first);
     expect(said()).toBe("password.generated");
     expect(status().firstChild).not.toBe(words);
-    // What was said is about that one: it goes with the first change.
+    // It is still so when the eye hides it, and goes with the first change.
+    await press(eye());
+    expect([input().type, said()]).toEqual(["password", "password.generated"]);
     await type(input(), TYPED);
     expect(said()).toBe("");
-    // And about a field that shows it: it goes when the eye hides it.
-    await press(buttonIn(host, "password.generate"));
-    await press(eye());
-    expect([input().type, said()]).toEqual(["password", ""]);
   });
 
   it("copies what is in it exactly, and nothing when it is empty", async () => {
@@ -128,16 +127,39 @@ describe("the temporary password's field (#857)", () => {
     }
   });
 
-  it("is hidden and out of reach while it is being sent, and shown again if it was", async () => {
+  it("does the same in a browser that has no clipboard for it", async () => {
+    Reflect.deleteProperty(navigator, "clipboard");
     await type(input(), TYPED);
-    await press(eye());
+    await press(copy());
+    expect([input().type, said()]).toEqual(["text", "password.copyFailed"]);
+    expect([input().selectionStart, input().selectionEnd]).toEqual([0, TYPED.length]);
+  });
+
+  it.each([
+    ["shown", "text"],
+    ["hidden", "password"],
+  ])("is hidden and out of reach while it is being sent, then %s as it was", async (_, was) => {
+    await type(input(), TYPED);
+    if (was === "text") await press(eye());
+    expect(eye().hasAttribute("aria-disabled")).toBe(false);
     await render({ pending: true });
     expect([input().type, input().readOnly]).toEqual(["password", true]);
     expect(eye().getAttribute("aria-pressed")).toBe("false");
-    await press(buttonIn(host, "password.generate"));
-    expect(input().value).toBe(TYPED);
+    // Nothing that is pressed meanwhile shows then, nor when the answer is in.
+    for (const button of [eye(), buttonIn(host, "password.generate")]) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await press(button);
+    }
+    clipboard().mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    await press(copy());
+    expect([input().type, input().value, said()]).toEqual([
+      "password",
+      TYPED,
+      "password.copyFailed",
+    ]);
+    expect(document.activeElement).toBe(copy());
     await render();
-    expect([input().type, input().readOnly]).toEqual(["text", false]);
+    expect([input().type, input().readOnly]).toEqual([was, false]);
   });
 
   it("what Generate writes is not what was refused, until it is refused too", async () => {
@@ -170,13 +192,14 @@ describe("the temporary password's field (#857)", () => {
 });
 
 describe("a copy that takes its time (#889)", () => {
-  /** What the field shows and says. */
+  /** What the field shows and says, and where the person is. */
   const now = () => [
     input().type,
     input().value,
     input().selectionStart,
     input().selectionEnd,
     said(),
+    document.activeElement,
   ];
 
   it.each<[string, () => Promise<void>, string]>([
@@ -187,7 +210,6 @@ describe("a copy that takes its time (#889)", () => {
     for (const end of ["copies", "refuses"] as const) {
       await type(input(), TYPED);
       const slow = slowClipboard();
-      copy().focus();
       await press(copy());
       expect(slow.writeText.mock.calls).toEqual([[TYPED]]);
       await replace();
@@ -195,14 +217,12 @@ describe("a copy that takes its time (#889)", () => {
       expect(said()).toBe(line);
       await slow[end]();
       expect(now()).toEqual(before);
-      expect(document.activeElement).toBe(copy());
     }
   });
 
   it("leaves the word to the newest one, whichever ends first", async () => {
     await type(input(), TYPED);
     const slow = slowClipboard();
-    copy().focus();
     for (let time = 0; time < 4; time++) await press(copy());
     for (const older of [() => slow.copies(0), () => slow.refuses(1)]) {
       await older();
@@ -217,25 +237,55 @@ describe("a copy that takes its time (#889)", () => {
     expect(said()).toBe("");
   });
 
-  it("still says how it went after a press on the eye: the password is the same", async () => {
+  it("shows it and selects it for someone who waits on the button, however late", async () => {
     await type(input(), TYPED);
     const slow = slowClipboard();
     await press(copy());
-    await press(eye());
-    await slow.copies();
-    expect([input().type, said()]).toEqual(["text", "password.copied"]);
+    await slow.refuses();
+    expect(now()).toEqual(["text", TYPED, 0, TYPED.length, "password.copyFailed", input()]);
   });
 
-  it("tells someone who has gone on to another field, and selects nothing they would type over", async () => {
+  it.each([
+    ["copies", "password.copied"],
+    ["refuses", "password.copyFailed"],
+  ] as const)("that ends in '%s' leaves someone who pressed the eye there", async (end, line) => {
+    await type(input(), TYPED);
+    const slow = slowClipboard();
+    await press(eye());
+    await press(copy());
+    await press(eye()); // hidden again: a refusal does not show what they have just hidden
+    const [, value, from, to] = now();
+    await slow[end]();
+    expect(now()).toEqual(["password", value, from, to, line, eye()]);
+  });
+
+  it("leaves someone in another field there in Safari too", async () => {
     const next = document.body.appendChild(document.createElement("input"));
     await type(input(), TYPED);
     const slow = slowClipboard();
-    copy().focus();
-    await press(copy());
+    await pressInSafari(copy());
     next.focus();
     await slow.refuses();
     expect(document.activeElement).toBe(next);
-    expect([input().type, said()]).toEqual(["password", "password.notCopied"]);
-    next.remove();
+    expect([input().type, said()]).toEqual(["password", "password.copyFailed"]);
+  });
+
+  it("selects at once, so someone who goes on right after it is not taken back", async () => {
+    const next = document.body.appendChild(document.createElement("input"));
+    await type(input(), TYPED);
+    const slow = slowClipboard();
+    await press(copy());
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false; // React's own time: `act` leaves no moment in between
+    try {
+      slow.asked[0]!.no();
+      for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+      expect(document.activeElement).toBe(input());
+      next.focus();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(document.activeElement).toBe(next);
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true;
+    }
   });
 });
