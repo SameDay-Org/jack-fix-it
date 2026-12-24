@@ -32,7 +32,7 @@ from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
 from app.observability import JsonFormatter
 from app.rate_limit import get_rate_limiter
-from tests.conftest import InMemoryRateLimiter, make_settings
+from tests.conftest import InMemoryRateLimiter, make_settings, quiet_support_chat_notifier
 from tests.job_world import LEAKS, JobWorld, Party, build_world
 from tests.test_chat_originals import _app, _client
 from tests.test_quote_list_api import counted_statements
@@ -261,7 +261,9 @@ async def test_a_subject_the_database_refuses_is_a_422_not_a_500(
     """The schema trims and bounds a subject first. Should one it lets through still be blank
     to Postgres (whose whitespace is the database locale's), the CHECK's refusal is the same
     validation error, and the request's transaction goes on."""
-    service = SupportChatService(db_session, SupportChatConfig.from_settings(make_settings()))
+    service = SupportChatService(
+        db_session, SupportChatConfig.from_settings(make_settings()), quiet_support_chat_notifier()
+    )
     pro = await account_of(db_session, world.pro)
 
     with pytest.raises(InvalidSupportChatInputError):
@@ -349,7 +351,9 @@ async def test_only_pros_list_and_start_chats(
 async def test_the_service_refuses_another_role_whatever_the_route_let_through(
     db_session: AsyncSession, world: JobWorld, who: str
 ) -> None:
-    service = SupportChatService(db_session, SupportChatConfig.from_settings(make_settings()))
+    service = SupportChatService(
+        db_session, SupportChatConfig.from_settings(make_settings()), quiet_support_chat_notifier()
+    )
     account = await account_of(db_session, getattr(world, who))
     await seed(db_session, world.pro, CLOSED)
 

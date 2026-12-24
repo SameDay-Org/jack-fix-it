@@ -88,13 +88,17 @@ class RedisChatPresence:
         cooldown_seconds: int,
         timeout_seconds: float,
         prefix: str = KEY_PREFIX,
+        id_field: str = "job_id",
     ) -> None:
+        """`prefix` names the keys and `id_field` the conversation's id in the log: a job's chat
+        by default, the support chat's own (#737) with its prefix and `chat_id`."""
         self._seen = redis.register_script(_SEEN_SCRIPT)
         self._claim = redis.register_script(_CLAIM_SCRIPT)
         self._presence_seconds = presence_seconds
         self._cooldown_seconds = cooldown_seconds
         self._timeout = timeout_seconds
         self._prefix = prefix
+        self._id_field = id_field
 
     def _keys(self, job_id: uuid.UUID, user_id: uuid.UUID) -> list[str]:
         return [
@@ -107,7 +111,7 @@ class RedisChatPresence:
             async with asyncio.timeout(self._timeout):
                 await self._seen(keys=self._keys(job_id, user_id), args=[self._presence_seconds])
         except (RedisError, OSError):  # OSError includes TimeoutError
-            _unavailable("seen", job_id, user_id)
+            _unavailable("seen", self._id_field, job_id, user_id)
 
     async def claim_push(self, job_id: uuid.UUID, user_id: uuid.UUID) -> PushClaim:
         try:
@@ -116,17 +120,17 @@ class RedisChatPresence:
                     keys=self._keys(job_id, user_id), args=[self._cooldown_seconds]
                 )
         except (RedisError, OSError):  # OSError includes TimeoutError
-            _unavailable("claim_push", job_id, user_id)
+            _unavailable("claim_push", self._id_field, job_id, user_id)
             return PushClaim.PUSH
         answer = raw.decode() if isinstance(raw, bytes) else str(raw)
         return PushClaim(answer)
 
 
-def _unavailable(step: str, job_id: uuid.UUID, user_id: uuid.UUID) -> None:
+def _unavailable(step: str, id_field: str, job_id: uuid.UUID, user_id: uuid.UUID) -> None:
     # By step only: a Redis error's text can name the server.
     logger.warning(
         "chat_presence_unavailable",
-        extra={"step": step, "job_id": str(job_id), "user_id": str(user_id)},
+        extra={"step": step, id_field: str(job_id), "user_id": str(user_id)},
     )
 
 

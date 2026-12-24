@@ -20,6 +20,9 @@ ALLOWED_DEEP_LINKS: Final = (
     # app's list mirrors this one in its order.
     re.compile(rf"/jobs/{_UUID}/chat"),
     re.compile(rf"/requests/{_UUID}/job/chat"),
+    # A new message of the team in a pro's live support chat (#737): the conversation. Appended
+    # last, as the app's list (no screen opens it there yet: #740/#741 add it).
+    re.compile(rf"/support/chats/{_UUID}"),
 )
 
 

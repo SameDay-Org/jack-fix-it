@@ -43,6 +43,10 @@ Lock order, in every action (the account deletion's and the pro's send's, #734):
    so a conversation's messages commit in (created_at, id) order, the pro's and the team's
    alike, and a close and a send run one after the other.
 
+After an accept or a message commits, the pro gets a push (support_chat.notify, #737) unless
+they have the conversation open or one went out within the cooldown: never the text, and never a
+failed request for it.
+
 Never logged or audited: a subject or a body. Logs and audit rows carry ids, statuses and a
 body's length.
 """
@@ -69,6 +73,7 @@ from app.modules.support_chat.errors import (
 )
 from app.modules.support_chat.inbox import inbox_item, staff_message_out
 from app.modules.support_chat.models import SupportChat, SupportChatMessage, SupportChatStatus
+from app.modules.support_chat.notify import SupportChatNotifier
 from app.modules.support_chat.repository import SupportChatRepository
 from app.modules.support_chat.schemas import (
     SupportChatAcceptOut,
@@ -86,8 +91,9 @@ _STAFF_ROLES = frozenset({UserRole.AGENT, UserRole.ADMIN})
 
 
 class SupportChatActionService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, notifier: SupportChatNotifier) -> None:
         self._session = session
+        self._notifier = notifier
         self._chats = SupportChatRepository(session)
         self._users = UserService(session)
         self._audit = AuditService(session)
@@ -97,7 +103,7 @@ class SupportChatActionService:
         self, staff: UserAccount, chat_id: uuid.UUID, data: SupportChatMessageIn
     ) -> SupportChatAcceptOut:
         """Opens a requested conversation, assigned to the caller, with their first message;
-        audited; one commit."""
+        audited; one commit; then the pro's push."""
         actor = await self._actor(staff)
         await self._ensure_assignable(actor)  # the chat goes to the caller
         chat = await self._locked(chat_id)
@@ -132,12 +138,14 @@ class SupportChatActionService:
                 "length": len(data.body),
             },
         )
+        await self._notifier.team_message(chat.id, message.id, chat.pro_user_id)
         return answer
 
     async def send(
         self, staff: UserAccount, chat_id: uuid.UUID, data: SupportChatMessageIn
     ) -> SupportChatStaffMessageOut:
-        """Stores the assignee's message in their open conversation; audited; one commit."""
+        """Stores the assignee's message in their open conversation; audited; one commit;
+        then the pro's push."""
         actor = await self._actor(staff)
         chat = await self._locked(chat_id)
         _ensure_open(chat)
@@ -165,6 +173,7 @@ class SupportChatActionService:
                 "length": len(data.body),
             },
         )
+        await self._notifier.team_message(chat.id, message.id, chat.pro_user_id)
         return answer
 
     async def close(self, staff: UserAccount, chat_id: uuid.UUID) -> SupportChatInboxItem:

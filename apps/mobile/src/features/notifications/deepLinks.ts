@@ -28,6 +28,8 @@ export const ALLOWED_PUSH_PATHS = [
   // (the chat route takes the job's id, which the customer's job read gives).
   "/jobs/{id}/chat",
   "/requests/{id}/job/chat",
+  // A message of the team in the pro's live support chat (#737).
+  "/support/chats/{id}",
 ] as const;
 
 export type PushPath = (typeof ALLOWED_PUSH_PATHS)[number];
@@ -151,6 +153,8 @@ const ROUTES: Record<IdPushPath, PushRoute | null> = {
     },
     probe: (client, id, generation) => client.fetchQuery(customerJobQueryOptions(id, generation)),
   },
+  // No screen opens a support chat yet (#740/#741 add it): the push opens nothing.
+  "/support/chats/{id}": null,
 };
 
 /**

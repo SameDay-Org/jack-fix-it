@@ -788,6 +788,7 @@
     "total": "Total {{total}}",
     "breakdown": "{{price}} más {{tax}} de impuestos",
     "summaryAnnouncement": "Total {{total}}. Abriendo el pago.",
+    "cardFirstAnnouncement": "Primero, agrega una tarjeta. Después confirmarás el pago.",
     "notAvailable": "Este presupuesto no se puede pagar ahora. Tus presupuestos están al día.",
     "confirming": {
       "title": "Confirmando tu pago…",
@@ -833,6 +834,22 @@
       "sheetUnavailable": {
         "title": "No pudimos abrir el pago",
         "body": "Inténtalo de nuevo en un momento."
+      },
+      "walletUnknown": {
+        "title": "No pudimos comprobar tus tarjetas guardadas",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
+      },
+      "cardUnavailable": {
+        "title": "No pudimos abrir el formulario de la tarjeta",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo en un momento."
+      },
+      "cardFailed": {
+        "title": "Tu tarjeta no se guardó",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo o usa otra tarjeta."
+      },
+      "cardTimeout": {
+        "title": "Guardar tu tarjeta tardó demasiado",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
       }
     }
   },
@@ -1115,7 +1132,7 @@
         "title": "Comparte tu ubicación en camino",
         "body_one": "Mientras vas en camino, John Got It comparte tu ubicación con {{name}} cada {{count}} segundo, para que vea que vas llegando.",
         "body_other": "Mientras vas en camino, John Got It comparte tu ubicación con {{name}} cada {{count}} segundos, para que vea que vas llegando.",
-        "stops": "Se detiene en cuanto registras tu llegada o si se cancela el trabajo. John Got It no guarda un historial de dónde has estado.",
+        "stops": "Puedes dejar de compartir en cualquier momento en la pantalla del trabajo. También se detiene en cuanto registras tu llegada o si se cancela el trabajo. John Got It no guarda un historial de dónde has estado.",
         "continue": "Continuar",
         "notNow": "Ahora no",
         "settings": "Abrir Configuración",
@@ -1123,11 +1140,15 @@
       },
       "note": {
         "message": "Tu ubicación no se comparte con {{name}} mientras vas en camino.",
-        "share": "Compartir ubicación"
+        "share": "Compartir ubicación",
+        "shared": "Compartiendo tu ubicación con {{name}} mientras vas en camino.",
+        "others_one": "Si la detienes aquí, también se detiene para tu otro trabajo en camino.",
+        "others_other": "Si la detienes aquí, también se detiene para tus otros trabajos en camino.",
+        "stop": "Dejar de compartir"
       },
       "notification": {
         "title": "Compartiendo tu ubicación",
-        "body": "Solo mientras vas en camino. Se detiene al registrar tu llegada."
+        "body": "Solo mientras vas en camino. Puedes detenerlo en la pantalla del trabajo."
       }
     }
   },

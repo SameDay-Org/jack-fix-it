@@ -34,7 +34,7 @@ from app.modules.users.models import User
 from app.modules.users.types import UserRole, UserStatus
 from app.observability import JsonFormatter
 from app.rate_limit import get_rate_limiter
-from tests.conftest import InMemoryRateLimiter, make_settings
+from tests.conftest import InMemoryRateLimiter, make_settings, quiet_support_chat_notifier
 from tests.job_world import JobWorld, Party, _user
 from tests.test_chat_originals import _app, _client
 from tests.test_quote_list_api import counted_statements
@@ -347,7 +347,7 @@ async def test_a_body_the_database_refuses_is_a_422_not_a_500(
     first, second = await pros(db_session, 2)
     waiting = await chat_of(db_session, first, REQUESTED, at=at(0))
     opened = await chat_of(db_session, second, OPEN, at=at(0), agent=team.lucia)
-    service = SupportChatActionService(db_session)
+    service = SupportChatActionService(db_session, quiet_support_chat_notifier())
     lucia = await account_of(db_session, team.lucia)
     before = [await snapshot(db_session, chat.id) for chat in (waiting, opened)]
 
@@ -794,7 +794,7 @@ async def test_the_service_refuses_another_role_whatever_the_route_let_through(
     first, second = await pros(db_session, 2)
     waiting = await chat_of(db_session, first, REQUESTED, at=at(0))
     opened = await chat_of(db_session, second, OPEN, at=at(0), agent=team.lucia)
-    service = SupportChatActionService(db_session)
+    service = SupportChatActionService(db_session, quiet_support_chat_notifier())
     data = SupportChatMessageIn(body=REPLY)
 
     for party in (first, world.customer):
@@ -822,7 +822,7 @@ async def test_the_service_decides_on_the_account_as_last_committed(
     first, second = await pros(db_session, 2)
     waiting = await chat_of(db_session, first, REQUESTED, at=at(0))
     opened = await chat_of(db_session, second, OPEN, at=at(0), agent=team.lucia)
-    service = SupportChatActionService(db_session)
+    service = SupportChatActionService(db_session, quiet_support_chat_notifier())
     lucia = await account_of(db_session, team.lucia)
     rosa = await account_of(db_session, team.rosa)
     await db_session.execute(
