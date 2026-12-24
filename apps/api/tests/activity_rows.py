@@ -49,7 +49,7 @@ async def build_staffed_world(session: AsyncSession) -> JobWorld:
 
 async def wrote(
     session: AsyncSession,
-    actor: Party,
+    actor: Party | None,
     action: AuditAction | str,
     entity_type: AuditEntityType = AuditEntityType.SERVICE_REQUEST,
     entity_id: uuid.UUID | None = None,
@@ -58,10 +58,10 @@ async def wrote(
     after: Mapping[str, AuditValue] | None = None,
     reason: str | None = None,
 ) -> str:
-    """One row as `actor` would have written it at `at`; its id as the API answers it. Without
-    an `entity_id` it is about nothing that exists."""
+    """One row as `actor` (None: the system) would have written it at `at`; its id as the API
+    answers it. Without an `entity_id` it is about nothing that exists."""
     row = AuditLog(
-        actor_user_id=actor.id,
+        actor_user_id=None if actor is None else actor.id,
         action=str(action),
         entity_type=entity_type.value,
         entity_id=entity_id or uuid.uuid4(),

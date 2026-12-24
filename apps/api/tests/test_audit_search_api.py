@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.config import Settings
 from app.modules.audit.types import AuditAction, AuditEntityType
 from app.modules.jobs.models import JobStatus
+from app.modules.support.models import TicketTopic
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
 from tests.activity_rows import (
@@ -23,6 +24,7 @@ from tests.activity_rows import (
     AGENT_NAME,
     NOON,
     ZONE,
+    add_ticket,
     build_staffed_world,
     code_of,
     read,
@@ -342,6 +344,30 @@ async def test_a_row_recorded_by_hand_is_read_like_any_other(
         (known, "dispute.refund_reconciled", "disputes", "What was decided."),
         (unknown, "made.up", None, None),
     ]
+
+
+async def test_a_row_the_system_wrote_names_nobody(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """A person's email answer, stored on their ticket (#878): the only row with no actor. It
+    says the ticket went back to open, which no other row does."""
+    ticket = await add_ticket(db_session, TicketTopic.PAYMENT)
+    row = await wrote(
+        db_session,
+        None,
+        AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE,
+        AuditEntityType.SUPPORT_TICKET,
+        ticket,
+        after={"status": "open", "inbound_message_id": str(uuid.uuid4()), "attachments": 1},
+    )
+    by_staff = await wrote(db_session, world.agent, CLAIM, at=NOON - SECOND)
+
+    (answer, claim) = (await read(db_client, world.admin, PATH))["items"]
+
+    assert (answer["id"], answer["actor"]) == (row, None)
+    assert (answer["kind"], answer["status"]) == ("support", "open")
+    assert answer["subject"]["ticket_topic"] == "payment"
+    assert (claim["id"], claim["actor"]["id"]) == (by_staff, str(world.agent.id))
 
 
 async def test_a_search_writes_nothing_and_logs_who_searched_for_what(

@@ -15,7 +15,11 @@ from app.modules.activity.kinds import (
 from app.modules.audit.types import AuditAction
 
 KINDS: Final = {
-    "pros": {"pro_document.review", "pro_profile.set_verification"},
+    "pros": {
+        "pro_document.review",
+        "pro_profile.set_verification",
+        "pro_profile.set_fee_override",
+    },
     "disputes": {
         "dispute.resolve",
         "dispute.refund_request",
@@ -43,6 +47,7 @@ KINDS: Final = {
         "support_ticket.set_status",
         "support_ticket.reply",
         "support_ticket.reply_resend",
+        "support_ticket.inbound_message",
         "support_chat.accept",
         "support_chat.message_sent",
         "support_chat.close",
@@ -86,6 +91,8 @@ SETS_STATUS: Final = {
     "service_request.change_status",
     "service_request.assign_pro",
     "support_ticket.set_status",
+    # It puts the ticket back to open, and no other row says so (#878).
+    "support_ticket.inbound_message",
     "support_chat.accept",
     "support_chat.close",
     "staff.deactivate",

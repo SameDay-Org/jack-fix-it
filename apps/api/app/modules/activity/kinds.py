@@ -34,7 +34,9 @@ RECORDED_BY_HAND: Final = frozenset({"dispute.refund_reconciled", "dispute.trans
 
 KIND_ACTIONS: Final[Mapping[ActivityKind, frozenset[str]]] = {
     ActivityKind.PROS: _names(
-        AuditAction.PRO_DOCUMENT_REVIEW, AuditAction.PRO_PROFILE_SET_VERIFICATION
+        AuditAction.PRO_DOCUMENT_REVIEW,
+        AuditAction.PRO_PROFILE_SET_VERIFICATION,
+        AuditAction.PRO_FEE_OVERRIDE_SET,
     ),
     ActivityKind.DISPUTES: _names(
         AuditAction.DISPUTE_RESOLVE,
@@ -61,6 +63,7 @@ KIND_ACTIONS: Final[Mapping[ActivityKind, frozenset[str]]] = {
         AuditAction.SUPPORT_TICKET_SET_STATUS,
         AuditAction.SUPPORT_TICKET_REPLY,
         AuditAction.SUPPORT_TICKET_REPLY_RESEND,
+        AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE,
         AuditAction.SUPPORT_CHAT_ACCEPT,
         AuditAction.SUPPORT_CHAT_CLOSE,
         AuditAction.SUPPORT_CHAT_REASSIGN,
@@ -109,6 +112,7 @@ STATUS_ACTIONS: Final = _names(
     AuditAction.REQUEST_CHANGE_STATUS,
     AuditAction.REQUEST_ASSIGN_PRO,
     AuditAction.SUPPORT_TICKET_SET_STATUS,
+    AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE,
     AuditAction.SUPPORT_CHAT_ACCEPT,
     AuditAction.SUPPORT_CHAT_CLOSE,
     AuditAction.STAFF_DEACTIVATE,
