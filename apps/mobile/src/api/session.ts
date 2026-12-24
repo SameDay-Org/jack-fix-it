@@ -370,14 +370,18 @@ async function revokeRemote(refreshToken: string): Promise<void> {
   await sendRevoke(refreshToken);
 }
 
+// The server refused a revoke for its rate limit (#880): this launch sends no more of the revoke
+// list, whichever revoke got that answer. The rest would be refused too, or would use up the next
+// window, which the person's own logout may need. Never lowered: the list goes on at the next launch.
+let revokesLimited = false;
+
 /**
  * One revoke, of a token already put on the revoke list. If the list could not take it then, it is
  * tried again as the request leaves, and again when no final answer came (#880): listing the token
  * again could undo its removal. It leaves the list once the server answered for good, in the
- * store's queue: the answer is not held behind storage work either. Resolves to false when the
- * server refused it for its rate limit. Never rejects.
+ * store's queue: the answer is not held behind storage work either. Never rejects.
  */
-async function sendRevoke(refreshToken: string): Promise<boolean> {
+async function sendRevoke(refreshToken: string): Promise<void> {
   void revocationStorage.settle();
   try {
     await sendRequest<undefined>("POST", "/v1/auth/logout", {
@@ -388,13 +392,13 @@ async function sendRevoke(refreshToken: string): Promise<boolean> {
     // answer, or none, does not say the session is over (a 401, 403 or 404 comes from something in
     // front of the API): the token stays for the next start (#880).
     const status = error instanceof ApiError ? error.status : null;
+    if (status === TOO_MANY_REQUESTS) revokesLimited = true;
     if (status === null || !REVOKE_REFUSED.has(status)) {
       void revocationStorage.settle();
-      return status !== TOO_MANY_REQUESTS;
+      return;
     }
   }
   void revocationStorage.remove(refreshToken);
-  return true;
 }
 
 /**
@@ -412,13 +416,14 @@ async function revokeReplaced(token: string, startedIn: number): Promise<void> {
 }
 
 /**
- * Sends, one at a time, the revokes a previous process left on the list (#804). Stops at the first
- * one refused for the rate limit (#880): the rest would be refused too, or would use up the next
- * window, which the person's own logout may need. They stay for the next start. Never rejects.
+ * Sends, one at a time, the revokes a previous process left on the list (#804), until the server
+ * refuses a revoke for its rate limit: one of these, or any other of this launch, such as that of
+ * a logout it finished (`revokesLimited`, #880). The rest stay for the next launch. Never rejects.
  */
 async function revokeLeftBehind(): Promise<void> {
   for (const token of (await revocationStorage.read()) ?? []) {
-    if (!(await sendRevoke(token))) return;
+    if (revokesLimited) return;
+    await sendRevoke(token);
   }
 }
 

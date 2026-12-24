@@ -140,11 +140,13 @@ async function readRevocations(): Promise<string[] | null> {
 
 /**
  * Writes the list with what is held merged in, and returns it; once written, nothing is held.
- * `stored`: what the list holds, or null to write over one that cannot be read, from what this
- * process knows of it (#880). Past the bound the oldest entries go, said in the log without a
- * token. A write that fails is tried once more. Never throws.
+ * `read`: what the list holds, or null to write over one that could not be read (#880): it is read
+ * once more, in case the store is back, and else written from what this process knows of it. Past
+ * the bound the oldest entries go, said in the log without a token. A write that fails is tried
+ * once more. Never throws.
  */
-async function writeRevocations(stored: string[] | null): Promise<string[]> {
+async function writeRevocations(read: string[] | null): Promise<string[]> {
+  const stored = read ?? (await readRevocations());
   const all = merged(stored ?? known ?? []);
   const kept = all.slice(-MAX_REVOCATIONS);
   const unchanged =
