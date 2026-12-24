@@ -99,7 +99,7 @@ const SIGNED_IN = {
   [SESSION_COOKIE]: MARKER,
 };
 
-describe("the session marker (only login sets it)", () => {
+describe("the session marker (a new session sets it, a refresh never does)", () => {
   it("login sets it with the refresh cookie's attributes and lifetime", async () => {
     await startSession(auth("agent"));
 
