@@ -180,9 +180,9 @@ What to know when it runs:
 
 - **What is stored:** the text (10,000 characters at most; the mail it quotes and the signature are
   left out where they can be told), the sender's address as the mail claims it (nobody verified
-  it), the time and how many files came with it. A mail of files and no text, a photo sent alone,
-  is stored with no text and its number of files. The files, and every mail the api drops, are only
-  in Resend's mailbox.
+  it), the time and how many files came with it. A mail of files where no text was found besides the
+  quote, a photo sent alone, is stored with no text and its number of files. The whole mail, its
+  files, and every mail the api drops are in Resend's mailbox.
 - **What is dropped:** a mail with no ticket's token, for a ticket whose writer deleted their
   account, from a delivery system or marked as automatic, with no text and no file, too large to
   read (over 2 MB of text), one Resend does not give (below), a second copy, or over a cap. Resend
@@ -197,11 +197,10 @@ What to know when it runs:
   of a person who did nothing wrong. Resend was told 200 and does not send it again by itself: an
   hour later, replay that event from the webhook's page in Resend, and it is stored.
 - **A 503 to Resend** means the mail could not be read now: `support_inbound_content_unavailable`
-  (ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong, sending-only or of another
-  Resend account),
-  `support_inbound_reads_spent` (WARNING: the hour's reads are used up), or Redis is down. Resend
-  delivers again for about a day, and turns off a webhook that keeps failing: after a long outage,
-  look at the webhook's state there and replay what it missed.
+  (ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong, sending-only or of another Resend
+  account), `support_inbound_reads_spent` (WARNING: the hour's reads are used up), or Redis is down.
+  Resend delivers again for about a day, and turns off a webhook that keeps failing: after a long
+  outage, look at the webhook's state there and replay what it missed.
 - **The quota:** Resend counts a received mail toward the plan's emails (the monthly ones, and the
   daily ones of the free plan), the same ones the reset codes and the replies are sent from, and
   anyone can write to a catch-all domain. That holds with the switch off too. An answer that

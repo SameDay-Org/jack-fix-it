@@ -72,7 +72,14 @@ _PICTURE: Final = re.compile(
 # "On Tue, 23 Dec 2026 at 10:00, Name <address> wrote:", as mail apps write it above a quote, in
 # English, Spanish, Portuguese and French.
 _ATTRIBUTION_STARTS: Final = ("on ", "el ", "em ", "le ")
-_ATTRIBUTION_ENDS: Final = ("wrote:", "escribió:", "escribio:", "escreveu:", "a écrit :", "écrit:")
+_ATTRIBUTION_ENDS: Final = (
+    "wrote:",
+    "escribió:",
+    "escribio:",
+    "escreveu:",
+    "a écrit :",
+    "a écrit:",
+)
 _TIME: Final = re.compile(r"\d ?[:h] ?\d\d")
 _ORIGINAL_MESSAGE: Final = ("original message", "mensaje original", "mensagem original")
 # The header of a quoted mail: "From: ..." then "Sent: ..." and "To: ..." or "Subject: ...".

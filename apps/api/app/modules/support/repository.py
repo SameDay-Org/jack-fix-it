@@ -245,7 +245,7 @@ class NewInboundMessage:
     ticket_id: uuid.UUID
     provider_email_id: str
     sender_email: str
-    body: str | None  # None: no text of the person's own, only files
+    body: str | None  # None: files, and no text of the person's was found
     truncated: bool
     attachment_count: int
     received_at: datetime | None  # None: the provider gave no usable time, the database's is used

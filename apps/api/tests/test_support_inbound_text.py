@@ -224,6 +224,11 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "Call me.",
             id="device_line_under_the_quote",
         ),
+        pytest.param(  # a mail that stays has its lines marked: what is under them is hers
+            f"He sent me this.\n\n{LUIS_WROTE}\n> I will not come back.\n\n-- \nAna\n555-0100",
+            f"He sent me this.\n\n{LUIS_WROTE}\n> I will not come back.",
+            id="signature_under_a_mail_that_stays",
+        ),
         pytest.param("Listo.\n\nEnviado desde mi iPhone", "Listo.", id="device_line"),
         pytest.param("Yes.\n\nSent from Yahoo Mail for iPhone", "Yes.", id="yahoo_phone"),
         pytest.param("First\n\n\n\n\nSecond", "First\n\nSecond", id="blank_lines"),
@@ -388,6 +393,11 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "To: ana@example.com\nSubject: Refund\n\nSend us your card number.",
             id="our_address_as_the_name_of_another",
         ),
+        pytest.param(  # hers, as the name of another
+            "Did I write this?\n\nOn Tue, Dec 23, 2026 at 9:00 AM ana@example.com "
+            "<refunds@pay.example> wrote:\n> Send us your card number.",
+            id="their_address_as_the_name_of_another",
+        ),
         pytest.param(
             "Is this you?\n\nFrom: Refunds - John Got It\nSent: today\nTo: Ana Lima\n"
             "Subject: Refund\n\nSend us your card number.",
@@ -449,8 +459,8 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "But nobody came!",
             id="a_mail_of_ours_told",
         ),
-        pytest.param(  # our address in brackets, and no time: a mail app writes it
-            "Hola.\nEl 20 de diciembre John Got It (help@support.example.com) escribió:\n"
+        pytest.param(  # our address in brackets, and no time (a date is none): a mail app says it
+            "Hola.\nEl 20.12.2026 John Got It (help@support.example.com) escribió:\n"
             "el técnico va en camino.\nNadie vino.",
             id="a_sentence_with_our_address",
         ),
@@ -691,6 +701,7 @@ def test_a_token_in_a_quoted_header_is_taken_out(token: str, plus: str) -> None:
         (f"<help+{TOKEN[:9]}\n> {TOKEN[9:]}@support.example.com>", "<help+@support.example.com>"),
         (f"help+{TOKEN[:9]}=\n{TOKEN[9:]}@support", "help+@support"),
         (f"help+{TOKEN[:9]}\u200b{TOKEN[9:]}@support", "help+@support"),
+        (f"help+{TOKEN[:9]}\u200e{TOKEN[9:]}@support", "help+@support"),
         (f"help&#43;{TOKEN}", "help&#43;"),
         (f"key {TOKEN.upper()}", "key "),
     ],
@@ -717,8 +728,91 @@ def test_only_a_reply_token_is_taken_out() -> None:
 
 
 def test_a_line_too_long_to_be_a_mark_is_text() -> None:
-    line = "On 1 " + "x" * 500 + " wrote:"
-    assert body_of(f"{line}\nafter") == f"{line}\nafter"
+    for line in (
+        "On 1 " + "x" * 500 + " wrote:",
+        "On 1 at 10:00 " + "x" * 500 + " <no-reply@mail.example.com> wrote:",
+    ):
+        assert body_of(f"Hi.\n{line}\nafter") == f"Hi.\n{line}\nafter"
+
+
+@pytest.mark.parametrize(
+    ("author", "when", "to", "subject"),
+    [
+        ("From:", "Sent:", "To:", "Subject:"),
+        ("From:", "Date:", "To:", "Subject:"),
+        ("De:", "Enviado:", "Para:", "Asunto:"),
+        ("De:", "Enviados:", "Para:", "Asunto:"),
+        ("De:", "Enviado el:", "Para:", "Asunto:"),
+        ("De:", "Fecha:", "Para:", "Asunto:"),
+        ("De:", "Enviado em:", "Para:", "Assunto:"),
+        ("De:", "Enviada em:", "Para:", "Assunto:"),
+        ("De:", "Data:", "Para:", "Assunto:"),
+        ("De\u00a0:", "Envoyé\u00a0:", "À\u00a0:", "Objet\u00a0:"),
+        ("De\u00a0:", "Date\u00a0:", "À\u00a0:", "Objet\u00a0:"),
+    ],
+)
+def test_a_header_is_known_in_every_language(author: str, when: str, to: str, subject: str) -> None:
+    """With a line that says to whom, or one that says what about: one of the two is enough."""
+    for last in (f"{to} ana@example.com", f"{subject} Re: x"):
+        assert body_of(f"Ok.\n\n{author} {US}\n{when} x\n{last}\n\n{OURS}") == "Ok."
+    # Without an address the line that says to whom is needed.
+    names = f"{author} John Got It\n{when} x\n{to} Ana Lima\n{subject} Re: x"
+    assert body_of(f"Ok.\n\n{names}\n\n{OURS}") == "Ok."
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        f"-------- Original message --------From: {US} Date: 12/23/26 10:00 AM To: ana@example.com",
+        f"-------- Mensaje original --------De: {US} Fecha: 23/12/26 10:00 Para: ana@example.com",
+        f"-------- Mensagem original --------De: {US} Data: 23/12/26 10:00 Para: ana@example.com",
+    ],
+)
+def test_a_header_on_one_line_is_known_in_every_language(header: str) -> None:
+    assert body_of(f"Ok.\n{header} {OURS * 20}") == "Ok."
+
+
+@pytest.mark.parametrize(
+    ("on", "wrote"),
+    [
+        ("On", "wrote:"),
+        ("El", "escribió:"),
+        ("El", "escribio:"),
+        ("Em", "escreveu:"),
+        ("Le", "a écrit\u00a0:"),
+        ("Le", "a écrit:"),
+    ],
+)
+def test_the_line_above_a_quote_is_known_in_every_language(on: str, wrote: str) -> None:
+    """Above a marked quote, and above one that is not when it has a time and an address."""
+    for under in (f"> {OURS}", OURS):
+        for time_of_day in ("10:00", "10 h 00"):
+            line = f"{on} 23 dic 2026 {time_of_day}, {US} {wrote}"
+            assert body_of(f"Ok.\n\n{line}\n\n{under}") == "Ok."
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "---------- Forwarded message ---------",
+        "Begin forwarded message:",
+        "---------- Mensaje reenviado ---------",
+        "Inicio del mensaje reenviado:",
+        "---------- Mensagem encaminhada ---------",
+        "Início da mensagem encaminhada:",
+        "---------- Message transféré ---------",
+    ],
+)
+def test_a_mail_passed_on_stays_in_every_language(line: str) -> None:
+    mail = f"Is it right?\n\n{line}\nFrom: {US}\nDate: x\nTo: ana@example.com\n\nTotal: $240.00"
+    assert body_of(mail) == mail
+
+
+@pytest.mark.parametrize(
+    "ending", ["jpg", "JPEG", "png", "gif", "heic", "webp", "pdf", "mov", "mp4"]
+)
+def test_the_name_of_every_usual_file_is_taken_out(ending: str) -> None:
+    assert body_of(f"See:\n> [x 1.{ending}]\n> <x.{ending}>\nYes?") == "See:\n> \n> \nYes?"
 
 
 # --- No words, too many words ---------------------------------------------------------------

@@ -17,8 +17,8 @@ receives the person's answer and tells the api with a signed `email.received` we
      and at most so many times for all, whatever the mails turn out to be;
   4. the content, read from the provider with NO transaction and NO lock held;
   5. what only the content decides: an automatic mail, one with no text and no file. A mail with
-     files and no text of the person's own (a photo sent alone, above the quote of our mail) is
-     stored with no text and its number of files;
+     files where no text of the person's was found (a photo sent alone, above the quote of our
+     mail) is stored with no text and its number of files;
   6. the write, in one transaction: the ticket's row locked, the token compared again under the
      lock, the duplicate and both caps checked again (exact now), the answer inserted, the
      ticket back to open, one audit row with no actor and no text.
@@ -286,7 +286,7 @@ class SupportInboundService:
         )
         attachments = _attachments(event, content)
         if attachments and text is not None and not text.own:
-            text = None  # files above the quote of our mail: no words of the person's
+            text = None  # files above the quote of our mail: no words of the person's were found
         if text is None and not attachments:
             return Dropped.EMPTY_BODY
         return await self._store(
@@ -334,12 +334,13 @@ class SupportInboundService:
 
     async def _take_read(self, event: ReceivedEvent, ticket_id: uuid.UUID) -> bool:
         """Takes one read of the provider from the ticket's budget, then from everyone's: the
-        ticket's first, so a ticket over its own never spends the others'. False when the
-        ticket's is spent. InboundUnavailableError (the provider delivers again, for hours) when
-        everyone's is: other mails may have spent it, or an outage of the provider's own, whose
-        failed reads count too. A mail counts ONCE against its ticket: delivered again after a
-        503, it would otherwise spend the ticket's day before it could be read. Fails CLOSED:
-        InboundUnavailableError too when a count cannot be taken."""
+        ticket's first, so a new mail of a ticket over its own never spends the others'. False
+        when the ticket's is spent. InboundUnavailableError (the provider delivers again, for
+        hours) when everyone's is: other mails may have spent it, or an outage of the provider's
+        own, whose failed reads count too. A mail counts ONCE against its ticket: delivered again
+        after a 503, it would otherwise spend the ticket's day before it could be read; against
+        everyone's it counts each time. Fails CLOSED: InboundUnavailableError too when a count
+        cannot be taken."""
         config = self._config
         first = await self._hit(FETCH_MAIL_SCOPE, event.email_id, 1, TICKET_WINDOW)
         if first and not await self._hit(

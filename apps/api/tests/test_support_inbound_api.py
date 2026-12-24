@@ -1117,6 +1117,24 @@ async def test_empty_body_is_acknowledged_and_stores_nothing(
     await nothing_was_stored(db_session, ticket_id)
 
 
+async def test_a_mail_of_nothing_but_the_tickets_token_is_acknowledged_and_stores_nothing(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The token is taken out of every text, and the table refuses the empty one that is left: a
+    500, which the provider would bring again for hours."""
+    ticket_id, address = thread
+    token = address.partition("+")[2].partition("@")[0]
+    for text, html in ((token, None), (f"{token.upper()}\u200b", None), (None, f"<p>{token}</p>")):
+        reader.answer = content(text=text, html=html)
+        await expect_dropped(db_client, caplog, event(address), Dropped.EMPTY_BODY)
+
+    await nothing_was_stored(db_session, ticket_id)
+
+
 OURS_QUOTED: Final = (
     "On Tue, Dec 1, 2026 at 10:00 AM Support <no-reply@mail.example.com> wrote:\n"
     "> Send us a photo zq878-quoted-sentinel."
@@ -1482,9 +1500,11 @@ async def test_mails_that_are_never_stored_cannot_spend_more_reads_than_the_tick
 
     assert "support_inbound_over_cap" in logged(caplog)
     assert len(reader.asked) == READS_PER_TICKET
-    # Even a person's real answer waits for tomorrow on this ticket; another ticket's is read.
+    # Even a person's real answer waits for tomorrow on this ticket; another ticket's is read,
+    # however many mails of this one come: they take nothing from everyone's reads.
     reader.answer = content()
-    await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
+    for _ in range(READS_HOURLY):
+        await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
     assert (await deliver(db_client, event(other_address))).status_code == 200
     assert len(reader.asked) == READS_PER_TICKET + 1
     limiter.clock = clock_at(86_399.0)
@@ -1513,6 +1533,7 @@ async def test_a_mail_delivered_again_after_an_outage_counts_once_against_its_ti
             assert (await deliver(db_client, mail)).status_code == 503
     assert len(reader.asked) == 6 > READS_PER_TICKET
     reader.error = None
+    mails.append(event(address))  # a new one has room too: the outage took two of the ticket's
 
     for mail in mails:
         assert (await deliver(db_client, mail)).status_code == 200
