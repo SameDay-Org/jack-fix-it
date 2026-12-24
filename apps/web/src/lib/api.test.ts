@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, apiGet, apiPatch, apiPost, apiUrl } from "./api";
+import { ApiError, apiGet, apiPatch, apiPost, apiPut, apiUrl } from "./api";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -157,6 +157,20 @@ describe("apiPost", () => {
     expect(new Headers(init?.headers).has("Content-Type")).toBe(false);
   });
 
+  it("sends the body of a path that can do without one, or nothing (#857)", async () => {
+    const path = "/v1/admin/agents/{user_id}/deactivate";
+    const init = { params: { user_id: REQUEST_ID } };
+    fetchMock.mockImplementation(async () => Response.json({ id: REQUEST_ID }));
+
+    await apiPost(path, { reason: "On leave" }, init);
+    await apiPost(path, undefined, init);
+
+    const [withBody, without] = fetchMock.mock.calls.map(([, sent]) => sent);
+    expect(JSON.parse(String(withBody?.body))).toEqual({ reason: "On leave" });
+    expect(without?.body).toBeUndefined();
+    expect(new Headers(without?.headers).has("Content-Type")).toBe(false);
+  });
+
   it("answers undefined for an accepted call without a body (202 or 204)", async () => {
     for (const status of [202, 204]) {
       fetchMock.mockResolvedValueOnce(new Response(null, { status }));
@@ -205,6 +219,8 @@ describe("apiPost", () => {
       [{ min_length: 0 }, null, null],
       [{ min_length: -1 }, null, null],
       [{ min_length: 10.5 }, null, null],
+      // A sentence would have to write it as 1e+308.
+      [{ min_length: 1e308 }, null, null],
       [{ max_length: { of: 128 } }, null, null],
     ];
     for (const [limits, min, max] of cases) {
@@ -222,6 +238,18 @@ describe("apiPost", () => {
     }
   });
 
+  it("reads a refusal whose code is not text, without the code", async () => {
+    for (const code of ['{"toString":null}', "7", '["validation_error"]', "null", "true"]) {
+      const body = `{"error":{"code":${code},"min_length":10}}`;
+      fetchMock.mockResolvedValueOnce(new Response(body, { status: 422 }));
+      const refusal = await apiPost("/v1/auth/refresh", { refresh_token: "rt" }).catch(
+        (failure: unknown) => failure,
+      );
+      expect(refusal, code).toBeInstanceOf(ApiError);
+      expect(refusal, code).toMatchObject({ status: 422, code: undefined, minLength: 10 });
+    }
+  });
+
   it("says no more than the status of a refusal whose body is not the error contract", async () => {
     for (const body of ["", "<html>", "null", "[]", '"text"', '{"error":null}', '{"error":"x"}']) {
       fetchMock.mockResolvedValueOnce(new Response(body, { status: 502 }));
@@ -236,5 +264,52 @@ describe("apiPost", () => {
         maxLength: null,
       });
     }
+  });
+});
+
+describe("apiPut", () => {
+  const AGENT_ID = "3c1e0f3a-2222-4333-8444-655566667777";
+  const PATH = "/v1/admin/agents/{user_id}/temporary-password";
+  const init = { headers: { Authorization: "Bearer at-1" }, params: { user_id: AGENT_ID } };
+
+  it("sends the JSON body to the filled path, and reads nothing from a 204 (#857)", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+
+    const answer: undefined = await apiPut(PATH, { temporary_password: "typed" }, init);
+
+    expect(answer).toBeUndefined();
+    const [url, sent] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe(
+      `http://api.test.invalid:8000/v1/admin/agents/${AGENT_ID}/temporary-password`,
+    );
+    expect(sent?.method).toBe("PUT");
+    expect(sent?.cache).toBe("no-store");
+    expect(JSON.parse(String(sent?.body))).toEqual({ temporary_password: "typed" });
+    const headers = new Headers(sent?.headers);
+    expect(headers.get("Content-Type")).toBe("application/json");
+    expect(headers.get("Authorization")).toBe("Bearer at-1");
+    expect(sent).not.toHaveProperty("params");
+  });
+
+  it("returns the typed body of a path that answers with one", async () => {
+    fetchMock.mockResolvedValue(Response.json({ id: AGENT_ID, permissions: ["approve_pros"] }));
+
+    const member = await apiPut(
+      "/v1/admin/agents/{user_id}/permissions/{permission}",
+      { granted: true },
+      { params: { user_id: AGENT_ID, permission: "approve_pros" } },
+    );
+
+    expect(member.permissions).toEqual(["approve_pros"]);
+  });
+
+  it("throws ApiError with the code and the length limit of a refusal", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ error: { code: "validation_error", min_length: 10 } }, { status: 422 }),
+    );
+
+    await expect(apiPut(PATH, { temporary_password: "short" }, init)).rejects.toMatchObject(
+      new ApiError(422, "validation_error", null, 10, null),
+    );
   });
 });

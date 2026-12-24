@@ -570,6 +570,7 @@
       "queue": "Cola",
       "pros": "Profesionales",
       "disputes": "Disputas",
+      "agents": "Agentes",
       "kpis": "Indicadores",
       "followups": "Seguimientos",
       "followupsDue": "{{count}} para hoy"
@@ -1585,6 +1586,125 @@
           "offline": "No tienes conexión. Conéctate y vuelve a intentarlo.",
           "unconfirmed": "No pudimos confirmar el resultado. Revisa la disputa antes de volver a intentarlo.",
           "unavailable": "Algo salió mal. Revisa la disputa antes de volver a intentarlo."
+        }
+      }
+    },
+    "agents": {
+      "title": "Agentes",
+      "subtitle": "Quién puede ingresar al panel y cómo.",
+      "loading": "Cargando el equipo…",
+      "loadError": "No pudimos cargar el equipo. Vuelve a intentarlo en un momento.",
+      "retry": "Reintentar",
+      "empty": {
+        "title": "Todavía no hay agentes",
+        "body": "Crea la primera cuenta con Agregar agente."
+      },
+      "columns": {
+        "person": "Nombre y correo",
+        "email": "Correo electrónico",
+        "role": "Rol",
+        "status": "Estado",
+        "password": "Contraseña"
+      },
+      "you": "Tú",
+      "status": {
+        "active": "Activa",
+        "off": "Desactivada"
+      },
+      "passwords": {
+        "temporary": "Temporal",
+        "temporary_expired": "Temporal vencida",
+        "own": "Contraseña propia",
+        "invite_pending": "Invitación pendiente",
+        "invite_expired": "Invitación vencida",
+        "none": "Aún sin contraseña"
+      },
+      "manage": "Gestionar",
+      "mailbox": "Usa un buzón real del agente o de la empresa. Si más adelante el agente olvida la contraseña, el código para restablecerla se enviará a este correo.",
+      "password": {
+        "label": "Contraseña temporal",
+        "show": "Mostrar la contraseña temporal",
+        "generate": "Generar",
+        "generated": "Contraseña generada.",
+        "copy": "Copiar",
+        "copied": "Copiada.",
+        "copyFailed": "No pudimos copiar la contraseña. Cópiala a mano."
+      },
+      "create": {
+        "open": "Agregar agente",
+        "firstName": "Nombre",
+        "lastName": "Apellido",
+        "emailHelp": "El agente entra con este correo. Ahora no se envía ningún correo.",
+        "language": "Idioma de los correos",
+        "languageHelp": "El panel también se abre en este idioma.",
+        "submit": "Crear agente",
+        "submitting": "Creando…",
+        "done": "Cuenta creada",
+        "share": "Compártela con el agente de forma segura. Tendrá que elegir su propia contraseña la primera vez que ingrese."
+      },
+      "handover": {
+        "copy": "Copiar contraseña",
+        "once": "La contraseña solo se muestra ahora.",
+        "done": "Listo"
+      },
+      "setPassword": {
+        "action": "Nueva contraseña temporal",
+        "title": "Nueva contraseña temporal para {{name}}",
+        "effect": "{{name}} saldrá de todas sus sesiones y tendrá que elegir una nueva contraseña la próxima vez que ingrese.",
+        "staysDeactivated": "La cuenta sigue desactivada.",
+        "submit": "Guardar contraseña",
+        "done": "{{name}} ya tiene una nueva contraseña temporal",
+        "share": "Compártela con el agente de forma segura. Tendrá que elegir su propia contraseña la próxima vez que ingrese.",
+        "stillDeactivated": "La cuenta de {{name}} sigue desactivada. Cuando termines aquí, reactívala para que pueda ingresar."
+      },
+      "deactivate": {
+        "action": "Desactivar",
+        "title": "¿Desactivar a {{name}}?",
+        "effect": "{{name}} saldrá de todas sus sesiones y no podrá ingresar hasta que reactives la cuenta.",
+        "submit": "Sí, desactivar",
+        "done": "La cuenta de {{name}} está desactivada."
+      },
+      "reactivate": {
+        "action": "Reactivar",
+        "title": "¿Reactivar a {{name}}?",
+        "effect": {
+          "own": "{{name}} podrá ingresar otra vez con la contraseña de antes, hasta que pongas una nueva temporal. Sus sesiones anteriores no vuelven.",
+          "temporary": "{{name}} podrá ingresar otra vez con la última contraseña temporal que se le puso. Sus sesiones anteriores no vuelven.",
+          "none": "{{name}} no tiene una contraseña que sirva: tendrás que ponerle una temporal."
+        },
+        "submit": "Sí, reactivar",
+        "done": "La cuenta de {{name}} está activa otra vez",
+        "now": {
+          "own": "Puede ingresar con la contraseña de antes. Pon ahora una nueva contraseña temporal para que la anterior deje de servir.",
+          "temporary": "Puede ingresar con la última contraseña temporal que se le puso. Si fue antes de desactivar la cuenta, pon ahora una nueva.",
+          "none": "No tiene una contraseña que sirva. Pon una contraseña temporal para que pueda ingresar."
+        },
+        "later": "Ahora no"
+      },
+      "reason": {
+        "label": "Motivo (opcional)",
+        "hint": "Solo queda en el registro de auditoría. El agente nunca lo ve. Hasta {{max}} caracteres."
+      },
+      "saving": "Guardando…",
+      "cancel": "Cancelar",
+      "errors": {
+        "first_name": "Escribe el nombre, con letras.",
+        "last_name": "Escribe el apellido, con letras.",
+        "email": "Escribe un correo como nombre@ejemplo.com.",
+        "temporary_password": "Escribe una contraseña temporal o genera una.",
+        "email_taken": "Este correo ya tiene una cuenta.",
+        "too_short": "Usa al menos {{amount}} caracteres.",
+        "too_long": "Usa hasta {{amount}} caracteres.",
+        "not_accepted": "Uno de estos campos no fue aceptado. Revísalos y vuelve a intentarlo.",
+        "forbidden": "Solo un administrador puede hacer esto.",
+        "not_found": "Esta persona ya no es agente. No se cambió nada.",
+        "already_inactive": "La cuenta de {{name}} ya estaba desactivada.",
+        "already_active": "La cuenta de {{name}} ya estaba activa.",
+        "unavailable": "No pudimos guardarlo. Vuelve a intentarlo en un momento.",
+        "unconfirmed": {
+          "create": "No pudimos confirmar que se creó el agente. Vuelve a intentarlo: si ya se creó, verás que este correo ya tiene una cuenta.",
+          "password": "No pudimos confirmar que la contraseña se guardó. Vuelve a guardarla.",
+          "status": "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí."
         }
       }
     },
