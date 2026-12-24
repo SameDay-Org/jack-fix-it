@@ -1,8 +1,10 @@
 import type { components } from "@jack/shared";
 
 import { nameInput } from "@/features/request-flow/input";
-import { type Locale, locales } from "@/i18n/config";
+import { toLocale } from "@/i18n/locale";
 import { emailInput } from "@/lib/public-form/email";
+
+import { AMOUNT, typedIn } from "../../change-password/change";
 
 /*
  * The team's page (#857) as plain values and functions: what the page, its forms and their
@@ -42,12 +44,6 @@ export function passwordBack(password: PasswordShown): PasswordBack {
   return password === "own" || password === "temporary" ? password : "none";
 }
 
-/** What was typed in a field, exactly: a password is never trimmed. */
-export function typedIn(form: FormData, field: string): string {
-  const value = form.get(field);
-  return typeof value === "string" ? value : "";
-}
-
 /** The fields of a new agent that can be wrong before anything is sent. */
 export type AgentField = "first_name" | "last_name" | "email" | "temporary_password";
 
@@ -73,14 +69,9 @@ export function newAgentIn(form: FormData): NewAgent | AgentField[] {
     first_name: firstName,
     last_name: lastName,
     email,
-    locale: localeIn(form),
+    locale: toLocale(typedIn(form, "locale")), // the form offers no other
     temporary_password: password,
   };
-}
-
-/** The language chosen; the form offers no other, so anything else is the first one. */
-function localeIn(form: FormData): Locale {
-  return locales.find((locale) => locale === form.get("locale")) ?? locales[0];
 }
 
 /** Why nothing changed, or why nobody knows, each with its own sentence (`admin.agents.errors`). */
@@ -120,9 +111,8 @@ export const FIELD_OF: Readonly<Partial<Record<AgentError, AgentField>>> = {
   too_long: "temporary_password",
 };
 
-/** Where a sentence the page hands to a control leaves room for a name, or for `amount`. */
+/** Where a sentence the page hands to a control leaves room for a name (`AMOUNT`: for a number). */
 export const NAME = "{{name}}";
-export const AMOUNT = "{{amount}}";
 
 /** A sentence with its name and its number in place. */
 export function fill(sentence: string, name: string, amount: number | null = null): string {

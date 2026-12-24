@@ -1,6 +1,7 @@
 "use client";
 
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { type ComponentProps, useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/panel/button";
 import { cn } from "@/lib/utils";
@@ -16,15 +17,41 @@ export const WORDS = "text-sm wrap-anywhere text-panel-ink";
 const FOCUSED =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink";
 
-/** Puts the focus in one of a form's fields. */
-export function focusField(form: HTMLFormElement | null, name: AgentField): void {
-  const field = form?.elements.namedItem(name);
-  if (field instanceof HTMLElement) field.focus();
+/**
+ * Has the list read again. Not with no network: the browser would then put its own page in place
+ * of this one, and of anything that is still open in it.
+ */
+export function useReadAgain(): () => void {
+  const { refresh } = useRouter();
+  return useCallback(() => {
+    if (navigator.onLine) refresh();
+  }, [refresh]);
 }
 
 /**
- * The heading of what a press opened. It takes the focus, so what is about to happen, and to whom,
- * is read first, with the sentences in `describedBy`.
+ * Gives `to` the focus, unless the person has gone on to something else on the page: an answer can
+ * take its time, and must not take them out of what they are typing, nor scroll the page away.
+ * Says whether it did.
+ */
+export function takeFocus(to: Element | RadioNodeList | null | undefined): boolean {
+  if (!(to instanceof HTMLElement)) return false;
+  const at = document.activeElement;
+  const here = to.closest("li") ?? to.closest("form"); // someone's row, or the new agent's form
+  // Around `to` is nowhere in particular: what they pressed is gone, or they clicked on some text.
+  if (at !== null && !at.contains(to) && !here?.contains(at)) return false;
+  to.focus();
+  return true;
+}
+
+/** Puts the focus in one of a form's fields. */
+export function focusField(form: HTMLFormElement | null, name: AgentField): void {
+  takeFocus(form?.elements.namedItem(name));
+}
+
+/**
+ * The heading of what a press opened, or its answer. It takes the focus, so what is about to happen,
+ * and to whom, is read first, with the sentences in `describedBy`. Someone who has gone on to
+ * something else is told, and not moved.
  */
 export function OpenedTitle({
   id,
@@ -36,17 +63,25 @@ export function OpenedTitle({
   children: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  const [told, setTold] = useState("");
+  useEffect(() => {
+    if (!takeFocus(heading.current)) setTold(heading.current?.textContent ?? "");
+  }, []);
   return (
-    <h2
-      ref={heading}
-      id={id}
-      tabIndex={-1}
-      aria-describedby={describedBy}
-      className={cn("text-base font-semibold wrap-anywhere text-panel-ink", FOCUSED)}
-    >
-      {children}
-    </h2>
+    <>
+      <h2
+        ref={heading}
+        id={id}
+        tabIndex={-1}
+        aria-describedby={describedBy}
+        className={cn("text-base font-semibold wrap-anywhere text-panel-ink", FOCUSED)}
+      >
+        {children}
+      </h2>
+      <p role="status" className="sr-only">
+        {told}
+      </p>
+    </>
   );
 }
 
@@ -106,12 +141,28 @@ export function FormButtons({
   );
 }
 
+/** What a press came to, and how many times something was said. */
+type Said = { words: string; times: number };
+
+/**
+ * The line that says it: always there, empty while there is nothing to say, so what it says is
+ * announced. The same words a second time are put in again, or nobody would hear that press.
+ */
+export function SaidLine({ said: { words, times } }: { said: Said }) {
+  return (
+    <p role="status" className="text-sm text-panel-muted">
+      <span key={times}>{words}</span>
+    </p>
+  );
+}
+
 /**
  * Copies to the clipboard and says how that went, never what was copied. `select`: what to do when
  * the browser says no (no permission, or a browser inside another app), so that the person can.
  */
 export function useCopy(text: { copied: string; copyFailed: string }, select: () => void) {
-  const [said, say] = useState("");
+  const [said, setSaid] = useState<Said>({ words: "", times: 0 });
+  const say = (words: string) => setSaid(({ times }) => ({ words, times: times + 1 }));
   const copy = async (value: string): Promise<void> => {
     say("");
     try {

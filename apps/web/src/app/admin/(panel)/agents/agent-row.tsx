@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 import { Badge, type BadgeTone } from "@/components/panel/badge";
@@ -9,8 +8,8 @@ import { ListFact } from "@/components/panel/work-list";
 import { cn } from "@/lib/utils";
 
 import { type AgentError, type Answer, fill, type PasswordShown, type Person } from "./agents";
-import { FACTS, LINE, MANAGE, WHO } from "./frame";
-import { ErrorLine } from "./parts";
+import { FACT_BADGE, FACTS, LINE, MANAGE, NAMED, WHO } from "./frame";
+import { ErrorLine, takeFocus } from "./parts";
 import { PasswordStep, ReactivatedStep, StatusStep } from "./steps";
 import type { AgentRowText } from "./text";
 import { useSend } from "./use-send";
@@ -46,7 +45,7 @@ type Open =
  * Escape closes it, and the focus goes back to the button.
  *
  * A reactivation brings the agent's old password back (#725), so the row asks for a new one at
- * once. While a new password is on screen nothing but its own Done takes it away.
+ * once. While a new password is on screen no press or key here but its own Done takes it away.
  */
 export function AgentRow({
   person: read,
@@ -59,17 +58,18 @@ export function AgentRow({
   text: AgentRowText;
 }) {
   const id = useId();
-  const router = useRouter();
   // With what the API has answered since. The row says it at once, and goes on saying it when the
   // list cannot be read again; the next one that is read has the last word.
   const [since, setSince] = useState({ read, person: read });
   const person = since.read === read ? since.person : read;
-  const { name, email, role, own, active, password, manageable } = person;
+  const { name, email, role, own, active, manageable } = person;
   const learn = (facts: Partial<Pick<Person, "active" | "password">>) =>
     setSince({ read, person: { ...person, ...facts } });
 
   const [open, setOpen] = useState<Open | null>(null);
   const given = open === "given";
+  // Whatever a list says that was read before this one was set, and drawn after.
+  const password = given ? "temporary" : person.password;
   // What the last step came to, once it is gone: what was asked, or why not.
   const [done, setDone] = useState("");
   const [refusal, setRefusal] = useState("");
@@ -99,7 +99,7 @@ export function AgentRow({
   // What closed gives the focus to why, when it was refused, or else back to the button.
   const was = useRef<Open | null>(null);
   useEffect(() => {
-    if (was.current !== null && open === null) (alert.current ?? button.current)?.focus();
+    if (was.current !== null && open === null) takeFocus(alert.current ?? button.current);
     was.current = open;
   }, [open]);
 
@@ -113,7 +113,7 @@ export function AgentRow({
     >
       <div className={LINE}>
         <div className={WHO}>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-panel-ink">
+          <p className={cn(NAMED, "text-sm font-semibold text-panel-ink")}>
             <span className="min-w-0 wrap-anywhere">{name}</span>
             {own ? <Badge>{text.you}</Badge> : null}
           </p>
@@ -126,11 +126,13 @@ export function AgentRow({
         <div data-part="facts" className={cn(FACTS, "text-panel-ink")}>
           <ListFact label={text.columns.role}>{text.roles[role]}</ListFact>
           <ListFact label={text.columns.status}>
-            {active ? text.status.active : <Badge>{text.status.off}</Badge>}
+            {active ? text.status.active : <Badge className={FACT_BADGE}>{text.status.off}</Badge>}
           </ListFact>
           <ListFact label={text.columns.password}>
             {active && password !== "own" ? (
-              <Badge tone={PASSWORD_TONE[password]}>{text.passwords[password]}</Badge>
+              <Badge tone={PASSWORD_TONE[password]} className={FACT_BADGE}>
+                {text.passwords[password]}
+              </Badge>
             ) : (
               text.passwords[password]
             )}
@@ -170,13 +172,10 @@ export function AgentRow({
               action={actions.setPassword}
               pending={pending}
               send={send}
-              onGiven={() => {
-                learn({ password: "temporary" });
-                show("given");
-              }}
+              onGiven={() => show("given")}
               onDone={() => {
+                learn({ password: "temporary" });
                 show(null);
-                router.refresh(); // only now: see `actions.ts`
               }}
               onOver={over}
               onCancel={close}

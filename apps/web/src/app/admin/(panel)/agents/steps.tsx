@@ -6,6 +6,7 @@ import { Button } from "@/components/panel/button";
 import { Label, Textarea } from "@/components/panel/field";
 import { cn } from "@/lib/utils";
 
+import { typedIn } from "../../change-password/change";
 import {
   type AgentError,
   type Answer,
@@ -15,7 +16,6 @@ import {
   type Person,
   type Problem,
   REASON_MAX_LENGTH,
-  typedIn,
 } from "./agents";
 import { Handover } from "./handover";
 import { ErrorLine, focusField, FormButtons, OpenedTitle, WORDS } from "./parts";
@@ -61,6 +61,7 @@ export function PasswordStep({
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [press, setPress] = useState(0); // the one `problem` answers
   const [given, setGiven] = useState<string | null>(null);
   const onField = problem !== null && FIELD_OF[problem.error] !== undefined;
   // Once the sentence is on screen, so the field is read out with it.
@@ -72,6 +73,7 @@ export function PasswordStep({
     // Sent from here and not as the form's `action`: React empties such a form after each answer.
     event.preventDefault();
     if (pending) return;
+    setPress((count) => count + 1);
     const typed = new FormData(event.currentTarget);
     const password = typedIn(typed, "temporary_password");
     if (password === "") {
@@ -136,6 +138,7 @@ export function PasswordStep({
       <PasswordField
         pending={pending}
         error={onField ? sentence : null}
+        press={press}
         text={text.passwordField}
       />
       {sentence !== null && !onField ? <ErrorLine>{sentence}</ErrorLine> : null}

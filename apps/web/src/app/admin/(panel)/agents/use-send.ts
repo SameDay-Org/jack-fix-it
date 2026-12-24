@@ -1,9 +1,10 @@
 "use client";
 
 import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
-import { useRef, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import type { Answer } from "./agents";
+import { useReadAgain } from "./parts";
 
 const UNCONFIRMED: Answer<never> = {
   done: null,
@@ -21,20 +22,31 @@ export type Send = <Done>(
  * One request per press, with an answer for each; a press while one is out does nothing.
  *
  * A request that never came back may have gone through, and the page says so until the API answers
- * another try of the same `step`. Nothing is sent again from here, and the page is not asked for
- * again: with no network the browser would put its own page in place of what was typed. Pressing
- * again is the way to know, and what the page says to do: the API refuses a second creation and a
- * second change of the same kind, and a password can be set twice.
+ * another try of the same `step`. Nothing is sent again from here. Pressing again is the way to
+ * know, and what the page says to do: the API refuses a second creation and a second change of the
+ * same kind, and a password can be set twice. A step that is left in doubt has the list read again,
+ * which may be old, and not before: what was typed could go with the page.
  */
 export function useSend(step: string): { pending: boolean; send: Send } {
   const sending = useRef(false);
-  /** The step with a request that may have gone through, and no answer from the API since. */
-  const unsure = useRef<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  /** The steps with a request that may have gone through, and no answer from the API since. */
+  const unsure = useRef<readonly string[]>([]);
+  // From the press to the answer. The transition lasts longer: until the page that an answer brings
+  // is drawn, and until every other row's request has ended.
+  const [pending, setPending] = useState(false);
+  const [, startTransition] = useTransition();
+  const readAgain = useReadAgain();
+  useEffect(
+    () => () => {
+      if (unsure.current.includes(step)) readAgain();
+    },
+    [step, readAgain],
+  );
 
   const send: Send = (typed, action, answered) => {
     if (sending.current) return;
     sending.current = true;
+    setPending(true);
     startTransition(async () => {
       let answer: Awaited<ReturnType<typeof action>> = UNCONFIRMED;
       try {
@@ -50,8 +62,11 @@ export function useSend(step: string): { pending: boolean; send: Send } {
         typed.delete("temporary_password");
       }
       // Nothing changed with this try, but the one before it may have changed it.
-      if (unsure.current === step && answer.problem?.error === "unavailable") answer = UNCONFIRMED;
-      unsure.current = answer.problem?.error === "unconfirmed" ? step : null;
+      const before = unsure.current.includes(step);
+      if (before && answer.problem?.error === "unavailable") answer = UNCONFIRMED;
+      const others = unsure.current.filter((other) => other !== step);
+      unsure.current = answer.problem?.error === "unconfirmed" ? [...others, step] : others;
+      setPending(false);
       answered(answer);
     });
   };

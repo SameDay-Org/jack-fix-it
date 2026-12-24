@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/panel/button";
 import { Input, Label } from "@/components/panel/field";
 
-import { ErrorLine, useCopy } from "./parts";
+import { ErrorLine, SaidLine, useCopy } from "./parts";
 import { generatePassword } from "./password";
 import type { PasswordFieldText } from "./text";
 
@@ -22,12 +22,15 @@ import type { PasswordFieldText } from "./text";
  */
 export function PasswordField({
   pending,
-  error,
+  error: refused,
+  press,
   quiet = false,
   text,
 }: {
   pending: boolean;
+  /** What the form's last press found wrong with it, and which press that was. */
   error: string | null;
+  press: number;
   /** Another field's error is being read out (`ErrorLine`). */
   quiet?: boolean;
   text: PasswordFieldText;
@@ -50,12 +53,16 @@ export function PasswordField({
   }, [failures]);
   const shown = visible && !pending;
   const Icon = shown ? EyeOff : Eye;
+  // What Generate has written since is not what was refused.
+  const [generatedAt, setGeneratedAt] = useState<number | null>(null);
+  const error = generatedAt === press ? null : refused;
 
   const generate = () => {
     if (pending || !input.current) return;
     input.current.value = generatePassword();
     setVisible(true);
     setEmpty(false);
+    setGeneratedAt(press);
     say(text.generated);
   };
 
@@ -89,14 +96,17 @@ export function PasswordField({
               aria-label={text.show}
               aria-pressed={shown}
               aria-controls={id}
-              onClick={() => setVisible((now) => !now)}
+              onClick={() => {
+                setVisible((now) => !now);
+                say(""); // what was said may be of a field that shows it
+              }}
               className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-sm text-panel-muted hover:text-panel-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-panel-brand-ink"
             >
               <Icon aria-hidden className="size-5" />
             </button>
           </div>
           {error !== null ? (
-            <ErrorLine id={`${id}-error`} quiet={quiet}>
+            <ErrorLine key={press} id={`${id}-error`} quiet={quiet}>
               {error}
             </ErrorLine>
           ) : null}
@@ -117,10 +127,7 @@ export function PasswordField({
           </Button>
         </div>
       </div>
-      {/* Always there, empty while there is nothing to say, so what it says is announced. */}
-      <p role="status" className="text-sm text-panel-muted">
-        {said}
-      </p>
+      <SaidLine said={said} />
     </div>
   );
 }

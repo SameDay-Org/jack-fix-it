@@ -60,10 +60,11 @@ apply.
   gives an agent no link and no shortcut, and the segment's `layout.tsx` gives them a real 404.
   A temporary password is in its input, then in the handover until Done, and nowhere else. The
   component that Done removes is the one that holds it; `use-send.ts` takes it out of the form
-  that Next keeps after an action; the two actions that send one never revalidate, because their
-  answer would redraw the page over the only place the password still is. The page says that the
-  login has to be a real mailbox: once the agent has their own password, "forgot password" sends
-  its code there.
+  that Next keeps after an action; the two actions that send one never revalidate once it is set:
+  their answer would redraw the page over the only place where the password still is (one that
+  also renews the session does, since Next sends the page with every new cookie). The page says
+  that the login has to be a real mailbox: once the agent has their own password, "forgot
+  password" sends its code there.
 - The panel's home board (`src/app/admin/(panel)/(home)/`, #778) is drawn on the server, then
   kept current in the browser by one reader (`use-live-home.ts`, on `queue/poller.ts`: one
   request at a time, never a second timer; slow while the tab is hidden, after a read that

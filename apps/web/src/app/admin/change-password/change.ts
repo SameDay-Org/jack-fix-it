@@ -62,7 +62,7 @@ export function emptiedBy(error: ChangeError): readonly PasswordField[] {
 }
 
 /** What was typed in a field, exactly: a password is never trimmed. */
-export function typedIn(form: FormData, field: PasswordField): string {
+export function typedIn(form: FormData, field: string): string {
   const value = form.get(field);
   return typeof value === "string" ? value : "";
 }

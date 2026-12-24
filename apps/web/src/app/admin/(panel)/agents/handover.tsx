@@ -1,17 +1,19 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import { Button } from "@/components/panel/button";
 import { cn } from "@/lib/utils";
 
-import { OpenedTitle, useCopy, WORDS } from "./parts";
+import { OpenedTitle, SaidLine, useCopy, useReadAgain, WORDS } from "./parts";
 import type { HandoverText } from "./text";
 
 /**
  * What the admin hands to the agent, shown once (#857): the address to sign in with and the
  * temporary password, just set. The page keeps the password only while this is on screen; Done
  * takes both away. No other key or press closes it, since nothing can bring the password back.
+ *
+ * The list is read again when it goes, and not before: see `actions.ts`.
  */
 export function Handover({
   title,
@@ -31,6 +33,9 @@ export function Handover({
 }) {
   const id = useId();
   const shown = useRef<HTMLElement>(null);
+  const readAgain = useReadAgain();
+  // However it goes: after a link instead of Done, Back would bring the list as it was before.
+  useEffect(() => readAgain, [readAgain]);
   const { said, copy } = useCopy(text, () => {
     if (shown.current) getSelection()?.selectAllChildren(shown.current);
   });
@@ -75,9 +80,7 @@ export function Handover({
             {text.done}
           </Button>
         </div>
-        <p role="status" className="text-sm text-panel-muted">
-          {said}
-        </p>
+        <SaidLine said={said} />
       </div>
     </section>
   );

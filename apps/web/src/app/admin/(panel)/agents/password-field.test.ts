@@ -25,7 +25,9 @@ let root: Root;
 const text = createText(KEYS).passwordField;
 const render = (props: Partial<Parameters<typeof PasswordField>[0]> = {}) =>
   act(async () =>
-    root.render(createElement(PasswordField, { pending: false, error: null, text, ...props })),
+    root.render(
+      createElement(PasswordField, { pending: false, error: null, press: 0, text, ...props }),
+    ),
   );
 
 beforeEach(async () => {
@@ -43,7 +45,8 @@ afterEach(async () => {
 const input = () => find<HTMLInputElement>(host, "input");
 const eye = () => buttonIn(host, "password.show");
 const copy = () => buttonIn(host, "password.copy");
-const said = () => find(host, '[role="status"]').textContent;
+const status = () => find(host, '[role="status"]');
+const said = () => status().textContent;
 
 describe("the temporary password's field (#857)", () => {
   it("is hidden, and kept from what a browser sends away or makes up", () => {
@@ -76,12 +79,20 @@ describe("the temporary password's field (#857)", () => {
     expect(input().type).toBe("text");
     expect(said()).toBe("password.generated");
     expect(whereIs(first, host)).toEqual(["fields"]);
-    // Another press, another password.
+    expect(copy().hasAttribute("aria-disabled")).toBe(false);
+    // Another press, another password, and the same words put in again, so they are heard.
+    const words = status().firstChild;
     await press(buttonIn(host, "password.generate"));
     expect(input().value).not.toBe(first);
+    expect(said()).toBe("password.generated");
+    expect(status().firstChild).not.toBe(words);
     // What was said is about that one: it goes with the first change.
     await type(input(), TYPED);
     expect(said()).toBe("");
+    // And about a field that shows it: it goes when the eye hides it.
+    await press(buttonIn(host, "password.generate"));
+    await press(eye());
+    expect([input().type, said()]).toEqual(["password", ""]);
   });
 
   it("copies what is in it exactly, and nothing when it is empty", async () => {
@@ -126,6 +137,21 @@ describe("the temporary password's field (#857)", () => {
     expect(input().value).toBe(TYPED);
     await render();
     expect([input().type, input().readOnly]).toEqual(["text", false]);
+  });
+
+  it("what Generate writes is not what was refused, until it is refused too", async () => {
+    await type(input(), "short");
+    await render({ error: "too short", press: 1 });
+    expect(described(input())).toEqual(["too short"]);
+    await press(buttonIn(host, "password.generate"));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(input().hasAttribute("aria-invalid")).toBe(false);
+    expect(described(input())).toEqual([]);
+    await render({ error: "too short", press: 2 });
+    expect(described(input())).toEqual(["too short"]);
+    // A password that is typed keeps the rule in sight.
+    await type(input(), "longer");
+    expect(described(input())).toEqual(["too short"]);
   });
 
   it("says what is wrong with it right under it", async () => {

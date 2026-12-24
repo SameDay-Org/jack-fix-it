@@ -22,9 +22,11 @@ import {
   held,
   KEYS,
   ok,
+  OTHER,
   PERSON,
   press,
   refusedWith,
+  submissions,
   type,
   TYPED,
   whereIs,
@@ -59,19 +61,26 @@ class Boundary extends Component<{ children?: ReactNode }, { failed: boolean }> 
 
 let host: HTMLDivElement;
 let root: Root;
-/** The list as it was just read: each read brings a person of its own. */
-const read = (person: Person) =>
+let sent: ReturnType<typeof submissions>;
+/** The list as it was just read: each read brings people of its own. */
+const read = (...people: Person[]) =>
   act(async () => {
-    const row = createElement(AgentRow, { person: { ...person }, actions, text: TEXT });
-    root.render(createElement(Boundary, null, row));
+    const rows = people.map((person) => {
+      const row = createElement(AgentRow, { person: { ...person }, actions, text: TEXT });
+      return createElement("li", { key: person.id }, row);
+    });
+    root.render(createElement(Boundary, null, createElement("ul", null, rows)));
   });
 
 beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  sent = submissions();
 });
 afterEach(async () => {
+  sent.stop();
+  expect(sent.byTheBrowser).not.toHaveBeenCalled();
   await act(async () => root.unmount());
   host.remove();
   for (const mock of [...Object.values(actions), caught, refresh]) mock.mockReset();
@@ -97,9 +106,12 @@ const submit = () => find<HTMLButtonElement>(host, '[type="submit"]');
 const said = () => [...host.querySelectorAll('[role="status"]')].at(-1)?.textContent;
 
 /** Opens a step from the row's button. */
-async function open(step: "setPassword" | "deactivate" | "reactivate"): Promise<void> {
-  await press(manage());
-  await press(buttonIn(opened()!, `${step}.action`));
+async function open(
+  step: "setPassword" | "deactivate" | "reactivate",
+  row: ParentNode = host,
+): Promise<void> {
+  await press(buttonIn(row, "manage"));
+  await press(buttonIn(find(row, '[data-part="open"]'), `${step}.action`));
 }
 /** A row read, with a new password for its agent just set and on screen. */
 async function given(person: Person = PERSON): Promise<void> {
@@ -273,6 +285,19 @@ describe("a new temporary password", () => {
     expect(document.activeElement).toBe(password());
   });
 
+  it("asks again when it is still missing, or that press would not be heard", async () => {
+    await read(PERSON);
+    await open("setPassword");
+    await press(submit());
+    const first = find(host, '[role="alert"]');
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.temporary_password"]);
+    expect(find(host, '[role="alert"]')).not.toBe(first);
+    // Generate is an answer to it.
+    await press(buttonIn(host, "password.generate"));
+    expect(alerts(host)).toEqual([]);
+  });
+
   it("is sent exactly as typed, once, for the row's own agent, and hidden while it leaves", async () => {
     await read(PERSON);
     await open("setPassword");
@@ -320,6 +345,22 @@ describe("a new temporary password", () => {
     expect(document.activeElement).toBe(manage());
   });
 
+  it("has the list read again too when they leave by a link instead of Done", async () => {
+    await given();
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => root.render("another page"));
+    // Or the way back would show the list as it was before.
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask for the list with no network: the browser would put its own page here", async () => {
+    await given();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await press(buttonIn(host, "handover.done"));
+    expect(refresh).not.toHaveBeenCalled();
+    expect(badges()).toEqual([["passwords.temporary", "info-soft"]]);
+  });
+
   it("stays on screen when the list is read again around it", async () => {
     await given({ ...PERSON, password: "temporary_expired" });
     await read({ ...PERSON, password: "temporary" });
@@ -328,6 +369,9 @@ describe("a new temporary password", () => {
 
   it("is what the row says of the account from then on, until the list says it", async () => {
     await given({ ...PERSON, password: "temporary_expired" });
+    expect(badges()).toEqual([["passwords.temporary", "info-soft"]]);
+    // Another row's answer brings a list, and it was read before this password was set.
+    await read({ ...PERSON, password: "temporary_expired" });
     expect(badges()).toEqual([["passwords.temporary", "info-soft"]]);
     await press(buttonIn(host, "handover.done"));
     expect(badges()).toEqual([["passwords.temporary", "info-soft"]]);
@@ -341,11 +385,14 @@ describe("a new temporary password", () => {
     await given();
     await press(buttonIn(host, "handover.copy"));
     expect(writeText.mock.calls).toEqual([[TYPED]]);
-    expect(find(opened()!, '[role="status"]').textContent).toBe("password.copied");
+    // The heading has the focus and is read out: it is not said a second time.
+    const lines = () =>
+      [...opened()!.querySelectorAll('[role="status"]')].map((line) => line.textContent);
+    expect(lines()).toEqual(["", "password.copied"]);
 
     writeText.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
     await press(buttonIn(host, "handover.copy"));
-    expect(find(opened()!, '[role="status"]').textContent).toBe("password.copyFailed");
+    expect(lines()).toEqual(["", "password.copyFailed"]);
     expect(getSelection()?.toString()).toBe(TYPED);
   });
 
@@ -397,9 +444,9 @@ describe("a new temporary password", () => {
   });
 });
 
-describe("the next try", () => {
+describe("each step", () => {
   it.each(["setPassword", "deactivate", "reactivate"] as const)(
-    "%s: no longer says what the last one came to while it is under way",
+    "%s: says that it is being sent, and no longer what the last try came to",
     async (step) => {
       await read(step === "reactivate" ? OFF : PERSON);
       await open(step);
@@ -410,9 +457,67 @@ describe("the next try", () => {
       const answer = held(actions[step]);
       await press(submit());
       expect(alerts(host)).toEqual([]);
+      const status = opened()!.querySelectorAll('[role="status"]');
+      expect([...status].at(-1)?.textContent).toBe("saving");
       await answer(ok(true));
     },
   );
+});
+
+describe("two rows at once", () => {
+  let first: Element;
+  let second: Element;
+  beforeEach(async () => {
+    await read(PERSON, OTHER);
+    const [above, below] = host.querySelectorAll("li");
+    [first, second] = [above!, below!];
+  });
+  /** The first row's step, on its way and not answered yet. */
+  async function away(step: "setPassword" | "deactivate") {
+    await open(step, first);
+    if (step === "setPassword") await type(find(first, "[name]"), TYPED);
+    const answer = held(actions[step]);
+    await press(find(first, '[type="submit"]'));
+    return answer;
+  }
+
+  it.each([
+    ["the new password", "setPassword", ok<true>(true), "setPassword.done"],
+    ["what is wrong with it", "setPassword", refusedWith("too_short", 9), "errors.too_short 9"],
+    ["that the step is over", "deactivate", ok<true>(true), "deactivate.done"],
+  ] as const)(
+    "%s: the answer leaves someone who is typing in the other one there",
+    async (_, step, comes, sentence) => {
+      const answer = await away(step);
+      await open("deactivate", second);
+      const typing = find<HTMLTextAreaElement>(second, "textarea");
+      typing.focus();
+      await answer(comes);
+      expect(first.textContent).toContain(sentence);
+      expect(document.activeElement).toBe(typing);
+      // Told where they are, by a line that is read out.
+      const lines = [...first.querySelectorAll('[role="status"], [role="alert"]')];
+      expect(lines.some((line) => line.textContent.startsWith(sentence))).toBe(true);
+    },
+  );
+
+  it("each one waits for its own answer only", async () => {
+    const answer = await away("setPassword");
+    await open("deactivate", second);
+    const later = held(actions.deactivate);
+    await press(find(second, '[type="submit"]'));
+    await answer(refusedWith("too_short", 9));
+
+    const again = find<HTMLButtonElement>(first, '[type="submit"]');
+    expect(again.textContent).toBe("setPassword.submit");
+    expect(again.hasAttribute("aria-disabled")).toBe(false);
+    expect(find<HTMLInputElement>(first, "[name]").readOnly).toBe(false);
+    expect(find(second, '[type="submit"]').textContent).toBe("saving");
+    // It can be left as well, before the other one is answered.
+    await press(buttonIn(first, "cancel"));
+    expect(first.querySelector("form")).toBeNull();
+    await later(ok(true));
+  });
 });
 
 describe("a request that got no answer", () => {
@@ -434,6 +539,34 @@ describe("a request that got no answer", () => {
     expect(await answers(async () => refusedWith("too_short", 9))).toEqual(["errors.too_short 9"]);
     expect(await answers(async () => refusedWith("unavailable"))).toEqual(["errors.unavailable"]);
     expect(caught).not.toHaveBeenCalled();
+  });
+
+  it("has the list read again when the step is left, which may be old, but never under it", async () => {
+    await read(OFF);
+    await open("reactivate");
+    actions.reactivate.mockRejectedValue(new TypeError("Failed to fetch"));
+    await press(submit());
+    await press(submit());
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays in doubt whatever another step comes to", async () => {
+    await read(PERSON);
+    await open("deactivate");
+    actions.deactivate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    await press(buttonIn(host, "cancel"));
+    await open("setPassword");
+    await type(password(), "short");
+    actions.setPassword.mockResolvedValueOnce(refusedWith("too_short", 10));
+    await press(submit());
+    await press(buttonIn(host, "cancel"));
+    await open("deactivate");
+    actions.deactivate.mockResolvedValueOnce(refusedWith("unavailable"));
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
   });
 
   it("says nothing of another step", async () => {
@@ -501,6 +634,15 @@ describe("turning an account off", () => {
     expect(badges()).toEqual([["status.off", "raised"]]);
   });
 
+  it("someone who is no longer an agent: the step is over, and the row says why", async () => {
+    await read(PERSON);
+    await open("deactivate");
+    actions.deactivate.mockResolvedValueOnce(refusedWith("not_found"));
+    await press(submit());
+    expect(opened()).toBeNull();
+    expect(alerts(host)).toEqual(["errors.not_found"]);
+  });
+
   it("anything else keeps the reason, and says it in the step", async () => {
     await read(PERSON);
     await open("deactivate");
@@ -555,6 +697,16 @@ describe("turning an account on again (#725)", () => {
     await press(submit());
     expect(actions.setPassword.mock.calls[0]![0]).toBe(PERSON.id);
     expect(opened()!.textContent).not.toContain("stillDeactivated");
+  });
+
+  it("is said wherever in the row they wait for it", async () => {
+    await read(OFF);
+    await open("reactivate");
+    const answer = held(actions.reactivate);
+    await press(submit());
+    manage().focus();
+    await answer(ok(true));
+    expect(document.activeElement).toBe(heading());
   });
 
   it("can be left for later", async () => {

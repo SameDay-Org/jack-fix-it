@@ -1,7 +1,14 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { type ComponentProps, type FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/panel/button";
 import { PANEL } from "@/components/panel/detail";
@@ -23,9 +30,20 @@ type CreateAction = (typed: FormData) => Promise<Answer<{ login: string }>>;
  * The page's heading and, in one place under it, the way to a new agent (#857): the form its
  * button opens, then the login and the password to hand over, once.
  */
-export function CreateAgent({ create, text }: { create: CreateAction; text: CreateAgentText }) {
-  const router = useRouter();
+export function CreateAgent({
+  create,
+  empty,
+  text,
+}: {
+  create: CreateAction;
+  /** What the page says of a team with no agent in it. */
+  empty: ReactNode;
+  text: CreateAgentText;
+}) {
   const [open, setOpen] = useState(false);
+  const [made, setMade] = useState(false);
+  // No longer so once one was made here, before the list says it and even if it can't be read.
+  const nobody = made ? null : empty;
   // The button takes the focus back once what it opened is gone.
   const [closed, setClosed] = useState(false);
   const close = () => {
@@ -58,10 +76,12 @@ export function CreateAgent({ create, text }: { create: CreateAction; text: Crea
           onCancel={close}
           onDone={() => {
             close();
-            router.refresh(); // the agent joins the list, now that the password is off the screen
+            setMade(true);
           }}
         />
-      ) : null}
+      ) : (
+        nobody
+      )}
     </>
   );
 }
@@ -85,6 +105,7 @@ function NewAgent({
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const [problems, setProblems] = useState<readonly Problem[]>([]);
+  const [press, setPress] = useState(0); // the one `problems` answer
   const [made, setMade] = useState<{ login: string; password: string } | null>(null);
   const { pending, send } = useSend("create");
   const wrong = problems.map(({ error }) => FIELD_OF[error]);
@@ -100,6 +121,7 @@ function NewAgent({
     // Sent from here and not as the form's `action`: React empties such a form after each answer.
     event.preventDefault();
     if (pending) return;
+    setPress((count) => count + 1);
     const typed = new FormData(event.currentTarget);
     const agent = newAgentIn(typed);
     if (Array.isArray(agent)) {
@@ -133,7 +155,11 @@ function NewAgent({
     return found ? fill(text.errors[found.error], "", found.amount) : null;
   };
   /** A field's own problem: several can show, and the first, which takes the focus, is read out. */
-  const about = (field: AgentField) => ({ error: sentenceOf(field), quiet: field !== first });
+  const about = (field: AgentField) => ({
+    error: sentenceOf(field),
+    press,
+    quiet: field !== first,
+  });
   const whole = sentenceOf(undefined);
 
   return (
@@ -213,6 +239,7 @@ function Field({
   label,
   help = [],
   error,
+  press,
   quiet,
   ...input
 }: {
@@ -220,6 +247,8 @@ function Field({
   label: string;
   help?: readonly string[];
   error: string | null;
+  /** The press it answers: the same sentence for the next one is put in again, to be heard. */
+  press: number;
   quiet: boolean;
 } & Omit<ComponentProps<"input">, "name">) {
   const id = useId();
@@ -239,7 +268,7 @@ function Field({
         {...input}
       />
       {error !== null ? (
-        <ErrorLine id={`${id}-error`} quiet={quiet}>
+        <ErrorLine key={press} id={`${id}-error`} quiet={quiet}>
           {error}
         </ErrorLine>
       ) : null}

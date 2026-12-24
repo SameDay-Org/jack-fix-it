@@ -20,6 +20,16 @@ describe("locale catalogs", () => {
     expect(Object.keys(flatten(es)).sort()).toEqual(Object.keys(flatten(en)).sort());
   });
 
+  it("a sentence takes the same values in en and es (#857)", () => {
+    const places = (catalog: object) =>
+      Object.entries(flatten(catalog)).map(([key, text]) =>
+        [key, ...(String(text).match(/\{\{.*?\}\}/g) ?? []).sort()].join(" "),
+      );
+    // One that is spelled in another way stays on the page as it is: "Deactivate {{nombre}}?".
+    expect(places(es).sort()).toEqual(places(en).sort());
+    expect(places(en)).toContain("admin.agents.setPassword.title {{name}}");
+  });
+
   it("the legal namespace has the same keys in en and es (#638)", () => {
     expect(Object.keys(flatten(legalEs)).sort()).toEqual(Object.keys(flatten(legalEn)).sort());
     expect(Object.keys(legalEn).sort()).toEqual([

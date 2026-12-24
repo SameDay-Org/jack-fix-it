@@ -25,6 +25,7 @@ import {
   ok,
   press,
   refusedWith,
+  submissions,
   type,
   TYPED,
   whereIs,
@@ -59,16 +60,22 @@ class Boundary extends Component<{ children?: ReactNode }, { failed: boolean }> 
 
 let host: HTMLDivElement;
 let root: Root;
-const tree = () =>
-  createElement(Boundary, null, createElement(CreateAgent, { create, text: createText(KEYS) }));
+let sent: ReturnType<typeof submissions>;
+const tree = () => {
+  const props = { create, empty: "no agent yet", text: createText(KEYS) };
+  return createElement(Boundary, null, createElement(CreateAgent, props));
+};
 
 beforeEach(async () => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  sent = submissions();
   await act(async () => root.render(tree()));
 });
 afterEach(async () => {
+  sent.stop();
+  expect(sent.byTheBrowser).not.toHaveBeenCalled();
   await act(async () => root.unmount());
   host.remove();
   for (const mock of [create, caught, refresh]) mock.mockReset();
@@ -160,6 +167,25 @@ describe("the way to a new agent (#857)", () => {
   });
 });
 
+describe("a team with no agent yet", () => {
+  const nobody = () => host.textContent?.includes("no agent yet");
+
+  it("says so, but not beside the form nor beside the agent that was just made", async () => {
+    expect(nobody()).toBe(true);
+    await press(opener());
+    expect(nobody()).toBe(false);
+    await press(buttonIn(host, "cancel"));
+    expect(nobody()).toBe(true);
+
+    await made();
+    expect(nobody()).toBe(false);
+    // The list has not been read again yet, and there is an agent.
+    await press(buttonIn(host, "handover.done"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(nobody()).toBe(false);
+  });
+});
+
 describe("before anything is sent", () => {
   it("names every field that is wrong at once, and reads out the first", async () => {
     await press(opener());
@@ -179,6 +205,16 @@ describe("before anything is sent", () => {
     // One at a time: the others are read when their field is reached.
     expect(alerts(host)).toEqual(["errors.first_name"]);
     expect(document.activeElement).toBe(field("first_name"));
+  });
+
+  it("says the same thing again to the same mistake, or that press would not be heard", async () => {
+    await fill({ ...NEW, email: "ana.probe" });
+    await press(submit());
+    const first = find(host, '[role="alert"]');
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.email"]);
+    expect(find(host, '[role="alert"]')).not.toBe(first);
+    expect(document.activeElement).toBe(field("email"));
   });
 
   it("goes to the first one that is wrong, and what is right stays", async () => {
@@ -203,6 +239,9 @@ describe("sending it", () => {
     });
     expect(create).toHaveBeenCalledTimes(1);
     expect(submit().textContent).toBe("create.submitting");
+    expect([...host.querySelectorAll('[role="status"]')].at(-1)?.textContent).toBe(
+      "create.submitting",
+    );
     expect(submit().getAttribute("aria-disabled")).toBe("true");
     expect(submit().disabled).toBe(false);
     // Hidden again as it leaves, and none of it can change under way.
@@ -242,6 +281,43 @@ describe("sending it", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it("no longer says what the last try came to while the next is under way", async () => {
+    await fill();
+    create.mockResolvedValueOnce(refusedWith("too_short", 14));
+    await press(submit());
+    const answer = held(create);
+    await press(submit());
+    expect(alerts(host)).toEqual([]);
+    expect(host.querySelectorAll("[aria-invalid]")).toHaveLength(0);
+    await answer(ok({ login: LOGIN }));
+  });
+
+  it.each([
+    ["made", ok({ login: LOGIN }), "create.done"],
+    ["refused", refusedWith("email_taken"), "errors.email_taken"],
+  ] as const)("%s: leaves someone who is typing in a row there", async (_, comes, sentence) => {
+    const typing = host.appendChild(document.createElement("textarea"));
+    await fill();
+    const answer = held(create);
+    await press(submit());
+    typing.focus();
+    await answer(comes);
+    expect(host.textContent).toContain(sentence);
+    expect(document.activeElement).toBe(typing);
+  });
+
+  it("Generate answers a password that was refused, and the focus stays on it", async () => {
+    await fill();
+    create.mockResolvedValueOnce(refusedWith("too_short", 14));
+    await press(submit());
+    const generate = buttonIn(host, "password.generate");
+    generate.focus();
+    await press(generate);
+    expect(alerts(host)).toEqual([]);
+    expect(field("temporary_password").hasAttribute("aria-invalid")).toBe(false);
+    expect(document.activeElement).toBe(generate);
+  });
+
   it("a request that never came back may have made the agent, until the API answers another", async () => {
     await fill();
     create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
@@ -255,6 +331,15 @@ describe("sending it", () => {
     await press(submit());
     expect(alerts(host)).toEqual(["errors.email_taken"]);
     expect(caught).not.toHaveBeenCalled();
+  });
+
+  it("has the list read again when the form is left in doubt: the agent may be on it", async () => {
+    await fill();
+    create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it("follows an answer that is another page: no error is said on the way", async () => {
@@ -305,12 +390,31 @@ describe("the agent is made", () => {
     expect(document.activeElement).toBe(opener());
   });
 
+  it("has the list read again too when they leave by a link instead of Done", async () => {
+    await made();
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => root.render("another page"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("is told to someone who only clicked on the page while they waited", async () => {
+    host.tabIndex = -1; // as the panel's <main>: a click on text gives it the focus
+    await fill();
+    const answer = held(create);
+    await press(submit());
+    host.focus();
+    await answer(ok({ login: LOGIN }));
+    expect(document.activeElement).toBe(find(host, "h2"));
+  });
+
   it("copies the password exactly, and says so without it", async () => {
     const writeText = clipboard();
     await made();
     await press(buttonIn(host, "handover.copy"));
     expect(writeText.mock.calls).toEqual([[TYPED]]);
-    expect(find(host, '[role="status"]').textContent).toBe("password.copied");
+    expect([...host.querySelectorAll('[role="status"]')].at(-1)?.textContent).toBe(
+      "password.copied",
+    );
   });
 });
 

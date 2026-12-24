@@ -2,7 +2,8 @@ import type { TFunction } from "i18next";
 
 import { locales } from "@/i18n/config";
 
-import { type AgentError, AMOUNT, NAME, REASON_MAX_LENGTH } from "./agents";
+import { AMOUNT } from "../../change-password/change";
+import { type AgentError, NAME, REASON_MAX_LENGTH } from "./agents";
 
 // The words the page hands to its controls, in the staff member's language. A sentence about
 // someone leaves room for their name (`fill`): one set of words serves every row.

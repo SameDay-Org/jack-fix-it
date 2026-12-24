@@ -6,8 +6,9 @@ import { unstable_rethrow } from "next/navigation";
 import { ApiError, apiPost, apiPut } from "@/lib/api";
 import { staffActionAuth } from "@/lib/session";
 
+import { typedIn } from "../../change-password/change";
 import { isUuid } from "../support/tickets";
-import { type AgentError, AGENTS_PATH, type Answer, newAgentIn, typedIn } from "./agents";
+import { type AgentError, AGENTS_PATH, type Answer, newAgentIn } from "./agents";
 
 const refused = (error: AgentError, amount: number | null = null): Answer<never> => ({
   done: null,
@@ -78,9 +79,11 @@ async function send<Done>(call: (auth: RequestInit) => Promise<Done>): Promise<A
  * stored, for the admin to hand over. The password goes to the API and nowhere else: not in the
  * answer, a log, an address or a cookie.
  *
- * The list is not read again here, nor by `setTemporaryPassword`: the answer would bring the whole
- * page with it, and if that could not be drawn it would take the password off the screen, the only
- * place where it still is. The page asks for it once the admin is done with the password.
+ * Once it is set the list is not read again here, nor by `setTemporaryPassword`: the answer would
+ * bring the whole page with it, and if that could not be drawn it would take the password off the
+ * screen, the only place where it still is. The page asks for it when the password leaves the
+ * screen. Next brings the page all the same with an answer that also renews the session, since that
+ * sets cookies: if that redraw fails, the way on is to set another password.
  */
 export async function createAgent(form: FormData): Promise<Answer<{ login: string }>> {
   const agent = newAgentIn(form);

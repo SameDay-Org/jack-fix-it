@@ -47,40 +47,44 @@ export default async function AgentsPage() {
   const team = await loadTeam(await staffAuth(), user.id);
   const columns = columnsText(t);
   const text = rowText(t);
+  const noAgent = team !== null && !team.some(({ role }) => role === "agent");
 
   return (
     <div className="flex flex-col gap-6">
-      <CreateAgent create={createAgent} text={createText(t)} />
+      <CreateAgent
+        create={createAgent}
+        empty={
+          noAgent ? (
+            <EmptyState title={t("admin.agents.empty.title")}>
+              {t("admin.agents.empty.body")}
+            </EmptyState>
+          ) : null
+        }
+        text={createText(t)}
+      />
       <KeptList
         text={{ error: t("admin.agents.loadError"), retry: t("admin.agents.retry") }}
         list={
           team === null ? null : (
-            <div className="flex flex-col gap-6">
-              {team.some(({ role }) => role === "agent") ? null : (
-                <EmptyState title={t("admin.agents.empty.title")}>
-                  {t("admin.agents.empty.body")}
-                </EmptyState>
-              )}
-              <div data-part="list" className={LIST}>
-                {/* For the eye: each row says its facts' names itself (`ListFact`). */}
-                <div
-                  aria-hidden
-                  data-part="head"
-                  className={cn(HEAD, LINE, "text-panel-muted max-lg:hidden")}
-                >
-                  <span>{columns.person}</span>
-                  <span>{columns.role}</span>
-                  <span>{columns.status}</span>
-                  <span>{columns.password}</span>
-                </div>
-                <LiveRows className={ROWS}>
-                  {team.map((person) => (
-                    <li key={person.id} className={PERSON}>
-                      <AgentRow person={person} actions={ACTIONS} text={text} />
-                    </li>
-                  ))}
-                </LiveRows>
+            <div data-part="list" className={LIST}>
+              {/* For the eye: each row says its facts' names itself (`ListFact`). */}
+              <div
+                aria-hidden
+                data-part="head"
+                className={cn(HEAD, LINE, "text-panel-muted max-lg:hidden")}
+              >
+                <span>{columns.person}</span>
+                <span>{columns.role}</span>
+                <span>{columns.status}</span>
+                <span>{columns.password}</span>
               </div>
+              <LiveRows className={ROWS}>
+                {team.map((person) => (
+                  <li key={person.id} className={PERSON}>
+                    <AgentRow person={person} actions={ACTIONS} text={text} />
+                  </li>
+                ))}
+              </LiveRows>
             </div>
           )
         }

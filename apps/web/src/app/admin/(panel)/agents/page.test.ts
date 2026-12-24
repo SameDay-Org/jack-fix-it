@@ -1,9 +1,10 @@
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
+import { getT } from "@/i18n/server";
 import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
@@ -27,10 +28,16 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { classesAt, layout } from "../loading-test-helpers";
 import { ACCESS_TOKEN, decoded, requestsTo, signIn } from "../support/support-test-helpers";
-import type { TeamMember } from "./agents";
+import { createAgent, deactivateAgent, reactivateAgent, setTemporaryPassword } from "./actions";
+import { AgentRow } from "./agent-row";
+import { fill, type TeamMember } from "./agents";
+import { CreateAgent } from "./create-agent";
+import { NAMED } from "./frame";
+import { KeptList } from "./kept-list";
 import AgentsLayout from "./layout";
 import AgentsLoading from "./loading";
 import AgentsPage from "./page";
+import { createText, rowText } from "./text";
 
 const TEAM_PATH = "/v1/admin/agents";
 const VIEWER = user("admin").id;
@@ -96,6 +103,19 @@ const rows = (html: string) =>
       .join(" | "),
   );
 
+/** The first `type` in what a server component answered, before anything of it is drawn. */
+function elementOf<P>(node: ReactNode, type: (props: P) => ReactNode): ReactElement<P> {
+  const queue: ReactNode[] = [node];
+  while (queue.length > 0) {
+    const next = queue.shift();
+    if (Array.isArray(next)) queue.push(...(next as ReactNode[]));
+    if (!isValidElement<{ children?: ReactNode }>(next)) continue;
+    if (next.type === type) return next as unknown as ReactElement<P>;
+    queue.push(next.props.children);
+  }
+  throw new Error(`no ${type.name}`);
+}
+
 describe("the team's page (#857)", () => {
   it.each([
     [
@@ -135,6 +155,16 @@ describe("the team's page (#857)", () => {
     expect(new Headers(asked[0]!.init?.headers).get("authorization")).toBe(
       `Bearer ${ACCESS_TOKEN}`,
     );
+  });
+
+  it("gives each press its own action", async () => {
+    api(TEAM);
+    const shown = await AgentsPage();
+    expect(elementOf(shown, CreateAgent).props.create).toBe(createAgent);
+    const { actions } = elementOf(elementOf(shown, KeptList).props.list, AgentRow).props;
+    expect(actions.setPassword).toBe(setTemporaryPassword);
+    expect(actions.deactivate).toBe(deactivateAgent);
+    expect(actions.reactivate).toBe(reactivateAgent);
   });
 
   it("is no page to an agent, whichever way it is asked for, and the team is never read", async () => {
@@ -205,6 +235,32 @@ describe("the words of the page", () => {
     expect(admin.agents.create.emailHelp).toBe(help);
     expect(admin.agents.mailbox).toBe(mailbox);
   });
+
+  it.each([
+    [
+      en,
+      "Share it with the agent safely. They must choose their own password at the first login.",
+      "{{name}} is signed out everywhere and must choose a new password at the next login.",
+      "{{name}} is signed out everywhere and can't sign in until reactivated.",
+    ],
+    [
+      es,
+      "Compártela con el agente de forma segura. Tendrá que elegir su propia contraseña la primera vez que ingrese.",
+      "{{name}} saldrá de todas sus sesiones y tendrá que elegir una nueva contraseña la próxima vez que ingrese.",
+      "{{name}} saldrá de todas sus sesiones y no podrá ingresar hasta que reactives la cuenta.",
+    ],
+  ])("say what each press will do (#857's own sentences)", ({ admin }, share, reset, off) => {
+    expect(admin.agents.create.share).toBe(share);
+    expect(admin.agents.setPassword.effect).toBe(reset);
+    expect(admin.agents.deactivate.effect).toBe(off);
+  });
+
+  it.each(["en", "es"] as const)("leave no place unfilled (%s)", async (locale) => {
+    const t = await getT(locale);
+    const words = JSON.stringify([createText(t), rowText(t)]);
+    expect(words).toContain("{{");
+    expect(fill(words, "Ana Pérez", 12)).not.toContain("{{");
+  });
 });
 
 describe("while the team is being read", () => {
@@ -239,5 +295,13 @@ describe("while the team is being read", () => {
         layout(classesAt(shown, part(name))),
       );
     }
+    // The name's line is as tall with the viewer's badge as without it.
+    for (const html of [shown, waiting]) expect(html).toContain(`class="${NAMED}`);
+    // The oldest account is an admin's, so it has no button in either.
+    const buttons = [shown, waiting].map((html) =>
+      [...html.matchAll(/<li .*?<\/li>/gs)].map(([row]) => part("manage").test(row)),
+    );
+    expect(buttons.map(([first]) => first)).toEqual([false, false]);
+    expect(buttons[1]!.slice(1)).toEqual([true, true, true, true]);
   });
 });

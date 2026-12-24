@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { AMOUNT, typedIn } from "../../change-password/change";
 import {
-  AMOUNT,
   fill,
   type NewAgent,
   newAgentIn,
@@ -13,7 +13,6 @@ import {
   type PasswordShown,
   personOf,
   type TeamMember,
-  typedIn,
 } from "./agents";
 
 const AT = "2026-12-01T10:00:00Z";

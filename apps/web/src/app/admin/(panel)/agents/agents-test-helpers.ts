@@ -3,11 +3,14 @@ import type { TFunction } from "i18next";
 import { act } from "react";
 import { type Mock, vi } from "vitest";
 
+import { toastsNow } from "@/components/panel/toast-store";
+
 import type { Answer, Person, Problem } from "./agents";
 
 /** Typed by an admin: spaces and signs included, since a password is taken exactly as it is. */
 export const TYPED = " typed+probe&4821  ñ ";
 
+/** An agent whose row is on screen, and the one under them. */
 export const PERSON: Person = {
   id: "3c1e0f3a-2222-4333-8444-655566667777",
   name: "Ana Pérez",
@@ -17,6 +20,12 @@ export const PERSON: Person = {
   active: true,
   password: "own",
   manageable: true,
+};
+export const OTHER: Person = {
+  ...PERSON,
+  id: "3c1e0f3a-2222-4333-8444-655566668888",
+  name: "Beto Probe",
+  email: "beto.probe@example.com",
 };
 
 /** Every sentence as its own key, with the room it leaves: which one shows, whatever it says. */
@@ -28,10 +37,7 @@ export const ok = <Done>(done: Done): Answer<Done> => ({ done, problem: null });
 export const refusedWith = (error: Problem["error"], amount: number | null = null) =>
   ({ done: null, problem: { error, amount } }) as const;
 
-/**
- * A server action held until the test answers it, with a copy of what it was sent: the form itself
- * loses the password once the answer is in.
- */
+/** A server action held until the test answers it. */
 export function held<Args extends unknown[], Done>(action: Act<Args, Done>) {
   let settle: (answer: Answer<Done>) => void = () => undefined;
   action.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
@@ -79,6 +85,19 @@ export const described = (element: Element) =>
     .split(" ")
     .filter(Boolean)
     .map((id) => document.getElementById(id)?.textContent);
+/**
+ * Counts the forms that the browser would send by itself: a page that lets one through posts the
+ * password and is left, with nothing to hand over.
+ */
+export function submissions() {
+  const byTheBrowser = vi.fn();
+  const listen = (event: Event) => {
+    if (!event.defaultPrevented) byTheBrowser();
+  };
+  window.addEventListener("submit", listen);
+  return { byTheBrowser, stop: () => window.removeEventListener("submit", listen) };
+}
+
 export const alerts = (root: ParentNode) =>
   [...root.querySelectorAll('[role="alert"]')].map((node) => node.textContent);
 
@@ -94,8 +113,10 @@ export function whereIs(secret: string, host: Element): string[] {
     ),
     react: reactHolds(secret, host),
     storage: [localStorage, sessionStorage].some((area) => JSON.stringify(area).includes(secret)),
-    cookies: document.cookie.includes(secret),
-    history: JSON.stringify([history.state, location.href]).includes(secret),
+    toasts: toastsNow().some(({ message }) => message.includes(secret)),
+    // Nothing is ever written there, so anything is too much: they would spell it another way.
+    cookies: document.cookie !== "",
+    history: history.state !== null || location.href !== `${location.origin}/`,
   };
   return Object.keys(kept).filter((place) => kept[place]);
 }

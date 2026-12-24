@@ -24,7 +24,7 @@ export type Section = SectionPlace & {
 export type NavGroup = { id: GroupId; sections: Section[] };
 
 /** The sidebar, top to bottom: the work first, then the people it concerns, then the figures. */
-export const NAV_GROUPS: NavGroup[] = [
+const NAV_GROUPS: NavGroup[] = [
   {
     id: "work",
     sections: [

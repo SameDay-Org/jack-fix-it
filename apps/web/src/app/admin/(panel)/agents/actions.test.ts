@@ -322,10 +322,11 @@ describe("where a temporary password goes", () => {
           addresses: fetchMock.mock.calls.map(([input]) => String(input)),
           headers: fetchMock.mock.calls.map(([, init]) => [...new Headers(init?.headers)]),
           cookies: [...cookies.values, ...cookies.sets.map(({ value }) => value)],
-          printed: printed().map((line) => line.map(String)),
           read: revalidatePath.mock.calls,
         });
         for (const secret of forms) expect(elsewhere).not.toContain(secret);
+        // Nothing at all: a form in a log prints what it holds, and no search of the call shows it.
+        expect(printed()).toEqual([]);
         expect(JSON.parse(String(change().init?.body)).temporary_password).toBe(TYPED);
       }
     }

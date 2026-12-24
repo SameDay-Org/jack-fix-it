@@ -7,7 +7,7 @@ import { getT } from "@/i18n/server";
 import { requireStaff } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
-import { FACTS, LINE, MANAGE, PERSON, WHO } from "./frame";
+import { FACTS, LINE, MANAGE, NAMED, PERSON, WHO } from "./frame";
 import { columnsText } from "./text";
 
 const SHOWN = 5;
@@ -52,8 +52,10 @@ export default async function AgentsLoading() {
             <li key={row} className={PERSON}>
               <div className={LINE}>
                 <div className={WHO}>
-                  <SkeletonLine className="w-36" />
-                  <SkeletonLine size="xs" className="w-48" />
+                  <span className={NAMED}>
+                    <SkeletonLine className="w-36" />
+                  </span>
+                  <SkeletonLine size="xs" className="w-48 max-w-full" />
                 </div>
                 <div data-part="facts" className={FACTS}>
                   {facts.map(([label, value]) => (
@@ -63,11 +65,14 @@ export default async function AgentsLoading() {
                     </div>
                   ))}
                 </div>
-                <div data-part="manage" className={MANAGE}>
-                  <SkeletonControl className={cn(BUTTON_BOX, "border-transparent")}>
-                    {t("admin.agents.manage")}
-                  </SkeletonControl>
-                </div>
+                {/* The oldest account is an admin's, who has made the others: no button there. */}
+                {row === 0 ? null : (
+                  <div data-part="manage" className={MANAGE}>
+                    <SkeletonControl className={cn(BUTTON_BOX, "border-transparent")}>
+                      {t("admin.agents.manage")}
+                    </SkeletonControl>
+                  </div>
+                )}
               </div>
             </li>
           ))}
