@@ -42,7 +42,7 @@ export function PasswordField({
   // How many times the copy failed: each one selects the password, once it is readable, since
   // nothing can be copied from a hidden field.
   const [failures, setFailures] = useState(0);
-  const { said, say, copy } = useCopy(text, () => {
+  const { said, say, replaced, copy } = useCopy(text, () => {
     setVisible(true);
     setFailures((count) => count + 1);
   });
@@ -63,7 +63,7 @@ export function PasswordField({
     setVisible(true);
     setEmpty(false);
     setGeneratedAt(press);
-    say(text.generated);
+    replaced(text.generated);
   };
 
   return (
@@ -85,7 +85,7 @@ export function PasswordField({
               readOnly={pending}
               onInput={(event) => {
                 setEmpty(event.currentTarget.value === "");
-                say("");
+                replaced("");
               }}
               aria-invalid={error !== null ? true : undefined}
               aria-describedby={error !== null ? `${id}-error` : undefined}

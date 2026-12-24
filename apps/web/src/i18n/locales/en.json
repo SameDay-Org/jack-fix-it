@@ -1628,7 +1628,8 @@
         "generated": "Password generated.",
         "copy": "Copy",
         "copied": "Copied.",
-        "copyFailed": "We couldn't copy it. It is selected: copy it yourself."
+        "copyFailed": "We couldn't copy it. It is selected: copy it yourself.",
+        "notCopied": "We couldn't copy the password."
       },
       "create": {
         "open": "New agent",

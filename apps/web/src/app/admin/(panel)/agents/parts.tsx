@@ -159,19 +159,39 @@ export function SaidLine({ said: { words, times } }: { said: Said }) {
 /**
  * Copies to the clipboard and says how that went, never what was copied. `select`: what to do when
  * the browser says no (no permission, or a browser inside another app), so that the person can.
+ *
+ * The browser may answer late. Only the newest copy is heard, and only while what it copied is
+ * still there: `replaced` is for when it no longer is, with what to say of that. And a refusal
+ * selects nothing once the person has gone on to something else: they would type over it.
  */
-export function useCopy(text: { copied: string; copyFailed: string }, select: () => void) {
+export function useCopy(
+  text: { copied: string; copyFailed: string; notCopied: string },
+  select: () => void,
+) {
   const [said, setSaid] = useState<Said>({ words: "", times: 0 });
   const say = (words: string) => setSaid(({ times }) => ({ words, times: times + 1 }));
+  const latest = useRef(0);
+  const replaced = (words: string) => {
+    latest.current += 1;
+    say(words);
+  };
   const copy = async (value: string): Promise<void> => {
-    say("");
+    replaced("");
+    const mine = latest.current;
+    const at = document.activeElement; // the button, in a browser whose press gives it the focus
+    let copied = true;
     try {
       await navigator.clipboard.writeText(value);
-      say(text.copied);
     } catch {
+      copied = false;
+    }
+    if (mine !== latest.current) return;
+    if (copied) say(text.copied);
+    else if (document.activeElement !== at) say(text.notCopied);
+    else {
       select();
       say(text.copyFailed);
     }
   };
-  return { said, say, copy };
+  return { said, say, replaced, copy };
 }

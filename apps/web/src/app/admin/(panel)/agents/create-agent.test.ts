@@ -25,6 +25,7 @@ import {
   ok,
   press,
   refusedWith,
+  slowClipboard,
   submissions,
   type,
   TYPED,
@@ -256,6 +257,23 @@ describe("sending it", () => {
     expect(Object.fromEntries(create.mock.calls[0]![0])).toEqual({ ...NEW, locale: "en" });
     await answer(ok({ login: LOGIN }));
   });
+
+  it.each(["copies", "refuses"] as const)(
+    "a clipboard that %s the password late says and does nothing to the one typed since (#889)",
+    async (end) => {
+      await fill();
+      const slow = slowClipboard();
+      await press(buttonIn(host, "password.copy"));
+      expect(slow.writeText.mock.calls).toEqual([[TYPED]]);
+      await type(field("temporary_password"), "another one");
+      field("last_name").focus();
+      await slow[end]();
+      expect(document.activeElement).toBe(field("last_name"));
+      expect(field("temporary_password").type).toBe("password");
+      const lines = [...host.querySelectorAll('[role="status"]')].map((line) => line.textContent);
+      expect(lines).toEqual(["", ""]);
+    },
+  );
 
   it.each<[AgentError, number | null, string, AgentField | null]>([
     ["email_taken", null, "errors.email_taken", "email"],

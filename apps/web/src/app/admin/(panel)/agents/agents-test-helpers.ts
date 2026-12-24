@@ -154,3 +154,16 @@ export function clipboard() {
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   return writeText;
 }
+
+/** One that answers when the test says, each copy by its number: the first is 0. */
+export function slowClipboard() {
+  const asked: { yes: () => void; no: (why: DOMException) => void }[] = [];
+  const writeText = clipboard();
+  writeText.mockImplementation(() => new Promise((yes, no) => asked.push({ yes, no })));
+  return {
+    writeText,
+    copies: (index = 0) => act(async () => asked[index]!.yes()),
+    refuses: (index = 0) =>
+      act(async () => asked[index]!.no(new DOMException("no", "NotAllowedError"))),
+  };
+}

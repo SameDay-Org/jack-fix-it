@@ -10,6 +10,7 @@ import {
   find,
   KEYS,
   press,
+  slowClipboard,
   type,
   TYPED,
   whereIs,
@@ -165,5 +166,76 @@ describe("the temporary password's field (#857)", () => {
     await render({ error: "too short", quiet: true });
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(described(input())).toEqual(["too short"]);
+  });
+});
+
+describe("a copy that takes its time (#889)", () => {
+  /** What the field shows and says. */
+  const now = () => [
+    input().type,
+    input().value,
+    input().selectionStart,
+    input().selectionEnd,
+    said(),
+  ];
+
+  it.each<[string, () => Promise<void>, string]>([
+    ["typed over", () => type(input(), "another one"), ""],
+    ["taken out", () => type(input(), ""), ""],
+    ["generated anew", () => press(buttonIn(host, "password.generate")), "password.generated"],
+  ])("says and does nothing once the password it copied is %s", async (_, replace, line) => {
+    for (const end of ["copies", "refuses"] as const) {
+      await type(input(), TYPED);
+      const slow = slowClipboard();
+      copy().focus();
+      await press(copy());
+      expect(slow.writeText.mock.calls).toEqual([[TYPED]]);
+      await replace();
+      const before = now();
+      expect(said()).toBe(line);
+      await slow[end]();
+      expect(now()).toEqual(before);
+      expect(document.activeElement).toBe(copy());
+    }
+  });
+
+  it("leaves the word to the newest one, whichever ends first", async () => {
+    await type(input(), TYPED);
+    const slow = slowClipboard();
+    copy().focus();
+    for (let time = 0; time < 4; time++) await press(copy());
+    for (const older of [() => slow.copies(0), () => slow.refuses(1)]) {
+      await older();
+      expect([input().type, said()]).toEqual(["password", ""]);
+    }
+    await slow.copies(3);
+    expect(said()).toBe("password.copied");
+    await slow.refuses(2);
+    expect([input().type, said()]).toEqual(["password", "password.copied"]);
+    // What was said is of that one: it goes as soon as the next is asked for.
+    await press(copy());
+    expect(said()).toBe("");
+  });
+
+  it("still says how it went after a press on the eye: the password is the same", async () => {
+    await type(input(), TYPED);
+    const slow = slowClipboard();
+    await press(copy());
+    await press(eye());
+    await slow.copies();
+    expect([input().type, said()]).toEqual(["text", "password.copied"]);
+  });
+
+  it("tells someone who has gone on to another field, and selects nothing they would type over", async () => {
+    const next = document.body.appendChild(document.createElement("input"));
+    await type(input(), TYPED);
+    const slow = slowClipboard();
+    copy().focus();
+    await press(copy());
+    next.focus();
+    await slow.refuses();
+    expect(document.activeElement).toBe(next);
+    expect([input().type, said()]).toEqual(["password", "password.notCopied"]);
+    next.remove();
   });
 });

@@ -26,6 +26,7 @@ import {
   PERSON,
   press,
   refusedWith,
+  slowClipboard,
   submissions,
   type,
   TYPED,
@@ -380,6 +381,25 @@ describe("a new temporary password", () => {
     expect(badges()).toEqual([]);
   });
 
+  it.each(["copies", "refuses"] as const)(
+    "a clipboard that %s it late says and does nothing to the one typed since (#889)",
+    async (end) => {
+      await read(PERSON);
+      await open("setPassword");
+      await type(password(), TYPED);
+      const slow = slowClipboard();
+      await press(buttonIn(host, "password.copy"));
+      expect(slow.writeText.mock.calls).toEqual([[TYPED]]);
+      await type(password(), "another one");
+      submit().focus();
+      await slow[end]();
+      expect(document.activeElement).toBe(submit());
+      expect(password().type).toBe("password");
+      const lines = [...opened()!.querySelectorAll('[role="status"]')];
+      expect(lines.map((line) => line.textContent)).toEqual(["", "", ""]);
+    },
+  );
+
   it("is copied exactly, and what is said of it never repeats it", async () => {
     const writeText = clipboard();
     await given();
@@ -500,6 +520,22 @@ describe("two rows at once", () => {
       expect(lines.some((line) => line.textContent.startsWith(sentence))).toBe(true);
     },
   );
+
+  it("a copy that the browser refuses late leaves them there too, with nothing selected", async () => {
+    const answer = await away("setPassword");
+    await answer(ok(true));
+    const slow = slowClipboard();
+    buttonIn(first, "handover.copy").focus();
+    await press(buttonIn(first, "handover.copy"));
+    await open("deactivate", second);
+    const typing = find<HTMLTextAreaElement>(second, "textarea");
+    typing.focus();
+    await slow.refuses();
+    expect(document.activeElement).toBe(typing);
+    expect(getSelection()?.toString()).toBe("");
+    const lines = [...find(first, '[data-part="open"]').querySelectorAll('[role="status"]')];
+    expect(lines.at(-1)?.textContent).toBe("password.notCopied");
+  });
 
   it("each one waits for its own answer only", async () => {
     const answer = await away("setPassword");
