@@ -706,6 +706,8 @@ describe("useChat after the chat is gone", () => {
     await advance(chatConfig.pollMs);
     await waitFor(() => expect(isChatGone(result.current.error)).toBe(true));
     expect(messageGets()).toBe(2);
+    // What it held is no longer this caller's to see.
+    expect(result.current.data).toBeUndefined();
 
     await advance(chatConfig.pollMs);
     await advance(chatConfig.pollMs);

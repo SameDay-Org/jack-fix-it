@@ -836,8 +836,9 @@
         "body": "Inténtalo de nuevo en un momento."
       },
       "walletUnknown": {
-        "title": "No pudimos comprobar tus tarjetas guardadas",
-        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
+        "title": "No pudimos cargar tus tarjetas",
+        "body": "Inténtalo de nuevo.",
+        "retry": "Intentar de nuevo"
       },
       "cardUnavailable": {
         "title": "No pudimos abrir el formulario de la tarjeta",
@@ -1494,6 +1495,24 @@
     "loading": "Cargando más conversaciones",
     "more": {
       "failed": "No cargaron más conversaciones."
+    },
+    "thread": {
+      "team": {
+        "name": "Equipo de John Got It",
+        "lead": "El equipo",
+        "inline": "nuestro equipo"
+      },
+      "waiting": {
+        "leave": "Puedes salir de esta pantalla: la conversación se queda en Chat en vivo.",
+        "offline": "Sin conexión. Esta pantalla se actualiza cuando vuelva."
+      },
+      "joined": "El equipo se unió a la conversación",
+      "start": "Este es el inicio de tu conversación con el equipo.",
+      "closed": {
+        "title": "El equipo cerró esta conversación",
+        "start": "Iniciar una conversación nueva"
+      },
+      "toList": "Ir a Chat en vivo"
     }
   },
   "legal": {

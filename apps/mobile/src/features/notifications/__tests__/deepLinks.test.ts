@@ -126,6 +126,15 @@ describe("pushRoute", () => {
     expect(pushRoute(parsePushLink(`/requests/${ID}/job/chat`), "pro")).toBeNull();
   });
 
+  it("opens the pro's live chat (#741), a pro's only", () => {
+    expect(pushRoute(parsePushLink(`/support/chats/${ID}`), "pro")?.href(ID)).toEqual({
+      pathname: "/support/chats/[id]",
+      params: { id: ID },
+    });
+    expect(pushRoute(parsePushLink(`/support/chats/${ID}`), "customer")).toBeNull();
+    expect(pushRoute(parsePushLink(`/support/chats/${ID}`), "admin")).toBeNull();
+  });
+
   it("opens nothing for the other role, a path with no screen, or no link", () => {
     expect(pushRoute(parsePushLink(`/jobs/${ID}`), "customer")).toBeNull();
     expect(pushRoute(parsePushLink(`/requests/${ID}`), "pro")).toBeNull();

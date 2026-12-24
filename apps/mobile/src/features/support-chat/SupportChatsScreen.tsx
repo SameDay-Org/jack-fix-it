@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import type { NavigationProp, ParamListBase } from "expo-router/react-navigation";
+import { useLocalSearchParams, useNavigation } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, KeyboardAvoidingView, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -7,6 +9,7 @@ import { Screen, showToast } from "@/components/ui";
 import { BackButton } from "@/features/auth/components/BackButton";
 import { RetryNotice } from "@/features/opportunities/RetryNotice";
 import { StateCard } from "@/features/opportunities/StateCard";
+import { useGuardedPush, useLinkParam } from "@/features/quotes/navigation";
 import { useRefetchOnReturn, useSettledError } from "@/features/quotes/useRequestQuotes";
 import { tokens } from "@/theme";
 
@@ -17,8 +20,10 @@ import {
   isActive,
   useRefreshSupportChats,
   useSupportChats,
+  type SupportChat,
 } from "./api";
 import { ChatRow, ChatRowSkeleton } from "./ChatRow";
+import { linkedChatHref, supportChatHref } from "./links";
 import { StartChatForm } from "./StartChatForm";
 
 const ACCOUNT = "/account";
@@ -38,6 +43,10 @@ const Separator = () => <View className="h-3" />;
  * focus and foreground ask again for the rows on screen. Every state is designed: skeletons,
  * nothing yet, offline, too many tries, an error with a retry, and a next page that failed under
  * the rows already loaded.
+ *
+ * A tap on a conversation opens it over the list (#741), and so does one that starts, unless the
+ * pro has left meanwhile. A link to a conversation lands here first (`chat`), so Back from it shows
+ * the list; and a closed conversation's "Start a new conversation" comes back to the form (`start`).
  */
 export function SupportChatsScreen() {
   const { t } = useTranslation();
@@ -53,6 +62,16 @@ export function SupportChatsScreen() {
   // One at a time, and a new one starts only after the last closed: it is the newest.
   const active = chats.find(isActive);
   const past = useMemo(() => chats.filter((chat) => !isActive(chat)), [chats]);
+  const listRef = useRef<FlatList<SupportChat>>(null);
+  const navigation = useNavigation();
+  const push = useGuardedPush();
+  useLinkParam("chat", linkedChatHref);
+  useShowForm(listRef);
+
+  const open = useCallback((chat: SupportChat) => push(supportChatHref(chat.id)), [push]);
+  const openStarted = (chat: SupportChat) => {
+    if (navigation.isFocused()) open(chat);
+  };
 
   // A pull that fails over rows already on screen keeps them and says why in a toast; with
   // nothing on screen the error state says it instead.
@@ -90,9 +109,9 @@ export function SupportChatsScreen() {
         <Text className="text-callout text-gray-500">{t("supportChat.intro")}</Text>
       </View>
       {data === undefined ? null : active ? (
-        <ChatRow chat={active} now={dataUpdatedAt} />
+        <ChatRow chat={active} now={dataUpdatedAt} onPress={open} />
       ) : (
-        <StartChatForm />
+        <StartChatForm onStarted={openStarted} />
       )}
       {past.length > 0 ? (
         <Text accessibilityRole="header" className="text-headline text-navy-900">
@@ -114,10 +133,11 @@ export function SupportChatsScreen() {
         testID="support-chats-keyboard-avoider"
       >
         <FlatList
+          ref={listRef}
           testID="support-chats-list"
           data={past}
           keyExtractor={(chat) => chat.id}
-          renderItem={({ item }) => <ChatRow chat={item} now={dataUpdatedAt} />}
+          renderItem={({ item }) => <ChatRow chat={item} now={dataUpdatedAt} onPress={open} />}
           ListHeaderComponent={header}
           ListEmptyComponent={
             data === undefined && shownError === null ? (
@@ -191,4 +211,15 @@ export function SupportChatsScreen() {
       </KeyboardAvoidingView>
     </Screen>
   );
+}
+
+/** Scrolls the list up to the form that starts a conversation when `start` asks for it, once. */
+function useShowForm(listRef: RefObject<FlatList<SupportChat> | null>) {
+  const { start } = useLocalSearchParams<{ start?: string }>();
+  const navigation = useNavigation<NavigationProp<ParamListBase>>();
+  useEffect(() => {
+    if (start === undefined) return;
+    navigation.setParams({ start: undefined });
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [listRef, navigation, start]);
 }
