@@ -5,6 +5,7 @@ import type { PostBody } from "../http";
 import {
   attachQueryClient,
   getAccessToken,
+  isCurrentGeneration,
   login,
   onSignOut,
   sessionGeneration,
@@ -224,6 +225,28 @@ describe("a sign-in being applied (#773)", () => {
     expect(asked).toHaveLength(1);
     await expect(asked[0]).resolves.toMatchObject(SUPERSEDED);
     expect(sessionStore.getState()).toMatchObject({ user: userB, accessToken: "access-2" });
+  });
+
+  it("a token asked for while B's sign-in is being stored is refused once B is in: A's session is no longer current then", async () => {
+    const pinnedA = sessionGeneration();
+    const hold = holdTokenWrite("refresh-2");
+    const signingB = signInB();
+    await settle(); // B's token write is held: the barrier is up
+    let answered = false;
+    const asked = getAccessToken().then(
+      () => null,
+      (error: unknown) => {
+        answered = true;
+        return { error, aCurrent: isCurrentGeneration(pinnedA) };
+      },
+    );
+    await settle();
+    const answeredWhileHeld = answered;
+    hold.release();
+    await signingB;
+
+    expect(answeredWhileHeld).toBe(false);
+    await expect(asked).resolves.toMatchObject({ error: SUPERSEDED, aCurrent: false });
   });
 
   it("a second sign-in answered while the first is being stored is revoked: the first answer wins", async () => {

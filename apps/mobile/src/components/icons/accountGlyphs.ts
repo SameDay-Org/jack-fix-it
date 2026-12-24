@@ -90,6 +90,17 @@ export const ACCOUNT_GLYPHS = {
       "M17 12h.5",
     ],
   },
+  // A speech bubble with its tail and three dots: someone on the team is there to talk.
+  liveChat: {
+    accent:
+      "M6 4.5h12A2.5 2.5 0 0 1 20.5 7v7a2.5 2.5 0 0 1-2.5 2.5h-6.5L7 20.5v-4H6A2.5 2.5 0 0 1 3.5 14V7A2.5 2.5 0 0 1 6 4.5Z",
+    strokes: [
+      "M6 4.5h12A2.5 2.5 0 0 1 20.5 7v7a2.5 2.5 0 0 1-2.5 2.5h-6.5L7 20.5v-4H6A2.5 2.5 0 0 1 3.5 14V7A2.5 2.5 0 0 1 6 4.5Z",
+      "M8.5 10.5v.01",
+      "M12 10.5v.01",
+      "M15.5 10.5v.01",
+    ],
+  },
   // An open door with an arrow leaving through it.
   logOut: {
     accent: "M5.5 5a1 1 0 0 1 1-1h6.5v16H6.5a1 1 0 0 1-1-1Z",
