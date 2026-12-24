@@ -96,7 +96,8 @@ export function useSendQueue(
   const current = useRef(owner);
   const chain = useRef({ owner, tail: Promise.resolve() });
   const nextId = useRef(0);
-  // The bubbles whose try has not been answered, known at once: `state` is what the last render drew.
+  // The bubbles being tried or already sent, known at once (`state` is what the last render drew):
+  // only a try that failed takes one out.
   const trying = useRef(new Set<string>());
   const listeners = useRef({ onClosed, onDone });
   useEffect(() => {

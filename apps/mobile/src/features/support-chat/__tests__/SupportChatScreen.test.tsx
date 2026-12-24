@@ -710,6 +710,24 @@ describe("a read that fails after the 404 (#886 round 2)", () => {
     expect(screen.queryByTestId("support-chat-gone")).toBeNull();
   });
 
+  it("gone on its first answer, then reopened offline: nothing to bring back, and it asks", async () => {
+    await open(LIST);
+    api.read = () => Promise.reject(new ApiError(404, "not_found"));
+    await act(async () => router.push(URL as Href));
+    await fireEvent.press(await screen.findByTestId("support-chat-gone-action"));
+    await screen.findByText("conversations -");
+
+    api.read = () => Promise.reject(new NetworkError(false));
+    await act(async () => router.push(URL as Href));
+    expect(await screen.findByTestId("support-chat-error")).toBeTruthy();
+    expect(screen.queryByTestId("chat-list")).toBeNull();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+
+    api.read = () => Promise.reject(new ApiError(404, "not_found"));
+    await nextPoll();
+    await stillGone();
+  });
+
   it("a push for it, tapped with no connection, does not bring it back", async () => {
     await openThread();
     api.read = () => Promise.reject(new ApiError(404, "not_found"));
@@ -739,11 +757,12 @@ describe("a read that fails after the 404 (#886 round 2)", () => {
     await nextPoll();
     const asked = reads().length;
 
+    const status = () => client.getQueryState(supportThreadQueryKey(ID, 1))?.status;
     await act(async () => {
       poll.reject(new ApiError(404, "not_found"));
-      // The query holds the 404; its observers hear it on the next timer.
-      while (client.getQueryState(supportThreadQueryKey(ID, 1))?.status !== "error")
-        await Promise.resolve();
+      // The query holds the 404 a few turns later; its observers hear it on the next timer.
+      for (let turn = 0; turn < 50 && status() !== "error"; turn += 1) await Promise.resolve();
+      expect(status()).toBe("error");
       refusal.reject(new ApiError(409, "support_chat_closed"));
     });
     await stillGone();
