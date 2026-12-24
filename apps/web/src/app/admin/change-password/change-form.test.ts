@@ -286,7 +286,23 @@ describe("sending", () => {
     expect(save().hasAttribute("aria-disabled")).toBe(false);
   });
 
-  it("a page older than the deploy that answers goes to the error screen, which reads it again", async () => {
+  it("after a change that may have been saved, an API still down never makes it not saved", async () => {
+    await answered("unconfirmed");
+    await answered("unavailable");
+    expect(alerts()).toEqual(["may be saved"]);
+    // A problem seen here, before anything is sent, does not settle it.
+    await type({ repeat_password: "something else" });
+    await press(save());
+    expect(alerts()).toEqual(["not the same"]);
+    await answered("unavailable");
+    expect(alerts()).toEqual(["may be saved"]);
+    // An answer does: the session is alive, so nothing was saved until now.
+    await answered("same");
+    await answered("unavailable");
+    expect(alerts()).toEqual(["could not save"]);
+  });
+
+  it("a page older than the deploy that answers goes to the error screen", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await type(TYPED);
     const unknown = new UnrecognizedActionError("Server Action was not found on the server.");

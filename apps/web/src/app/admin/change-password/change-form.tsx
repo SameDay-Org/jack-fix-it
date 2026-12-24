@@ -28,6 +28,8 @@ export type ChangeFormText = {
   errors: Record<ChangeError, string>;
 };
 
+const UNCONFIRMED: Refusal = { error: "unconfirmed", amount: null };
+
 const AUTOCOMPLETE: Record<PasswordField, string> = {
   current_password: "current-password",
   new_password: "new-password",
@@ -39,9 +41,11 @@ const AUTOCOMPLETE: Record<PasswordField, string> = {
  *
  * What is typed lives in the inputs and nowhere else: not in React's state, not in the markup,
  * and the action never sends it back. A refusal keeps it there (`emptiedBy` says what it takes
- * away), shows its sentence under the field it is about and puts the focus in that field. So
- * does a request that never came back, whose change may have gone through: trying again is safe,
- * since it ended this session then, and the next try ends at the sign-in.
+ * away), shows its sentence under the field it is about and puts the focus in that field.
+ *
+ * So does a request that never came back. Its change may have gone through, and the form says so
+ * until the API answers another try. Trying again is safe: a change that went through ended this
+ * session, so that try ends at the sign-in.
  *
  * It posts, never a GET, and its presses wait for the script (#750). A form the browser posts by
  * itself would get nowhere: Next would only draw the page again, with what was typed gone.
@@ -61,6 +65,8 @@ export function ChangeForm({
   const [pending, startTransition] = useTransition();
   const running = useRunning();
   const inputs = useRef<Partial<Record<PasswordField, HTMLInputElement | null>>>({});
+  /** An earlier try may have been saved, and the API has answered none since. */
+  const unsure = useRef(false);
 
   // Once the sentence is on screen, so the field is read out with it.
   useEffect(() => {
@@ -88,8 +94,11 @@ export function ChangeForm({
         // The page is older than the deploy that answers, which does not know its action: no try
         // from here can work, and the error screen's reads the page again.
         if (unstable_isUnrecognizedActionError(failure)) throw failure;
-        refusal = { error: "unconfirmed", amount: null };
+        refusal = UNCONFIRMED;
       }
+      // True of this try, but not of the one before it.
+      if (unsure.current && refusal.error === "unavailable") refusal = UNCONFIRMED;
+      unsure.current = refusal.error === "unconfirmed";
       for (const name of emptiedBy(refusal.error)) {
         const input = inputs.current[name];
         if (input) input.value = "";

@@ -8,7 +8,7 @@ export const PASSWORD_FIELDS = ["current_password", "new_password", "repeat_pass
 
 export type PasswordField = (typeof PASSWORD_FIELDS)[number];
 
-/** Why nothing was saved, each with its own sentence (`admin.changePassword.errors`). */
+/** Why the form is still open, each with its own sentence (`admin.changePassword.errors`). */
 export type ChangeError =
   // Seen before anything is sent to the API.
   | "current_missing"

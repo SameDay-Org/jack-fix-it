@@ -483,7 +483,7 @@ describe("an account with a temporary password (#857)", () => {
       }),
     );
     await expect(changeAuth()).rejects.toThrow("too busy to renew the session");
-    // The panel's actions have no form of their own to say it in.
+    // The panel's actions still leave for the busy page (#530).
     expect(await redirectOf(staffActionAuth)).toBe(`${BUSY_PATH}?wait=2`);
     expect([...cookies.values.keys()].sort()).toEqual([REFRESH_COOKIE, SESSION_COOKIE].sort());
   });
