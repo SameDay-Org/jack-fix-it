@@ -667,6 +667,12 @@ page carries none of them.
   commit never reaches an environment. CI runs on pushes to `develop` and `main` for this.
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
+- Do not roll the api back to a build older than PR #877 while any agent has a temporary
+  password: `SELECT id, status FROM users WHERE must_change_password` lists them. The older build
+  ignores the flag and the expiry, so that password, even an expired one, signs in with no forced
+  change; and a new password that build writes leaves the flag on the row. If the rollback cannot
+  wait, deactivate those agents first and leave them deactivated until a build with #877 serves
+  again; then give each one a new temporary password before reactivating them.
 
 ## Health signals
 

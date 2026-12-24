@@ -4,6 +4,7 @@ password (POST /v1/admin/agents/temporary), sets a new one (PUT
 holds (GET /v1/admin/agents). The forced change itself is in tests/test_password_change_api.py
 and tests/test_password_change_gate.py."""
 
+import json
 import logging
 import uuid
 from collections.abc import Iterator
@@ -69,6 +70,9 @@ DEFAULT_PERMISSIONS: Final = [
 TEMPORARY: Final = "temporary phrase one 856"
 NEXT_TEMPORARY: Final = "temporary phrase two 856"
 OWN: Final = "the agent chose this 856"
+# Valid in JSON text, with no UTF-8 form: the second half of an emoji's code. The tests of the
+# change send a first half.
+LONE_SURROGATE: Final = chr(0xDE00)
 NOT_FOUND: Final = {"error": {"code": "not_found", "message": "Resource not found."}}
 VALIDATION_ERROR: Final = {
     "error": {"code": "validation_error", "message": "The request is invalid."}
@@ -123,7 +127,12 @@ async def create(
     client: httpx.AsyncClient, headers: dict[str, str], **overrides: Any
 ) -> httpx.Response:
     values = {"temporary_password": TEMPORARY, **overrides}
-    return await client.post(CREATE, json=body(**values), headers=headers)
+    return await client.post(
+        CREATE,
+        # Serialized here: httpx refuses lone surrogates, a raw client does not.
+        content=json.dumps(body(**values)),
+        headers={**headers, "Content-Type": "application/json"},
+    )
 
 
 async def set_temporary(
@@ -136,8 +145,8 @@ async def set_temporary(
     values = {"temporary_password": password, **extra}
     return await client.put(
         f"{PATH}/{agent_id}/temporary-password",
-        json={key: value for key, value in values.items() if value is not ...},
-        headers=headers,
+        content=json.dumps({key: value for key, value in values.items() if value is not ...}),
+        headers={**headers, "Content-Type": "application/json"},
     )
 
 
@@ -366,6 +375,10 @@ async def test_creating_needs_no_invite_url(
         # the body then tells no limit.
         {"temporary_password": "x" * (MIN_LENGTH - 1), "role": "agent"},
         {"temporary_password": "x" * (MAX_LENGTH + 1), "email": "not-an-email"},
+        # So is text with no UTF-8 form, which the hasher cannot encode (#882).
+        {"temporary_password": TEMPORARY + LONE_SURROGATE},
+        {"temporary_password": LONE_SURROGATE},
+        {"temporary_password": LONE_SURROGATE * (MAX_LENGTH + 1)},
     ],
     ids=lambda overrides: ",".join(overrides),
 )
@@ -725,6 +738,10 @@ async def test_an_inactive_agent_gets_one_and_stays_inactive(
         # Another invalid member is the refusal's reason, whatever the password's length.
         ("x" * (MIN_LENGTH - 1), {"must_change_password": False}, VALIDATION_ERROR),
         ("x" * (MAX_LENGTH + 1), {"must_change_password": False}, VALIDATION_ERROR),
+        # So is text with no UTF-8 form, which the hasher cannot encode (#882).
+        (NEXT_TEMPORARY + LONE_SURROGATE, {}, VALIDATION_ERROR),
+        (LONE_SURROGATE, {}, VALIDATION_ERROR),
+        (LONE_SURROGATE * (MAX_LENGTH + 1), {}, VALIDATION_ERROR),
     ],
     ids=[
         "missing",
@@ -737,6 +754,9 @@ async def test_an_inactive_agent_gets_one_and_stays_inactive(
         "expiry",
         "flag_and_short",
         "flag_and_long",
+        "surrogate",
+        "surrogate_and_short",
+        "surrogate_and_long",
     ],
 )
 async def test_an_invalid_body_sets_nothing(
