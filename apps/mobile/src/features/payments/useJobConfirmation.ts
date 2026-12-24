@@ -43,13 +43,11 @@ export function useDeadlinePassed(deadline: number | null): boolean {
  * one or one found on opening the request, fills the request's own notice above the quotes (#64)
  * when it has none (`jobQueryOptions`). The job is also asked for again whenever the screen comes
  * back into focus or the app returns to the foreground, so a delayed confirmation still lands.
- * `noJob` is what the API last said: that nothing is booked. False while a look failed (`unpaid`
- * too), since the quote may be paid already (#874).
  */
 export function useJobConfirmation(
   requestId: string,
   quoteId: string,
-): { phase: PaymentPhase; job: CustomerJob | null | undefined; noJob: boolean } {
+): { phase: PaymentPhase; job: CustomerJob | null | undefined } {
   const { t } = useTranslation();
   const confirming = useConfirming(quoteId);
   const focused = useIsFocused();
@@ -96,5 +94,5 @@ export function useJobConfirmation(
       : job === null || isError
         ? "unpaid"
         : "loading";
-  return { phase, job, noJob: job === null && !isError };
+  return { phase, job };
 }

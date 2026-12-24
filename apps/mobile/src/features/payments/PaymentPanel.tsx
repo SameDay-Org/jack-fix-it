@@ -94,13 +94,12 @@ const CALM_FAILURES: ReadonlySet<PayFailure> = new Set([
  * sheet as soon as the request screen is back in front (`requestAutoPay`). The total shows above
  * Pay once the API has priced the sheet; a failure says what happened in a notice, and Pay stays.
  * Saved cards that could not be loaded also get a Try again in the notice (#874): Pay's own flow
- * from the start, which reads them again. That notice says no charge was made only while the API
- * says nothing is booked (`noJob`) and this session never prepared the quote's payment (no
- * `summary`): the quote may be paid already, or an earlier sheet timed out with the charge made.
+ * from the start, which reads them again. That notice never says whether a charge was made: the app
+ * cannot always know it (the quote may be paid already, and not booked yet).
  */
 export function PaymentPanel({ requestId, quoteId, amountCents, pro, testID }: PaymentPanelProps) {
   const { t } = useTranslation();
-  const { phase, job, noJob } = useJobConfirmation(requestId, quoteId);
+  const { phase, job } = useJobConfirmation(requestId, quoteId);
   const { busy, failure, pay } = usePayQuote(requestId, quoteId);
   const summary = usePaymentSummary(quoteId);
   const unpaid = phase === "unpaid" || phase === "loading";
@@ -195,11 +194,7 @@ export function PaymentPanel({ requestId, quoteId, amountCents, pro, testID }: P
         <Notice
           tone={CALM_FAILURES.has(failure) ? "info" : "danger"}
           title={t(`payment.failure.${failure}.title`)}
-          body={
-            failure === "walletUnknown" && (summary || !noJob)
-              ? t("payment.failure.walletUnknown.bodyAfterPayment")
-              : t(`payment.failure.${failure}.body`)
-          }
+          body={t(`payment.failure.${failure}.body`)}
           testID={`${testID}-failure`}
         >
           {failure === "walletUnknown" ? (

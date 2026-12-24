@@ -837,8 +837,7 @@
       },
       "walletUnknown": {
         "title": "No pudimos cargar tus tarjetas",
-        "body": "No se hizo ningún cargo. Inténtalo de nuevo.",
-        "bodyAfterPayment": "Inténtalo de nuevo.",
+        "body": "Inténtalo de nuevo.",
         "retry": "Intentar de nuevo"
       },
       "cardUnavailable": {

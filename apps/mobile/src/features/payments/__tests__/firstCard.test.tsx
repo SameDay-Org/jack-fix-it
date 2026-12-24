@@ -39,7 +39,6 @@ import {
 import { paymentStore, type PaymentSheetOut } from "../paymentStore";
 import { claimSheet } from "../sheetLock";
 import { usePayQuote } from "../usePayQuote";
-import { jobQueryKey } from "../useRequestJob";
 import {
   ACCEPT_PATH,
   ACCEPTED,
@@ -104,7 +103,7 @@ const CANCELED: Presented = {
   error: { code: PaymentSheetError.Canceled, message: "The payment flow has been canceled" },
 };
 const CARDS_NOT_LOADED = "We couldn't load your cards";
-const NO_CHARGE = "No charge was made. Please try again.";
+const TRY_AGAIN = "Please try again.";
 const LOG_METHODS = ["log", "info", "warn", "error", "debug"] as const;
 
 const payButton = () => screen.getByRole("button", { name: PAY_NAME });
@@ -609,9 +608,9 @@ describe("a wallet that could not be read (#565, #874)", () => {
 
     const notice = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
     expect(within(notice).getByText(CARDS_NOT_LOADED)).toBeTruthy();
-    expect(within(notice).getByText(NO_CHARGE)).toBeTruthy();
+    expect(within(notice).getByText(TRY_AGAIN)).toBeTruthy();
     expect(notice.props.accessibilityRole).toBe("alert");
-    expect(heard(CARDS_NOT_LOADED)).toEqual([`${CARDS_NOT_LOADED}. ${NO_CHARGE}`]);
+    expect(heard(CARDS_NOT_LOADED)).toEqual([`${CARDS_NOT_LOADED}. ${TRY_AGAIN}`]);
     expect(retry()).toBeEnabled();
     // Neither sheet: the payment's without the step would take a card it cannot keep. And no
     // payment: whether a card comes first is not known.
@@ -711,7 +710,7 @@ describe("a wallet that could not be read (#565, #874)", () => {
     await act(async () => again.reject(cardsNotLoaded()));
     await waitFor(() => expect(failure()).not.toBeNull());
     expect(within(failure()!).getByText(CARDS_NOT_LOADED)).toBeTruthy();
-    expect(within(failure()!).getByText(NO_CHARGE)).toBeTruthy();
+    expect(within(failure()!).getByText(TRY_AGAIN)).toBeTruthy();
     expect(retry()).toBeEnabled();
     expect(heard(CARDS_NOT_LOADED)).toHaveLength(2);
     await act(async () => undefined);
@@ -750,9 +749,10 @@ describe("a wallet that could not be read (#565, #874)", () => {
     await waitFor(() => expect(failure()).not.toBeNull());
 
     const title = "No pudimos cargar tus tarjetas";
-    const body = "No se hizo ningún cargo. Inténtalo de nuevo.";
+    const body = "Inténtalo de nuevo.";
     expect(within(failure()!).getByText(title)).toBeTruthy();
     expect(within(failure()!).getByText(body)).toBeTruthy();
+    expect(within(failure()!).queryByText(/cargo|cobr/i)).toBeNull();
     expect(heard(title)).toEqual([`${title}. ${body}`]);
     expect(retry("Intentar de nuevo")).toBeEnabled();
   });
@@ -812,11 +812,16 @@ describe("a wallet that could not be read (#565, #874)", () => {
   });
 });
 
-describe("'No charge was made' is true wherever the cards could not be loaded (#874)", () => {
-  /** The notice, and what it says under its title. */
-  const says = async () => {
+describe("cards that could not be loaded, whatever came before (#874)", () => {
+  /**
+   * The notice asks to try again and says nothing of a charge, drawn or spoken: the quote may be
+   * paid already (another phone, a sheet that timed out, a payment not booked yet).
+   */
+  const saysNothingOfACharge = async () => {
     await waitFor(() => expect(screen.getByText(CARDS_NOT_LOADED)).toBeTruthy());
-    return within(failure()!).queryByText(NO_CHARGE) ? "no charge" : "try again";
+    expect(within(failure()!).getByText(TRY_AGAIN)).toBeTruthy();
+    expect(within(failure()!).queryByText(/charge/i)).toBeNull();
+    expect(heard(CARDS_NOT_LOADED).at(-1)).toBe(`${CARDS_NOT_LOADED}. ${TRY_AGAIN}`);
   };
   const walletFails = () => {
     api.wallet = () => Promise.reject(cardsNotLoaded());
@@ -861,7 +866,7 @@ describe("'No charge was made' is true wherever the cards could not be loaded (#
         walletFails();
         await openUnpaid();
         await pressPay();
-        await says();
+        await saysNothingOfACharge();
         await pressRetry();
         await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2));
       },
@@ -891,48 +896,26 @@ describe("'No charge was made' is true wherever the cards could not be loaded (#
         await pressPay();
       },
     ],
-  ])("%s: said with no payment ever asked for", async (_, arrive) => {
+    [
+      "Pay when the look at the job failed too",
+      async () => {
+        walletFails();
+        api.job = () => Promise.reject(new ApiError(503, "unavailable"));
+        await openUnpaid();
+        await pressPay();
+      },
+    ],
+  ])("%s: no payment is asked for, and nothing is said of a charge", async (_, arrive) => {
     await arrive();
 
-    expect(await says()).toBe("no charge");
+    await saysNothingOfACharge();
     // The API creates the payment when it is asked for its sheet: never, on any of these ways.
     expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
     expect(opened()).not.toContain("payment");
     expect(retry()).toBeEnabled();
   });
 
-  /** The quote may be paid and booked already, and only the look at the job would have said so. */
-  it.each([
-    ["refused (503)", () => new ApiError(503, "unavailable")],
-    ["with too many tries (429)", () => new ApiError(429, "rate_limited")],
-    ["with no connection", () => new NetworkError(false)],
-  ])("not said while the look at the job failed, %s", async (_, error) => {
-    walletFails();
-    api.job = () => Promise.reject(error());
-    const { client } = await openUnpaid();
-    await pressPay();
-    expect(await says()).toBe("try again");
-    expect(heard(CARDS_NOT_LOADED)).toEqual([`${CARDS_NOT_LOADED}. Please try again.`]);
-    expect(screen.queryByText(/No charge/)).toBeNull();
-    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
-
-    // The API answers that nothing is booked: now it is known.
-    api.job = () => Promise.reject(new ApiError(404, "not_found"));
-    await act(() => client.refetchQueries({ queryKey: jobQueryKey(REQUEST_ID) }));
-    expect(await screen.findByText(NO_CHARGE)).toBeTruthy();
-  });
-
-  it("not said when the job was not there before, and the last look at it failed", async () => {
-    walletFails();
-    const { client } = await openUnpaid();
-    api.job = () => Promise.reject(new ApiError(503, "unavailable"));
-    await act(() => client.refetchQueries({ queryKey: jobQueryKey(REQUEST_ID) }));
-    await pressPay();
-    expect(await screen.findByText("Please try again.")).toBeTruthy();
-    expect(screen.queryByText(/No charge/)).toBeNull();
-  });
-
-  it("not said once a payment's sheet has opened: one that timed out may have charged", async () => {
+  it("Pay after a payment's sheet timed out: nothing is said of a charge, and it goes on", async () => {
     // The first card goes in, but the wallet cannot be listed after it: it stays cached as empty.
     jest
       .mocked(presentPaymentSheet)
@@ -948,10 +931,7 @@ describe("'No charge was made' is true wherever the cards could not be loaded (#
     expect(cachedWallet(client)).toEqual([]);
 
     await pressPay();
-    expect(await says()).toBe("try again");
-    expect(within(failure()!).getByText("Please try again.")).toBeTruthy();
-    expect(screen.queryByText(/No charge/)).toBeNull();
-    expect(heard(CARDS_NOT_LOADED)).toEqual([`${CARDS_NOT_LOADED}. Please try again.`]);
+    await saysNothingOfACharge();
     expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1); // the first attempt's
 
     // The way on is the same: the card saved then is listed now, and pays.
