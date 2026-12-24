@@ -144,8 +144,8 @@ class InboundPayloadError(AppError):
 
 class InboundUnavailableError(AppError):
     """The mail could not be looked at NOW (#878): its content could not be read from the
-    provider, or the read budget could not be counted. Nothing is stored; the provider delivers
-    the event again."""
+    provider, or everyone's read budget is spent or could not be counted. Nothing is stored; the
+    provider delivers the event again."""
 
     status_code = 503
     code = "inbound_unavailable"

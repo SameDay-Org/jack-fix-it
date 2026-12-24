@@ -27,8 +27,8 @@ from tests.test_schema_support_tickets import INBOUND_MIGRATION, migration, sche
 TABLE = "support_ticket_inbound_messages"
 INSERT = text(
     "INSERT INTO support_ticket_inbound_messages (ticket_id, provider_email_id, sender_email, "
-    "body, attachment_count, received_at) "
-    "VALUES (:ticket_id, :email_id, :sender, :body, :attachments, now())"
+    "body, truncated, attachment_count, received_at) "
+    "VALUES (:ticket_id, :email_id, :sender, :body, :truncated, :attachments, now())"
 )
 NAMES = {
     "pk_support_ticket_inbound_messages",
@@ -38,6 +38,7 @@ NAMES = {
     "ck_support_ticket_inbound_messages_sender_email_not_empty",
     "ck_support_ticket_inbound_messages_provider_email_id_not_empty",
     "ck_support_ticket_inbound_messages_attachment_count_range",
+    "ck_support_ticket_inbound_messages_text_or_attachment",
     "ix_support_ticket_inbound_messages_ticket_id_created_at",
     "uq_support_ticket_inbound_messages_provider_email_id",
 }
@@ -50,6 +51,7 @@ def values(ticket_id: uuid.UUID, **changes: Any) -> dict[str, Any]:
         "email_id": "email-1",
         "sender": "person@example.com",
         "body": "It still closes.",
+        "truncated": False,
         "attachments": 0,
     }
     return good | changes
@@ -77,12 +79,27 @@ async def test_the_table_has_its_named_constraints_and_indexes(db_session: Async
         ({"sender": ""}, "ck_support_ticket_inbound_messages_sender_email_not_empty"),
         ({"email_id": ""}, "ck_support_ticket_inbound_messages_provider_email_id_not_empty"),
         ({"attachments": -1}, "ck_support_ticket_inbound_messages_attachment_count_range"),
+        ({"body": None}, "ck_support_ticket_inbound_messages_text_or_attachment"),
+        (
+            {"body": None, "attachments": 1, "truncated": True},
+            "ck_support_ticket_inbound_messages_text_or_attachment",
+        ),
         (
             {"ticket_id": uuid.UUID(int=1)},
             "fk_support_ticket_inbound_messages_ticket_id_support_tickets",
         ),
     ],
-    ids=["empty", "too_long", "blank", "no_sender", "no_email_id", "negative", "no_ticket"],
+    ids=[
+        "empty",
+        "too_long",
+        "blank",
+        "no_sender",
+        "no_email_id",
+        "negative",
+        "no_text_and_no_file",
+        "no_text_and_cut",
+        "no_ticket",
+    ],
 )
 async def test_an_answer_the_table_refuses(
     db_session: AsyncSession, changes: dict[str, Any], constraint: str
@@ -106,6 +123,9 @@ async def test_an_answer_at_the_cap_goes_in_whole_and_one_email_is_stored_once(
         )
     ).one()
     assert tuple(stored) == (False, 999)
+
+    # A photo sent alone: no text, and how many files came.
+    await db_session.execute(INSERT, values(first, email_id="email-2", body=None, attachments=1))
 
     # On the same ticket or another: the email's id is unique on its own.
     for ticket_id in (first, second):

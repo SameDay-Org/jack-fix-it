@@ -154,40 +154,54 @@ In Resend, for each environment:
 In Railway, on the **api** service only (the worker needs none of it), the three together in one
 change:
 
-| Variable                         | Value                                                           | Secret |
-| -------------------------------- | --------------------------------------------------------------- | ------ |
-| `SUPPORT_INBOUND_ENABLED`        | `true`                                                          | no     |
-| `SUPPORT_INBOUND_WEBHOOK_SECRET` | the webhook's signing secret, `whsec_...`                       | yes    |
-| `SUPPORT_INBOUND_API_KEY`        | the Full access key, used for reading received mail and no more | yes    |
+| Variable                         | Value                                                           | Secret | Source |
+| -------------------------------- | --------------------------------------------------------------- | ------ | ------ |
+| `SUPPORT_INBOUND_ENABLED`        | `true`                                                          | no     | #878   |
+| `SUPPORT_INBOUND_WEBHOOK_SECRET` | the webhook's signing secret, `whsec_...`                       | yes    | #878   |
+| `SUPPORT_INBOUND_API_KEY`        | the Full access key, used for reading received mail and no more | yes    | #878   |
 
-With the switch on, the api does not start without the two secrets, or when `SUPPORT_REPLY_TO`'s
+With the switch on, a service does not start without the two secrets, when `SUPPORT_REPLY_TO`'s
 part before the @ is longer than 31 characters (the token is added to it, and an address allows
-64). Then check it on staging: reply to a ticket from the panel, answer that email, and the answer
-shows in the ticket, which is open again. To turn it off, set `SUPPORT_INBOUND_ENABLED=false` and
-disable the webhook in Resend: answers to emails already sent still reach the mailbox, and only
-the mailbox.
+64), or when a read cap is below its stored cap (below). The worker checks the same, so never set
+the switch there or as a shared variable: without the secrets the worker would stop too.
+
+Turn the switch on once the panel shows the answers (#878, part 2). Until then a ticket would open
+again with nothing to see in it, and only `GET /v1/admin/support/tickets/{ticket_id}` has the
+text. Then check it on staging: reply to a ticket from the panel, answer that email, and the
+answer shows in the ticket, which is open again. To turn it off, set
+`SUPPORT_INBOUND_ENABLED=false` and disable the webhook in Resend: answers to emails already sent
+still reach the mailbox, and only the mailbox.
 
 What to know when it runs:
 
-- **What is stored:** the text (10,000 characters at most, without the quoted history), the sender's
-  address as the mail claims it (nobody verified it), the time and how many files came with it. The
-  files, and every mail the api drops, are only in Resend's mailbox.
+- **What is stored:** the text (10,000 characters at most; the mail it quotes and the signature are
+  left out where they can be told), the sender's address as the mail claims it (nobody verified
+  it), the time and how many files came with it. A mail of files and no text, a photo sent alone,
+  is stored with no text and its number of files. The files, and every mail the api drops, are only
+  in Resend's mailbox.
 - **What is dropped:** a mail with no ticket's token, for a ticket whose writer deleted their
-  account, from a delivery system or an automatic reply, with no text, a second copy, or over a
-  cap. Resend gets a 200 for each, and the api logs `support_inbound_dropped` or
-  `support_inbound_over_cap` with Resend's email id and a reason. Nothing is ever sent back.
+  account, from a delivery system or marked as automatic, with no text and no file, too large to
+  read (over 2 MB of text), one Resend does not give (below), a second copy, or over a cap. Resend
+  gets a 200 for each, and the api logs `support_inbound_dropped` or `support_inbound_over_cap`
+  with Resend's email id and a reason. Nothing is ever sent back.
 - **Caps** (optional variables, with their defaults): answers stored per ticket per rolling day,
   `SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY` (20), and for all tickets per rolling hour,
   `SUPPORT_INBOUND_HOURLY_CAP` (60). Mails read from Resend, stored or not,
   `SUPPORT_INBOUND_FETCH_MAX_PER_TICKET_PER_DAY` (40) and `SUPPORT_INBOUND_FETCH_HOURLY_CAP` (120),
   never below the first two. The other `SUPPORT_INBOUND_*` limits are in `apps/api/.env.example`.
-- **A 503 to Resend** means the text could not be read now (`support_inbound_content_unavailable`,
-  ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong or sending-only) or Redis is down.
-  Resend delivers again for about a day, and turns off a webhook that keeps failing: after a long
-  outage, look at the webhook's state there and replay what it missed.
-- **The quota:** Resend counts a received mail toward the plan's daily and monthly emails, the same
-  ones the reset codes and the replies are sent from, and anyone can write to a catch-all domain.
-  That holds with the switch off too.
+- **An answer over the hourly cap** (`support_inbound_over_cap`, reason `global_cap`, ERROR) may be
+  of a person who did nothing wrong. Resend was told 200 and does not send it again by itself: an
+  hour later, replay that event from the webhook's page in Resend, and it is stored.
+- **A 503 to Resend** means the mail could not be read now: `support_inbound_content_unavailable`
+  (ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong or sending-only),
+  `support_inbound_reads_spent` (WARNING: the hour's reads are used up), or Redis is down. Resend
+  delivers again for about a day, and turns off a webhook that keeps failing: after a long outage,
+  look at the webhook's state there and replay what it missed.
+- **The quota:** Resend counts a received mail toward the plan's emails (the monthly ones, and the
+  daily ones of the free plan), the same ones the reset codes and the replies are sent from, and
+  anyone can write to a catch-all domain. That holds with the switch off too. An answer that
+  arrives above the quota never reaches its ticket, for Resend does not give its text, then or
+  later: the api logs `received_email_gone` (ERROR, `email_above_quota`). Raise the plan.
 
 #### Chat originals (#72)
 

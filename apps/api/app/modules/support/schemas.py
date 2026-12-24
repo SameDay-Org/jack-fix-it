@@ -186,7 +186,8 @@ class StaffSupportTicketItem(_Out):
     )
     needs_reply: bool = Field(
         description="True while the person wrote last: the ticket is not closed and an email "
-        "answer of theirs was stored after the latest staff reply (#878)."
+        "answer of theirs was stored no earlier than the latest staff reply, not counting a reply "
+        "whose email the provider refused (#878)."
     )
 
 
@@ -266,9 +267,11 @@ class SupportInboundMessageOut(_Out):
     markup, and its address as what the mail claims."""
 
     id: uuid.UUID
-    body: str = Field(
+    body: str | None = Field(
         description="The mail's text alone, plain: never HTML, at most 10,000 characters. The "
-        "quoted history and the signature are taken off where they could be told."
+        "quoted mail and the signature are taken off where they can be told; a ticket's reply "
+        "address in it has lost its token. Null when the person sent files and no text (a photo "
+        "alone): say so in the reader's language, with `attachment_count`, which is then above 0."
     )
     truncated: bool = Field(
         description="True when the mail's text was longer than what is kept: the whole mail is "

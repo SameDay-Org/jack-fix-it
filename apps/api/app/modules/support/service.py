@@ -130,10 +130,10 @@ class SupportConfig:
         )
 
 
-# The windows of the public form's confirmation caps (SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP and
-# _DAILY_CAP).
 # The ticket's email answers the detail lists, oldest first: the newest of them (#878).
 DETAIL_INBOUND_MAX: Final = 100
+# The windows of the public form's confirmation caps (SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP and
+# _DAILY_CAP).
 CONFIRMATION_HOUR_SECONDS: Final = 3_600
 CONFIRMATION_DAY_SECONDS: Final = 86_400
 
@@ -527,9 +527,9 @@ def _needs_reply(
     ticket: SupportTicket, inbound: InboundStats | None, last_reply_at: datetime | None
 ) -> bool:
     """Whether the person wrote last (#878): the ticket is not closed, and an email answer of
-    theirs was stored no earlier than the newest staff reply (at the very same instant the
-    order is not known: the ticket is marked, since a mark too many costs a look and a mark
-    too few an unanswered person)."""
+    theirs was stored no earlier than the newest staff reply whose email was not refused (at the
+    very same instant the order is not known: the ticket is marked, since a mark too many costs a
+    look and a mark too few an unanswered person)."""
     if inbound is None or ticket.status is TicketStatus.CLOSED:
         return False
     return last_reply_at is None or inbound.latest_at >= last_reply_at

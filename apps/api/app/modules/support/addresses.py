@@ -11,9 +11,14 @@ from email.utils import parseaddr
 from typing import Final
 
 from app.config import SUPPORT_REPLY_TOKEN_LENGTH
-from app.modules.support.inbound_text import clean_line
 
 _TOKEN: Final = re.compile(rf"[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}")
+# What never reaches the table or the panel: NUL (Postgres refuses it) and the other C0 and C1
+# controls but tab and line feed, a lone surrogate (JSON can carry one, UTF-8 cannot), the
+# direction overrides and isolates (they reorder what a reader sees) and the byte order mark.
+UNSAFE_CHARACTERS: Final = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\u202a-\u202e\u2066-\u2069\ufeff]"
+)
 # The longest string looked at for an address: one is 254 characters at most (RFC 5321), a
 # display name comes on top.
 _ADDRESS_MAX: Final = 320
@@ -50,3 +55,22 @@ def address_of(value: str) -> str | None:
         return None
     address = clean_line(parseaddr(value)[1], max_chars=_ADDRESS_MAX)
     return address if "@" in address and " " not in address else None
+
+
+def without_tokens(text: str, reply_to: str) -> str:
+    """`text` with the token taken out of every reply address in it (a quoted mail's "To:" line
+    may hold one, any ticket's), which leaves SUPPORT_REPLY_TO's own. Letter case is ignored."""
+    local, _, domain = reply_to.rpartition("@")
+    return re.sub(
+        rf"({re.escape(local)})(?:\+|%2b)[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}"
+        rf"(?=(?:@|%40){re.escape(domain)})",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def clean_line(value: str, *, max_chars: int) -> str:
+    """`value` as one inert line: no control character, line break or direction override, its
+    spaces collapsed, cut to `max_chars`."""
+    return " ".join(UNSAFE_CHARACTERS.sub("", value).split())[:max_chars]

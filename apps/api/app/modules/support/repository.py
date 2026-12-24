@@ -245,7 +245,7 @@ class NewInboundMessage:
     ticket_id: uuid.UUID
     provider_email_id: str
     sender_email: str
-    body: str
+    body: str | None  # None: no text of the person's own, only files
     truncated: bool
     attachment_count: int
     received_at: datetime | None  # None: the provider gave no usable time, the database's is used
@@ -433,12 +433,16 @@ class SupportReplyRepository:
         self, ticket_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, datetime]:
         """When each ticket's newest reply was written, in one statement; a ticket with none is
-        not in it (#878: whether the person wrote last)."""
+        not in it (#878: whether the person wrote last). A reply whose email the provider refused
+        does not count: it reached nobody."""
         if not ticket_ids:
             return {}
         statement = (
             select(SupportTicketReply.ticket_id, func.max(SupportTicketReply.created_at))
-            .where(SupportTicketReply.ticket_id.in_(ticket_ids))
+            .where(
+                SupportTicketReply.ticket_id.in_(ticket_ids),
+                SupportTicketReply.email_status != ReplyEmailStatus.FAILED,
+            )
             .group_by(SupportTicketReply.ticket_id)
         )
         return {row[0]: row[1] for row in await self._session.execute(statement)}

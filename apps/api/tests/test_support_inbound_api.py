@@ -21,6 +21,7 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.integrations.email import EmailRefusedError
 from app.integrations.resend_inbound import (
     ReceivedContent,
     ReceivedEmailGoneError,
@@ -85,8 +86,17 @@ QUOTED: Final = (
 )
 RECEIVED_AT: Final = datetime(2026, 12, 1, 10, 0, 5, 250000, tzinfo=UTC)
 TOKEN_ADDRESS: Final = re.compile(r"^help-878\+([0-9a-f]{32})@support\.example\.com$")
+# A photo's name, as the event lists it and as a mail app may write it in the text.
+FILENAME: Final = "IMG_2034-zq878-file.png"
 # Everything a stranger wrote or that names them: none of it may reach a log.
-PERSONAL: Final = ("zq878-answer", "zq878-quoted", "zq878-subject", "person.zq878", "Person.zq878")
+PERSONAL: Final = (
+    "zq878-answer",
+    "zq878-quoted",
+    "zq878-subject",
+    "zq878-file",
+    "person.zq878",
+    "Person.zq878",
+)
 
 
 def content(
@@ -408,6 +418,39 @@ async def test_a_new_staff_reply_or_closing_the_ticket_ends_needs_reply(
     )
 
 
+async def test_a_staff_reply_the_provider_refused_leaves_needs_reply(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+) -> None:
+    """It reached nobody: the person still wrote last, until a try of it is accepted."""
+    ticket_id, address = thread
+    await backdate(db_session, SupportTicketReply, ticket_id, 120)
+    assert (await deliver(db_client, event(address))).status_code == 200
+    await backdate(db_session, SupportTicketInboundMessage, ticket_id, 60)
+
+    async def marks() -> tuple[bool, bool]:
+        """The mark in the ticket's detail and in the list."""
+        listed = await db_client.get(STAFF, headers=world.agent.headers)
+        [item] = [item for item in listed.json()["items"] if item["id"] == str(ticket_id)]
+        return (await detail(db_client, world, ticket_id))["needs_reply"], item["needs_reply"]
+
+    sender.error = EmailRefusedError()
+    refused = await reply(db_client, world.agent, ticket_id)
+    assert (refused.status_code, refused.json()["email_status"]) == (201, "failed")
+    assert await marks() == (True, True)
+
+    sender.error = None
+    again = await db_client.post(
+        f"{reply_path(ticket_id)}/{refused.json()['id']}/resend", headers=world.agent.headers
+    )
+    assert (again.status_code, again.json()["email_status"]) == (200, "sent"), again.text
+    assert await marks() == (False, False)
+
+
 async def test_several_answers_show_oldest_first_between_the_replies(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -534,6 +577,7 @@ async def test_a_long_answer_is_cut_at_the_cap_and_marked(
     assert (await deliver(db_client, event(address))).status_code == 200
 
     [message] = await inbound_of(db_session, ticket_id)
+    assert message.body is not None
     assert (len(message.body), message.truncated) == (9_999, True)
     shown = await detail(db_client, world, ticket_id)
     assert shown["inbound_messages"][0]["truncated"] is True
@@ -797,6 +841,8 @@ async def expect_dropped(
         if record.msg in ("support_inbound_dropped", "support_inbound_over_cap")
     ]
     assert [record.__dict__["reason"] for record in records] == [reason.value]
+    # Everyone's cap may cost a person who did nothing wrong their answer: Sentry shows it.
+    assert records[0].levelno == (logging.ERROR if reason is Dropped.GLOBAL_CAP else logging.INFO)
     assert records[0].__dict__["provider_email_id"] == payload["data"]["email_id"]
     logs = logged(caplog)
     for leak in PERSONAL:
@@ -934,9 +980,15 @@ async def test_auto_reply_or_bulk_mail_is_acknowledged_and_stores_nothing(
     headers: dict[str, str],
 ) -> None:
     ticket_id, address = thread
-    reader.answer = content(text="I am out of the office zq878-answer-sentinel", headers=headers)
+    reader.by_id = {
+        "words": content(text="I am out of the office zq878-answer-sentinel", headers=headers),
+        "a-file": content(text=None, headers=headers, attachments=1),  # a logo, and no words
+    }
 
-    await expect_dropped(db_client, caplog, event(address), Dropped.AUTOMATIC_MAIL)
+    for email_id in reader.by_id:
+        await expect_dropped(
+            db_client, caplog, event(address, email_id=email_id), Dropped.AUTOMATIC_MAIL
+        )
 
     await nothing_was_stored(db_session, ticket_id)
 
@@ -1006,6 +1058,7 @@ async def test_mail_from_a_delivery_system_from_us_or_from_nobody_stores_nothing
         ("  \r\n\t ", None),
         ("\u200b\ufeff", "<p> </p>"),
         (None, "<img src='https://example.com/pixel.png'><script>x()</script>"),
+        (f"[image: {FILENAME}]", None),  # a picture's place, and no picture
     ],
 )
 async def test_empty_body_is_acknowledged_and_stores_nothing(
@@ -1025,15 +1078,110 @@ async def test_empty_body_is_acknowledged_and_stores_nothing(
     await nothing_was_stored(db_session, ticket_id)
 
 
-async def test_a_mail_that_is_only_the_quote_of_ours_keeps_its_text(
+OURS_QUOTED: Final = (
+    "On Tue, Dec 1, 2026 at 10:00 AM Support <no-reply@mail.example.com> wrote:\n"
+    "> Send us a photo zq878-quoted-sentinel."
+)
+
+
+@pytest.mark.parametrize(
+    "mail",
+    [
+        content(text=None, attachments=2),  # shared from the phone's gallery
+        content(text=" \n", html=f'<div><img src="cid:ii_1" alt="{FILENAME}"></div>'),
+        content(text=f"[image: {FILENAME}]\n[image: {FILENAME}]\n\n{OURS_QUOTED}"),  # Gmail
+        content(text=f"Sent from my iPhone\n\n{OURS_QUOTED}", attachments=2),
+        content(text=f"-- \nAna Lima\n305-555-0100\n\n{OURS_QUOTED}", attachments=2),
+    ],
+    ids=["nothing", "html", "gmail", "phone", "signature"],
+)
+async def test_photos_sent_alone_are_stored_without_text_and_with_their_number(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    mail: ReceivedContent,
+) -> None:
+    """No text is null, which the panel words in its reader's language; no name of a file is
+    kept, served or logged."""
+    ticket_id, address = thread
+    await backdate(db_session, SupportTicketReply, ticket_id, 60)
+    reader.answer = mail
+    files = [{"id": f"file-{n}", "filename": FILENAME, "content_type": "image/png"} for n in "ab"]
+    caplog.set_level(logging.DEBUG)
+
+    assert (await deliver(db_client, event(address, attachments=files))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert (message.body, message.truncated, message.attachment_count) == (None, False, 2)
+    assert await status_of(db_session, ticket_id) is TicketStatus.OPEN
+    [audit] = await inbound_audits(db_session, ticket_id)
+    assert audit.after is not None
+    assert audit.after["attachments"] == 2
+    shown = await detail(db_client, world, ticket_id)
+    assert (shown["needs_reply"], shown["inbound_count"]) == (True, 1)
+    [served] = shown["inbound_messages"]
+    assert (served["body"], served["truncated"], served["attachment_count"]) == (None, False, 2)
+    assert "zq878-file" not in json.dumps(shown)
+    assert "zq878-file" not in logged(caplog)
+
+
+async def test_words_sent_with_a_photo_are_stored_without_its_name(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     reader: FakeReader,
     thread: tuple[uuid.UUID, str],
 ) -> None:
+    ticket_id, address = thread
+    reader.answer = content(
+        text=f"It leaks here:\n[image: {FILENAME}]\nSince Monday.\n\n{OURS_QUOTED}", attachments=1
+    )
+
+    assert (await deliver(db_client, event(address))).status_code == 200
+    [message] = await inbound_of(db_session, ticket_id)
+    assert (message.body, message.attachment_count) == ("It leaks here:\n\nSince Monday.", 1)
+
+
+async def test_a_quote_is_known_by_our_name_and_by_the_persons_own_address(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+) -> None:
+    ticket_id, address = thread
+    when = "On Tue, Dec 1, 2026 at 10:00 AM"
+    reader.by_id = {
+        "ours": content(text=f"One.\n\n{when}, John Got It wrote:\n> Which phone?"),
+        "theirs": content(text=f"Two.\n\n{when} Ana <{PERSON}> wrote:\n> It fails."),
+        "a-third-person": content(text=f"Three.\n\n{when} Luis <luis@example.com> wrote:\n> No."),
+    }
+    for email_id in reader.by_id:
+        assert (await deliver(db_client, event(address, email_id=email_id))).status_code == 200
+
+    messages = await inbound_of(db_session, ticket_id)
+    assert {message.provider_email_id: message.body for message in messages} == {
+        "ours": "One.",
+        "theirs": "Two.",
+        "a-third-person": f"Three.\n\n{when} Luis <luis@example.com> wrote:\n> No.",
+    }
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [f"{OURS_QUOTED}\nNo.", f"{OURS_QUOTED} NO."],
+    ids=["under_the_quote", "on_the_quoted_line"],
+)
+async def test_a_mail_that_is_only_the_quote_of_ours_keeps_its_text(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    quote: str,
+) -> None:
     """Nothing above the quote: the answer may be written inside it, so the whole text stays."""
     ticket_id, address = thread
-    quote = "On Tue, Dec 1, 2026 at 10:00 AM Support <a@b.co> wrote:\n> Did it work?\nNo."
     reader.answer = content(text=quote)
 
     assert (await deliver(db_client, event(address))).status_code == 200
@@ -1132,7 +1280,13 @@ async def test_every_acknowledged_delivery_gets_the_same_answer(
 
 # --- 5. Caps ----------------------------------------------------------------------------------
 
+# A photo sent alone takes a place as words do.
+EITHER_ANSWER: Final = pytest.mark.parametrize(
+    "mail", [content(), content(text=None, attachments=1)], ids=["words", "a_photo_alone"]
+)
 
+
+@EITHER_ANSWER
 async def test_over_the_per_ticket_cap_is_acknowledged_and_stores_nothing(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -1141,8 +1295,10 @@ async def test_over_the_per_ticket_cap_is_acknowledged_and_stores_nothing(
     reader: FakeReader,
     thread: tuple[uuid.UUID, str],
     caplog: pytest.LogCaptureFixture,
+    mail: ReceivedContent,
 ) -> None:
     ticket_id, address = thread
+    reader.answer = mail
     other = await visitor_ticket(db_session)
     other_id = other.id
     other_address = await answered(db_client, world, sender, other_id)
@@ -1197,6 +1353,7 @@ async def test_the_per_ticket_cap_is_a_rolling_day_and_erased_answers_still_coun
     assert len(await inbound_of(db_session, ticket_id)) == 1
 
 
+@EITHER_ANSWER
 async def test_over_the_hourly_cap_is_acknowledged_and_stores_nothing(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -1204,9 +1361,11 @@ async def test_over_the_hourly_cap_is_acknowledged_and_stores_nothing(
     sender: FakeSender,
     reader: FakeReader,
     caplog: pytest.LogCaptureFixture,
+    mail: ReceivedContent,
 ) -> None:
     """HOURLY answers on as many tickets (one each: no ticket is near its own cap); the next,
     on one more ticket, is dropped."""
+    reader.answer = mail
     addresses: list[tuple[uuid.UUID, str]] = []
     for _ in range(HOURLY + 1):
         ticket = await visitor_ticket(db_session)
@@ -1276,40 +1435,62 @@ async def test_mails_that_are_never_stored_cannot_spend_more_reads_than_the_tick
         await expect_dropped(db_client, caplog, event(address), Dropped.AUTOMATIC_MAIL)
     assert len(reader.asked) == READS_PER_TICKET
 
-    await expect_dropped(db_client, caplog, event(address), Dropped.READ_BUDGET)
+    await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
 
     assert "support_inbound_over_cap" in logged(caplog)
     assert len(reader.asked) == READS_PER_TICKET
     # Even a person's real answer waits for tomorrow on this ticket; another ticket's is read.
     reader.answer = content()
-    await expect_dropped(db_client, caplog, event(address), Dropped.READ_BUDGET)
+    await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
     assert (await deliver(db_client, event(other_address))).status_code == 200
     assert len(reader.asked) == READS_PER_TICKET + 1
     assert await inbound_of(db_session, ticket_id) == []
 
 
-async def test_the_provider_is_read_at_most_so_many_times_an_hour_for_all_tickets(
+@pytest.mark.parametrize("spent_by", ["automatic_mails", "an_outage_of_the_provider"])
+async def test_when_everyones_reads_are_spent_a_mail_is_503_and_a_later_delivery_stores_it(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
+    app: FastAPI,
     world: JobWorld,
     sender: FakeSender,
     reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
     caplog: pytest.LogCaptureFixture,
+    spent_by: str,
 ) -> None:
+    """The provider is read at most READS_HOURLY times an hour, and who spent the hour is not
+    who comes next: that answer is not dropped, the provider brings it again."""
+    ticket_id, address = thread
+    outage = spent_by == "an_outage_of_the_provider"
     reader.answer = content(headers={"precedence": "bulk"})
-    addresses: list[str] = []
+    reader.error = ReceivedEmailUnavailableError() if outage else None
+    others: list[str] = []
     for _ in range(3):
         ticket = await visitor_ticket(db_session)
-        addresses.append(await answered(db_client, world, sender, ticket.id))
+        others.append(await answered(db_client, world, sender, ticket.id))
     for number in range(READS_HOURLY):
-        await expect_dropped(
-            db_client, caplog, event(addresses[number % 3]), Dropped.AUTOMATIC_MAIL
-        )
+        response = await deliver(db_client, event(others[number % 3]))
+        assert response.status_code == (503 if outage else 200)
+    reader.answer, reader.error = content(), None
+    waiting = event(address)
+    caplog.clear()
 
-    await expect_dropped(db_client, caplog, event(addresses[0]), Dropped.READ_BUDGET)
+    refused = await deliver(db_client, waiting)
 
+    assert (refused.status_code, refused.json()["error"]["code"]) == (503, "inbound_unavailable")
     assert len(reader.asked) == READS_HOURLY
-    assert await stored(db_session) == 0
+    [record] = [r for r in caplog.records if r.msg == "support_inbound_reads_spent"]
+    assert record.levelno == logging.WARNING
+    assert record.__dict__["provider_email_id"] == waiting["data"]["email_id"]
+    await nothing_was_stored(db_session, ticket_id)
+
+    # The next hour: the same event, delivered again.
+    next_hour = InMemoryRateLimiter(clock=lambda: 1_000.0)
+    app.dependency_overrides[get_rate_limiter] = lambda: next_hour
+    assert (await deliver(db_client, waiting)).status_code == 200
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.provider_email_id == waiting["data"]["email_id"]
 
 
 async def test_a_read_budget_that_cannot_be_counted_is_503_and_reads_nothing(
@@ -1436,9 +1617,16 @@ async def test_the_token_is_in_no_answer_no_audit_row_and_no_log(
     address = sender.sent[-1].reply_to
     assert address is not None
     token = token_of(address)
+    # The person's own last mail, quoted by Outlook over the answer: its "To:" is the address.
+    reader.answer = content(
+        text=f"From: Ana <{PERSON}>\nSent: Tuesday, December 1, 2026\nTo: John Got It <{address}>\n"
+        f"Subject: {SUBJECT}\n\n{ANSWER}"
+    )
     delivered = await deliver(db_client, event(address))
     shown = await db_client.get(f"{STAFF}/{ticket_id}", headers=world.agent.headers)
     listed = await db_client.get(STAFF, headers=world.agent.headers)
+    [message] = shown.json()["inbound_messages"]
+    assert f"To: John Got It <{REPLY_TO}>" in message["body"]  # kept, without the token
 
     assert delivered.status_code == 200
     for response in (sent, delivered, shown, listed):
@@ -1477,6 +1665,8 @@ async def test_html_script_giant_lines_and_header_injection_are_stored_inert(
         ),
         "giant-line": content(text="A" * 150_000),
         "controls": content(text="a\x00b\x1b[2Jc \u202edetrevni\u202c \U0001f600 \ud800 end"),
+        # More digits than Python reads as a number: once an error on every delivery of the mail.
+        "endless-number": content(text=None, html=f"<p>Hi &#{'1' * 4_301}; there</p>"),
     }
     reader.by_id = cases
     for number, email_id in enumerate(cases):  # two tickets: one may not take all four in a day
@@ -1497,9 +1687,11 @@ async def test_html_script_giant_lines_and_header_injection_are_stored_inert(
     assert bodies["html-only"].body == "Hello click"
     assert (bodies["giant-line"].body, bodies["giant-line"].truncated) == ("A" * 10_000, True)
     assert bodies["controls"].body == "ab[2Jc detrevni \U0001f600  end"
+    assert bodies["endless-number"].body == "Hi \ufffd there"
     for message in bodies.values():
         # The address alone, with no name, no line break and no bracket.
         assert message.sender_email == "attacker.zq878@example.org"
+        assert message.body is not None
         assert len(message.body) <= 10_000
         assert "\x00" not in message.body
     shown = [await detail(db_client, world, each) for each in (ticket_id, second_id)]

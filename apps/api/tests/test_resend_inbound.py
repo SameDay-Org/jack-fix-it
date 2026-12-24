@@ -5,6 +5,7 @@ on an httpx mock transport."""
 import asyncio
 import json
 import logging
+import ssl
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +22,7 @@ from app.integrations.resend_inbound import (
     ResendReceivedEmailReader,
     parse_event,
 )
+from tests.conftest import make_settings
 
 EMAIL_ID = "56761188-7520-42d8-8898-ff6fc54ce618"
 API_KEY = "re_test_inbound_key_not_real"
@@ -213,6 +215,7 @@ async def test_the_documented_email_is_read_with_the_key_and_no_inlined_images()
     assert str(request.url) == f"https://api.resend.com/emails/receiving/{EMAIL_ID}?html_format=cid"
     assert request.headers["authorization"] == f"Bearer {API_KEY}"
     assert request.headers["user-agent"]  # Resend answers 403 without one
+    assert request.headers["accept-encoding"] == "identity"  # the size cap counts what is read
     assert (content.text, content.html) == (f"Hello {SENTINEL}", f"<p>Hello {SENTINEL}</p>")
     # Names in lower case; a value that is not a string is left out.
     assert content.headers == {
@@ -233,15 +236,21 @@ async def test_an_html_only_email_has_no_text_and_an_email_without_lists_no_coun
 
 
 @pytest.mark.parametrize(
-    ("status", "body"),
+    ("status", "name", "level"),
     [
-        (404, {"statusCode": 404, "name": "not_found", "message": "Email not found"}),
-        (403, {"statusCode": 403, "name": "email_above_quota", "message": "above quota"}),
+        (404, "not_found", "WARNING"),
+        # Answers are lost until the plan is raised: an ERROR, so somebody is told.
+        (403, "email_above_quota", "ERROR"),
     ],
 )
-async def test_an_email_the_provider_will_never_give_is_gone(status: int, body: object) -> None:
-    with pytest.raises(ReceivedEmailGoneError):
+async def test_an_email_the_provider_will_never_give_is_gone(
+    caplog: pytest.LogCaptureFixture, status: int, name: str, level: str
+) -> None:
+    body = {"statusCode": status, "name": name, "message": "not given"}
+    with caplog.at_level(logging.INFO), pytest.raises(ReceivedEmailGoneError):
         await reader(answers(status, body)).read(EMAIL_ID)
+    [record] = [r for r in caplog.records if r.name == "app.integrations.resend_inbound"]
+    assert (record.levelname, record.getMessage()) == (level, "received_email_gone")
 
 
 @pytest.mark.parametrize(
@@ -354,3 +363,30 @@ async def test_nothing_of_an_answer_or_the_key_is_logged(caplog: pytest.LogCaptu
         assert leak not in logs
     # An unlisted error name is never logged; a listed one is.
     assert "validation_error" in logs
+
+
+async def test_every_read_of_the_apps_reader_uses_one_tls_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A client that is given none builds its own, which stops the event loop for as long as the
+    CA bundle takes to parse: with a few mails at once, long enough for other work to time out."""
+    contexts: list[object] = []
+    client = httpx.AsyncClient
+
+    def recorded(**arguments: Any) -> httpx.AsyncClient:
+        contexts.append(arguments["verify"])
+        return client(**arguments | {"transport": httpx.MockTransport(answers(200, EMAIL))})
+
+    monkeypatch.setattr(httpx, "AsyncClient", recorded)
+    app_reader = ResendReceivedEmailReader.from_settings(
+        make_settings(support_inbound_api_key=API_KEY)
+    )
+
+    for _ in range(2):
+        await app_reader.read(EMAIL_ID)
+
+    assert isinstance(contexts[0], ssl.SSLContext)
+    assert contexts[0] is contexts[1]
+    # It still checks who answers.
+    assert contexts[0].verify_mode is ssl.CERT_REQUIRED
+    assert contexts[0].check_hostname

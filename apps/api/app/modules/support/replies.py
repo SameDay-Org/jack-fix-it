@@ -435,7 +435,8 @@ class SupportReplyService:
         return await self._replies.counts_for_tickets(ticket_ids)
 
     async def latest_of(self, ticket_ids: set[uuid.UUID]) -> dict[uuid.UUID, datetime]:
-        """When each ticket's newest reply was written; a ticket with none is not in it."""
+        """When each ticket's newest reply was written; one whose email was refused does not
+        count, and a ticket with none is not in it."""
         return await self._replies.latest_for_tickets(ticket_ids)
 
     async def delete_of_writer(self, user_id: uuid.UUID) -> int:

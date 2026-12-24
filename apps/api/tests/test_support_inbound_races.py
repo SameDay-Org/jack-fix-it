@@ -49,6 +49,7 @@ from tests.job_world import Party
 from tests.test_account_deletion import World, delete_account, world
 from tests.test_support_inbound_api import (
     ANSWER,
+    EMAIL_FROM,
     RECEIVED,
     REPLY_TO,
     SECRET,
@@ -83,7 +84,9 @@ __all__ = ["committed_world", "erasable", "limiter", "other_staff", "reader", "s
 
 COPIES: Final = 8
 PER_TICKET: Final = 3
-HOURLY: Final = 5
+# Fewer than the connections the test's pool opens at first (5): the deliveries that count
+# together, were nothing to hold them, are then more than the cap.
+HOURLY: Final = 4
 
 
 @pytest.fixture
@@ -93,6 +96,8 @@ def settings() -> Settings:
     return make_settings(
         **TEST_WEB_SERVICE_SETTINGS,
         support_reply_to=REPLY_TO,
+        email_from=EMAIL_FROM,
+        resend_api_key="re_test_sending_key_not_real",
         support_reply_max_per_ticket=50,
         support_reply_daily_limit_per_staff=50,
         support_reply_daily_cap=100,
@@ -330,6 +335,39 @@ async def test_concurrent_events_that_name_one_email_for_many_tickets_store_it_o
     assert audited[0][1] == tickets[stored.index(1)]
 
 
+# --- One transaction --------------------------------------------------------------------------
+
+
+async def test_an_answer_whose_audit_fails_is_not_stored_and_the_next_delivery_stores_it(
+    committed: Committed,
+    visitor: tuple[Party, uuid.UUID],
+    reader: FakeReader,
+    audited: Audited,
+) -> None:
+    """The caps count audit rows: an answer stored without one would never be counted."""
+    staff, ticket_id = visitor
+    address = await address_of_ticket(committed, ticket_id)
+    closed = await set_status(committed, staff, ticket_id, TicketStatus.CLOSED)
+    assert closed.status_code == 200
+    payload = event(address)
+
+    async def fails(self: AuditService, *args: object) -> None:
+        raise RuntimeError("an audit write that fails")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(AuditService, "record_system_event", fails)
+        refused = await deliver(committed.client, payload)
+
+    assert refused.status_code == 500
+    assert await answers_on(committed, ticket_id) == []
+    assert (await ticket_now(committed, ticket_id)).status is TicketStatus.CLOSED
+
+    assert (await deliver(committed.client, payload)).status_code == 200
+    assert len(await answers_on(committed, ticket_id)) == 1
+    assert (await ticket_now(committed, ticket_id)).status is TicketStatus.OPEN
+    assert len(audited) == 1
+
+
 # --- The caps under concurrency ---------------------------------------------------------------
 
 
@@ -367,6 +405,42 @@ async def test_concurrent_answers_on_many_tickets_never_pass_the_hourly_cap(
     stored = [len(await answers_on(committed, ticket_id)) for ticket_id in tickets]
     assert sum(stored) == HOURLY
     assert max(stored) == 1
+    assert len(audited) == HOURLY
+
+
+@pytest.mark.usefixtures("counted_in_the_table")
+async def test_an_answer_that_waited_for_the_hours_last_place_is_dropped(
+    committed: Committed,
+    visitor: tuple[Party, uuid.UUID],
+    reader: FakeReader,
+    audited: Audited,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hour has one place left. The answer that takes it is inserted and not committed: one
+    on another ticket, whose row nobody holds, is seen waiting for the cap's lock. Without the
+    lock it would count the committed answers alone, and take the same place."""
+    tickets = [visitor[1]] + [(await committed_ticket(committed)).id for _ in range(3)]
+    addresses = [await address_of_ticket(committed, ticket_id) for ticket_id in tickets]
+    for address in [addresses[0]] * PER_TICKET + [addresses[1]] * (HOURLY - 1 - PER_TICKET):
+        assert (await deliver(committed.client, event(address))).status_code == 200
+    holding, release = hold_the_answer_once_inserted(monkeypatch)
+    backends = Backends.watching(monkeypatch)
+    requests = [asyncio.create_task(deliver(committed.client, event(addresses[2])))]
+    try:
+        await asyncio.wait_for(holding.wait(), WAIT)
+        requests.append(asyncio.create_task(deliver(committed.client, event(addresses[3]))))
+        await wait_until_blocked(
+            committed.sessions,
+            waiter=await backends.of(tickets[3]),
+            holder=await backends.of(tickets[2]),
+        )
+    finally:
+        release.set()
+    last, late = await answers_of(*requests)
+
+    assert (last.status_code, late.status_code) == (200, 200)
+    assert len(await answers_on(committed, tickets[2])) == 1
+    assert await answers_on(committed, tickets[3]) == []
     assert len(audited) == HOURLY
 
 

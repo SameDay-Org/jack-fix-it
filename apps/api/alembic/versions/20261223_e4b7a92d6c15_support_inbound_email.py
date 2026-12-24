@@ -52,9 +52,10 @@ def upgrade() -> None:
         sa.Column("ticket_id", sa.Uuid(), nullable=False),
         # The provider's id of the received email: one message per id.
         sa.Column("provider_email_id", sa.String(length=64), nullable=False),
-        # The address the mail claims, unverified; and its text alone, cut to 10,000 characters.
+        # The address the mail claims, unverified; and its text alone, cut to 10,000 characters:
+        # NULL for a mail of files and no text (a photo sent alone).
         sa.Column("sender_email", sa.String(length=254), nullable=False),
-        sa.Column("body", sa.Text(), nullable=False),
+        sa.Column("body", sa.Text(), nullable=True),
         sa.Column("truncated", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("attachment_count", sa.SmallInteger(), server_default="0", nullable=False),
         sa.Column("received_at", sa.DateTime(timezone=True), nullable=False),
@@ -89,6 +90,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "attachment_count >= 0",
             name=op.f("ck_support_ticket_inbound_messages_attachment_count_range"),
+        ),
+        sa.CheckConstraint(
+            "body IS NOT NULL OR (attachment_count > 0 AND NOT truncated)",
+            name=op.f("ck_support_ticket_inbound_messages_text_or_attachment"),
         ),
         sa.ForeignKeyConstraint(
             ["ticket_id"],

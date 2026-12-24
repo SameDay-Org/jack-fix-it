@@ -56,9 +56,9 @@ class TicketTopic(StrEnum):
 
 
 class TicketStatus(StrEnum):
-    OPEN = "open"  # nobody on the team took it yet
+    OPEN = "open"  # nobody on the team took it yet, or its writer answered by email (#878)
     IN_PROGRESS = "in_progress"  # someone on the team is on it
-    CLOSED = "closed"  # answered or settled; staff may reopen it
+    CLOSED = "closed"  # answered or settled; staff, or the writer's email answer, may reopen it
 
 
 class TicketRole(StrEnum):
@@ -88,8 +88,9 @@ class SupportTicket(IdTimestampsMixin, Base):
     neither.
     `role` is the writer's role when the ticket was written (a later role change does not
     rewrite it). `job_id` is a job the writer takes part in, when the ticket is about one.
-    `status` changes only by a staff action, audited (audit_log); `closed_at` is set while the
-    ticket is closed and cleared when staff reopen it.
+    `status` changes by a staff action, or by the writer's email answer, which puts the ticket
+    back to open (#878); each is audited (audit_log). `closed_at` is set while the ticket is
+    closed and cleared when it is reopened.
     """
 
     __tablename__ = "support_tickets"
@@ -259,7 +260,9 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
     `body` its text alone (never HTML; the quoted history and the signature taken off as far as
     that can be told, cut to INBOUND_BODY_MAX_LENGTH, `truncated` when it was longer),
     `attachment_count` how many files came with it (none is stored: they stay in the support
-    mailbox). PII: `body` and `sender_email` are never logged and never in an audit row.
+    mailbox). `body` is NULL for a mail of files and no text of the person's own, a photo sent
+    alone: the panel says so in its own words, and never shows a file's name.
+    PII: `body` and `sender_email` are never logged and never in an audit row.
     `provider_email_id` is the provider's id of the received email: one message per id, so a
     delivery sent again stores nothing. `received_at` is when the provider received the mail;
     `created_at` when the api stored it. Deleted with the writer's account (erasure.py).
@@ -274,6 +277,11 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
         CheckConstraint("char_length(sender_email) >= 1", name="sender_email_not_empty"),
         CheckConstraint("char_length(provider_email_id) >= 1", name="provider_email_id_not_empty"),
         CheckConstraint("attachment_count >= 0", name="attachment_count_range"),
+        # A mail with neither is dropped (inbound.py): there is nothing of it to show.
+        CheckConstraint(
+            "body IS NOT NULL OR (attachment_count > 0 AND NOT truncated)",
+            name="text_or_attachment",
+        ),
         # A ticket's thread, oldest first; also serves the ticket_id foreign key.
         Index(
             "ix_support_ticket_inbound_messages_ticket_id_created_at",
@@ -287,7 +295,7 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
     ticket_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("support_tickets.id"))
     provider_email_id: Mapped[str] = mapped_column(String(INBOUND_PROVIDER_ID_MAX_LENGTH))
     sender_email: Mapped[str] = mapped_column(String(INBOUND_SENDER_MAX_LENGTH))
-    body: Mapped[str] = mapped_column(Text)
+    body: Mapped[str | None] = mapped_column(Text)
     truncated: Mapped[bool] = mapped_column(server_default=text("false"))
     attachment_count: Mapped[int] = mapped_column(SmallInteger, server_default="0")
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

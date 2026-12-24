@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import re
+import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -151,11 +152,15 @@ class ResendReceivedEmailReader:
         api_key: str,
         timeout_seconds: float,
         max_bytes: int,
+        tls: ssl.SSLContext | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._headers = {"Authorization": f"Bearer {api_key}"}
+        # Uncompressed, so that the size cap counts what is read: a mail of one repeated letter
+        # shrinks a thousandfold, and one small compressed piece would unpack far past the cap.
+        self._headers = {"Authorization": f"Bearer {api_key}", "Accept-Encoding": "identity"}
         self._timeout = timeout_seconds
         self._max_bytes = max_bytes
+        self._tls = tls
         self._transport = transport
 
     @classmethod
@@ -166,6 +171,10 @@ class ResendReceivedEmailReader:
             api_key=settings.support_inbound_api_key.get_secret_value(),
             timeout_seconds=settings.support_inbound_fetch_timeout_seconds,
             max_bytes=settings.support_inbound_content_max_bytes,
+            # One for every read: a client that builds its own parses the CA bundle, which holds
+            # the event loop, and mails arrive together (a few at once made the read budget's
+            # count time out).
+            tls=httpx.create_ssl_context(),
         )
 
     async def read(self, email_id: str) -> ReceivedContent:
@@ -177,7 +186,11 @@ class ResendReceivedEmailReader:
             # phase, and a slow body could otherwise outlast the webhook that waits for it.
             async with (
                 asyncio.timeout(self._timeout),
-                httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client,
+                httpx.AsyncClient(
+                    timeout=self._timeout,
+                    transport=self._transport,
+                    verify=True if self._tls is None else self._tls,
+                ) as client,
                 client.stream(
                     "GET", url, headers=self._headers, params={"html_format": "cid"}
                 ) as response,
@@ -193,10 +206,15 @@ class ResendReceivedEmailReader:
                 logger.error("received_email_too_large", extra={"max_bytes": self._max_bytes})
                 raise ReceivedEmailUnreadableError
             return _content(raw)
-        if status == httpx.codes.NOT_FOUND or (
-            status == httpx.codes.FORBIDDEN and name == "email_above_quota"
-        ):
-            logger.warning("received_email_gone", extra={"status_code": status, "error_name": name})
+        above_quota = status == httpx.codes.FORBIDDEN and name == "email_above_quota"
+        if above_quota or status == httpx.codes.NOT_FOUND:
+            # Above the quota is an ERROR: a person's answer is lost to the panel for as long as
+            # the plan stays too small, and nothing else says so.
+            logger.log(
+                logging.ERROR if above_quota else logging.WARNING,
+                "received_email_gone",
+                extra={"status_code": status, "error_name": name},
+            )
             raise ReceivedEmailGoneError
         logger.error("received_email_refused", extra={"status_code": status, "error_name": name})
         raise ReceivedEmailUnavailableError

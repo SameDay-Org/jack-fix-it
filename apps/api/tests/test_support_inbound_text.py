@@ -5,10 +5,18 @@ import time
 
 import pytest
 
-from app.modules.support.addresses import address_of, reply_address, reply_tokens
-from app.modules.support.inbound_text import (
-    PARSE_INPUT_MAX,
+from app.modules.support.addresses import (
+    address_of,
     clean_line,
+    reply_address,
+    reply_tokens,
+    without_tokens,
+)
+from app.modules.support.inbound_text import (
+    MARKUP_STEPS_MAX,
+    PARSE_INPUT_MAX,
+    MessageText,
+    Thread,
     html_to_text,
     message_text,
 )
@@ -17,60 +25,148 @@ MAX = 10_000
 TOKEN = "0123456789abcdef0123456789abcdef"
 OTHER_TOKEN = "fedcba9876543210fedcba9876543210"
 REPLY_TO = "help@support.example.com"
+# The thread of every mail here: ours, from "John Got It", and Ana's.
+THREAD = Thread(
+    addresses=frozenset({"no-reply@mail.example.com", REPLY_TO, "ana@example.com"}),
+    name="john got it",
+    reply_to=REPLY_TO,
+)
+US = "John Got It <no-reply@mail.example.com>"
+OURS = "Thanks for writing. Which phone is it?"  # the text of our mail, as it is quoted back
 # Far above what any of these takes (a few milliseconds): only a step that is not linear in
 # its input gets near it.
 LINEAR_SECONDS = 5.0
+MARKUP_MAX = 2_000_000  # about the largest HTML part the provider's reader takes
 
 
-def body_of(text: str | None, html: str | None = None, *, max_chars: int = MAX) -> str | None:
-    kept = message_text(text, html, max_chars=max_chars)
+def kept_of(
+    text: str | None, html: str | None = None, *, max_chars: int = MAX
+) -> MessageText | None:
+    return message_text(text, html, thread=THREAD, max_chars=max_chars)
+
+
+def body_of(text: str | None, html: str | None = None) -> str | None:
+    kept = kept_of(text, html)
     return None if kept is None else kept.body
 
 
 # --- The quote and the signature ------------------------------------------------------------
 
+GMAIL = f"On Tue, Dec 23, 2026 at 10:00 AM {US} wrote:"
+OUTLOOK = (
+    f"From: {US}\nSent: Tuesday, December 23, 2026 10:00 AM\nTo: ana@example.com\n"
+    "Subject: Re: Your account"
+)
+
 
 @pytest.mark.parametrize(
     ("mail", "kept"),
     [
-        (
-            "Thanks, that worked!\n\nOn Tue, Dec 23, 2026 at 10:00 AM Support "
-            "<no-reply@example.com> wrote:\n> Hello\n> more",
-            "Thanks, that worked!",
+        pytest.param(f"It works!\n\n{GMAIL}\n\n> {OURS}\n>\n> The team\n", "It works!", id="gmail"),
+        pytest.param(  # a long line is broken in two, before the address or before "wrote:"
+            f"Yes.\n\nOn Tue, Dec 23, 2026 at 10:00 AM John Got It <\nno-reply@mail.example.com> "
+            f"wrote:\n\n> {OURS}",
+            "Yes.",
+            id="gmail_broken_line",
         ),
-        (  # Gmail breaks a long line before "wrote:"
-            "Yes please.\n\nOn Tue, Dec 23, 2026 at 10:00 AM Support <no-reply@example.com>\n"
-            "wrote:\n\n> Hello",
-            "Yes please.",
+        pytest.param(
+            "Gracias.\n\nEl mar, 23 dic 2026 a las 10:00, John Got It "
+            f"(<no-reply@mail.example.com>)\nescribió:\n\n> {OURS}",
+            "Gracias.",
+            id="gmail_es",
         ),
-        (
-            "Gracias!\n\nEl mar, 23 dic 2026 a las 10:00, Soporte (<no-reply@example.com>) "
-            "escribió:\n> Hola",
-            "Gracias!",
+        pytest.param(
+            f"Obrigada.\n\nEm ter., 23 de dez. de 2026 às 10:00, {US} escreveu:\n> {OURS}",
+            "Obrigada.",
+            id="gmail_pt",
         ),
-        ("Obrigada.\n\nEm ter., 23 de dez. de 2026 às 10:00, Suporte escreveu:\n> Oi", "Obrigada."),
-        (
-            "Still broken.\r\n\r\n________________________________\r\nFrom: Support "
-            "<no-reply@example.com>\r\nSent: Tuesday, December 23, 2026 10:00 AM\r\nTo: "
-            "me@example.com\r\nSubject: Re: Your account\r\n\r\nHello",
-            "Still broken.",
+        pytest.param(
+            f"Merci.\n\nLe mar. 23 déc. 2026 à 10:00, {US} a écrit\u00a0:\n\n> {OURS}",
+            "Merci.",
+            id="gmail_fr",
         ),
-        (
-            "Sigue igual.\n\nDe: Soporte <no-reply@example.com>\nEnviado: martes, 23 de "
-            "diciembre de 2026 10:00\nPara: yo@example.com\nAsunto: Re: Tu cuenta\n\nHola",
-            "Sigue igual.",
+        pytest.param(  # Gmail puts the signature under the quote
+            f"It works.\n\n{GMAIL}\n\n> {OURS}\n\n\n-- \nAna Lima\n555-0100",
+            "It works.",
+            id="signature_under_the_quote",
         ),
-        ("ok\n\n-----Original Message-----\nFrom: x\nstuff", "ok"),
-        ("vale\n\n----- Mensaje original -----\nDe: x", "vale"),
-        ("Call me.\n-- \nAna\n555-0100", "Call me."),
-        ("Call me.\n--\nAna", "Call me."),
-        (
-            "Fine.\n\nSent from my iPhone\n\n> On Dec 23, 2026, at 10:00 AM, Support "
-            "<no-reply@example.com> wrote:\n> \n> Hello",
-            "Fine.",
+        pytest.param(
+            f"No.\n\nSent from my iPhone\n\n> On Dec 23, 2026, at 10:00 AM, {US} wrote:\n> \n"
+            f"> {OURS}",
+            "No.",
+            id="apple_mail",
         ),
-        ("Listo.\n\nEnviado desde mi iPhone", "Listo."),
-        ("First line\n\n\n\n\nSecond line", "First line\n\nSecond line"),
+        pytest.param(f"No.\r\n\r\n{OUTLOOK}\r\n\r\n{OURS}", "No.", id="outlook"),
+        pytest.param(
+            f"No.\n\nGet Outlook for iOS<https://aka.ms/o0ukef>\n{'_' * 32}\n{OUTLOOK}\n\n{OURS}",
+            "No.",
+            id="outlook_phone",
+        ),
+        pytest.param(
+            f"Igual.\n\nDe: {US}\nEnviado: martes, 23 de diciembre de 2026 10:00\n"
+            f"Para: ana@example.com\nAsunto: Re: Tu cuenta\n\n{OURS}",
+            "Igual.",
+            id="outlook_es",
+        ),
+        pytest.param(
+            f"No.\n\n*From:* {US}\n*Sent:* Tuesday, December 23, 2026 10:00 AM\n"
+            f"*To:* ana@example.com\n*Subject:* Re: Your account\n\n{OURS}",
+            "No.",
+            id="outlook_in_bold",
+        ),
+        pytest.param(  # the quote's lines are not marked
+            f"No.\n    On Tuesday, December 23, 2026 at 10:00:00 AM EST, {US} wrote:  \n \n"
+            f" {OURS}  ",
+            "No.",
+            id="yahoo",
+        ),
+        pytest.param(  # the whole header, and the text, on one line
+            f"No.\n-------- Original message --------From: {US} Date: 12/23/26  10:00 AM "
+            f"To: ana@example.com Subject: Re: Your account {OURS * 20}",
+            "No.",
+            id="samsung",
+        ),
+        pytest.param(
+            f"No.\n\n-----Original Message-----\nFrom: {US}\nSent: today\n\n{OURS}",
+            "No.",
+            id="original_message",
+        ),
+        pytest.param(  # our name, without our address
+            f"No.\n\nOn 12/23/2026 10:00 AM, John Got It wrote:\n> {OURS}",
+            "No.",
+            id="thunderbird",
+        ),
+        pytest.param(  # an answer to her own last mail
+            f"Also this.\n\nOn Tue, Dec 23, 2026 at 11:00 AM Ana Lima <ana@example.com> wrote:\n\n"
+            f"> It fails.\n>\n> {GMAIL}\n>> {OURS}",
+            "Also this.",
+            id="their_own_mail",
+        ),
+        pytest.param(  # above it, and too far from the mail's end to be the last thing in it
+            f"It works.\n\n-- \nAna Lima\n555-0100\n\n{GMAIL}\n" + f"> {OURS}\n" * 20,
+            "It works.",
+            id="signature_above_a_long_quote",
+        ),
+        pytest.param(  # right under a last line that starts as the opening line does
+            f"Yes please.\nOn Monday 28 at 10 works for me.\n{GMAIL}\n {OURS}",
+            "Yes please.\nOn Monday 28 at 10 works for me.",
+            id="yahoo_under_a_sentence",
+        ),
+        pytest.param(
+            f"Mi dirección es 120 NW 5th St.\nEl código de la puerta es 4471.\n"
+            f"El martes, 23 de diciembre de 2026, 10:00:00 a. m. EST, {US} escribió:\n {OURS}",
+            "Mi dirección es 120 NW 5th St.\nEl código de la puerta es 4471.",
+            id="yahoo_under_a_sentence_es",
+        ),
+        pytest.param(  # the stars are hers, the rule is the mail app's
+            f"My rating:\n*****\n\n{'_' * 32}\n{OUTLOOK}\n\n{OURS}",
+            "My rating:\n*****",
+            id="stars_above_a_rule",
+        ),
+        pytest.param("Call me.\n-- \nAna\n555-0100", "Call me.", id="signature"),
+        pytest.param("Listo.\n\nEnviado desde mi iPhone", "Listo.", id="device_line"),
+        pytest.param("Yes.\n\nSent from Yahoo Mail for iPhone", "Yes.", id="yahoo_phone"),
+        pytest.param("First\n\n\n\n\nSecond", "First\n\nSecond", id="blank_lines"),
     ],
 )
 def test_the_quote_and_the_signature_are_taken_off(mail: str, kept: str) -> None:
@@ -80,21 +176,186 @@ def test_the_quote_and_the_signature_are_taken_off(mail: str, kept: str) -> None
 @pytest.mark.parametrize(
     "mail",
     [
-        # An answer written under the quote: taking the quote off would leave nothing.
-        "On Tue, Dec 23, 2026 at 10:00 AM Support <no-reply@example.com> wrote:\n> Hello\n\n"
-        "My answer is below the quote",
-        # Only a quote, with the answer between its lines.
-        "> Did it work?\nNo.\n> Which phone?\nA Pixel.",
-        # A sentence of the person's own that ends like an attribution, with no date or address.
-        "On Monday my plumber wrote:\nthe pipe is fine",
-        # "From:" in the person's own text, with no header block after it.
-        "From: my neighbour I heard you fix sinks.\nIs that right?",
-        # A dash line that is not the signature's.
-        "Options:\n--- a\n--- b",
+        # Under the quote, or between its lines.
+        pytest.param(f"{GMAIL}\n> {OURS}\n\nA Pixel 8.", id="under_the_quote"),
+        pytest.param(f"Hi!\n\n{GMAIL}\n> {OURS}\n\nA Pixel 8.", id="above_and_under"),
+        pytest.param(
+            f"Hi!\n\n{GMAIL}\n\n> Which phone?\n\nA Pixel 8.\n\n> Updated?\n\nYes.",
+            id="between_the_lines",
+        ),
+        pytest.param(
+            f"Hi!\n\n> On Dec 23, 2026, at 10:00 AM, {US} wrote:\n>\n> Which phone?\n\nA Pixel 8.",
+            id="between_the_lines_apple",
+        ),
+        pytest.param(  # she left the opening line and took the quote out
+            f"Hi!\n\n> On Dec 23, 2026, at 10:00 AM, {US} wrote:\n\nA Pixel 8.",
+            id="under_an_empty_quote",
+        ),
+        pytest.param(
+            f"Hi!\n\n> From: {US}\n> Sent: today\n> To: ana@example.com\n>\n> {OURS}\n\nA Pixel 8.",
+            id="under_a_marked_header",
+        ),
+        pytest.param("> Did it work?\nNo.\n> Which phone?\nA Pixel 8.", id="no_opening_line"),
+        pytest.param(f"My answers are below, in red.\n\n{OUTLOOK}\n\n{OURS} A Pixel.", id="below"),
+        pytest.param(f"Respondo abajo.\n\n{OUTLOOK}\n\n{OURS} Un Pixel.", id="below_es"),
+        pytest.param(f"My answers are in red.\n\n{OUTLOOK}\n\n{OURS} A Pixel.", id="in_a_color"),
+        pytest.param(f"Contesto en azul.\n\n{OUTLOOK}\n\n{OURS} Un Pixel.", id="in_a_color_es"),
+        pytest.param(  # right under the opening line, before the first quoted one
+            f"Hi!\n\n{GMAIL}\n[cut]\n> Which phone?\n\nA Pixel 8.\n\n> The team",
+            id="between_the_lines_from_the_first",
+        ),
+        pytest.param(  # on the quoted lines themselves
+            f"See below.\n\n{GMAIL}\n> Which phone? A PIXEL 8.\n> Updated? YES.",
+            id="on_the_marked_lines",
+        ),
+        pytest.param(f"{OUTLOOK}\n\n{OURS}\n\nA Pixel 8.", id="only_under_an_unmarked_quote"),
+        # Somebody else's words, which the person sends us.
+        pytest.param(
+            "Is this mail from you?\n\n---------- Forwarded message ---------\n"
+            "From: Bank <alerts@bank.example>\nDate: Tue, Dec 23, 2026 at 9:00 AM\n"
+            "Subject: Charge\nTo: <ana@example.com>\n\nYou were charged $120.",
+            id="forwarded",
+        ),
+        pytest.param(
+            "He will not come.\n\nOn Dec 20, Luis <luis@example.com> wrote:\n> Find someone else.",
+            id="a_third_person",
+        ),
+        pytest.param(  # its opening line broken in two
+            "He will not come.\n\nOn Sun, Dec 20, 2026 at 10:00 AM Luis Fernando Perez <\n"
+            "luis@example.com> wrote:\n> Find someone else.",
+            id="a_third_person_broken_line",
+        ),
+        pytest.param(
+            "Is this from you?\n\n-----Original Message-----\nFrom: Bank <alerts@bank.example>\n"
+            "Sent: today\n\nYou were charged $120.",
+            id="another_original_message",
+        ),
+        pytest.param("The app says:\n> Payment failed (code 51)", id="a_quoted_error"),
+        # Lines of the person's own that look like a mark.
+        pytest.param(f"I got this:\nFrom: {US}\nSubject: Hi\nIs it real?", id="no_date_line"),
+        pytest.param(f"I got this:\nFrom: {US}\nDate: today\nIs it real?", id="only_a_date_line"),
+        pytest.param(
+            "I need this:\nFrom: 12 Main St, Miami\nTo: 45 Oak Ave, Doral\nDate: Friday\n"
+            "Two sofas.",
+            id="a_moving_list",
+        ),
+        pytest.param(
+            "From: Ana, ana@example.com\nI need help with my account.\nMy phone is a Pixel.",
+            id="who_it_is_from",
+        ),
+        pytest.param("First, the app closes.\n--\nSecond, I paid twice.", id="a_drawn_line"),
+        pytest.param("Options:\n--- a\n--- b", id="dashes"),
+        pytest.param("Hi.\nOn Monday 21 my plumber wrote:\n> the pipe is fine", id="a_sentence"),
+        pytest.param(  # our name, and nothing that says a mail app wrote it
+            "Hi.\nOn Dec 20 John Got It wrote:\nyour job is done.\nIt is not.",
+            id="a_sentence_about_us",
+        ),
+        pytest.param("How much did I pay?\n> 500 dollars, I think", id="a_marked_last_line"),
+        pytest.param("My rating for the painter:\n*****", id="stars"),
+        pytest.param("I signed here:\n__________", id="a_line_to_sign_on"),
+        pytest.param(
+            "Call me.\nSent from my wife's phone, my number is 305-555-0100",
+            id="a_number_after_a_phone",
+        ),
+        pytest.param("It fails.\nSent from my old phone, it works.", id="a_sentence_on_a_phone"),
+        pytest.param(
+            "It fails\nSent from my old phone it never works and from my new one it always does",
+            id="a_long_line_on_a_phone",
+        ),
+        pytest.param("Sent from my iPhone", id="nothing_but_the_device"),
+        pytest.param(
+            "Hi.\n-- \n" + "\n".join(f"line {n}" for n in range(20)), id="too_long_a_signature"
+        ),
     ],
 )
 def test_the_persons_own_words_are_never_taken_off(mail: str) -> None:
-    assert body_of(mail) == mail
+    kept = kept_of(mail)
+    assert kept is not None
+    assert (kept.body, kept.truncated) == (mail, False)
+
+
+@pytest.mark.parametrize(
+    "mail",
+    [
+        pytest.param(f"{GMAIL}\n\n> {OURS}\n>\n> The team", id="gmail"),
+        pytest.param(f"{OUTLOOK}\n\n{OURS}", id="outlook"),
+        pytest.param(f"-- \nAna Lima\n555-0100\n\n{GMAIL}\n> {OURS}", id="signature_above"),
+        pytest.param(f"{GMAIL}\n> {OURS}\n\n-- \nAna Lima\n555-0100", id="signature_under"),
+        pytest.param(
+            f"Sent from my iPhone\n\n> On Dec 23, 2026, at 10:00 AM, {US} wrote:\n> {OURS}",
+            id="device_line_and_quote",
+        ),
+        pytest.param("Sent from my iPhone", id="device_line"),
+        pytest.param(
+            f"Get Outlook for Android<https://aka.ms/AAb9ysg>\n{'_' * 32}\n{OUTLOOK}\n\n{OURS}",
+            id="outlook_phone",
+        ),
+    ],
+)
+def test_a_mail_with_nothing_of_the_persons_own_says_so_and_is_kept_whole(mail: str) -> None:
+    """With a file, it is a picture sent alone; without one, all of it is shown."""
+    kept = kept_of(mail)
+    assert kept is not None
+    assert (kept.own, kept.body) == (False, mail)
+    with_words = kept_of(f"Here it is.\n\n{mail}")
+    assert with_words is not None
+    assert (with_words.own, with_words.body) == (True, "Here it is.")
+
+
+@pytest.mark.parametrize(
+    "picture",
+    [
+        "[image: IMG_2034.png]",
+        "[image: ]",
+        "[image: leak (1).jpg]",
+        "[image: photo[1].jpg]",
+        "[Image: Imágenes integradas 1]",
+        "[cid:image001.png@01DB5A3C.7B5F3B00]",
+        "\ufffc",
+    ],
+)
+def test_what_a_mail_app_writes_for_a_picture_is_not_text(picture: str) -> None:
+    """It holds the file's name, which nobody is shown, and makes no words of a picture alone."""
+    assert kept_of(picture) is None
+    assert kept_of(f"\n{picture}\n\n{picture}\n") is None
+    assert body_of(f"The leak:\n{picture}\nIt is worse.") == "The leak:\n\nIt is worse."
+    alone = kept_of(f"{picture}\n\n{GMAIL}\n> {OURS}")
+    assert alone is not None
+    assert (alone.own, alone.body) == (False, f"{GMAIL}\n> {OURS}")
+
+
+def test_words_in_brackets_stay() -> None:
+    for text in ("[urgent] call me", "[image] is missing", "see [cid]", "[image: a"):
+        assert body_of(text) == text
+    # Not across lines, and not past what a file's name takes.
+    assert body_of("[image: a\nb]") == "[image: a\nb]"
+    assert body_of(f"[image: {'a' * 400}]") == f"[image: {'a' * 400}]"
+
+
+@pytest.mark.parametrize("token", [TOKEN, TOKEN.upper(), OTHER_TOKEN])
+@pytest.mark.parametrize("plus", ["+", "%2B"])
+def test_a_token_in_a_quoted_header_is_taken_out(token: str, plus: str) -> None:
+    """Her own last mail, quoted by Outlook: its "To:" is the ticket's reply address."""
+    mail = (
+        "From: Ana <ana@example.com>\nSent: Tuesday, December 23, 2026\n"
+        f"To: John Got It <help{plus}{token}@support.example.com>\nSubject: Re: Your account\n\n"
+        "It fails."
+    )
+    assert body_of(mail) == mail.replace(f"{plus}{token}", "")
+    assert body_of(None, f"<p>{mail}</p>") is not None
+    # Before the cut, so that no part of a token is left at the end of the text.
+    kept = kept_of(mail, max_chars=mail.index(token) + 20)
+    assert kept is not None
+    assert token[:20].lower() not in kept.body.lower()
+
+
+def test_only_a_token_of_the_reply_address_is_taken_out() -> None:
+    for text in (
+        f"help+{TOKEN}@example.com",
+        f"key {TOKEN}",
+        f"help+{TOKEN[:-1]}@support.example.com",
+    ):
+        assert without_tokens(text, REPLY_TO) == text
 
 
 def test_a_line_too_long_to_be_a_mark_is_text() -> None:
@@ -116,34 +377,61 @@ def test_a_line_too_long_to_be_a_mark_is_text() -> None:
         (None, "<html><body><p>  </p><script>alert(1)</script></body></html>"),
         (None, "<img src='https://example.com/pixel.png'>"),
         ("  ", "<style>p{}</style>"),
+        ("[image: IMG_2034.png]", '<img src="cid:ii_1" alt="IMG_2034.png">'),
     ],
 )
 def test_a_mail_with_no_words_has_no_text(text: str | None, html: str | None) -> None:
-    assert message_text(text, html, max_chars=MAX) is None
+    assert kept_of(text, html) is None
 
 
 def test_a_long_text_is_cut_and_says_so() -> None:
-    kept = message_text("word " * 5_000, None, max_chars=MAX)
+    kept = kept_of("word " * 5_000)
     assert kept is not None
     assert (len(kept.body), kept.truncated) == (MAX - 1, True)  # the cut's last space is trimmed
-    exact = message_text("x" * MAX, None, max_chars=MAX)
+    exact = kept_of("x" * MAX)
     assert exact is not None
     assert (len(exact.body), exact.truncated) == (MAX, False)
 
 
 def test_what_is_past_the_parsed_length_is_never_read() -> None:
-    kept = message_text("a" * PARSE_INPUT_MAX + "TAIL", None, max_chars=PARSE_INPUT_MAX * 2)
+    kept = kept_of("a" * PARSE_INPUT_MAX + "TAIL", max_chars=PARSE_INPUT_MAX * 2)
     assert kept is not None
     assert "TAIL" not in kept.body
     assert len(kept.body) == PARSE_INPUT_MAX
+
+
+def test_words_after_a_long_run_of_markup_are_found() -> None:
+    """What is bounded of an HTML part is its text and its elements, not its characters."""
+    for markup in (
+        "<html><head><style>" + "p{color:red}" * 30_000 + "</style></head><body><p>words</p>",
+        '<img src="data:image/png;base64,' + "A" * 400_000 + '"><p>words</p>',
+        "<!--" + "x" * 400_000 + "--><p>words</p>",
+        "<html><head><meta charset='utf-8'><body><p>words</p>",  # a head that is never closed
+    ):
+        assert body_of(None, markup) == "words"
+
+
+def test_html_is_read_up_to_a_number_of_characters_and_of_elements() -> None:
+    assert len(html_to_text("a" * (PARSE_INPUT_MAX + 5))) == PARSE_INPUT_MAX
+    assert html_to_text("<b>x</b>" * MARKUP_STEPS_MAX).count("x") == MARKUP_STEPS_MAX // 2
 
 
 # --- Inert text ------------------------------------------------------------------------------
 
 
 def test_what_cannot_be_stored_or_reorders_a_line_is_removed() -> None:
-    mail = "a\x00b \x1b[31mred\x07 \u202egnp.exe\u202c \ud800 \u2066x\u2069 \ufeffend\x85"
+    mail = "a\x00b \x1b[31mred\x07 \u202egnp.exe\u202c \ud800 \u2066x\u2069 \ufeffend\x7f"
     assert body_of(mail) == "ab [31mred gnp.exe  x end"
+
+
+@pytest.mark.parametrize("ending", ["\r\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"])
+def test_every_line_break_is_one_and_never_joins_its_sides(ending: str) -> None:
+    assert body_of(f"Order 12{ending}34 Main St") == "Order 12\n34 Main St"
+
+
+def test_a_character_newer_than_this_python_shows() -> None:
+    new = chr(0x1FAE9)  # Unicode 16's "face with bags under eyes": unassigned in Python 3.12
+    assert body_of(new) == new
 
 
 def test_markup_in_a_text_part_stays_text() -> None:
@@ -165,9 +453,45 @@ def test_an_html_only_mail_keeps_its_text_nodes_alone() -> None:
         assert gone not in kept.replace("<3", "")
 
 
-def test_a_quoted_block_at_the_end_of_an_html_mail_is_taken_off() -> None:
-    html = "<div>Works now, thanks.</div><blockquote><p>Hello</p><p>earlier</p></blockquote>"
-    assert body_of(None, html) == "Works now, thanks."
+def test_a_sign_that_opens_no_tag_is_text() -> None:
+    """A mail that does not escape its text: a browser shows it so too."""
+    price = "<div>It was <$100 as you said, and I paid $250.</div><div>Please refund me.</div>"
+    assert body_of(None, price) == "It was <$100 as you said, and I paid $250.\n\nPlease refund me."
+    assert body_of(None, "<p>Thanks <3 it works</p>") == "Thanks <3 it works"
+    assert body_of(None, "<p>5 < 6 and 7 > 6, a <") == "5 < 6 and 7 > 6, a <"
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "&#" + "1" * 4_301 + ";",  # Python reads no decimal number longer than 4,300 digits
+        "&#" + "0" * 4_300 + "65;",
+        "&#&#77777777;" + "7" * 5_000 + ";",  # one in another's place would leave a third
+        "&#" + "7" * 100_000,
+        "&#x" + "f" * 5_000 + ";",
+    ],
+    ids=["too_long", "zeros", "nested", "never_closed", "hex"],
+)
+def test_a_reference_to_no_character_is_only_a_mark(reference: str) -> None:
+    kept = body_of(None, f"<p>before {reference} after</p>")
+    assert kept is not None
+    assert kept.startswith("before ")
+    assert kept.endswith(" after")
+    assert body_of(None, "<p>&#65;&#0065;&#x41;&amp;</p>") == "AAA&"
+
+
+def test_the_quote_of_an_html_mail_is_taken_off() -> None:
+    gmail = (
+        '<div dir="ltr">Works now</div><br><div class="gmail_quote"><div class="gmail_attr">On '
+        "Tue, Dec 23, 2026 at 10:00 AM John Got It &lt;<a href='x'>no-reply@mail.example.com</a>"
+        f"&gt; wrote:<br></div><blockquote><p>{OURS}</p><p>The team</p></blockquote></div>"
+    )
+    outlook = (
+        '<p class="MsoNormal">Works now<o:p></o:p></p><div><p><b>From:</b> John Got It '
+        "&lt;no-reply@mail.example.com&gt; <br><b>Sent:</b> Tuesday, December 23, 2026 10:00 AM<br>"
+        f"<b>To:</b> ana@example.com<br><b>Subject:</b> Re: Your account</p></div><p>{OURS}</p>"
+    )
+    assert (body_of(None, gmail), body_of(None, outlook)) == ("Works now", "Works now")
 
 
 def test_a_text_part_wins_over_the_html_part() -> None:
@@ -197,16 +521,19 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
 @pytest.mark.parametrize(
     "markup",
     [
-        "<" * PARSE_INPUT_MAX,
-        "<!--" * (PARSE_INPUT_MAX // 4),
-        "&" * PARSE_INPUT_MAX,
-        "&#" * (PARSE_INPUT_MAX // 2),
-        "<script>" * (PARSE_INPUT_MAX // 8),
-        "<div>" * (PARSE_INPUT_MAX // 5),
-        "<![CDATA[" * (PARSE_INPUT_MAX // 9),
-        "<blockquote>x" * (PARSE_INPUT_MAX // 13),
-        "<a " + "b" * PARSE_INPUT_MAX,
-        "</" * (PARSE_INPUT_MAX // 2),
+        "<" * MARKUP_MAX,
+        "<!---->" * (MARKUP_MAX // 7),
+        "&" * MARKUP_MAX,
+        "&#" * (MARKUP_MAX // 2),
+        "<script></script>" * (MARKUP_MAX // 17),
+        "<style>" + "</style " * (MARKUP_MAX // 8),
+        "<p>x" * (MARKUP_MAX // 4),
+        "<![CDATA[" * (MARKUP_MAX // 9),
+        "<blockquote>x" * (MARKUP_MAX // 13),
+        "<a " + "b" * MARKUP_MAX,
+        "<" + " " * MARKUP_MAX + ">",
+        "&#" + "7" * MARKUP_MAX,
+        "&#7777777" * (MARKUP_MAX // 9),
     ],
     ids=[
         "opening",
@@ -214,16 +541,19 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "ampersands",
         "references",
         "scripts",
+        "style_ends",
         "blocks",
         "cdata",
         "quotes",
         "endless_tag",
-        "closings",
+        "blank_tag",
+        "a_long_reference",
+        "many_references",
     ],
 )
 def test_no_markup_costs_more_than_its_length(markup: str) -> None:
     started = time.perf_counter()
-    message_text(None, markup, max_chars=MAX)
+    kept_of(None, markup)
     assert time.perf_counter() - started < LINEAR_SECONDS
 
 
@@ -231,33 +561,45 @@ def test_no_markup_costs_more_than_its_length(markup: str) -> None:
     "text",
     [
         "a" * PARSE_INPUT_MAX,  # one giant line
-        "On 1 x wrote:\n" * (PARSE_INPUT_MAX // 14),
-        "From: x\n" * (PARSE_INPUT_MAX // 8),
+        "On 1 John Got It wrote:\n\n" * (PARSE_INPUT_MAX // 26),
+        f"From: {US}\n" * (PARSE_INPUT_MAX // 46),
+        "help+" * (PARSE_INPUT_MAX // 5),
         ">\n" * (PARSE_INPUT_MAX // 2),
         "-- \n" * (PARSE_INPUT_MAX // 4),
         " " * PARSE_INPUT_MAX,
         "\n" * PARSE_INPUT_MAX,
         ("On " + "1 " * 190 + "\n") * 500,
+        "[image:" * (PARSE_INPUT_MAX // 7),
+        "[image:[a" * (PARSE_INPUT_MAX // 9),
+        "[image:" + "[a]" * (PARSE_INPUT_MAX // 3),
+        ("[image:" + "[" + "a" * 40 + "]") * (PARSE_INPUT_MAX // 49),
+        "below " * (PARSE_INPUT_MAX // 6),
     ],
     ids=[
         "giant_line",
         "attributions",
         "header_lines",
+        "local_parts",
         "quote_marks",
         "signature_marks",
         "spaces",
         "line_breaks",
         "near_attributions",
+        "pictures",
+        "pictures_in_pictures",
+        "a_picture_of_brackets",
+        "pictures_of_brackets",
+        "words_that_say_below",
     ],
 )
 def test_no_text_costs_more_than_its_length(text: str) -> None:
     started = time.perf_counter()
-    message_text(text, None, max_chars=MAX)
+    kept_of(text)
     assert time.perf_counter() - started < LINEAR_SECONDS
 
 
 def test_a_giant_line_is_kept_as_text_up_to_the_cut() -> None:
-    kept = message_text("a" * 50_000, None, max_chars=MAX)
+    kept = kept_of("a" * 50_000)
     assert kept is not None
     assert (kept.body, kept.truncated) == ("a" * MAX, True)
 
