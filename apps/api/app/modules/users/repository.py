@@ -240,9 +240,25 @@ class UserRepository:
         )
         return bool(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of an UPDATE
 
-    async def update_password_hash(self, user_id: uuid.UUID, password_hash: str) -> None:
+    async def rehash_password(self, user_id: uuid.UUID, password_hash: str) -> None:
+        """The hash alone: the same password under new parameters keeps its kind (#856)."""
         await self._session.execute(
             update(User).where(User.id == user_id).values(password_hash=password_hash)
+        )
+
+    async def set_password(
+        self, user_id: uuid.UUID, password_hash: str, *, temporary_until: datetime | None
+    ) -> None:
+        """A new password with its kind, in one UPDATE: temporary until `temporary_until`, or
+        with None the holder's own (#856). The hash never changes hands without its kind."""
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(
+                password_hash=password_hash,
+                must_change_password=temporary_until is not None,
+                temp_password_expires_at=temporary_until,
+            )
         )
 
     async def set_status(self, user_id: uuid.UUID, status: UserStatus) -> None:

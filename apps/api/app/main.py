@@ -23,6 +23,18 @@ from app.observability import configure_logging, init_sentry
 logger = logging.getLogger(__name__)
 
 
+# What holds for every route that takes the access token, said once in the OpenAPI document
+# instead of on each route (#856).
+API_DESCRIPTION = (
+    "An account whose password is a temporary one an administrator typed must choose its own "
+    "before anything else: until then every route that takes the access token answers "
+    "**403 `password_change_required`**, whatever else the route documents. Only "
+    "`GET /v1/auth/me` (its `password_change_required` is then true) and "
+    "`POST /v1/auth/password/change` answer such an account; `POST /v1/auth/refresh` and "
+    "`POST /v1/auth/logout` take the refresh token and work as always."
+)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -64,7 +76,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await redis.aclose()
             await engine.dispose()
 
-    app = FastAPI(title="Jack Fix It API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Jack Fix It API", version="0.1.0", description=API_DESCRIPTION, lifespan=lifespan
+    )
     app.state.settings = settings
     app.include_router(health_router)
     app.include_router(v1_router)

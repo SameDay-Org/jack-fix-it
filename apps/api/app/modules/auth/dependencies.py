@@ -15,7 +15,11 @@ from app.db import get_session
 from app.integrations.email import EmailSender, get_email_sender
 from app.integrations.sms_verify import PhoneVerifier, get_phone_verifier
 from app.integrations.storage import StorageProvider, get_storage_provider
-from app.modules.auth.errors import InvalidTokenError, VerificationUnavailableError
+from app.modules.auth.errors import (
+    InvalidTokenError,
+    PasswordChangeRequiredError,
+    VerificationUnavailableError,
+)
 from app.modules.auth.password_reset import (
     PasswordResetConfig,
     PasswordResetService,
@@ -69,19 +73,39 @@ def get_auth_service(
     return AuthService(session, users, config, storage, terms)
 
 
-async def get_current_user(
+async def get_authenticated_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     session: Annotated[AsyncSession, Depends(get_session)],
     users: Annotated[UserService, Depends(get_user_service)],
     config: Annotated[AuthConfig, Depends(get_auth_config)],
 ) -> UserAccount:
     """The active user of `Authorization: Bearer <access token>` whose session is still open,
-    or 401 invalid_token."""
+    or 401 invalid_token: the account as its row holds it on this very request.
+
+    It says who is calling, not what they may do: an account whose password is still a
+    temporary one (#856) passes. Only the routes such an account may call take it directly
+    (permissions.PASSWORD_CHANGE_ROUTES, which a test holds to the routes that do); every other
+    route takes get_current_user."""
     if credentials is None:
         raise InvalidTokenError
     return await authenticate_access_token(
         credentials.credentials, session=session, users=users, config=config
     )
+
+
+AuthenticatedUser = Annotated[UserAccount, Depends(get_authenticated_user)]
+
+
+async def get_current_user(user: AuthenticatedUser) -> UserAccount:
+    """The authenticated user, for every route (directly, or through a role alias of
+    permissions): 401 invalid_token as get_authenticated_user, and 403
+    password_change_required while the account's password is a temporary one an admin typed
+    (#856). That is decided by the account's row as this request read it, never by the
+    token: an admin's new temporary password is in force at the agent's next request,
+    whatever token they hold, and choosing a password lifts it at once."""
+    if user.must_change_password:
+        raise PasswordChangeRequiredError
+    return user
 
 
 CurrentUser = Annotated[UserAccount, Depends(get_current_user)]
@@ -95,15 +119,17 @@ async def get_optional_user(
 ) -> UserAccount | None:
     """For public routes that use the caller when known: the active user of a valid bearer
     token, else None. Never a 401: a missing, expired or invalid token, or one whose session was
-    revoked, is simply anonymous."""
+    revoked, is simply anonymous. So is an account that must change its password (#856): a
+    public route answers it as it answers anyone, and never acts in its name."""
     if credentials is None:
         return None
     try:
-        return await authenticate_access_token(
+        user = await authenticate_access_token(
             credentials.credentials, session=session, users=users, config=config
         )
     except InvalidTokenError:
         return None
+    return None if user.must_change_password else user
 
 
 OptionalUser = Annotated[UserAccount | None, Depends(get_optional_user)]
@@ -116,6 +142,26 @@ limit_register = limit_per_caller_ip("auth_register")
 limit_login_per_ip = limit_per_caller_ip("auth_login")
 limit_refresh = limit_per_caller_ip("auth_refresh")
 limit_logout = limit_per_caller_ip("auth_logout")
+limit_password_change_per_ip = limit_per_caller_ip("auth_password_change")
+
+
+async def limit_password_change(
+    _: Annotated[None, Depends(limit_password_change_per_ip)],
+    user: AuthenticatedUser,
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """A change of password checks the current one (#856): the per-IP limit first, then as
+    many tries per account per window as a login gets per email (LOGIN_RATE_LIMIT_PER_EMAIL).
+    Every try counts, the right one included."""
+    await enforce_limit(
+        limiter,
+        "auth_password_change_user",
+        str(user.id),
+        limit=settings.login_rate_limit_per_email,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+        timeout_seconds=settings.rate_limit_timeout_seconds,
+    )
 
 
 async def limit_login(
