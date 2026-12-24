@@ -526,7 +526,14 @@ them idempotent: they can run twice.
     `error.max_length` (128), one and never both, absent from every other 422
     (`PasswordLengthError`, whose `detail()` answers a subclass of `ErrorDetail`; a member that
     is None is left out). Registration, the emailed reset and the invite keep the plain
-    `PasswordTooShortError`: their bodies are what the apps in use read.
+    `PasswordTooShortError`: their bodies are what the apps in use read. Text with no UTF-8
+    form (a lone surrogate, which JSON can carry and the hasher cannot encode) is refused by
+    the same check, before its length, with the plain 422 (#882). A schema refuses it only in
+    a `str` field with a length or a pattern: a plain one lets it through.
+- **No HTTP cache keeps a token (#882).** The auth router is a `NoStoreRoute`
+  (`app/middleware.py`): every answer of its routes, errors included, says
+  `Cache-Control: no-store`. Use the same route class for any route that answers an
+  `AuthResponse` (`tests/test_auth_api.py` lists them).
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the
