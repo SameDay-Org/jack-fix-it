@@ -124,8 +124,8 @@ describe("the team's page (#857)", () => {
       [
         "Name1 Probe | You | Email: | name1.probe@example.com | Role | Admin | Status | Active | Password | Own password",
         "Name2 Probe | Email: | name2.probe@example.com | Role | Admin | Status | Active | Password | Own password",
-        "Name3 Probe | Email: | name3.probe@example.com | Role | Agent | Status | Active | Password | Temporary | Manage | Name3 Probe",
-        "name4.probe@example.com | Email: | name4.probe@example.com | Role | Agent | Status | Deactivated | Password | Own password | Manage | name4.probe@example.com",
+        "Name3 Probe | Email: | name3.probe@example.com | Role | Agent | Status | Active | Password | Temporary | Manage | : Name3 Probe",
+        "name4.probe@example.com | Email: | name4.probe@example.com | Role | Agent | Status | Deactivated | Password | Own password | Manage | : name4.probe@example.com",
       ],
     ],
     [
@@ -134,8 +134,8 @@ describe("the team's page (#857)", () => {
       [
         "Name1 Probe | Tú | Correo electrónico: | name1.probe@example.com | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
         "Name2 Probe | Correo electrónico: | name2.probe@example.com | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
-        "Name3 Probe | Correo electrónico: | name3.probe@example.com | Rol | Agente | Estado | Activa | Contraseña | Temporal | Gestionar | Name3 Probe",
-        "name4.probe@example.com | Correo electrónico: | name4.probe@example.com | Rol | Agente | Estado | Desactivada | Contraseña | Contraseña propia | Gestionar | name4.probe@example.com",
+        "Name3 Probe | Correo electrónico: | name3.probe@example.com | Rol | Agente | Estado | Activa | Contraseña | Temporal | Gestionar | : Name3 Probe",
+        "name4.probe@example.com | Correo electrónico: | name4.probe@example.com | Rol | Agente | Estado | Desactivada | Contraseña | Contraseña propia | Gestionar | : name4.probe@example.com",
       ],
     ],
   ] as const)("lists the team as the API orders it, in %s", async (locale, words, expected) => {

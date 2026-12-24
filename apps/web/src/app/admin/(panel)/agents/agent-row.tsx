@@ -150,7 +150,7 @@ export function AgentRow({
               className={open !== null ? "border-panel-ink bg-panel-sunken" : undefined}
             >
               {text.manage}
-              <span className="sr-only"> {name}</span>
+              <span className="sr-only">: {name}</span>
             </Button>
           </div>
         ) : null}

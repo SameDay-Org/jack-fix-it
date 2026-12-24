@@ -179,7 +179,8 @@ describe("a person's line (#857)", () => {
 describe("what an admin may do", () => {
   it("opens under the line from one button, which closes it too", async () => {
     await read(PERSON);
-    expect(manage().textContent).toBe(`manage ${NAME}`);
+    // Without the colon, Spanish would ask for an "a" before the name.
+    expect(manage().textContent).toBe(`manage: ${NAME}`);
     expect(manage().getAttribute("aria-expanded")).toBe("false");
     expect(manage().hasAttribute("aria-controls")).toBe(false);
 
