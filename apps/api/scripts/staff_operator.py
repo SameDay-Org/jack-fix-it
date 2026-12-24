@@ -100,12 +100,25 @@ async def operator_of(session: AsyncSession, args: argparse.Namespace) -> Operat
     return Operator(user_id=user_id, reason=reason)
 
 
-def report_failure(error: BaseException, out: TextIO, *, entity: str) -> None:
+def _aftermath(entity: str, reads_only: bool) -> str:
+    """What a run that did not finish may have left, and what to do about it."""
+    if reads_only:
+        return "It only reads: nothing changed."
+    return (
+        "The change and its audit row are saved together or not at all: check the "
+        f"{entity} before running this again."
+    )
+
+
+def report_failure(
+    error: BaseException, out: TextIO, *, entity: str, reads_only: bool = False
+) -> None:
     """Prints and logs (staff_script_failed) what may be shown of an unexpected failure: the
     summary of a database error (its class, SQLSTATE, constraint and table names), else the
     error's class alone. Never its message, statement, parameters or traceback. The change and
     its audit row commit together or not at all, and a failure while committing leaves no way
-    to tell which: the operator checks the `entity` before running again."""
+    to tell which: the operator checks the `entity` before running again. A run that only
+    reads (`reads_only`, #724) changed nothing."""
     if isinstance(error, SettingsInvalidError):
         logger.error(
             "staff_script_settings_invalid", extra={"entity": entity, "fields": list(error.fields)}
@@ -122,27 +135,27 @@ def report_failure(error: BaseException, out: TextIO, *, entity: str) -> None:
     fields = summary.as_extra() if summary is not None else {"error_class": type(error).__name__}
     logger.error("staff_script_failed", extra={"entity": entity, **fields})
     detail = " ".join(f"{name}={value}" for name, value in fields.items())
-    print(
-        f"Error: the run failed ({detail}). The change and its audit row are saved together or "
-        f"not at all: check the {entity} before running this again.",
-        file=out,
-    )
+    print(f"Error: the run failed ({detail}). {_aftermath(entity, reads_only)}", file=out)
 
 
-def report_interrupted(out: TextIO, *, entity: str) -> None:
+def report_interrupted(out: TextIO, *, entity: str, reads_only: bool = False) -> None:
     """Prints and logs (staff_script_interrupted) that the run was interrupted, with no
     exception at all: the one pending may chain a database error. The outcome is not known
-    (Ctrl-C may land while committing), so the operator checks the `entity`."""
+    (Ctrl-C may land while committing), so the operator checks the `entity`; a run that only
+    reads changed nothing."""
     logger.warning("staff_script_interrupted", extra={"entity": entity})
     print(
-        "Interrupted: the run stopped before it finished. The change and its audit row are "
-        f"saved together or not at all: check the {entity} before running this again.",
+        "Interrupted: the run stopped before it finished. " + _aftermath(entity, reads_only),
         file=out,
     )
 
 
 def run_to_exit(
-    main: Callable[[], Coroutine[Any, Any, int]], *, entity: str, out: TextIO | None = None
+    main: Callable[[], Coroutine[Any, Any, int]],
+    *,
+    entity: str,
+    reads_only: bool = False,
+    out: TextIO | None = None,
 ) -> int:
     """Runs a staff script's `main` to its exit code: 130 when interrupted, 1 when anything
     but SystemExit escapes it, each printed as one safe line. asyncio.run turns Ctrl-C into a
@@ -162,11 +175,11 @@ def run_to_exit(
         # while it prints, so the process can still be interrupted afterwards.
         previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
-            report_interrupted(stream, entity=entity)
+            report_interrupted(stream, entity=entity, reads_only=reads_only)
         finally:
             signal.signal(signal.SIGINT, previous)
         return INTERRUPTED
-    report_failure(escaped, stream, entity=entity)
+    report_failure(escaped, stream, entity=entity, reads_only=reads_only)
     return 1
 
 

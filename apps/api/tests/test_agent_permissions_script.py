@@ -15,11 +15,12 @@ from typing import Any, Final
 import httpx
 import pytest
 from sqlalchemy import select, text, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from app.db import create_session_factory
 from app.modules.audit.repository import AuditRepository
 from app.modules.audit.service import AuditService
-from app.modules.audit.types import Operator
+from app.modules.audit.types import REASON_MAX_LENGTH, Operator
 from app.modules.staff.backfill import (
     NOT_AN_AGENT,
     TAKEN_AWAY,
@@ -52,6 +53,7 @@ REASON: Final = "Made while the zq723 release went out."
 DEFAULTS: Final = "approve_pros, edit_pro_fee, manage_requests, review_documents, support_chat"
 DEFAULT_NAMES: Final = DEFAULTS.split(", ")
 MADE: Final = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+SOME_ID: Final = "0198f000-0000-7000-8000-000000000724"
 
 
 @pytest.fixture(autouse=True)
@@ -149,6 +151,12 @@ def grant_to(agent_id: uuid.UUID, *extra: str) -> tuple[str, ...]:
     return ("grant", "--agent", str(agent_id), "--operator", OPERATOR_EMAIL, *extra)
 
 
+def reading(session: AsyncSession) -> str:
+    """The first line of a check: the database it reads, as the test's session does."""
+    url = session.get_bind().engine.url
+    return f"Reading postgresql://{url.host}:{url.port}/{url.database}.\n"
+
+
 async def everything(session: AsyncSession) -> tuple[int, int, list[AuditRow]]:
     """What a run could change: the grants, the accounts' last change, and the audit log."""
     grants = await session.scalar(text("SELECT count(*) FROM staff_permissions"))
@@ -184,7 +192,7 @@ async def test_check_lists_the_agents_with_no_permission_stored(
     code, logs = await script(db_session, terminal, caplog, "check")
 
     assert (code, logs, terminal.prompts) == (0, [], [])
-    assert terminal.text == (
+    assert terminal.text == reading(db_session) + (
         "Agents with no permission stored: 2. The API refuses them every panel route that asks "
         f"for one. Give each the ones a new agent starts with ({DEFAULTS}):\n"
         f"  {older}  suspended  made 2026-12-21\n"
@@ -205,7 +213,34 @@ async def test_check_says_when_there_is_nothing_to_do(
     code, _ = await script(db_session, terminal, caplog, "check")
 
     assert code == 0
-    assert terminal.text == "No agent is missing their permissions: nothing to do.\n"
+    assert terminal.text == (
+        reading(db_session) + "No agent is missing their permissions: nothing to do.\n"
+    )
+
+
+async def test_a_check_that_fails_names_the_database_and_that_nothing_changed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """From a checkout, with a DATABASE_URL only Railway can reach: the host shows, the user and
+    the password never, and there is no agent to go and look at."""
+    engine = create_async_engine(
+        "postgresql+asyncpg://zq-user:zq-secret@127.0.0.1:1/zq-base?ssl=disable"
+    )
+    terminal = Terminal()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            code = await run(["check"], create_session_factory(engine), terminal.io)
+    finally:
+        await engine.dispose()
+
+    assert code == 1
+    assert re.fullmatch(
+        r"Reading postgresql://127\.0\.0\.1:1/zq-base\.\n"
+        r"Error: the run failed \(error_class=\w+\)\. It only reads: nothing changed\.\n",
+        terminal.text,
+    ), terminal.text
+    assert "zq-user" not in caplog.text
+    assert "zq-secret" not in caplog.text
 
 
 async def test_check_misses_nobody_past_the_team_lists_limit(db_session: AsyncSession) -> None:
@@ -513,15 +548,21 @@ async def test_a_grant_that_cannot_be_audited_does_not_happen(
     [
         [],
         ["grant"],
-        ["grant", "--agent", str(uuid.uuid4())],
+        ["grant", "--agent", SOME_ID],
         ["grant", "--operator", OPERATOR_EMAIL],
-        # One could type an email where an id goes, or a flag that is not there.
+        # An email can be typed anywhere: for an id, as a word too many, after a flag that
+        # takes no value or does not exist, before the command, instead of it.
         ["grant", "--agent", f"nora{EMAIL_DOMAIN}", "--operator", OPERATOR_EMAIL],
-        ["grant", f"nora{EMAIL_DOMAIN}", "--agent", str(uuid.uuid4()), "--operator", "x"],
+        ["grant", f"nora{EMAIL_DOMAIN}", "--agent", SOME_ID, "--operator", "x"],
+        ["grant", "--agent", SOME_ID, "--operator", "x", f"--yes={OPERATOR_EMAIL}"],
+        ["grant", "--agent", SOME_ID, "--operator", "x", f"--to=nora{EMAIL_DOMAIN}"],
         ["check", "--operator", OPERATOR_EMAIL],
         ["check", f"nora{EMAIL_DOMAIN}"],
+        ["--operator", OPERATOR_EMAIL, "grant", "--agent", SOME_ID],
+        [f"--operator={OPERATOR_EMAIL}", "check"],
+        [f"nora{EMAIL_DOMAIN}"],
     ],
-    ids=lambda argv: " ".join(argv)[:24],
+    ids=lambda argv: " ".join(argv).replace(SOME_ID, "ID") or "nothing",
 )
 async def test_a_wrong_command_line_runs_nothing_and_repeats_no_email(
     db_session: AsyncSession, capsys: pytest.CaptureFixture[str], argv: list[str]
@@ -536,6 +577,32 @@ async def test_a_wrong_command_line_runs_nothing_and_repeats_no_email(
     assert "usage:" in shown.err
     for private in (EMAIL_DOMAIN, OPERATOR_DOMAIN):
         assert private not in shown.out + shown.err + terminal.text
+
+
+@pytest.mark.parametrize(
+    ("argv", "told"),
+    [
+        ([], "the following arguments are required: check|grant"),
+        (["grant"], "the following arguments are required: --agent, --operator"),
+        (["grant", "--agent"], "argument --agent: expected one argument"),
+        (["grant", "--agent", "nora"], "argument --agent: not a user id (a UUID)"),
+        (
+            ["grant", "--reason", "x" * (REASON_MAX_LENGTH + 1)],
+            f"argument --reason: at most {REASON_MAX_LENGTH} characters",
+        ),
+        (["check", "--yes"], "something was typed that does not go there "),
+    ],
+)
+async def test_a_wrong_command_line_still_says_what_is_wrong(
+    db_session: AsyncSession,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    told: str,
+) -> None:
+    with pytest.raises(SystemExit):
+        await run(argv, sessions_of(db_session), Terminal().io)
+
+    assert f"error: {told}" in capsys.readouterr().err
 
 
 # --- real commits: beside a toggle, another run and another admin ------------------------------

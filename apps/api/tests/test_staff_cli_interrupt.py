@@ -24,6 +24,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
+from scripts import agent_permissions
 from scripts.staff_operator import SettingsInvalidError, load_settings, run_to_exit
 from tests.conftest import API_DIR, _create_database_if_missing
 from tests.staff_cli_interrupt_child import ACCOUNT, REASON
@@ -149,6 +150,46 @@ def test_any_other_base_exception_prints_its_class_only() -> None:
     assert out.getvalue() == (
         "Error: the run failed (error_class=CancelledError). The change and its audit row are "
         "saved together or not at all: check the payment before running this again.\n"
+    )
+
+
+# ---- #724: a command that only reads left nothing to check -----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "told"),
+    [
+        ("check", "It only reads: nothing changed."),
+        (
+            "grant",
+            "The change and its audit row are saved together or not at all: check the agent "
+            "before running this again.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("ends", [KeyboardInterrupt, RuntimeError])
+def test_a_run_that_did_not_finish_says_whether_anything_could_have_changed(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    ends: type[BaseException],
+    command: str,
+    told: str,
+) -> None:
+    async def stopped(_argv: list[str]) -> int:
+        raise ends(REASON)
+
+    monkeypatch.setattr(agent_permissions, "_main", stopped)
+    monkeypatch.setattr(sys, "argv", ["agent_permissions", command])
+
+    with pytest.raises(SystemExit) as ended:
+        agent_permissions.main()
+
+    interrupted = ends is KeyboardInterrupt
+    assert ended.value.code == (130 if interrupted else 1)
+    assert capsys.readouterr().out == (
+        f"Interrupted: the run stopped before it finished. {told}\n"
+        if interrupted
+        else f"Error: the run failed (error_class=RuntimeError). {told}\n"
     )
 
 

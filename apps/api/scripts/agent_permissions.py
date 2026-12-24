@@ -4,12 +4,12 @@ Run as `uv run python -m scripts.agent_permissions`.
 
 The API refuses an agent every panel route whose permission they do not hold (403
 permission_required). An agent made while #723's release was going out, by the API of before,
-has none stored and is locked out of nearly the whole panel. Run `check` before deploying the
-release with #724 (docs/railway.md, "Deploys"), and `grant` for each agent it says to.
+has none stored and is locked out of nearly the whole panel. Run `check` before the merge that
+deploys #724 (docs/railway.md, "Deploys"), and `grant` for each agent it says to.
 
-- `check`: lists the agents with no permission stored, by user id, with the account's status and
-  the day it was made. One whose permissions an admin turned off is listed apart: nothing to
-  repair. Reads only, and takes no operator.
+- `check`: says which database it reads, then lists the agents with no permission stored, by
+  user id, with the account's status and the day it was made. One whose permissions an admin
+  turned off is listed apart: nothing to repair. Reads only, and takes no operator.
 - `grant --agent <user id> --operator <admin email>`: gives that agent the permissions a new one
   starts with. Refused for an account that is not an agent and for an agent whose permissions
   an admin turned off. An agent with a permission stored already is left as they are, so running
@@ -20,10 +20,12 @@ audit_log row (operator, before and after, the optional --reason) in the same tr
 permissions (app.modules.staff.backfill); a refusal or an unconfirmed run writes nothing. It
 prints what it will do and asks to confirm (--yes skips that, non-interactive).
 
-Prints user ids, statuses and days: never an email or a name.
+Prints user ids, statuses, days and the database's address: never an email, a name or the
+database's user or password.
 """
 
 import argparse
+import re
 import sys
 import uuid
 from collections.abc import Callable, Sequence
@@ -31,6 +33,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import NoReturn, TextIO
 
+from sqlalchemy import URL
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import create_engine, create_session_factory
@@ -67,11 +70,19 @@ class Io:
     out: TextIO = field(default_factory=lambda: sys.stdout)
 
 
+# What the parser may say as it is: these name flags, never what was typed.
+_NAMES_FLAGS_ONLY = re.compile(
+    r"the following arguments are required: [a-z|, -]+"
+    r"|argument --[a-z]+: "
+    r"(expected one argument|not a user id \(a UUID\)|at most \d+ characters)"
+)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
-        # argparse echoes unknown arguments; one of them could be an email.
-        if message.startswith("unrecognized arguments"):
-            message = "unrecognized arguments (not shown: one could be an email)"
+        # argparse repeats most of what it cannot take, and any of it could be an email.
+        if _NAMES_FLAGS_ONLY.fullmatch(message) is None:
+            message = "something was typed that does not go there (it could be an email: not shown)"
         super().error(message)
 
 
@@ -112,9 +123,11 @@ async def run(argv: Sequence[str], sessions: SessionFactory, io: Io) -> int:
     """0 when the list was printed or the agent has their permissions, 1 on a refusal or a
     failure (printed). Raises SystemExit on bad flags."""
     args = parse_args(argv)
+    reads_only = args.command == "check"
     try:
         async with sessions() as session:
-            if args.command == "check":
+            if reads_only:
+                print(f"Reading {_address(session)}.", file=io.out)
                 _print_check(await PermissionBackfill(session).agents_without_any(), io.out)
                 return 0
             return await _grant(session, args, io)
@@ -124,8 +137,15 @@ async def run(argv: Sequence[str], sessions: SessionFactory, io: Io) -> int:
         # Before any change, or (demoted or suspended during the prompt) with none made.
         print(f"Error: {NOT_AN_ADMIN}", file=io.out)
     except Exception as error:  # noqa: BLE001 - the boundary: a summary only (report_failure)
-        report_failure(error, io.out, entity="agent")
+        report_failure(error, io.out, entity="agent", reads_only=reads_only)
     return 1
+
+
+def _address(session: AsyncSession) -> URL:
+    """The database the session reads: a checkout falls back to the developer's own, where
+    nobody is missing anything either."""
+    url = session.get_bind().engine.url
+    return URL.create("postgresql", host=url.host, port=url.port, database=url.database)
 
 
 async def _grant(session: AsyncSession, args: argparse.Namespace, io: Io) -> int:
@@ -204,7 +224,9 @@ async def _main(argv: Sequence[str]) -> int:
 
 
 def main() -> None:
-    sys.exit(run_to_exit(lambda: _main(sys.argv[1:]), entity="agent"))
+    argv = sys.argv[1:]
+    reads_only = argv[:1] == ["check"]
+    sys.exit(run_to_exit(lambda: _main(argv), entity="agent", reads_only=reads_only))
 
 
 if __name__ == "__main__":
