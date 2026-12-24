@@ -63,6 +63,7 @@ EXCHANGE = (
     "<no-reply@mail.example.com<mailto:no-reply@mail.example.com>> wrote:"
 )
 # What people tell, in the words that a mail app writes above a quote.
+LONG = "On Monday 21 the plumber came at 1:20. " + "He looked at the heater and left. " * 12
 SAD = (
     "Hi,\nOn Monday 21 at 10:00 nobody came :( I wrote to help@support.example.com and you wrote:\n"
     "your pro is on the way\nHe never came. I want my $120 back."
@@ -313,11 +314,6 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "Un Pixel.",
             id="our_address_with_a_long_name_after_a_zone",
         ),
-        pytest.param(  # Gmail's app says no time
-            f"A Pixel.\n\nOn Tuesday, December 23, 2026, {US} wrote:\n\n{OURS}",
-            "A Pixel.",
-            id="no_time_and_no_marks",
-        ),
         # Our address, however it stands after the date.
         pytest.param(
             f"A Pixel.\n\nOn Dec 23, 2026, at 10:00 AM, no-reply@mail.example.com wrote:\n> {OURS}",
@@ -332,7 +328,7 @@ SHE_PAID = "I paid you $500 and the leak is still there."
         ),
         pytest.param(
             'A Pixel.\n\nOn Dec 23, 2026, at 10:00 AM, "no-reply@mail.example.com" '
-            f"<no-reply@mail.example.com> wrote:\n\n{OURS}",
+            f"<no-reply@mail.example.com> wrote:\n\n> {OURS}",
             "A Pixel.",
             id="our_address_as_its_name",
         ),
@@ -375,7 +371,7 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "A Pixel.",
             id="no_time_above_a_marked_quote",
         ),
-        pytest.param(  # the same on three lines: the address in brackets says so too
+        pytest.param(  # on three lines: the address in "<...>" says so
             "A Pixel.\n\nOn Dec 23, 2026, John Got It\n<no-reply@mail.example.com>\nwrote:\n"
             f"> {OURS}",
             "A Pixel.",
@@ -404,6 +400,23 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             f"<help+{TOKEN}@support.example.com>\nSubject: Re: x\n\nIt fails.",
             "Also this.",
             id="outlook_broken_to",
+        ),
+        pytest.param(  # a paragraph longer than an opening line, and "wrote:" at its end
+            f"{LONG}\nThen he wrote:\n$1,450 or nothing\n\n{GMAIL}\n\n> {OURS}",
+            f"{LONG}\nThen he wrote:\n$1,450 or nothing",
+            id="under_a_long_paragraph",
+        ),
+        pytest.param(  # Gmail in Latin American Spanish, on a line that it breaks after the bracket
+            "Un Pixel.\n\nEl mar, 23 dic 2026 a la(s) 10:00 a.m., John Got It (\n"
+            f"no-reply@mail.example.com) escribió:\n\n> {OURS}",
+            "Un Pixel.",
+            id="gmail_es_419_broken_after_the_bracket",
+        ),
+        pytest.param(  # the same app, with the name that the person's contacts have
+            "Un Pixel.\n\nEl mar, 23 dic 2026 a la(s) 10:00 a.m., Soporte John Got It (\n"
+            f"no-reply@mail.example.com) escribió:\n\n> {OURS}",
+            "Un Pixel.",
+            id="gmail_es_419_another_name",
         ),
         pytest.param(  # our name, without our address, on a line broken in two
             "A Pixel.\n\nOn Tuesday, December 23, 2026 at 10:00:00 AM EST, John Got It\nwrote:\n"
@@ -815,12 +828,12 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "But nobody came!",
             id="a_mail_of_ours_told",
         ),
-        pytest.param(  # our address in brackets, and no time (a date is none): a mail app says it
+        pytest.param(  # a person types "(a@b.c)", a mail app writes "<a@b.c>"
             "Hola.\nEl 20.12.2026 John Got It (help@support.example.com) escribió:\n"
             "el técnico va en camino.\nNadie vino.",
             id="a_sentence_with_our_address",
         ),
-        pytest.param(  # it has a time, and no brackets
+        pytest.param(  # the address alone
             "Hi.\nOn Dec 20 at 10:00 no-reply@mail.example.com wrote:\nyour pro is on the way.\n"
             "Nobody came.",
             id="a_sentence_with_our_address_and_a_time",
@@ -898,6 +911,32 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "<mailto:help@support.example.com> wrote:\nhe is on the way\nHe never came.",
             id="our_address_as_a_link_after_a_space",
         ),
+        pytest.param(  # what somebody has in writing: no time, and no marks
+            f"What I have in writing:\nOn 12.20.2026 {US} wrote:\nLuis P. accepted your job\n"
+            f"On 12/22/2026 {US} wrote:\nLuis will be there tomorrow\nNobody came. I want my $120.",
+            id="a_list_of_our_mails",
+        ),
+        pytest.param(  # two spaces after a colon, as some people type
+            f"You promised a refund.\nOn Tue, Dec 22, 2026 at 11:30 AM {US} wrote:  it was issued "
+            "today.  My bank has nothing.",
+            id="our_words_after_two_spaces",
+        ),
+        # An address that she typed after our name, and her app made a link: Gmail, Outlook.
+        pytest.param(
+            "Hi.\nOn Sat 12/19 at 2:00 pm John Got It (help@support.example.com "
+            "<help@support.example.com>) wrote:\nyour pro is confirmed\nNobody came.",
+            id="our_name_and_a_typed_address_gmail",
+        ),
+        pytest.param(
+            "Hi.\nOn Sat 12/19 at 2:00 pm I paid $120, John Got It (help@support.example.com"
+            "<mailto:help@support.example.com>) wrote:\nyour pro is confirmed\nNobody came.",
+            id="our_name_and_a_typed_address_outlook",
+        ),
+        pytest.param(
+            "Hi.\nOn December 20 at 3:15 PM help@support.example.com <help@support.example.com> "
+            "wrote:\nyour pro will be there tomorrow\nNobody came.",
+            id="a_typed_address_gmail",
+        ),
         pytest.param(  # the same words above a line that she marked
             "Nobody came.\nOn Monday 21 at 10:00 your team (help@support.example.com) wrote:\n"
             "> he is on the way",
@@ -914,8 +953,8 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             id="her_address_in_a_sentence_above_a_marked_line",
         ),
         pytest.param(  # over a blank line, no opening goes on
-            f"On December 23 I called.\n\nThen {US} wrote:\n> We are on our way.",
-            id="two_sentences_that_end_as_an_opening_does",
+            f"Nobody came.\nOn December 23\n\n{US} wrote:\n> We are on our way.",
+            id="a_date_alone_and_a_line_that_ends_as_an_opening_does",
         ),
         pytest.param(  # over three lines and with no address, it is a paragraph
             "On December 23 I called\nthe number in the app and\nat 10:15 John Got It wrote:\n"
@@ -1037,6 +1076,12 @@ def test_a_quote_that_starts_on_its_opening_line_is_known() -> None:
         f"escribió:   Hola Ana,\n\n{OURS}"
     )
     assert body_of(f"Un Pixel.\n\nEnviado desde Yahoo Mail para Android\n\n  {es}") == "Un Pixel."
+    for blank in ("", " ", "\xa0", "\u202f"):  # French puts one before a colon, often a narrow one
+        fr = (
+            "Le mar. 23 déc. 2026 à 10:00, John Got It<no-reply@mail.example.com> "
+            f"a écrit{blank}:   Bonjour Ana,\n\n{OURS}"
+        )
+        assert body_of(f"Un Pixel.\n\n  {fr}") == "Un Pixel."
     # Somebody else's stays, on lines of its own.
     his = f"On Tue, Dec 23, 2026 at 10:00 AM, Luis<luis@plumbing.example> wrote:   {SHE_PAID}"
     kept = body_of(f"See this.\n\n{phone}{his}")
@@ -1125,6 +1170,11 @@ def test_a_line_that_says_more_than_a_phone_does_stays(line: str) -> None:
         "My answers are inside your email.",
         "See my answers within the message.",
         "I answered next to each question.",
+        "See my answers in your email.",
+        "My answer is in the body of your e-mail.",
+        "I replied to all of it in the original message.",
+        "I put my responses after each question.",
+        "I answered between your questions.",
         "My answers are in the color red.",
         "My replies are in a red font.",
         "I wrote my answers in color.",
@@ -1140,6 +1190,10 @@ def test_a_line_that_says_more_than_a_phone_does_stays(line: str) -> None:
         "Va en un color distinto.",
         "Te contesto dentro de tu correo.",
         "Van al lado de cada pregunta.",
+        "Le respondo en su correo.",
+        "Contesté en el mismo mensaje.",
+        "Mis respuestas están en el cuerpo del correo.",
+        "Le puse las respuestas después de cada pregunta.",
         "Te respondo entre líneas.",
         "Respuestas en negrilla.",
         "Con letra roja lo mío.",
@@ -1149,15 +1203,34 @@ def test_a_line_that_says_more_than_a_phone_does_stays(line: str) -> None:
         "Escrevi em maiúsculas.",
         "Respondi entre as linhas.",
         "Respondi em outra cor.",
+        "Respondi no seu e-mail.",
         "Veja embaixo.",
         "Je réponds ci-dessous.",
         "Mes réponses sont en rouge.",
         "J'ai répondu en majuscules.",
+        "J'ai répondu sous chaque question.",
     ],
 )
 def test_a_quote_stays_when_the_words_above_say_the_answer_is_in_it(words: str) -> None:
     mail = f"{words}\n\n{OUTLOOK}\n\n{OURS} A Pixel 8."
     assert body_of(mail) == mail
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "I replied to your message in the app.",
+        "I already answered. The photo is in the original message.",
+        "I am waiting for your answer in the email.",
+        "I answered the man who called about the leak, and then I saw it in your email.",
+        "You said that you replied, but no message came.",
+        "I replied to all of it in my email.",
+        "Respondí a su correo por teléfono.",
+        "Espero su respuesta en este correo.",
+    ],
+)
+def test_a_quote_goes_when_the_words_above_only_speak_of_an_answer(words: str) -> None:
+    assert body_of(f"{words}\n\n{OUTLOOK}\n\n{OURS}") == words
 
 
 def test_words_in_brackets_stay() -> None:
@@ -1570,6 +1643,7 @@ def test_no_markup_costs_more_than_its_length(markup: str) -> None:
         "[image:" + "[a]" * (PARSE_INPUT_MAX // 3),
         ("[image:" + "[" + "a" * 40 + "]") * (PARSE_INPUT_MAX // 49),
         "below " * (PARSE_INPUT_MAX // 6),
+        ("answers " + "in the " * 4) * (PARSE_INPUT_MAX // 36),
         "[image:a\nb\n" * (PARSE_INPUT_MAX // 11),
         "[image:\n" + ">" * PARSE_INPUT_MAX,
         ("[" + "a." * 100) * (PARSE_INPUT_MAX // 201),
@@ -1602,6 +1676,7 @@ def test_no_markup_costs_more_than_its_length(markup: str) -> None:
         "a_picture_of_brackets",
         "pictures_of_brackets",
         "words_that_say_below",
+        "words_that_almost_say_inside",
         "broken_pictures",
         "a_picture_and_quote_marks",
         "names_in_brackets",
@@ -1719,6 +1794,7 @@ def test_a_reply_to_with_a_plus_is_matched_whole() -> None:
         ("Lima, Ana <a@b.co>", "a@b.co"),
         ("A" * 5_000 + " <a@b.co>", "a@b.co"),
         ("a@b.co (Ana Lima)", "a@b.co"),
+        ("x@y.z (Ana) <a@b.co> (work)", "a@b.co"),
         ("Ana <a\u202e@b\x00.co>", "a@b.co"),  # what a reader does not see is not stored
         ("no address here", None),
         ("", None),
@@ -1740,6 +1816,7 @@ def test_a_reply_to_with_a_plus_is_matched_whole() -> None:
         "a_comma",
         "a_giant_name",
         "the_name_after_it",
+        "names_around_it",
         "hidden_characters",
         "none",
         "empty",

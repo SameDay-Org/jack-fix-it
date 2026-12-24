@@ -19,8 +19,8 @@ sentence taken out is an answer nobody reads. So:
   it, when no ">" marks where it ends, the signature under it: it may be that person's. A list
   with "From: 12 Main St" is no mail;
 - "On <date>, John Got It (...) wrote:" is a line that a person types too, to tell what happened.
-  It is ours only with nothing but our name and our address after the date, or a short name and
-  our address in "<...>", as only mail apps write it;
+  It is ours only when our name and our address, or one of them, stand right after what ends as a
+  date does; or a short other name and our address as only mail apps write them;
 - a quote with lines marked with ">" goes only when nothing was written under it or between its
   lines. One with none (Outlook, Yahoo) runs to the end of the mail. Either stays when the words
   above it say that the answer is below, or in another color (`_BELOW` has the ways to say it);
@@ -29,7 +29,7 @@ What no rule can tell, and is taken off:
 - an answer typed inside a quote that is not marked, or on a marked line itself, when nothing above
   the quote says so;
 - words typed under the signature;
-- a mail of ours that Outlook forwards, which looks like the quote of a reply;
+- a mail of ours that Outlook forwards, or the person pastes, which looks like the quote of a reply;
 - a stranger's mail that shows our exact name and no address;
 - a sentence that is, word for word, what a mail app writes above a quote of ours;
 - a marked quote of the person's own mail to somebody else, alone, in the form that does not say to
@@ -38,9 +38,9 @@ The whole mail is in the support mailbox.
 
 A quoted header may hold the ticket's reply address: its token, a secret, is taken out.
 
-Every step is linear in the input: only the first `_MARK_LINE_MAX` characters of a line are
-compared with a mark, a pattern repeats one class of characters or a bounded number of times,
-HTML is walked once with `str.find`, and both the text and the elements read are bounded.
+Every step is linear in the input: the start of a line, of a fixed length, is what is compared
+with a mark; a pattern repeats one class of characters or a bounded number of times; HTML is
+walked once with `str.find`; and both the text and the elements read are bounded.
 """
 
 import html
@@ -95,25 +95,26 @@ _ATTRIBUTION_ENDS: Final = (
     "a écrit:",
 )
 _ATTRIBUTION_LINES: Final = 5  # the most it is broken into
-# Yahoo's app for Android goes on, on the same line and after a few spaces, with the quoted mail.
+# Yahoo's app for Android goes on, on the same line and after three spaces, with the quoted mail.
+# (People type one after a colon, or two.)
 _ATTRIBUTION_AND_QUOTE: Final = re.compile(
     r"^([^\S\n]*(?:on|el|em|le) [^\n]{1,300}<[^\s<>@]{1,100}@[^\s<>@]{1,100}>"
-    r" (?:wrote|escribió|escreveu|a écrit ?):)[^\S\n]{2,}(?=\S)",
+    r" (?:wrote|escribió|escreveu|a écrit[^\S\n]?):)[^\S\n]{3,}(?=\S)",
     re.IGNORECASE | re.MULTILINE,
 )
-# Its author's address at the end, as only mail apps write it (people type "(a@b.c)"): "<a@b.c>",
-# "(<a@b.c>)" (Gmail in Spanish), "<a@b.c<mailto:a@b.c>>" (a link that Exchange writes as text) or
-# "<mailto:a@b.c>". The last bracket is lost when the line is broken before it: it is then taken
-# for a quote's mark. In "a@b.c<mailto:a@b.c>" an app made a link of what a person typed.
+_TIME: Final = re.compile(r"\d ?[:h] ?\d\d")
+# Its author's address at the end: "<a@b.c>", "(<a@b.c>)" (Gmail in Spanish), "<mailto:a@b.c>" or
+# "<a@b.c<mailto:a@b.c>>" (links that Exchange writes as text). The last bracket is lost when the
+# line is broken before it: it is then taken for a quote's mark.
 _IN_BRACKETS: Final = re.compile(
-    r"(?:< ?(?!mailto:)|(?<![^ (])<mailto:)[^\s<>()@]+@[^\s<>()@]+(?: ?<mailto:[^\s<>()]+>)?[ >)]*$"
+    r"< ?(?:mailto:)?[^\s<>()@]+@[^\s<>()@]+(?: ?<mailto:[^\s<>()]+>)?[ >)]*$"
 )
 # How its date ends: "2026", "10:00", "10:00 a. m.", "10:00:00 AM EST", "10:00:00 GMT-5",
 # "-0500 (EST)", "10 h 00 min 00 s HNE" (Eastern time in Quebec); and with a short name after it.
 _DATE: Final = r"(?:\d|(?<![a-zà-ÿ])[ap]\.? ?m\.?)(?: \(?[a-z]{1,4}t\)?| min \d\d s h[an][acepr])?"
 _DATE_END: Final = re.compile(rf"{_DATE}$")
 _DATE_AND_NAME_END: Final = re.compile(rf"{_DATE},?(?: [^\s\d]+){{1,4}}$")
-# What may stand around our name: quotation marks of any kind, and the comma after the date.
+# What may stand around our name: quotation marks, and the comma after the date.
 _AROUND_OUR_NAME: Final = "\"'“”«» ,"
 _ORIGINAL_MESSAGE: Final = ("original message", "mensaje original", "mensagem original")
 # The header of a quoted mail: "From: ..." then "Sent: ..." and "To: ..." or "Subject: ...".
@@ -160,12 +161,25 @@ _COLORS_ES_PT: Final = (
     "roj[ao]s?|azul(?:es)?|verdes?|amarill[ao]s?|naranja|morado|negritas?|negrilla|vermelh[ao]s?"
     "|amarel[ao]s?|laranja|roxo|negrito"
 )
+# "My answers are in your email", "I put my replies under each question".
+_ANSWERS: Final = (
+    "answers|answered|replies|replied|responses|my (?:answer|reply|response)"
+    "|respuestas|respond[oií]|contest[oeé]|respostas|réponses|répondu|réponds"
+)
+_INSIDE: Final = (
+    r"(?:in|en|no|dans)(?: (?:the|your|same|original|body of|el|su|tu|mismo|cuerpo del?"
+    r"|seu|mesmo|corpo do|votre|même)){1,4} (?:e-?mail|message|text|correo|mensaje|texto|mensagem)"
+    r"|(?:in|under|after|between|en|entre|despu[eé]s de|em|depois de|sous|après)"
+    r"(?: (?:the|your|each|every|las|sus|cada|as|suas|vos|chaque)){1,2}"
+    r" (?:question|pregunta|pergunta)s?"
+)
 _BELOW: Final = re.compile(
     r"\b(?:below|beneath|underneath|in[- ]?line|between the lines|capital letters|upper ?case"
     r"|abajo|debajo|a continuaci[oó]n|entre l[ií]neas|abaixo|embaixo|a seguir|entre as linhas"
     r"|may[uú]sculas?|mai[uú]sculas?|caixa alta|ci-dessous|majuscules?"
     r"|(?:inside|within) (?:the|your) (?:e-?mail|message)|dentro de(?:l| tu| su) (?:correo|mensaje)"
     r"|next to (?:each|every|the|your) questions?|al lado de cada pregunta"
+    rf"|(?:{_ANSWERS})\b[^.!?]{{0,30}} (?:{_INSIDE})"
     rf"|in (?:all |dark |light |bright |the colou?r )?(?:{_COLORS})|in colou?r"
     rf"|in an? (?:{_COLORS}) (?:font|ink|text)|(?:another|other|different) colou?r"
     rf"|(?:en|em|color|cor|letras?) (?:{_COLORS_ES_PT})|en (?:rouge|bleu|vert)"
@@ -394,22 +408,29 @@ def _opening(lines: list[str], index: int) -> _Opening | None:
 
 def _attribution(lines: list[str], index: int) -> _Opening | None:
     """ "On <date>, <author> wrote:", which a mail app breaks over a few lines when it is long. A
-    person writes sentences like it. This one is surely a mail app's when it has the author's
-    address in "<...>" right before the verb, or when a marked line comes next and it is on two
-    lines at most. Any other counts only when it shows an address: it may be a third person's."""
+    person writes sentences like it. This one is surely a mail app's when it shows the address as
+    only mail apps write it, and says the time or has a marked line next; or, with the marked line
+    alone, when it is on two lines at most. Any other counts only when it shows an address: it may
+    be a third person's."""
     said, length = _mark(lines[index]), 1
     if not _starts_attribution(said):
         return None
     while not said.endswith(_ATTRIBUTION_ENDS):
         under = "".join(lines[index + length : index + length + 1])
-        if length == _ATTRIBUTION_LINES or not under.strip() or _starts_attribution(_mark(under)):
+        if (
+            said.endswith(" @")  # `_mark`'s: a line longer than any mail app writes
+            or length == _ATTRIBUTION_LINES
+            or not under.strip()
+            or _starts_attribution(_mark(under))
+        ):
             return None  # a sentence ("On Monday 21 works for me."), maybe right above a whole one
         said, length = f"{said} {_mark(under)}", length + 1
     author = said.removesuffix(next(end for end in _ATTRIBUTION_ENDS if said.endswith(end)))
     author = author.rstrip(", ")
-    in_brackets = _IN_BRACKETS.search(author) is not None
+    _, named = _before_address(author)
     marked = _quoted_next(lines, index + length)
-    sure = in_brackets or (marked and length <= 2)
+    timed = _TIME.search(author) is not None
+    sure = (named and (timed or marked)) or (marked and length <= 2)
     if not sure and not _addresses(author):
         return None
     return _Opening(length, author, to=None, marked=marked, sure=sure)
@@ -454,13 +475,14 @@ def _field(fields: list[str], names: tuple[str, ...]) -> str | None:
 
 
 def _before_address(author: str) -> tuple[str, bool]:
-    """What `author` says before the address that it ends with; and whether that is "Name <a@b.c>",
-    as mail apps write it. An address alone may be one that a person typed, though it is a link:
-    "a@b.c <mailto:a@b.c>"."""
+    """What `author` says before the address that it ends with; and whether that is as only mail
+    apps write it: "Name <a@b.c>", or "a la(s) 10:00, Name (a@b.c)" (Gmail in Latin American
+    Spanish, which breaks a long line after the bracket). People type "a@b.c" or "(a@b.c)", and
+    their app may make it a link: "(a@b.c <a@b.c>)" in Gmail, "a@b.c<mailto:a@b.c>" in Outlook."""
     found = _IN_BRACKETS.search(author)
     words = author[: found.start() if found else None].rstrip(" (").split(" ")
     if "@" in words[-1]:
-        return " ".join(words[:-1]), False
+        return " ".join(words[:-1]).rstrip(" ("), "a la(s)" in author
     return " ".join(words), found is not None
 
 
