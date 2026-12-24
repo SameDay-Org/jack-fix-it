@@ -1,4 +1,4 @@
-import "@/i18n";
+import i18n from "@/i18n";
 
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react-native";
@@ -16,6 +16,7 @@ import {
   threadRows,
   type Pending,
   type Thread,
+  type ThreadMessage,
   type ThreadPage,
 } from "../thread";
 import { keepSent, keepUnread, readThread, useOlderPages } from "../threadApi";
@@ -251,8 +252,9 @@ describe("useReadMarker with another chat's mark", () => {
 describe("ThreadList without receipts", () => {
   const SENDING: Pending = { localId: "1-1", body: "On its way", at: NOW, state: "sending" };
 
-  function TeamList({ receipts }: { receipts?: boolean }) {
-    const rows = threadRows([message(2, "me"), message(1)], [SENDING]);
+  type TeamListProps = { receipts?: boolean; messages?: ThreadMessage[] };
+  function TeamList({ receipts, messages = [message(2, "me"), message(1)] }: TeamListProps) {
+    const rows = threadRows(messages, [SENDING]);
     const { listRef, toNewest: _toNewest, ...scroll } = useThreadScroll();
     const visible = useNewestVisible(1, rows, LIST_EDGE);
     return (
@@ -288,6 +290,29 @@ describe("ThreadList without receipts", () => {
 
     expect(within(mine()).getByTestId("chat-receipt", HIDDEN)).toBeTruthy();
     expect(mine().props.accessibilityLabel).toMatch(/: Message 2\. Sent$/);
+  });
+
+  // The note tells the writer their contact details were hidden: it has nothing to do with receipts.
+  it.each([
+    ["en", false, "We hid contact details. Keep the conversation in John Got It."],
+    ["en", true, "We hid contact details. Keep the conversation in John Got It."],
+    ["es", false, "Ocultamos datos de contacto. Mantén la conversación en John Got It."],
+    ["es", true, "Ocultamos datos de contacto. Mantén la conversación en John Got It."],
+  ])("my masked message says so, in %s, receipts %s", async (language, receipts, note) => {
+    await i18n.changeLanguage(language);
+    try {
+      const masked = { ...message(2, "me"), redacted: true };
+      await render(<TeamList receipts={receipts} messages={[masked, message(1)]} />);
+
+      expect(within(mine()).getByTestId("chat-redacted-note")).toHaveTextContent(note);
+      expect((mine().props.accessibilityLabel as string).endsWith(`. ${note}`)).toBe(true);
+      expect(screen.getAllByTestId("chat-redacted-note")).toHaveLength(1);
+      expect(within(mine()).queryAllByTestId("chat-receipt", HIDDEN)).toHaveLength(
+        receipts ? 1 : 0,
+      );
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("names the other side as the chat does, and starts with the chat's own line", async () => {

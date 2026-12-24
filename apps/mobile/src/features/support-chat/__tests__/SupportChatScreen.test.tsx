@@ -2,7 +2,7 @@ import openapi from "../../../../../../packages/shared/openapi.json";
 import i18n from "@/i18n";
 
 import { QueryClientProvider } from "@tanstack/react-query";
-import { router, Slot, useLocalSearchParams } from "expo-router";
+import { router, Slot, useLocalSearchParams, type Href } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { createElement } from "react";
 import { AccessibilityInfo, AppState, Text } from "react-native";
@@ -468,7 +468,7 @@ describe("closed", () => {
 
   it("Start a new conversation goes to the conversations, the form in view", async () => {
     const result = await open(LIST);
-    await act(async () => router.push(URL));
+    await act(async () => router.push(URL as Href));
     await fireEvent.press(await screen.findByTestId("support-chat-start-new"));
 
     expect(await screen.findByText("conversations 1")).toBeTruthy();
