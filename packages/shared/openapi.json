@@ -24202,6 +24202,17 @@
             ],
             "title": "Reviewed At"
           },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffProReviewer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who made the last decision, the one `reviewed_at` dates and `verification_status` tells (approved or rejected); null before any. Always sent; optional in the schema so clients built before it keep compiling."
+          },
           "user_id": {
             "type": "string",
             "format": "uuid",
@@ -24389,6 +24400,34 @@
           "counts"
         ],
         "title": "StaffProPage"
+      },
+      "StaffProReviewer": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The staff member's first name alone; null when they have none or it shows a contact detail."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "StaffProReviewer",
+        "description": "Who on the team decided on a pro (#727)."
       },
       "StaffProStatusCounts": {
         "properties": {

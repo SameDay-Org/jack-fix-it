@@ -252,7 +252,23 @@ class StaffProDecisionOut(BaseModel):
     reviewed_at: datetime | None
 
 
+class StaffProReviewer(BaseModel):
+    """Who on the team decided on a pro (#727)."""
+
+    id: uuid.UUID
+    name: str | None = Field(
+        description="The staff member's first name alone; null when they have none or it shows "
+        "a contact detail."
+    )
+
+
 class StaffProOut(StaffProDecisionOut):
+    reviewed_by: StaffProReviewer | None = Field(
+        default=None,
+        description="Who made the last decision, the one `reviewed_at` dates and "
+        "`verification_status` tells (approved or rejected); null before any. Always sent; "
+        "optional in the schema so clients built before it keep compiling.",
+    )
     user_id: uuid.UUID
     name: str | None = Field(description='First name and last initial ("María P.").')
     legal_name: str | None = Field(

@@ -8207,6 +8207,8 @@ export interface components {
             rejection_reason: string | null;
             /** Reviewed At */
             reviewed_at: string | null;
+            /** @description Who made the last decision, the one `reviewed_at` dates and `verification_status` tells (approved or rejected); null before any. Always sent; optional in the schema so clients built before it keep compiling. */
+            reviewed_by?: components["schemas"]["StaffProReviewer"] | null;
             /**
              * User Id
              * Format: uuid
@@ -8282,6 +8284,22 @@ export interface components {
              */
             next_cursor: string | null;
             counts: components["schemas"]["StaffProStatusCounts"];
+        };
+        /**
+         * StaffProReviewer
+         * @description Who on the team decided on a pro (#727).
+         */
+        StaffProReviewer: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Name
+             * @description The staff member's first name alone; null when they have none or it shows a contact detail.
+             */
+            name: string | null;
         };
         /**
          * StaffProStatusCounts
