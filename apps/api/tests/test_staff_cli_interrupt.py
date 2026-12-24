@@ -191,6 +191,7 @@ def test_load_settings_names_the_invalid_settings_and_never_a_value(
 
 
 REPAIR_SCRIPTS = [
+    "scripts.agent_permissions",
     "scripts.resolve_dispute_refund",
     "scripts.resolve_payment_intent",
     "scripts.resolve_payout_account",

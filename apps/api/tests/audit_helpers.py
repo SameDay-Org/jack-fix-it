@@ -2,6 +2,7 @@
 and the rows they write."""
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final
 
@@ -10,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
 from app.modules.audit.types import AuditValue
+from app.modules.staff.types import DEFAULT_AGENT_PERMISSIONS, Permission
 from app.modules.users.models import User
 from app.modules.users.types import UserRole, UserStatus
+from tests.staff_helpers import grant
 
 # The admin every staff-script test runs as. Its domain is checked absent from all output.
 OPERATOR_DOMAIN: Final = "@operator.example.invalid"
@@ -24,10 +27,14 @@ async def make_staff(
     email: str = OPERATOR_EMAIL,
     role: UserRole = UserRole.ADMIN,
     status: UserStatus = UserStatus.ACTIVE,
+    permissions: Collection[Permission] = DEFAULT_AGENT_PERMISSIONS,
 ) -> uuid.UUID:
-    """A committed account (an active admin by default)."""
+    """A committed account (an active admin by default). An agent holds `permissions`."""
     user = User(email=email, password_hash="x", role=role, status=status)
     session.add(user)
+    if role is UserRole.AGENT and permissions:
+        await session.flush()
+        await grant(session, user.id, permissions=permissions)
     await session.commit()
     return user.id
 

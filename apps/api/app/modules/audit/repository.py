@@ -1,12 +1,12 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
-from app.modules.audit.types import AuditAction, AuditMatch, AuditState
+from app.modules.audit.types import AuditAction, AuditEntityType, AuditMatch, AuditState
 
 
 class AuditRepository:
@@ -75,6 +75,23 @@ class AuditRepository:
                 AuditLog.action.in_([action.value for action in actions]),
             )
         )
+
+    async def entities_with(
+        self,
+        action: AuditAction,
+        entity_type: AuditEntityType,
+        entity_ids: Collection[uuid.UUID],
+    ) -> set[uuid.UUID]:
+        """The ids among `entity_ids` with at least one row of `action`: ids, never a row
+        (ix_audit_log_entity)."""
+        if not entity_ids:
+            return set()
+        statement = select(AuditLog.entity_id).where(
+            AuditLog.entity_type == entity_type.value,
+            AuditLog.entity_id.in_(entity_ids),
+            AuditLog.action == action.value,
+        )
+        return set((await self._session.scalars(statement.distinct())).all())
 
     async def add(
         self,
