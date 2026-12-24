@@ -836,8 +836,10 @@
         "body": "Inténtalo de nuevo en un momento."
       },
       "walletUnknown": {
-        "title": "No pudimos comprobar tus tarjetas guardadas",
-        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
+        "title": "No pudimos cargar tus tarjetas",
+        "body": "No se hizo ningún cargo. Inténtalo de nuevo.",
+        "bodyAfterPayment": "Inténtalo de nuevo.",
+        "retry": "Intentar de nuevo"
       },
       "cardUnavailable": {
         "title": "No pudimos abrir el formulario de la tarjeta",
