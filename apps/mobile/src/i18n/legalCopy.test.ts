@@ -194,3 +194,47 @@ describe("legal copy", () => {
     ]);
   });
 });
+
+/**
+ * A payment that did not start never says whether money was taken (#890): the app cannot know it.
+ * The quote may be paid at Stripe already and not booked yet: a late webhook after a restart, a
+ * new sign-in or a payment made on another phone.
+ */
+const SAYS_A_CHARGE: Record<"en" | "es", RegExp> = {
+  en: /charg|debit|\bmoney\b|\bpaid\b/iu,
+  es: /cargos?(?!\p{L})|cobr|debit|dinero|pagad[oa]/iu,
+};
+
+/** The notices of `payment.failure` with a word of a charge, as `key: text`. */
+function chargeClaims(language: "en" | "es", catalog: unknown): string[] {
+  return Object.entries(flatten(catalog))
+    .filter(
+      ([key, text]) => key.startsWith("payment.failure.") && SAYS_A_CHARGE[language].test(text),
+    )
+    .map(([key, text]) => `${key}: ${text}`);
+}
+
+describe("a payment that did not start", () => {
+  it.each(["en", "es"] as const)("%s says nothing of a charge, in any notice", (language) => {
+    const keys = Object.keys(flatten(CATALOGS[language]));
+    expect(keys.filter((key) => /^payment\.failure\.\w+\.body$/.test(key))).toHaveLength(12);
+    expect(chargeClaims(language, CATALOGS[language])).toEqual([]);
+  });
+
+  it.each([
+    ["en", "No charge was made. Please try again."],
+    ["en", "You weren't charged."],
+    ["en", "No money was taken."],
+    ["es", "No se hizo ningún cargo. Inténtalo de nuevo."],
+    ["es", "No se cobró nada."],
+    ["es", "No te cobramos."],
+  ] as const)("%s catches %s", (language, text) => {
+    const catalog = { payment: { failure: { generic: { body: text } } } };
+    expect(chargeClaims(language, catalog)).toEqual([`payment.failure.generic.body: ${text}`]);
+  });
+
+  it("the cards that could not be loaded are not a charge in Spanish", () => {
+    const title = "No pudimos cargar tus tarjetas";
+    expect(chargeClaims("es", { payment: { failure: { walletUnknown: { title } } } })).toEqual([]);
+  });
+});
