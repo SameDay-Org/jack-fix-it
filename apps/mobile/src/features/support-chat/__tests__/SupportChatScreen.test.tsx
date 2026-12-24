@@ -1,3 +1,4 @@
+import openapi from "../../../../../../packages/shared/openapi.json";
 import i18n from "@/i18n";
 
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ApiError, apiGet, apiPost, NetworkError, useSession } from "@/api";
 import { dismissToast, toastStore } from "@/components/ui/toast";
-import { chatConfig } from "@/features/chat/config";
+import { chatConfig, MESSAGE_MAX_LENGTH } from "@/features/chat/config";
 
 import { deferred } from "../../../api/__tests__/helpers";
 import { supportChatsQueryKey, type SupportChat } from "../api";
@@ -285,6 +286,22 @@ describe("open", () => {
     expect(reads()).toEqual([undefined, { after: `at-${HELLO.id}` }]);
   });
 
+  it("catching up over several pages: the last one says where it stands", async () => {
+    await openThread();
+    const [second, third] = [supportMessage(3), supportMessage(2)];
+    api.read = (query) =>
+      Promise.resolve(
+        query?.after === `at-${second.id}`
+          ? threadPage(CLOSED, [third])
+          : threadPage(OPEN, [second], { more_after: true }),
+      );
+    await nextPoll();
+
+    expect(await screen.findByTestId("support-chat-closed")).toBeTruthy();
+    expect(screen.getByText("Message 3")).toBeTruthy();
+    expect(screen.getByText("Message 2")).toBeTruthy();
+  });
+
   it("older messages come through the cursor, and the conversation stays open", async () => {
     await openThread([HELLO], { next_cursor: "older" });
     const first = supportMessage(50, { body: "The very first one" });
@@ -427,6 +444,20 @@ describe("closed", () => {
     expect(said()).toEqual(["The team closed this conversation"]);
   });
 
+  it("a message that did not go before the team closed it can no longer be tried again", async () => {
+    await openThread();
+    api.send = () => Promise.reject(new NetworkError(false));
+    await send("Are you there?");
+    expect(await screen.findByText(NOT_SENT)).toBeTruthy();
+
+    api.read = () => Promise.resolve(threadPage(CLOSED));
+    await nextPoll();
+    await screen.findByTestId("support-chat-closed");
+    expect(screen.getByTestId("chat-pending-status")).toHaveTextContent(/^Not sent$/);
+    await act(async () => fireEvent.press(screen.getByLabelText("You, not sent: Are you there?")));
+    expect(posts(MESSAGES)).toHaveLength(1);
+  });
+
   it("still marks the last message read", async () => {
     api.read = () => Promise.resolve(threadPage({ ...CLOSED, unread_count: 1 }, [LAST, HELLO]));
     await open();
@@ -523,6 +554,40 @@ describe("gone, loading and errors", () => {
     const result = await openThread();
     await fireEvent.press(screen.getByTestId("chat-back"));
     await waitFor(() => expect(result.getPathname()).toBe(LIST));
+  });
+});
+
+describe("privacy and the contract", () => {
+  it("every call is pinned to this session, and no cache key holds a subject or a message", async () => {
+    await openThread([HELLO], { next_cursor: "older" });
+    await act(async () => {
+      (screen.getByTestId("chat-list").props.onEndReached as (info: object) => void)({});
+    });
+    await see(HELLO);
+    await send("Private words");
+    await waitFor(() => expect(said()).toEqual(["Message sent"]));
+
+    const calls = [
+      ...jest.mocked(apiGet).mock.calls.map(([, options]) => options),
+      ...jest.mocked(apiPost).mock.calls.map(([, , options]) => options),
+    ];
+    expect(calls).toHaveLength(4);
+    for (const options of calls)
+      expect(options).toMatchObject({ auth: true, generation: 1, params: { chat_id: ID } });
+    const keys = JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map(({ queryKey }) => queryKey),
+    );
+    expect(keys).toContain(ID);
+    expect(keys).not.toMatch(/Payout|Private|Hello/);
+  });
+
+  it("the composer's limit is this chat's own in the contract", () => {
+    expect(MESSAGE_MAX_LENGTH).toBe(
+      openapi.components.schemas.SupportChatMessageIn.properties.body.maxLength,
+    );
   });
 });
 
