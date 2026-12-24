@@ -548,7 +548,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
       "the saved cards could not be listed",
       () => (api.wallet = () => Promise.reject(new ApiError(502, "stripe_error"))),
       "No pudimos cargar tus tarjetas",
-      "No se hizo ningún cargo. Inténtalo de nuevo.",
+      "Inténtalo de nuevo.",
       [],
     ],
     [
