@@ -113,6 +113,12 @@ const NOTICES: Record<PayFailure, Record<Language, [title: string, body: string]
 };
 /** The one button a notice may hold: the cards that could not be loaded are asked for again. */
 const RETRY: Record<Language, string> = { en: "Try again", es: "Intentar de nuevo" };
+/** What a notice draws: its title, its body and at most that button. */
+const noticeTexts = (language: Language, failure: PayFailure): string[] => [
+  ...NOTICES[failure][language],
+  ...(failure === "walletUnknown" ? [RETRY[language]] : []),
+];
+const unique = (texts: string[]) => [...new Set(texts)];
 
 /** What is said as one of Stripe's sheets opens, before it fails. */
 const OPENING = {
@@ -126,11 +132,71 @@ const OPENING = {
   },
 } as const;
 
-/** Any word of money taken, not taken, given back or free. */
-const CLAIM: Record<Language, RegExp> = {
-  en: /charg|debit|\bbill(ed|ing)?\b|\bmoney\b|\bpaid\b|refund|deduct|withdr|\btaken\b|\bfree\b|\bnothing\b|comes next|didn't go through|\bcosts?\b/iu,
-  es: /carg(?:o|os|ó|amos|aron|ado)(?!\p{L})|cobr|debit|dinero|pagad[oa]|pagaste|reembols|descont|gratis|\bnada\b|lo siguiente es el pago|no se complet|cuesta/iu,
+/**
+ * Every other text of the screen while a payment has not started, drawn or read by a screen
+ * reader: each one whole and written out, never read from the catalog. A text that is not here,
+ * or is here with words added, may speak of a charge, so it has to be read before it is listed.
+ */
+const SCREEN: Record<Language, readonly string[]> = {
+  en: [
+    "Back",
+    "Your quotes",
+    "Compare them and accept the one that fits.",
+    "María P., Verified by John Got It, $180.50, Starts Fri, Oct 30, 11:00 AM, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Quote accepted.",
+    "Dan K., Verified by John Got It, $250, Starts Fri, Oct 30, 11:00 AM, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Expires in 6 h",
+    "$180.50",
+    "$250",
+    "Accepted",
+    "Expires in 6 h",
+    "Starts Fri, Oct 30, 11:00 AM",
+    "About 2 h",
+    "María P.",
+    "Dan K.",
+    "★ 4.8 · 12 jobs · 8 years of experience",
+    "View profile",
+    "View María P.'s profile",
+    "View Dan K.'s profile",
+    "What's included",
+    "Replace the kitchen faucet and check the supply lines.",
+    "Quote accepted.",
+    "Total $180.50",
+    "Pay $180.50",
+    "Pay $180.50 for the quote from María P.",
+  ],
+  es: [
+    "Atrás",
+    "Tus presupuestos",
+    "Compáralos y acepta el que te convenga.",
+    "María P., Verificado por John Got It, 180,50 US$, Empieza el vie, 30 oct, 11:00, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Presupuesto aceptado.",
+    "Dan K., Verificado por John Got It, 250 US$, Empieza el vie, 30 oct, 11:00, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Vence en 6 h",
+    "180,50 US$",
+    "250 US$",
+    "Aceptado",
+    "Vence en 6 h",
+    "Empieza el vie, 30 oct, 11:00",
+    "Aprox. 2 h",
+    "María P.",
+    "Dan K.",
+    "★ 4,8 · 12 trabajos · 8 años de experiencia",
+    "Ver perfil",
+    "Ver el perfil de María P.",
+    "Ver el perfil de Dan K.",
+    "Qué incluye",
+    "Replace the kitchen faucet and check the supply lines.",
+    "Presupuesto aceptado.",
+    "Total 180,50 US$",
+    "Pagar 180,50 US$",
+    "Pagar 180,50 US$ por el presupuesto de María P.",
+  ],
 };
+
+/** A text as it reads: the spaces that only shape a line count as plain ones. */
+const plain = (text: string) => text.replace(/[\s\u2060]+/gu, " ").trim();
+/** The texts that are neither the screen's own, complete, nor this failure's notice. */
+function strangers(texts: string[], language: Language, failure: PayFailure): string[] {
+  const known = new Set([...SCREEN[language], ...noticeTexts(language, failure)]);
+  return unique(texts.map(plain)).filter((text) => text !== "" && !known.has(text));
+}
 
 const payWith = (cards: Wallet) => {
   api.wallet = () => Promise.resolve(cards);
@@ -199,7 +265,6 @@ function words(node: unknown): string[] {
   const spoken = [...SPOKEN_PROPS.map((name) => drawn.props?.[name]), value?.text];
   return [...spoken.filter((text) => typeof text === "string"), ...words(drawn.children)];
 }
-const unique = (texts: string[]) => [...new Set(texts)];
 
 const queued = () =>
   jest
@@ -246,32 +311,45 @@ describe("a payment that did not start, on the quote's screen (#908)", () => {
 
       // Drawn: its title, its body and at most Try again. Spoken: the same two, once.
       const [title, body] = NOTICES[why][lang];
-      const button = why === "walletUnknown" ? [RETRY[lang]] : [];
-      expect(unique(words(notice))).toEqual([title, body, ...button]);
+      expect(unique(words(notice))).toEqual(noticeTexts(lang, why));
       expect(queued()).toEqual([`${title}. ${body}`]);
       const { opens } = REACHED[why];
       expect(said()).toEqual(opens ? [expect.stringMatching(OPENING[opens][lang])] : []);
 
-      // Around it: no other text, label, toast or dialog speaks of money taken or not.
+      // Around it: the screen's own texts, whole, and no other text, label, toast or dialog.
       const around = [
         ...words(screen.toJSON()),
         toast()?.message ?? "",
         ...alert.mock.calls.flat(),
       ];
-      expect(unique(around.map(String)).filter((text) => CLAIM[lang].test(text))).toEqual([]);
+      expect(strangers(around.map(String), lang, why)).toEqual([]);
     },
   );
 
+  // The rule itself: a sentence about a charge is a stranger on its own, after a known message and
+  // before one, and so is a notice that belongs to another failure.
   it.each([
-    ["en", "Nothing was taken from your card."],
+    ["en", "No payment was made."],
     ["en", "You weren't charged."],
-    ["es", "No se cargó nada a tu tarjeta."],
+    ["en", "Nothing was taken from your card."],
+    ["es", "No se hizo ningún pago."],
     ["es", "No se cobró nada."],
+    ["es", "No se cargó nada a tu tarjeta."],
+    // What this screen said before #903: a payment to come, and one that did not go through.
     ["en", "Payment comes next."],
     ["es", "Lo siguiente es el pago."],
     ["en", "Your payment didn't go through"],
     ["es", "Tu pago no se completó"],
-  ] as const)("%s knows %s for a word of a charge", (language, text) => {
-    expect(text).toMatch(CLAIM[language]);
+  ] as const)("%s takes %s for a stranger wherever it stands", (language, claim) => {
+    const own = [...SCREEN[language], ...noticeTexts(language, "offline")];
+    expect(strangers(own, language, "offline")).toEqual([]);
+
+    expect(strangers([...own, claim], language, "offline")).toEqual([claim]);
+    for (const text of own) {
+      const added = [`${text} ${claim}`, `${claim} ${text}`];
+      expect(strangers(added, language, "offline")).toEqual(added);
+    }
+    const [other] = NOTICES.sheetFailed[language];
+    expect(strangers([other], language, "offline")).toEqual([other]);
   });
 });

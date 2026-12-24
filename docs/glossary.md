@@ -186,7 +186,9 @@ active at a time. Its states are under "Support chat states".
 agent in the panel, or when setting a new one for an agent (#856). Nothing is emailed: the admin
 hands it over. It signs the agent in for 7 days, and until the agent chooses their own password
 the account can do nothing else in the panel. The team list shows each account's password
-state: `temporary`, `temporary_expired` (set a new one) or `own`.
+state: `temporary`, `temporary_expired` (set a new one) or `own`. The agent's login has to be a
+real mailbox, theirs or the company's: once they have their own password, "forgot password"
+sends its code there, so whoever reads that mailbox can take the account.
 
 **Address book** (caderno de endereços): a customer's saved addresses, up to 4, each with a
 name ("Home", "Work"). Separate from the address a request stores.

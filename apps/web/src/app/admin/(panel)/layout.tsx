@@ -7,6 +7,7 @@ import {
   ListTodo,
   LogOut,
   Scale,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import { cookies } from "next/headers";
@@ -28,7 +29,7 @@ import { requireStaff, staffAuth } from "@/lib/session";
 import { logout } from "../logout/actions";
 import { Breadcrumbs } from "./breadcrumbs";
 import { LastUpdated } from "./last-updated";
-import { NAV_GROUPS, type SectionId } from "./nav";
+import { navFor, type SectionId } from "./nav";
 import { NavBadge } from "./nav-badge";
 import { LiveNavBadge } from "./nav-counts";
 import { NavLink } from "./nav-link";
@@ -47,6 +48,7 @@ const ICONS: Record<SectionId, LucideIcon> = {
   pros: BadgeCheck,
   support: LifeBuoy,
   disputes: Scale,
+  agents: Users,
   kpis: ChartLine,
 };
 
@@ -88,10 +90,13 @@ export default async function PanelLayout({ children }: { children: ReactNode })
       />
     ),
   };
-  const sections = NAV_GROUPS.flatMap((group) => group.sections).map((section) => ({
-    ...section,
-    label: t(`admin.nav.${section.id}`),
-  }));
+  const groups = navFor(user.role);
+  const sections = groups
+    .flatMap((group) => group.sections)
+    .map((section) => ({
+      ...section,
+      label: t(`admin.nav.${section.id}`),
+    }));
   const keysSwitch = {
     label: t("admin.shell.shortcuts.switch.label"),
     on: t("admin.shell.shortcuts.switch.on"),
@@ -131,7 +136,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
           <DrawerClose label={t("admin.shell.menu.close")} />
         </div>
         <nav aria-label={t("admin.nav.label")} className="flex flex-1 flex-col gap-4 px-3 py-4">
-          {NAV_GROUPS.map((group) => (
+          {groups.map((group) => (
             <div key={group.id} className="flex flex-col gap-1">
               <p
                 id={`panel-nav-${group.id}`}
@@ -140,12 +145,12 @@ export default async function PanelLayout({ children }: { children: ReactNode })
                 {t(`admin.shell.groups.${group.id}`)}
               </p>
               <ul aria-labelledby={`panel-nav-${group.id}`} className="flex flex-col gap-1">
-                {group.sections.map(({ id, key, ...place }) => {
+                {group.sections.map(({ id, key, href, exact, also }) => {
                   const Icon = ICONS[id];
                   return (
                     <li key={id}>
                       <NavLink
-                        place={place}
+                        place={{ href, exact, also }}
                         icon={<Icon aria-hidden className="size-5 shrink-0" />}
                         label={t(`admin.nav.${id}`)}
                         shortcut={key}

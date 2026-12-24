@@ -300,15 +300,15 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   288 px drawer over a scrim: a modal dialog that keeps the focus inside it, closes on Escape,
   on the scrim and on choosing a section, and gives the focus back to the button that opened it.
 - **Navigation** in three groups by what the section is for. **Work:** Home, Queue, Follow-ups.
-  **People:** Pros, Support, Disputes. **Insight:** KPIs. A record belongs to its section: a
-  request's card marks Queue.
+  **People:** Pros, Support, Disputes and, for an admin only, Agents. **Insight:** KPIs. A record
+  belongs to its section: a request's card marks Queue.
 - **The open section** has a lime tab on its edge, a raised row and white semibold text, and
   `aria-current="page"`.
 - **Badges** are live counts: an amber pill with the figure in ink, read to a screen reader as a
   sentence ("3 due today"); a dot on the rail. A badge with nothing to count renders nothing,
   not a zero. Follow-ups has its own on every page (the reader's, due today). Home, Queue,
   Pros, Support and Disputes get theirs from the [home board](#the-home-board) while it is
-  open, and lose it when it is left. KPIs has none.
+  open, and lose it when it is left. Agents and KPIs have none.
 - **Top bar** (56 px, stays at the top): the drawer's button below 1024 px, the breadcrumbs
   (the section, then the record when the page names one), the "updated" indicator when the page
   says when it read its data (from 640 px), the keyboard button that opens the list of shortcuts, and the
@@ -344,6 +344,7 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
 | `g` then `p`       | Pros                  |
 | `g` then `s`       | Support               |
 | `g` then `d`       | Disputes              |
+| `g` then `a`       | Agents (an admin)     |
 | `g` then `k`       | KPIs                  |
 | `?`                | The list of shortcuts |
 | `Esc`              | Closes what is on top |
@@ -579,6 +580,9 @@ loading view share), and its bar is `WorkBar` (`components/panel/work-bar.tsx`).
   the top, so going up the list never lands under them (WCAG 2.4.11): the page's scroll padding
   is the top bar's height, and the toolbar measures itself and gives its height to the rows'
   scroll margin (`--work-bar`, zero while it scrolls away).
+- **Where a record has no page of its own** (the team, #857), the row is no link. It ends in one
+  button, still one Tab stop per record, that opens under the row what can be done; each step
+  there says what it does and asks again, and Escape gives the focus back to the button.
 - **Long values wrap** (`wrap`): a name of 80 characters makes its row taller, never wider.
 - **Nothing to show** is an `EmptyState` with the action that helps (clear the filters, back
   to the start); **nothing read** is an `ErrorState` with a retry, and the tabs and the
