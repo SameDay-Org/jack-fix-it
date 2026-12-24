@@ -13,10 +13,10 @@ import type { PasswordFieldText } from "./text";
 
 /**
  * The temporary password an admin types or generates (#857). What is in it lives in the input and
- * nowhere else: React would write a controlled value into the markup. Hidden until its button
- * shows it, and again while it is being sent: a browser may keep what a readable field held as a
- * suggestion for the next person. It stays out of the spell checker (some send what they check
- * away) and of Edge's own eye, which would be a second one.
+ * nowhere else: React would write a controlled value into the markup. Hidden until its button,
+ * Generate or a refused copy shows it, and again while it is being sent: a browser may keep what a
+ * readable field held as a suggestion for the next person. It stays out of the spell checker (some
+ * send what they check away) and of Edge's own eye, which would be a second one.
  *
  * Its form has to say `autoComplete="off"`: shown, it is a text field, and a browser writes those
  * in clear to a file of its profile, to restore the tab with.
@@ -43,7 +43,7 @@ export function PasswordField({
   const { said, replaced, copy } = useCopy(text, () => {
     const field = input.current;
     if (!field || field.readOnly) return; // it stays hidden while it is being sent
-    flushSync(() => setVisible(true)); // nothing can be copied from a hidden field
+    flushSync(() => setVisible(true)); // shown first: nothing can be copied from a hidden field
     field.focus(); // not every browser does it with the selection
     field.select();
   });

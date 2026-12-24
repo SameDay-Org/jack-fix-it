@@ -210,7 +210,8 @@ export function useCopy(text: { copied: string; copyFailed: string }, select: ()
     if (!copied && document.activeElement === at) select();
     say(copied ? text.copied : text.copyFailed, number);
   };
-  // "Copied." of an older copy is no longer so: another password has taken its place.
+  // What was said of an older copy goes: until the newest one is answered, nobody knows which
+  // password the clipboard has.
   const now = said.copy === 0 || said.copy === last ? said : { ...said, words: "" };
   return { said: now, replaced, copy };
 }

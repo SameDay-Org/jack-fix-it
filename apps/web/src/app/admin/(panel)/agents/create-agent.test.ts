@@ -25,6 +25,7 @@ import {
   KEYS,
   ok,
   press,
+  pressInSafari,
   refusedWith,
   slowClipboard,
   submissions,
@@ -256,7 +257,10 @@ describe("sending it", () => {
     expect(field("temporary_password").value).toBe(TYPED);
     expect(create).toHaveBeenCalledTimes(1);
     expect(Object.fromEntries(create.mock.calls[0]![0])).toEqual({ ...NEW, locale: "en" });
+    // A password manager can write in a locked field too: what was sent is what is handed over.
+    field("temporary_password").value = "another one";
     await answer(ok({ login: LOGIN }));
+    expect(find(host, "code").textContent).toBe(TYPED);
   });
 
   it("the language that shows is the one that was sent, and another can be chosen after a refusal", async () => {
@@ -303,6 +307,8 @@ describe("sending it", () => {
     const answer = held(create);
     await act(async () => find<HTMLFormElement>(host, "form").requestSubmit());
     expect(document.activeElement).toBe(field("email"));
+    // A browser takes it from a field that is disabled; jsdom does not.
+    expect(FIELDS.filter((name) => field(name).disabled)).toEqual([]);
     await answer(refusedWith("unavailable"));
     expect(document.activeElement).toBe(field("email"));
   });
@@ -335,10 +341,13 @@ describe("sending it", () => {
 
   it("a copy that is refused while the agent is being created shows nothing, then or later", async () => {
     await fill();
-    clipboard().mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    const slow = slowClipboard();
+    // Asked for before the form is sent. In Safari neither button takes the focus.
+    await pressInSafari(buttonIn(host, "password.copy"));
     const answer = held(create);
-    await press(submit());
-    await press(buttonIn(host, "password.copy"));
+    await pressInSafari(submit());
+    await slow.refuses();
+    expect(document.activeElement).toBe(document.body);
     expect(field("temporary_password").type).toBe("password");
     await answer(refusedWith("email_taken"));
     expect(field("temporary_password").type).toBe("password");

@@ -109,6 +109,9 @@ describe("the temporary password's field (#857)", () => {
     // Copying is no reason to show it.
     expect(input().type).toBe("password");
 
+    // Nor is it still said of what is there now.
+    await type(input(), "another one");
+    expect(said()).toBe("");
     await type(input(), "");
     expect(copy().getAttribute("aria-disabled")).toBe("true");
   });
@@ -150,6 +153,7 @@ describe("the temporary password's field (#857)", () => {
       expect(button.getAttribute("aria-disabled")).toBe("true");
       await press(button);
     }
+    expect(said()).toBe("");
     clipboard().mockRejectedValue(new DOMException("no", "NotAllowedError"));
     await press(copy());
     expect([input().type, input().value, said()]).toEqual([
@@ -237,11 +241,45 @@ describe("a copy that takes its time (#889)", () => {
     expect(said()).toBe("");
   });
 
-  it("shows it and selects it for someone who waits on the button, however late", async () => {
+  it.each([
+    ["on the button", press],
+    ["with the focus nowhere, as Safari leaves it", pressInSafari],
+  ])("shows it and selects it for someone who waits %s, however late", async (_, pressed) => {
+    await type(input(), TYPED);
+    const slow = slowClipboard();
+    await pressed(copy());
+    const reached: string[] = [];
+    for (const event of ["focus", "select"]) {
+      input().addEventListener(event, () => reached.push(input().type), { once: true });
+    }
+    await slow.refuses();
+    expect(now()).toEqual(["text", TYPED, 0, TYPED.length, "password.copyFailed", input()]);
+    // It shows first: nothing can be copied from a hidden field.
+    expect(reached).toEqual(["text", "text"]);
+  });
+
+  it("leaves someone who has clicked on some text of the page there", async () => {
     await type(input(), TYPED);
     const slow = slowClipboard();
     await press(copy());
+    copy().blur();
     await slow.refuses();
+    expect([input().type, said()]).toEqual(["password", "password.copyFailed"]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("goes by what the field is when the answer comes, not by what it was at the press", async () => {
+    await type(input(), TYPED);
+    const slow = slowClipboard();
+    await press(copy());
+    await render({ pending: true });
+    await slow.refuses(0);
+    expect([input().type, document.activeElement]).toEqual(["password", copy()]);
+
+    await press(copy());
+    await render();
+    expect(input().type).toBe("password");
+    await slow.refuses(1);
     expect(now()).toEqual(["text", TYPED, 0, TYPED.length, "password.copyFailed", input()]);
   });
 

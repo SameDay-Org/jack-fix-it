@@ -238,11 +238,12 @@ describe("what an admin may do", () => {
     await press(submit());
 
     expect(submit().textContent).toBe("saving");
-    expect(submit().getAttribute("aria-disabled")).toBe("true");
     expect(submit().disabled).toBe(false);
-    expect(manage().getAttribute("aria-disabled")).toBe("true");
     expect(reason().readOnly).toBe(true);
-    for (const pressed of [submit(), buttonIn(host, "cancel"), manage()]) await press(pressed);
+    for (const button of [submit(), buttonIn(host, "cancel"), manage()]) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await press(button);
+    }
     await escape(reason());
     expect(opened()).not.toBeNull();
     expect(actions.deactivate).toHaveBeenCalledTimes(1);
@@ -317,7 +318,10 @@ describe("a new temporary password", () => {
     const [agentId, form] = actions.setPassword.mock.calls[0]!;
     expect(agentId).toBe(PERSON.id);
     expect([...form]).toEqual([["temporary_password", TYPED]]);
+    // A password manager can write in a locked field too: what was sent is what is handed over.
+    password().value = "another one";
     await answer(ok(true));
+    expect(find(host, "code").textContent).toBe(TYPED);
   });
 
   it("is then on screen once, to hand over with the login, and only Done takes it away", async () => {
@@ -420,10 +424,13 @@ describe("a new temporary password", () => {
       [...opened()!.querySelectorAll('[role="status"]')].map((line) => line.textContent);
     expect(lines()).toEqual(["", "password.copied"]);
 
-    writeText.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
-    await press(buttonIn(host, "handover.copy"));
-    expect(lines()).toEqual(["", "password.copyFailed"]);
-    expect(getSelection()?.toString()).toBe(TYPED);
+    writeText.mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    for (const pressed of [press, pressInSafari]) {
+      getSelection()?.removeAllRanges();
+      await pressed(buttonIn(host, "handover.copy"));
+      expect(lines()).toEqual(["", "password.copyFailed"]);
+      expect(getSelection()?.toString()).toBe(TYPED);
+    }
   });
 
   it.each<[AgentError, number | null, string, boolean]>([
@@ -585,6 +592,24 @@ describe("two rows at once", () => {
       await press(buttonIn(first, "password.generate"));
       await press(copy(second));
       expect(line(first)).toBe("password.generated");
+    });
+
+    it("anything else that is done in one leaves the copy of the other alone", async () => {
+      const slow = slowClipboard();
+      await press(copy(first));
+      await type(password(second), "another one");
+      await slow.copies(0);
+      expect(line(first)).toBe("password.copied");
+      await press(buttonIn(second, "password.generate"));
+      expect(line(first)).toBe("password.copied");
+
+      // One that was closed and opened again counts as before.
+      await press(buttonIn(second, "cancel"));
+      await open("setPassword", second);
+      expect(line(first)).toBe("password.copied");
+      await type(password(second), "for Beto");
+      await press(copy(second));
+      expect(line(first)).toBe("");
     });
 
     it("an older copy that is refused shows and selects nothing, in Safari either", async () => {
