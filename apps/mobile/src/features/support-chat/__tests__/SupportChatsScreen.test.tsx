@@ -1,7 +1,9 @@
 import "@/i18n";
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
+import { router } from "expo-router";
 import {
+  FlatList,
   Keyboard,
   Platform,
   RefreshControl,
@@ -11,11 +13,11 @@ import {
   type RefreshControlProps,
 } from "react-native";
 
-import { ApiError, apiGet, NetworkError, useSession } from "@/api";
+import { ApiError, apiGet, apiPost, NetworkError, useSession } from "@/api";
 import { dismissToast, toastStore } from "@/components/ui/toast";
 
 import { deferred } from "../../../api/__tests__/helpers";
-import type { SupportChatPage } from "../api";
+import { supportChatsQueryKey, unreadTotal, type SupportChat, type SupportChatPage } from "../api";
 import { SupportChatsScreen } from "../SupportChatsScreen";
 import {
   chat,
@@ -23,6 +25,7 @@ import {
   chatId,
   chatsPage,
   freezeClock,
+  isFocused,
   METRICS,
   navigation,
   newQueryClient,
@@ -416,4 +419,148 @@ describe("SupportChatsScreen: the keyboard", () => {
       expect(METRICS.insets.top + AREA_HEIGHT - paddingBottom).toBe(KEYBOARD_TOP);
     },
   );
+});
+
+describe("SupportChatsScreen: into a conversation (#741)", () => {
+  const push = () => jest.mocked(router.push);
+  const to = (n: number) => ({ pathname: "/support/chats/[id]", params: { id: chatId(n) } });
+  const started = { ...WAITING, id: chatId(7) };
+
+  beforeEach(() => {
+    push().mockClear();
+    isFocused.mockReturnValue(true);
+    jest.mocked(apiPost).mockReset();
+  });
+
+  it("a tap on the one going, or on a past one, opens it over the list", async () => {
+    answers.set(undefined, chatsPage([OPEN, chat(1)]));
+    await renderWithQuery(<SupportChatsScreen />);
+    // A button to assistive technology, with the row's one line.
+    const going = await screen.findByRole("button", {
+      name: "Payout question, Open, Today, 2 unread messages",
+    });
+    await fireEvent.press(going);
+    expect(push().mock.calls).toEqual([[to(0)]]);
+
+    // The router is idle again once the first one is up.
+    await act(async () => navigation.setNavigating(true));
+    await act(async () => navigation.setNavigating(false));
+    await fireEvent.press(screen.getByRole("button", { name: "Question 1, Closed, Yesterday" }));
+    expect(push().mock.calls).toEqual([[to(0)], [to(1)]]);
+  });
+
+  it("two taps in a row open one screen", async () => {
+    await renderWithQuery(<SupportChatsScreen />);
+    const past = await screen.findByTestId(row(1));
+    await fireEvent.press(past);
+    await fireEvent.press(past);
+    expect(push()).toHaveBeenCalledTimes(1);
+  });
+
+  it("a conversation that starts opens on its waiting screen", async () => {
+    answers.set(undefined, chatsPage([]));
+    jest.mocked(apiPost).mockResolvedValue(started as never);
+    await renderWithQuery(<SupportChatsScreen />);
+    await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+    await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+    await waitFor(() => expect(push().mock.calls).toEqual([[to(7)]]));
+  });
+
+  it.each(["the next page", "a pull"])(
+    "%s asked before the start lands after it: the started one stays, and no form comes back",
+    async (kind) => {
+      answers.set(undefined, chatsPage([chat(1)], "2"));
+      const post = deferred<SupportChat>();
+      jest.mocked(apiPost).mockImplementation((() => post.promise) as unknown as typeof apiPost);
+      await renderWithQuery(<SupportChatsScreen />);
+      await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+      const slow = deferred<SupportChatPage>();
+      mockApiGet.mockImplementation((() => slow.promise) as unknown as typeof apiGet);
+      await act(async () => (kind === "a pull" ? pullToRefresh() : void nearEnd()));
+      await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+      await act(async () => post.resolve(started));
+      expect(await screen.findByTestId(row(7))).toBeTruthy();
+
+      await act(async () => slow.resolve(chatsPage([chat(kind === "a pull" ? 1 : 2)])));
+      await act(async () => jest.advanceTimersByTime(400));
+      expect(screen.getByTestId(row(7))).toBeTruthy();
+      expect(screen.queryByTestId("support-chat-start")).toBeNull();
+      expect(toast()).toBeNull();
+    },
+  );
+
+  it.each([
+    ["open", "Payout question, Open, Today, 2 unread messages"],
+    ["closed", "Payout question, Closed, Today, 2 unread messages"],
+  ] as const)(
+    "the start answers after the list told that it is %s: the list's word stays",
+    async (status, label) => {
+      const post = deferred<SupportChat>();
+      jest.mocked(apiPost).mockImplementation((() => post.promise) as unknown as typeof apiPost);
+      const client = newQueryClient();
+      await renderWithQuery(<SupportChatsScreen />, client);
+      await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+      await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+      answers.set(undefined, chatsPage([{ ...OPEN, id: chatId(7), status }, chat(1)]));
+      await act(async () => pullToRefresh());
+      expect(await screen.findByLabelText(label)).toBeTruthy();
+
+      await act(async () => post.resolve(started));
+      await waitFor(() => expect(push().mock.calls).toEqual([[to(7)]]));
+      expect(screen.getByLabelText(label)).toBeTruthy();
+      expect(rowIds()).toEqual([row(7), row(1)]);
+      expect(unreadTotal(client.getQueryData(supportChatsQueryKey(1)))).toBe(2);
+    },
+  );
+
+  it("one already going, started elsewhere (409): that one opens", async () => {
+    answers.set(undefined, chatsPage([]));
+    jest.mocked(apiPost).mockImplementation((async () => {
+      // The list read after the refusal holds it.
+      answers.set(undefined, chatsPage([OPEN]));
+      throw new ApiError(409, "support_chat_active");
+    }) as unknown as typeof apiPost);
+    await renderWithQuery(<SupportChatsScreen />);
+    await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+    await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+    await waitFor(() => expect(push().mock.calls).toEqual([[to(0)]]));
+  });
+
+  it("a start that fails opens nothing", async () => {
+    answers.set(undefined, chatsPage([]));
+    jest.mocked(apiPost).mockRejectedValue(new ApiError(429, "rate_limited"));
+    await renderWithQuery(<SupportChatsScreen />);
+    await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+    await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+    await waitFor(() => expect(toast()).not.toBeNull());
+    expect(push()).not.toHaveBeenCalled();
+  });
+
+  it("not when the pro has left the list meanwhile", async () => {
+    answers.set(undefined, chatsPage([]));
+    const answer = deferred<unknown>();
+    jest.mocked(apiPost).mockReturnValue(answer.promise as never);
+    await renderWithQuery(<SupportChatsScreen />);
+    await fireEvent.changeText(await screen.findByTestId("support-chat-subject"), "Payouts");
+    await fireEvent.press(screen.getByTestId("support-chat-start-action"));
+    isFocused.mockReturnValue(false);
+    await act(async () => answer.resolve(started));
+    // It is in the list all the same.
+    expect(await screen.findByTestId(row(7))).toBeTruthy();
+    expect(push()).not.toHaveBeenCalled();
+  });
+
+  it("asked for the form (`start`): the list goes up to it, once", async () => {
+    const scrollToOffset = jest
+      .spyOn(FlatList.prototype, "scrollToOffset")
+      .mockImplementation(() => undefined);
+    navigation.setParams({ start: "1" });
+    const cleared = jest.spyOn(navigation, "setParams");
+    await renderWithQuery(<SupportChatsScreen />);
+    await screen.findByTestId("support-chat-start");
+    expect(scrollToOffset.mock.calls).toEqual([[{ offset: 0, animated: false }]]);
+    expect(cleared.mock.calls).toEqual([[{ start: undefined }]]);
+    scrollToOffset.mockRestore();
+    cleared.mockRestore();
+  });
 });

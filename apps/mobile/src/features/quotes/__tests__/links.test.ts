@@ -58,6 +58,38 @@ describe("redirectSystemPath", () => {
     expect(redirect(profile(REQUEST_ID, QUOTE_ID.replaceAll("-", "%2D")))).toBe(COMPARE);
   });
 
+  it("sends a live chat link that reaches the running app to the conversations (#741)", () => {
+    const LIST = `/support/chats?chat=${QUOTE_ID}`;
+    const LINK = `/support/chats/${QUOTE_ID}`;
+    expect(redirect(LINK)).toBe(LIST);
+    expect(redirect(`${LINK}/`)).toBe(LIST);
+    expect(redirect(`${LINK}?chat=${OTHER_ID}#top`)).toBe(LIST);
+    expect(redirect(`jackfixit:/${LINK}`)).toBe(`jackfixit:/${LIST}`);
+    expect(redirect(`exp://192.168.1.20:8081/--${LINK}`)).toBe(`exp://192.168.1.20:8081/--${LIST}`);
+    expect(redirect(`/support/chats/${QUOTE_ID.replaceAll("-", "%2D")}`)).toBe(LIST);
+    // The initial URL has its anchor: it passes through.
+    expect(redirectSystemPath({ path: LINK, initial: true })).toBe(LINK);
+  });
+
+  it.each([
+    "/support/chats",
+    "/support/chats/",
+    "/support/chats/123",
+    "/support/chats/6F1C2A40-0000-4000-8000-000000000001",
+    `/support/chats/${QUOTE_ID}&chat=${OTHER_ID}`,
+    `/support/chats/${QUOTE_ID}%26chat%3D..`,
+    `/support/chats/${QUOTE_ID}%2F..`,
+    "/support/chats/%2E%2E",
+    "/support/chats/%E0%A4%A",
+    `/support/chats/${QUOTE_ID}/extra`,
+    `/support/chats/${QUOTE_ID}//`,
+    `/support/tickets/${QUOTE_ID}`,
+    `/help/chats/${QUOTE_ID}`,
+    `https://support/chats/${QUOTE_ID}`,
+  ])("leaves what is not a conversation's link as it came: %s", (path) => {
+    expect(redirect(path)).toBe(path);
+  });
+
   it("leaves the initial URL as it came, hostile or not", () => {
     expect(redirectSystemPath({ path: PROFILE, initial: true })).toBe(PROFILE);
     const forged = `jackfixit:/${profile(REQUEST_ID, `${QUOTE_ID}%26profile%3D..`)}`;

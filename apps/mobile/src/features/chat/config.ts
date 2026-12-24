@@ -1,4 +1,4 @@
-/** How the job chat keeps itself fresh, read once at startup. */
+/** How a chat (a job's, or the pro's live chat, #741) keeps itself fresh, read once at startup. */
 export type ChatConfig = {
   /** How often an open chat asks for the newest messages (no live updates yet, #73). */
   readonly pollMs: number;
