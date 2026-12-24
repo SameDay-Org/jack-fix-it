@@ -1,4 +1,4 @@
-import type { paths } from "@jack/shared";
+import type { components, paths } from "@jack/shared";
 
 /** API paths that accept GET. */
 type GetPath = {
@@ -18,6 +18,10 @@ export class ApiError extends Error {
     readonly code: string | undefined,
     /** The refusal's Retry-After in whole seconds (a 429's), null when it gave no usable one. */
     readonly retryAfterSeconds: number | null = null,
+    /** The shortest password the server takes, when a 422 says one was shorter (#856). */
+    readonly minLength: number | null = null,
+    /** The longest one, when a 422 says a password was longer. */
+    readonly maxLength: number | null = null,
   ) {
     super(`API request failed with status ${status}${code ? ` (${code})` : ""}`);
     this.name = "ApiError";
@@ -95,13 +99,36 @@ function fetchInit(init: (RequestInit & UrlParts) | undefined): RequestInit {
   return rest;
 }
 
-async function readErrorCode(response: Response): Promise<string | undefined> {
+/** The error contract's body; only a 422 on a password's length carries the limit (#856). */
+type ErrorBody = {
+  error?: Partial<components["schemas"]["PasswordLengthErrorResponse"]["error"]>;
+};
+
+/** A length as the API sends one (a whole number, 1 or more); anything else is none. */
+function lengthLimit(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/** A refusal's code; anything but text is none, and never what stops the refusal being read. */
+function errorCode(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/** What a refused call throws: the status, the code and what else the API said to go by. */
+async function refusal(response: Response): Promise<ApiError> {
+  let error: ErrorBody["error"];
   try {
-    const body = (await response.json()) as { error?: { code?: string } };
-    return body.error?.code;
+    error = ((await response.json()) as ErrorBody).error;
   } catch {
-    return undefined;
+    // No JSON to read: the status alone says it.
   }
+  return new ApiError(
+    response.status,
+    errorCode(error?.code),
+    retryAfterSeconds(response),
+    lengthLimit(error?.min_length),
+    lengthLimit(error?.max_length),
+  );
 }
 
 /**
@@ -121,9 +148,7 @@ export async function apiGet<P extends GetPath>(
     headers,
     signal: AbortSignal.timeout(apiTimeoutMs()),
   });
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorCode(response), retryAfterSeconds(response));
-  }
+  if (!response.ok) throw await refusal(response);
   return (await response.json()) as GetResponse<P>;
 }
 
@@ -132,12 +157,13 @@ type PostPath = {
   [P in keyof paths]: paths[P] extends { post: object } ? P : never;
 }[keyof paths];
 
-/** The JSON request body of a POST path, from the OpenAPI schema; undefined when it takes none. */
-type PostBody<P extends PostPath> = paths[P] extends {
-  post: { requestBody: { content: { "application/json": infer Body } } };
-}
+/** The JSON of a request body: undefined when there is none, and also when it may be left out. */
+type JsonBody<RequestBody> = RequestBody extends { content: { "application/json": infer Body } }
   ? Body
   : undefined;
+
+/** The JSON request body of a POST path, from the OpenAPI schema. */
+type PostBody<P extends PostPath> = JsonBody<paths[P]["post"]["requestBody"]>;
 
 /** The JSON body of a POST path's 200 or 201 response; undefined for one without a body. */
 type PostResponse<P extends PostPath> = paths[P] extends {
@@ -170,9 +196,7 @@ export async function apiPost<P extends PostPath>(
     cache: "no-store",
     signal: AbortSignal.timeout(apiTimeoutMs()), // body read included, as in apiGet
   });
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorCode(response), retryAfterSeconds(response));
-  }
+  if (!response.ok) throw await refusal(response);
   // A 204, or a 202 that only says "accepted" (POST /v1/waitlist), has no body to read.
   const text = await response.text();
   if (text === "") return undefined as PostResponse<P>;
@@ -215,8 +239,47 @@ export async function apiPatch<P extends PatchPath>(
     cache: "no-store",
     signal: AbortSignal.timeout(apiTimeoutMs()), // body read included, as in apiGet
   });
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorCode(response), retryAfterSeconds(response));
-  }
+  if (!response.ok) throw await refusal(response);
   return (await response.json()) as PatchResponse<P>;
+}
+
+/** API paths that accept PUT. */
+type PutPath = {
+  [P in keyof paths]: paths[P] extends { put: object } ? P : never;
+}[keyof paths];
+
+/** The JSON request body of a PUT path, from the OpenAPI schema. */
+type PutBody<P extends PutPath> = paths[P] extends {
+  put: { requestBody: { content: { "application/json": infer Body } } };
+}
+  ? Body
+  : never;
+
+/** The JSON body of a PUT path's 200 response; undefined for one without a body. */
+type PutResponse<P extends PutPath> = paths[P] extends {
+  put: { responses: { 200: { content: { "application/json": infer Body } } } };
+}
+  ? Body
+  : undefined;
+
+/** Server-side PUT of a JSON body against the API. Throws ApiError on non-2xx. */
+export async function apiPut<P extends PutPath>(
+  path: P,
+  body: PutBody<P>,
+  init?: ApiInit<paths[P]["put"]>,
+): Promise<PutResponse<P>> {
+  const headers = new Headers(init?.headers);
+  headers.set("Accept", "application/json");
+  headers.set("Content-Type", "application/json");
+  const response = await fetch(apiUrl(path, init), {
+    ...fetchInit(init),
+    method: "PUT",
+    headers,
+    body: JSON.stringify(body),
+    cache: "no-store",
+    signal: AbortSignal.timeout(apiTimeoutMs()), // body read included, as in apiGet
+  });
+  if (!response.ok) throw await refusal(response);
+  const text = await response.text(); // a 204 has none
+  return (text === "" ? undefined : JSON.parse(text)) as PutResponse<P>;
 }

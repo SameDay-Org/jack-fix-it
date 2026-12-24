@@ -97,11 +97,26 @@ class PasswordLengthError(AppError):
         )
 
 
+class InvalidPasswordTextError(AppError):
+    """A new password with no UTF-8 form, which the hasher cannot encode: JSON can carry a
+    lone surrogate, half of an emoji's code (#882)."""
+
+    status_code = 422
+    code = "validation_error"
+    message = "The request is invalid."
+
+
 def check_new_password_length(password: str, min_length: int) -> None:
     """The registration's length rule, for a new password on the routes of #856:
     `min_length` (the setting, read by the caller) to PASSWORD_MAX_LENGTH characters.
     Checked by the service, not the schema, so that the refusal can name the limit; it
-    runs before the password is hashed or compared with anything."""
+    runs before the password is hashed or compared with anything. Text with no UTF-8 form is
+    refused before its length is looked at, with the plain 422, as a schema that checks a
+    length refuses it."""
+    try:
+        password.encode()
+    except UnicodeEncodeError:
+        raise InvalidPasswordTextError from None
     if len(password) < min_length:
         raise PasswordLengthError(min_length=min_length)
     if len(password) > PASSWORD_MAX_LENGTH:

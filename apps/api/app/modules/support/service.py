@@ -83,7 +83,13 @@ from app.modules.support.models import (
 from app.modules.support.models import TicketStatus as TicketStatus
 from app.modules.support.models import TicketTopic as TicketTopic
 from app.modules.support.replies import ReplyConfig, SupportReplyService
-from app.modules.support.repository import Before, JobRequest, SupportTicketRepository
+from app.modules.support.repository import (
+    Before,
+    InboundStats,
+    JobRequest,
+    SupportInboundRepository,
+    SupportTicketRepository,
+)
 from app.modules.support.repository import OpenTicket as OpenTicket
 from app.modules.support.repository import TicketSubject as TicketSubject
 from app.modules.support.schemas import (
@@ -93,6 +99,7 @@ from app.modules.support.schemas import (
     StaffSupportTicketItem,
     StaffSupportTicketOut,
     StaffSupportTicketPage,
+    SupportInboundMessageOut,
     SupportTicketCreatedOut,
     SupportTicketIn,
 )
@@ -125,6 +132,8 @@ class SupportConfig:
         )
 
 
+# The ticket's email answers the detail lists, oldest first: the newest of them (#878).
+DETAIL_INBOUND_MAX: Final = 100
 # The windows of the public form's confirmation caps (SUPPORT_PUBLIC_CONFIRMATION_HOURLY_CAP and
 # _DAILY_CAP).
 CONFIRMATION_HOUR_SECONDS: Final = 3_600
@@ -197,6 +206,7 @@ class SupportTicketService:
         self._config = config
         self._tickets = SupportTicketRepository(session)
         self._replies = SupportReplyService(session, config.replies)
+        self._inbound = SupportInboundRepository(session)
         self._jobs = JobPartiesReader(session, ProService(session))
         self._users = UserService(session)
         self._audit = AuditService(session)
@@ -378,10 +388,21 @@ class SupportTicketService:
         page, more = rows[:size], len(rows) > size
         names = await self._users.first_names(_writers(page))
         requests = await self._job_requests(page)
-        replies = await self._replies.counts_of({ticket.id for ticket in page})
+        ids = {ticket.id for ticket in page}
+        replies = await self._replies.counts_of(ids)
+        inbound = await self._inbound.stats_for_tickets(ids)
+        # Only the tickets with an answer need their newest reply's time (#878).
+        replied = await self._replies.latest_of(ids & inbound.keys())
         return StaffSupportTicketPage(
             items=[
-                _item(ticket, names, _request_of(ticket, requests), replies.get(ticket.id, 0))
+                _item(
+                    ticket,
+                    names,
+                    _request_of(ticket, requests),
+                    replies.get(ticket.id, 0),
+                    inbound.get(ticket.id),
+                    replied.get(ticket.id),
+                )
                 for ticket in page
             ],
             next_cursor=_encode_cursor(page[-1]) if more and page else None,
@@ -439,8 +460,18 @@ class SupportTicketService:
         names = await self._users.first_names(_writers([ticket]))
         request = _request_of(ticket, await self._job_requests([ticket]))
         replies = await self._replies.of_ticket(ticket.id)
+        inbound = await self._inbound.stats_for_tickets({ticket.id})
+        last_reply_at = (await self._replies.latest_of({ticket.id})).get(ticket.id)
+        messages = await self._inbound.newest_for_ticket(ticket.id, DETAIL_INBOUND_MAX)
         return StaffSupportTicketOut(
-            **_item(ticket, names, request, await self._replies.count_of(ticket.id)).model_dump(),
+            **_item(
+                ticket,
+                names,
+                request,
+                await self._replies.count_of(ticket.id),
+                inbound.get(ticket.id),
+                last_reply_at,
+            ).model_dump(),
             message=ticket.message,
             closed_at=ticket.closed_at,
             app_version=ticket.app_version,
@@ -450,6 +481,18 @@ class SupportTicketService:
             updated_at=ticket.updated_at,
             replies=replies,
             last_reply_at=replies[-1].created_at if replies else None,
+            inbound_messages=[
+                SupportInboundMessageOut(
+                    id=message.id,
+                    body=message.body,
+                    truncated=message.truncated,
+                    sender_email=message.sender_email,
+                    received_at=message.received_at,
+                    created_at=message.created_at,
+                    attachment_count=message.attachment_count,
+                )
+                for message in messages
+            ],
         )
 
     async def _job_requests(self, tickets: list[SupportTicket]) -> dict[uuid.UUID, JobRequest]:
@@ -490,8 +533,25 @@ def _request_of(ticket: SupportTicket, requests: dict[uuid.UUID, JobRequest]) ->
     return None if ticket.job_id is None else requests.get(ticket.job_id)
 
 
+def _needs_reply(
+    ticket: SupportTicket, inbound: InboundStats | None, last_reply_at: datetime | None
+) -> bool:
+    """Whether the person wrote last (#878): the ticket is not closed, and an email answer of
+    theirs was stored no earlier than the newest staff reply whose email was not refused (at the
+    very same instant the order is not known: the ticket is marked, since a mark too many costs a
+    look and a mark too few an unanswered person)."""
+    if inbound is None or ticket.status is TicketStatus.CLOSED:
+        return False
+    return last_reply_at is None or inbound.latest_at >= last_reply_at
+
+
 def _item(
-    ticket: SupportTicket, names: PartyNames, request: JobRequest | None, reply_count: int
+    ticket: SupportTicket,
+    names: PartyNames,
+    request: JobRequest | None,
+    reply_count: int,
+    inbound: InboundStats | None,
+    last_reply_at: datetime | None,
 ) -> StaffSupportTicketItem:
     writer = ticket.user_id
     return StaffSupportTicketItem(
@@ -508,6 +568,8 @@ def _item(
         status=ticket.status,
         created_at=ticket.created_at,
         reply_count=reply_count,
+        inbound_count=0 if inbound is None else inbound.count,
+        needs_reply=_needs_reply(ticket, inbound, last_reply_at),
     )
 
 

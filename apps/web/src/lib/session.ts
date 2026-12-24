@@ -10,12 +10,13 @@
  *   (rotating both cookies) and comes back; any failure ends at `/admin/session/end`, which
  *   clears the cookies and goes to the login. Except a refresh the API cannot answer just now
  *   (429, 503, no answer in time): the cookies stay and `/admin/session/busy` says so (#530).
- * - The auth calls (login, refresh, logout) carry the web service's key and the visitor's
- *   address (`visitorForwarding`), so the API's per-address limits count each visitor and not
- *   this server (#530).
+ * - The auth calls (login, refresh, logout, the password's change) carry the web service's key
+ *   and the visitor's address (`visitorForwarding`), so the API's per-address limits count each
+ *   visitor and not this server (#530).
  * - Each login gets a random session id. `jfi_sid` holds `<sid>.<user id>` and only login
- *   sets it; the token cookies hold `<sid>.<token>`, and a refresh writes the new tokens under
- *   the same sid, never the marker. Tokens count only under the current login's sid (compared
+ *   sets it (and the change of a temporary password, whose answer is a new session, #857); the
+ *   token cookies hold `<sid>.<token>`, and a refresh writes the new tokens under the same sid,
+ *   never the marker. Tokens count only under the current login's sid (compared
  *   in constant time), and `/me` must answer the login's user. So a refresh response that
  *   lands late (another tab, a slow network) cannot revive a logout, nor put user A's tokens
  *   under user B's later login: the next render ends the session. The API only ever sees the
@@ -27,6 +28,11 @@
  *   an action's redirect itself, on the server, and drops that inner response's Set-Cookie, so
  *   the refresh route would rotate the refresh token at the API while the browser kept the old
  *   cookies. An action may write cookies, so it renews or ends the session in place.
+ * - An account whose password is still the temporary one an admin typed (#856: `/me` says
+ *   `password_change_required`, and the API refuses it every staff route) opens one page only,
+ *   the change of that password (#857). `requireStaff()` and `staffActionAuth()` send it there,
+ *   so no page, route handler or action checks it by itself; that page's own checks
+ *   (`requirePasswordChange()`, `passwordChangeAuth()`) send every other account to the panel.
  */
 import { timingSafeEqual } from "node:crypto";
 
@@ -54,6 +60,8 @@ export const SESSION_COOKIE = "jfi_sid";
 const SESSION_COOKIES = [ACCESS_COOKIE, REFRESH_COOKIE, REFRESHED_COOKIE, SESSION_COOKIE];
 export const PANEL_PATH = "/admin";
 export const LOGIN_PATH = "/admin/login";
+/** Where an account with a temporary password chooses its own (#857). */
+export const CHANGE_PATH = "/admin/change-password";
 export const REFRESH_PATH = "/admin/session/refresh";
 export const END_PATH = "/admin/session/end";
 /** Where the panel waits when the API could not renew the session just now (#530). */
@@ -76,6 +84,14 @@ export type CookieOptions = {
 
 export function isStaff(user: Pick<User, "role">): boolean {
   return STAFF_ROLES.has(user.role);
+}
+
+/**
+ * True while the account's password is the temporary one an admin typed: its holder chooses
+ * their own before anything else (#857). An API older than #856 does not say: false.
+ */
+export function mustChangePassword(user: Pick<User, "password_change_required">): boolean {
+  return user.password_change_required === true;
 }
 
 export function cookieOptions(maxAge: number): CookieOptions {
@@ -126,8 +142,11 @@ function tokenOf(jar: CookieJar, name: string, login: Login): string | null {
   return bound !== null && sameSid(bound.sid, login.sid) ? bound.token : null;
 }
 
-function bearer(accessToken: string): RequestInit {
-  return { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store" };
+/** The access token as an API call's credentials, on top of what `others` already sends. */
+function bearer(accessToken: string, others?: RequestInit): RequestInit {
+  const headers = new Headers(others?.headers);
+  headers.set("Authorization", `Bearer ${accessToken}`);
+  return { headers, cache: "no-store" };
 }
 
 /** Stores both tokens under the login's `sid`. Only from a server action or a route handler. */
@@ -141,7 +160,7 @@ export async function setSession(tokens: AuthResponse, sid: string): Promise<voi
   );
 }
 
-/** A login: a new session id, the marker and both tokens. Only from an action or a route. */
+/** A new session: its id, the marker and both tokens. Only from an action or a route. */
 export async function startSession(tokens: AuthResponse): Promise<void> {
   const sid = crypto.randomUUID();
   (await cookies()).set(
@@ -180,9 +199,10 @@ export function mayChangeSession(request: NextRequest): boolean {
 }
 
 /**
- * What the panel's auth calls (login, refresh, logout) add for the API's per-address limits
- * (#530): the web service's key and the visitor's address from the edge's header, built here on
- * the server. Nothing the browser sent is passed on. Only in a server action or a route handler.
+ * What the panel's auth calls (login, refresh, logout, the password's change) add for the API's
+ * per-address limits (#530): the web service's key and the visitor's address from the edge's
+ * header, built here on the server. Nothing the browser sent is passed on. Only in a server
+ * action or a route handler.
  */
 export async function visitorForwarding(): Promise<RequestInit> {
   return { headers: forwardingHeaders(await headers()) };
@@ -237,24 +257,45 @@ async function requestedPanelPath(): Promise<string | null> {
   return safeReturnPath((await headers()).get(PATH_HEADER));
 }
 
+/** What a page or an action is for: the panel's work, or the change of a temporary password. */
+type Purpose = "panel" | "change";
+
+/** An account with a temporary password is for the change alone, and any other never is (#857). */
+function redirectUnlessFor(purpose: Purpose, user: User): void {
+  const mustChange = mustChangePassword(user);
+  if (purpose === "panel" && mustChange) redirect(CHANGE_PATH);
+  if (purpose === "change" && !mustChange) redirect(PANEL_PATH);
+}
+
+/** The staff member a server component is for, or a redirect (`requireStaff`). */
+async function pageUser(purpose: Purpose): Promise<User> {
+  const session = await readStaffSession();
+  if (typeof session === "string") redirect(withReturn(session, await requestedPanelPath()));
+  redirectUnlessFor(purpose, session.user);
+  return session.user;
+}
+
 /**
  * The signed-in staff member, for server components. Redirects when there is no valid staff
  * session: to the one-time refresh when the login's access token is missing or refused, else
  * to the session end (no login, another login's token, another user, not staff), carrying the
- * page that was asked for (`?next=`, lib/return-path.ts). Cached per request, so the layout
- * and the page share one `/me` call.
+ * page that was asked for (`?next=`, lib/return-path.ts). An account with a temporary password
+ * goes to the change page. Cached per request, so the layout and the page share one `/me` call.
  */
-export const requireStaff = cache(async (): Promise<User> => {
-  const session = await readStaffSession();
-  if (typeof session === "string") redirect(withReturn(session, await requestedPanelPath()));
-  return session.user;
-});
+export const requireStaff = cache((): Promise<User> => pageUser("panel"));
+
+/**
+ * The signed-in staff member whose password is still temporary, for the change page (#857).
+ * The same checks and redirects as `requireStaff()`, except that any other account goes to
+ * the panel.
+ */
+export const requirePasswordChange = cache((): Promise<User> => pageUser("change"));
 
 /**
  * The signed-in staff member's API credentials, for server components that call staff routes.
  * It runs `requireStaff()` first, with the same redirects, so an account that is suspended,
- * demoted or signed out never gets a header; the token stays on the server. Server actions
- * use `staffActionAuth()` instead.
+ * demoted, signed out or has a temporary password never gets a header; the token stays on the
+ * server. Server actions use `staffActionAuth()` instead.
  */
 export async function staffAuth(): Promise<RequestInit> {
   await requireStaff();
@@ -266,21 +307,15 @@ export async function staffAuth(): Promise<RequestInit> {
   return bearer(accessToken);
 }
 
-/**
- * The signed-in staff member's API credentials, for a server action. The same checks as
- * `requireStaff()`, but it never redirects to a session route (see the note at the top): a
- * missing or refused access token is renewed here, once, by the `refreshStaffSession()` the
- * refresh route runs, and the renewed token is checked like any other; a session that cannot
- * be used is ended here (`endSession()`, as the logout action does) and the person goes to
- * the login. A header is only ever given for an account `/me` just named as this login's
- * staff member.
- */
-export async function staffActionAuth(): Promise<RequestInit> {
+/** The staff member a server action is for, with their token, or a redirect (`staffActionAuth`). */
+async function actionSession(purpose: Purpose): Promise<StaffSession> {
   let session = await readStaffSession();
   if (session === REFRESH_PATH) {
     const refreshed = await refreshStaffSession();
-    // The API is busy: the session stays, and the person waits on the busy page (#530).
+    // The API is busy: the session stays, and the person waits on the busy page (#530). Not the
+    // one at the change: its form says so itself, and keeps what was typed (#857).
     if (typeof refreshed !== "string") {
+      if (purpose === "change") throw new Error("the API is too busy to renew the session");
       redirect(busyPath(await requestedPanelPath(), refreshed.retryAfterSeconds));
     }
     // Renewed: REFRESHED_COOKIE is set now, so a token still refused ends the session.
@@ -290,7 +325,36 @@ export async function staffActionAuth(): Promise<RequestInit> {
     await endSession();
     redirect(LOGIN_PATH);
   }
-  return bearer(session.accessToken);
+  redirectUnlessFor(purpose, session.user);
+  return session;
+}
+
+/**
+ * The signed-in staff member's API credentials, for a server action. The same checks as
+ * `requireStaff()`, but it never redirects to a session route (see the note at the top): a
+ * missing or refused access token is renewed here, once, by the `refreshStaffSession()` the
+ * refresh route runs, and the renewed token is checked like any other; a session that cannot
+ * be used is ended here (`endSession()`, as the logout action does) and the person goes to
+ * the login. A header is only ever given for an account `/me` just named as this login's
+ * staff member, whose password is its own: one with a temporary password goes to the change
+ * page.
+ */
+export async function staffActionAuth(): Promise<RequestInit> {
+  return bearer((await actionSession("panel")).accessToken);
+}
+
+/**
+ * The credentials for the change of a temporary password (#857): `staffActionAuth()` with the
+ * accounts the other way round (one whose password is its own goes to the panel), plus the
+ * visitor's address, since the API counts the tries per caller. Two more differences:
+ * - They are for `userId` alone, the account the page was drawn for. When another one has signed
+ *   in since, in another tab, the page is drawn again for it: what was typed is not its own.
+ * - It throws when the API is too busy to renew the session, which stays.
+ */
+export async function passwordChangeAuth(userId: string): Promise<RequestInit> {
+  const { user, accessToken } = await actionSession("change");
+  if (user.id !== userId) redirect(CHANGE_PATH);
+  return bearer(accessToken, await visitorForwarding());
 }
 
 /**

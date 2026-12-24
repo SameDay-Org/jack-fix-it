@@ -30,10 +30,10 @@ import { jobQueryKey } from "./useRequestJob";
  * From the API: `offline` (no answer), `notConfigured` (503 not_configured), `needsReview` (409
  * payment_needs_review: support resolves it), `proNotHireable` (409 pro_not_hireable), `generic`
  * (any other failure: 502, 503, 5xx). From the sheet: `sheetFailed`, `sheetTimeout`,
- * `sheetUnavailable` (it could not open). From the first card's step (#565), where nothing is
- * charged yet: `walletUnknown` (the saved cards could not be listed, so whether the step is owed
- * is not known), `cardUnavailable` (the card form could not open), `cardFailed` (Stripe could not
- * save the card), `cardTimeout`.
+ * `sheetUnavailable` (it could not open). From the first card's step (#565), before this attempt
+ * asks for a payment (an earlier one may have paid): `walletUnknown` (the saved cards could not be listed, so whether the step is owed
+ * is not known; `pay` again lists them again), `cardUnavailable` (the card form could not open),
+ * `cardFailed` (Stripe could not save the card), `cardTimeout`.
  */
 export type PayFailure =
   | "offline"

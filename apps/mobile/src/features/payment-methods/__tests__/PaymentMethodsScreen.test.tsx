@@ -11,7 +11,7 @@ import { claimSheet } from "@/features/payments/sheetLock";
 import i18n from "@/i18n";
 import { bubbleShadow, tokens } from "@/theme";
 
-import { deferred, settle } from "../../../api/__tests__/helpers";
+import { deferred } from "../../../api/__tests__/helpers";
 import type { Wallet } from "../cards";
 import { PaymentMethodsScreen } from "../PaymentMethodsScreen";
 import {
@@ -26,6 +26,7 @@ import {
   newQueryClient,
   renderWallet,
   SECRETS,
+  settle,
   SETUP,
   SETUP_PATH,
   toast,

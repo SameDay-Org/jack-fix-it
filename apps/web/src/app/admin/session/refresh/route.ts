@@ -12,7 +12,7 @@ import {
   refreshStaffSession,
 } from "@/lib/session";
 
-// Reached by a redirect from requireStaff() when the access token is missing or refused. It
+// Reached by a redirect from lib/session.ts when the access token is missing or refused. It
 // refreshes once and rotates both cookies (only a route handler may write them), then returns
 // to the page that was asked for (`?next=`, #464, validated again: else the panel), or to the
 // login when the session cannot be renewed, still carrying that page. When the API is busy

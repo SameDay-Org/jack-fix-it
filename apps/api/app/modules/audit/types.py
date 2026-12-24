@@ -35,6 +35,10 @@ class AuditAction(StrEnum):
     # delivered (#775). Neither row carries the text.
     SUPPORT_TICKET_REPLY = "support_ticket.reply"
     SUPPORT_TICKET_REPLY_RESEND = "support_ticket.reply_resend"
+    # The person's email answer was stored on a ticket and the ticket went back to open (#878).
+    # No staff member did it: the row has NO actor (SYSTEM_ACTIONS). Ids, statuses and a count
+    # only: never the text or an address.
+    SUPPORT_TICKET_INBOUND_MESSAGE = "support_ticket.inbound_message"
     # The team's live support chat actions (#736): an accept (requested to open, assigned to
     # the staff member, with the first message), a message, a close, and an admin's hand-over
     # to another staff member. Ids and statuses only: never a subject or a body.
@@ -49,6 +53,9 @@ class AuditAction(StrEnum):
     PRO_DOCUMENT_REVIEW = "pro_document.review"
     # A staff member approved or rejected a pro profile (#41).
     PRO_PROFILE_SET_VERIFICATION = "pro_profile.set_verification"
+    # A staff member set, changed or cleared a pro's fee override (#716): the old and the new
+    # rate in basis points (null: none) and the reason they typed, contact details masked.
+    PRO_FEE_OVERRIDE_SET = "pro_profile.set_fee_override"
     # A staff read of a job's transfer to its pro (#68).
     JOB_TRANSFER_READ = "job.read_transfer"
     # A staff read of a request's card: the customer's name, phone, email and address (#81).
@@ -112,6 +119,12 @@ class AuditAction(StrEnum):
     # An account holder replaced their own password with one they chose, their current one
     # checked (#856): the kind of password before and after.
     PASSWORD_CHANGE = "user.change_password"  # noqa: S105 - an action name
+
+
+# The actions nobody took: the system did, on an event from outside (a received email). Their
+# rows, and only theirs, have no actor: the table's CHECK names the same actions, so a staff
+# action can never be written anonymously.
+SYSTEM_ACTIONS: Final = frozenset({AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE})
 
 
 class AuditEntityType(StrEnum):

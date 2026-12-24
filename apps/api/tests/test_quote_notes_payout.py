@@ -30,6 +30,7 @@ from app.modules.quotes.schemas import (
 from app.modules.requests.models import RequestStatus
 from app.modules.settings.models import Setting
 from app.modules.settings.service import PLATFORM_FEE_TIERS_ENABLED
+from app.modules.users.models import User
 from app.modules.users.types import UserRole
 from app.money import split_amount
 from app.observability import JsonFormatter
@@ -748,3 +749,48 @@ async def test_opportunity_detail_shows_the_pros_override(
     assert seen_by_them.json()["take_rate_bps"] == 1500
     # Nothing says where the rate comes from.
     assert not [key for key in seen_by_me.json() if "override" in key or "source" in key]
+
+
+async def test_a_quote_made_after_staff_change_the_override_freezes_the_new_rate(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The staff route (#716) is what a quote reads next: a quote made before a change keeps
+    its rate, one made after it has the new one, and after a clear the default again."""
+    email = f"fee716-{uuid.uuid4().hex[:8]}@x.com"
+    admin = User(email=email, password_hash="x", role=UserRole.ADMIN)
+    db_session.add(admin)
+    await db_session.flush()
+    staff = headers_for(admin.id, UserRole.ADMIN)
+    url = f"/v1/admin/pros/{world.me.profile_id}/fee-override"
+
+    async def quoted() -> tuple[uuid.UUID, int, int]:
+        request_id = await make_request(db_session, world)
+        dispatch_id = await dispatch(db_session, request_id, world.me)
+        out = await db_client.post(
+            quote_path(dispatch_id), headers=world.me.caller.headers, json=body(amount_cents=8000)
+        )
+        assert out.status_code == 201, out.text
+        return request_id, out.json()["pro_payout_cents"], out.json()["platform_fee_cents"]
+
+    async def changed(bps: int | None) -> None:
+        reason = "Launch partner rate for this pro."
+        out = await db_client.post(
+            url, headers=staff, json={"fee_override_bps": bps, "reason": reason}
+        )
+        assert out.status_code == 200, out.text
+
+    before = await quoted()
+    await changed(1000)
+    after = await quoted()
+    await changed(None)
+    cleared = await quoted()
+
+    assert [split[1:] for split in (before, after, cleared)] == [
+        (6800, 1200),
+        (7200, 800),
+        (6800, 1200),
+    ]
+    rates = [
+        (await quotes_of(db_session, r))[0].take_rate_bps for r, _, _ in (before, after, cleared)
+    ]
+    assert rates == [1500, 1000, 1500]

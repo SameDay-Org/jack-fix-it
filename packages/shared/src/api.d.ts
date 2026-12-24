@@ -606,6 +606,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/pros/{pro_id}/fee-override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set or clear a pro's platform fee override (staff)
+         * @description Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes
+         *     before the pro's tier and the default rate, and applies to quotes created after the
+         *     change: a quote already made keeps the rate it was created with. Each role has its own
+         *     range, and an agent changes or clears only an override inside theirs. The same value again
+         *     changes nothing. Each change is recorded in the audit log with the staff member, the old
+         *     and the new rate and the reason. The pro is not told.
+         */
+        post: operations["staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pros/me/payouts/onboarding-link": {
         parameters: {
             query?: never;
@@ -1500,6 +1525,34 @@ export interface paths {
          *     handled; any other type is stored as ignored. Otherwise as the platform route.
          */
         post: operations["receive_stripe_connect_event_v1_webhooks_stripe_connect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/resend/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a Resend received-email event
+         * @description A person's email answer to a staff reply (#878, support.inbound). No access token: the
+         *     Svix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A
+         *     person's mail to a ticket's reply address is stored on that ticket, once per received email.
+         *     A mail that is not (no ticket's address, an automatic one, an empty one, one over a cap on
+         *     stored answers or over its ticket's reads of the day) is acknowledged and stored nowhere, with
+         *     the same 200: it never tells what happened to a mail. A 503 stores nothing either and asks for
+         *     the event again: the mail could not be read now.
+         *     Limited per caller address before the signature is looked at; any non-2xx makes Resend deliver
+         *     the event again.
+         */
+        post: operations["receive_resend_inbound_event_v1_webhooks_resend_inbound_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6346,6 +6399,39 @@ export interface components {
          */
         ProDocumentType: "id" | "license" | "insurance" | "background_check";
         /**
+         * ProFeeOverrideIn
+         * @description Staff set, change or clear one pro's platform fee.
+         */
+        ProFeeOverrideIn: {
+            /**
+             * Fee Override Bps
+             * @description The pro's platform fee in basis points (1250 is 12.5%), a whole number in steps of 10; null clears the override. Always sent: there is no default. What the caller's role may set is checked after the body (403).
+             */
+            fee_override_bps: number | null;
+            /**
+             * Reason
+             * @description Why, as plain text: 10 to 300 characters once contact details are masked. Kept in the audit log; the pro never reads it.
+             */
+            reason: string;
+        };
+        /**
+         * ProFeeOverrideOut
+         * @description The pro's fee override as stored now.
+         */
+        ProFeeOverrideOut: {
+            /**
+             * Pro Id
+             * Format: uuid
+             * @description The pro profile's id.
+             */
+            pro_id: string;
+            /**
+             * Fee Override Bps
+             * @description In basis points; null when the pro has none. It applies to new quotes.
+             */
+            fee_override_bps: number | null;
+        };
+        /**
          * ProJob
          * @description The pro's own job. Never the arrival code, the customer's last name or contacts.
          */
@@ -8696,6 +8782,16 @@ export interface components {
              * @description How many replies staff sent on the ticket (#775): the panel shows it as answered when above zero.
              */
             reply_count: number;
+            /**
+             * Inbound Count
+             * @description How many email answers of the person are stored on the ticket (#878).
+             */
+            inbound_count: number;
+            /**
+             * Needs Reply
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878).
+             */
+            needs_reply: boolean;
         };
         /** StaffSupportTicketOut */
         StaffSupportTicketOut: {
@@ -8749,6 +8845,16 @@ export interface components {
              */
             reply_count: number;
             /**
+             * Inbound Count
+             * @description How many email answers of the person are stored on the ticket (#878).
+             */
+            inbound_count: number;
+            /**
+             * Needs Reply
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878).
+             */
+            needs_reply: boolean;
+            /**
              * Message
              * @description The writer's text, as typed: it may hold contact details.
              */
@@ -8786,6 +8892,11 @@ export interface components {
              * @description When the latest reply was written; null without one (#775).
              */
             last_reply_at: string | null;
+            /**
+             * Inbound Messages
+             * @description The person's email answers to the staff replies, oldest first; at most 100, the newest kept (#878). Each is as stored when it arrived (`created_at`): show them with `replies`, by time.
+             */
+            inbound_messages: components["schemas"]["SupportInboundMessageOut"][];
         };
         /** StaffSupportTicketPage */
         StaffSupportTicketPage: {
@@ -9151,6 +9262,50 @@ export interface components {
              * @description The team's messages after the caller's read position in this conversation (all of it, not only this page).
              */
             unread_count: number;
+        };
+        /**
+         * SupportInboundMessageOut
+         * @description One email answer of the person (#878). A stranger's text: show it as text, never as
+         *     markup, and its address as what the mail claims.
+         */
+        SupportInboundMessageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Body
+             * @description The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted mail and the signature are taken off where they can be told; a ticket's reply address in it has lost its token. Null when the mail came with files and no text was found besides the quoted mail (a photo sent alone): say so in the reader's language, with `attachment_count`, which is then above 0, and that the whole mail is in the support mailbox. Never say that the person wrote nothing: they may have typed inside the quote.
+             */
+            body: string | null;
+            /**
+             * Truncated
+             * @description True when the mail's text was longer than what is kept: the whole mail is in the support mailbox.
+             */
+            truncated: boolean;
+            /**
+             * Sender Email
+             * @description The address the mail claims to come from. UNVERIFIED: the mail reached the ticket because it was sent to the ticket's reply address, which says nothing about who wrote it. Label it so.
+             */
+            sender_email: string;
+            /**
+             * Received At
+             * Format: date-time
+             * @description When the provider received the mail.
+             */
+            received_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             * @description When it was stored on the ticket.
+             */
+            created_at: string;
+            /**
+             * Attachment Count
+             * @description How many files came with the mail. None is stored or served: they are in the support mailbox.
+             */
+            attachment_count: number;
         };
         /** SupportReplyIn */
         SupportReplyIn: {
@@ -11505,6 +11660,77 @@ export interface operations {
                 };
             };
             /** @description pro_not_approvable: an approval while a required document type has no approved, non-expired document, or the pro has no category or no service area; the message lists what is missing. validation_error: an unknown decision, rejected without a reason, approved with one, a reason empty, blank or longer than 500 characters, another field, or an id that is not a UUID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pro_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProFeeOverrideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProFeeOverrideOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only agents and admins, as their account is now. fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description pro_not_found: no pro profile with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description pro_deleted: the pro deleted their account; their override is never changed again, the same value again included. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: fee_override_bps missing, not a whole number or null, outside 0 to 2500 or not a multiple of 10; a reason missing, or shorter than 10 or longer than 300 characters once its contact details are masked; another field; an id that is not a UUID. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14243,6 +14469,98 @@ export interface operations {
                 };
             };
             /** @description not_configured: the signing secret is not set; Stripe delivers it again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    receive_resend_inbound_event_v1_webhooks_resend_inbound_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "svix-id"?: string | null;
+                "svix-timestamp"?: string | null;
+                "svix-signature"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The event exactly as Resend sent it; the signature covers these bytes. */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookReceived"];
+                };
+            };
+            /** @description invalid_payload: the signed body is not an event. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_signature: a svix-* header is missing or malformed, the signature does not match the body, or its timestamp is too old or too far ahead. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: email answers are not taken (the switch). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description payload_too_large: the body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many deliveries. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description inbound_unavailable: the mail could not be read now; Resend delivers it again. */
             503: {
                 headers: {
                     [name: string]: unknown;

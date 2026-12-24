@@ -28,7 +28,8 @@ apply.
   route handlers may write cookies, so an expired access token goes through
   `/admin/session/refresh` (one refresh, both cookies rotated) and any failure through
   `/admin/session/end`. Each login gets a session id: `jfi_sid` is `<sid>.<user id>` and only
-  login sets it; the token cookies are `<sid>.<token>` and count only under the current sid, with
+  login sets it (and the change of a temporary password, which the API answers with a new
+  session); the token cookies are `<sid>.<token>` and count only under the current sid, with
   `/me` answering that user (a late refresh cannot revive a logout or switch user). Both session routes act only on
   same-origin requests (`fromThisSite`). Every API call has the `API_TIMEOUT_MS` deadline, body
   included, and sign-out clears the cookies before it revokes. Server actions keep Next's
@@ -42,6 +43,28 @@ apply.
   not redirect to `/admin/session/refresh` or `/admin/session/end`: Next follows an action's
   redirect on the server and drops its Set-Cookie, so the refresh token would rotate while the
   browser kept the old cookies. `staffActionAuth()` renews or ends the session in place.
+- An account whose password is the temporary one an admin typed (`/me` says
+  `password_change_required`, #856) opens only `/admin/change-password` (#857). The sign-in goes
+  straight there, and `requireStaff()`, `staffAuth()` and `staffActionAuth()` send it there, so a
+  panel page, route handler or action that takes its session from them needs no check of its own.
+  `(panel)/temporary-password.test.ts` opens every page and route handler to prove it; no test
+  opens the actions, whose `staffActionAuth()` is held by `src/lib/session.test.ts`. The change
+  page and its action use `requirePasswordChange()` and `passwordChangeAuth()`, which send every
+  other account to the panel. What is typed there stays in the inputs: no action state, prop,
+  address or log carries a password.
+- **A form with a password that can be shown says `autoComplete="off"` on the `<form>`.** Shown,
+  the password is a text field, and a browser writes those in clear to a file of its profile, to
+  restore the tab with (measured in Edge, #883). Each field keeps its own value
+  (`current-password`, `new-password`), which is what a password manager goes by.
+- The agents page (`src/app/admin/(panel)/agents/`, #857) is an admin's: `adminOnly` in `nav.ts`
+  gives an agent no link and no shortcut, and the segment's `layout.tsx` gives them a real 404.
+  A temporary password is in its input, then in the handover until Done, and nowhere else. The
+  component that Done removes is the one that holds it; `use-send.ts` takes it out of the form
+  that Next keeps after an action; the two actions that send one never revalidate once it is set:
+  their answer would redraw the page over the only place where the password still is (one that
+  also renews the session does, since Next sends the page with every new cookie). The page says
+  that the login has to be a real mailbox: once the agent has their own password, "forgot
+  password" sends its code there.
 - The panel's home board (`src/app/admin/(panel)/(home)/`, #778) is drawn on the server, then
   kept current in the browser by one reader (`use-live-home.ts`, on `queue/poller.ts`: one
   request at a time, never a second timer; slow while the tab is hidden, after a read that

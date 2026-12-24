@@ -23,7 +23,9 @@ Staff actions that are not about money and that the BDC takes too (#274: a suppo
 status; #41: the review of a pro's documents and profile) go through `record_staff_action`:
 the actor must be an active agent or admin as this transaction reads the account (a caller
 that never checked a role is refused here), and the row is flushed in the caller's
-transaction, as for `record`.
+transaction, as for `record`. One action about money goes through it as well, because the BDC
+takes it too: a pro's fee override (#716), whose caller decides what each role may set
+(pros/fee_override.py) with the role `current_staff` reads, before it writes.
 
 Admins read the log itself (#727: a staff member's activity, the search of the whole log):
 `entries` and `counts_by_action`, for the activity module, whose routes take an admin only. Those
@@ -45,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.repository import AuditRepository, Before
 from app.modules.audit.types import (
+    SYSTEM_ACTIONS,
     ActorNotStaffError,
     AuditAction,
     AuditEntity,
@@ -125,6 +128,17 @@ class AuditService:
         """How many rows of the log hold each action, for an admin (#727), as `entries` reads
         them: the caller checks the reader's role."""
         return await self._audit.counts_by_action(rows)
+
+    @staticmethod
+    def count_for_entity_since(
+        entity: AuditEntity,
+        since: datetime | ColumnElement[datetime],
+        actions: Sequence[AuditAction],
+    ) -> Select[int]:
+        """How many of `actions` were recorded about `entity` from `since` on, as a statement for
+        another module's query (#878: the email answers stored on one support ticket in the last
+        day). A count only: no row, value or reason leaves the log."""
+        return AuditRepository.count_for_entity_since(entity.type.value, entity.id, since, actions)
 
     async def admin_operator(self, email: str) -> uuid.UUID | None:
         """The user id of the active admin account with this email; None for anyone else
@@ -244,8 +258,10 @@ class AuditService:
         commits the change it describes. ActorNotStaffError when the actor is not an active
         agent or admin, as this transaction reads the account: the route checked the role
         already, so this refuses a caller that did not. `reason` is why, as the staff member
-        typed it (#41: why a document or a pro was rejected). Money overrides never come
-        through here: `record` takes an admin only."""
+        typed it (#41: why a document or a pro was rejected). It authorizes no amount and no
+        rate: a pro's fee override (#716), the one money action the BDC takes, comes through
+        here only after its caller checked the role's own range under the profile's lock.
+        Every other money override goes through `record`, which takes an admin only."""
         if not _active_staff(await self._users.get_by_id(actor_id)):
             raise ActorNotStaffError
         await self._audit.add(
@@ -256,6 +272,27 @@ class AuditService:
             before=before,
             after=after,
             reason=reason,
+        )
+
+    async def record_system_event(
+        self, action: AuditAction, entity: AuditEntity, before: AuditState, after: AuditState
+    ) -> None:
+        """Adds the row of something the system did on an event from outside, with NO actor
+        (#878: a person's email answer stored on a support ticket), to the caller's transaction
+        and flushes it, so a failure surfaces before the caller commits the change it describes.
+        Only for SYSTEM_ACTIONS: any other action raises ValueError here, and the table's CHECK
+        refuses it too, so nothing a person did can be written without them. Ids, statuses and
+        counts only: never text or an address."""
+        if action not in SYSTEM_ACTIONS:
+            raise ValueError("not a system action")
+        await self._audit.add(
+            actor_user_id=None,
+            action=action.value,
+            entity_type=entity.type.value,
+            entity_id=entity.id,
+            before=before,
+            after=after,
+            reason=None,
         )
 
     async def record_read(

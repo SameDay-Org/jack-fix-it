@@ -1,10 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react-native";
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { toastStore } from "@/components/ui/toast";
 
+import { settle as settleAnswers } from "../../../api/__tests__/helpers";
 import { METRICS } from "../../auth/__tests__/helpers";
 import { PAYMENT_METHODS_QUERY_KEY } from "../api";
 import type { SavedCard, Wallet } from "../cards";
@@ -75,6 +76,16 @@ export const renderWallet = (ui: ReactElement, client: QueryClient = newQueryCli
         createElement(QueryClientProvider, { client }, children),
       ),
   });
+
+/**
+ * Lets the answers land and the screen hear of them. TanStack tells the screen on a timer of its
+ * own, which on a busy machine can run after the one that waits for the answers: this waits for
+ * its turn behind everything TanStack has still to tell.
+ */
+export const settle = async (): Promise<void> => {
+  await settleAnswers();
+  await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+};
 
 /** The cached wallet in its order, the default starred. */
 export const cachedWallet = (client: QueryClient) =>

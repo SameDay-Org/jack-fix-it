@@ -131,6 +131,91 @@ secret; each route accepts only its own:
 Without a secret its route answers 503 and Stripe retries. Create the Connect endpoint after
 the API that has the route is deployed.
 
+#### Email answers to support replies (#878)
+
+A person who answers a staff reply's email writes to `SUPPORT_REPLY_TO`. With
+`SUPPORT_INBOUND_ENABLED=true` on the **api**, that answer also shows in the ticket: the reply's
+`Reply-To` becomes `<local>+<the ticket's token>@<domain>`, Resend receives the mail and calls the
+api, and the api reads the text from Resend and stores it. Off (the default), nothing changes: the
+`Reply-To` is the plain mailbox and the webhook's path is a 404.
+
+Do all of this for one environment in one sitting, once that environment has the api with this
+route and the panel that shows the answers (#878, part 2): in production, after the release. A
+webhook made earlier only gets 404s, and Resend turns off one whose deliveries all fail for days:
+the switch would then go on, the answers would stay in the mailbox, and nothing would say so.
+
+In Resend:
+
+1. **Receiving domain.** The domain of `SUPPORT_REPLY_TO` must be one Resend receives mail for
+   (Domains > the domain > Receiving; its MX record points to Resend). Receiving is a catch-all:
+   every address of that domain arrives, so the token's addresses need nothing of their own.
+2. **API key.** API Keys > Create, permission **Full access**: a sending-only key cannot read
+   received mail. It is a second key, for `SUPPORT_INBOUND_API_KEY` alone; `RESEND_API_KEY` stays
+   sending-only.
+3. **Webhook.** Webhooks > Add: `https://<api domain>/v1/webhooks/resend/inbound`, event
+   `email.received` and no other. Its signing secret (`whsec_...`) is
+   `SUPPORT_INBOUND_WEBHOOK_SECRET`.
+
+In Railway, on the **api** service only (the worker needs none of it), the three together in one
+change:
+
+| Variable                         | Value                                                           | Secret | Source |
+| -------------------------------- | --------------------------------------------------------------- | ------ | ------ |
+| `SUPPORT_INBOUND_ENABLED`        | `true`                                                          | no     | #878   |
+| `SUPPORT_INBOUND_WEBHOOK_SECRET` | the webhook's signing secret, `whsec_...`                       | yes    | #878   |
+| `SUPPORT_INBOUND_API_KEY`        | the Full access key, used for reading received mail and no more | yes    | #878   |
+
+With the switch on, a service does not start without the two secrets, when `SUPPORT_REPLY_TO`'s
+part before the @ is longer than 31 characters (the token is added to it, and an address allows
+64), or when a read cap is below its stored cap (below). The worker checks the same, so never set
+the switch there or as a shared variable: without the secrets the worker would stop too.
+
+Then check it in that environment, production too: the webhook shows as enabled in Resend; reply
+to a ticket from the panel, answer that email, and the answer shows in the ticket, which is open
+again. To turn it off, set `SUPPORT_INBOUND_ENABLED=false` and disable the webhook in Resend:
+answers to emails already sent still reach the mailbox, and only the mailbox. To turn it on again,
+enable the webhook too, and check again.
+
+What to know when it runs:
+
+- **Which emails take answers:** every reply written with the switch on. One written before it has
+  the plain mailbox, and still has it when sent again, unless the ticket got a new reply since: to
+  take answers there, write a new reply.
+- **What is stored:** the text (10,000 characters at most; the mail it quotes and the signature are
+  left out where they can be told), the sender's address as the mail claims it (nobody verified
+  it), the time and how many files came with it. A mail of files where no text was found besides the
+  quote, a photo sent alone, is stored with no text and its number of files. The whole mail, its
+  files, and every mail the api drops are in Resend's mailbox (one above the quota without its
+  text: below).
+- **What is dropped:** a mail with no ticket's token, or with the tokens of two tickets, for a
+  ticket whose writer deleted their account, from a delivery system, from our own address or from
+  no address at all, marked as automatic, with no text and no file, too large to read (over 2 MB of
+  text), one Resend does not give (below), a second copy, over a cap on stored answers, or over its
+  ticket's reads of the day. Resend gets a 200 for each, and the api logs
+  `support_inbound_dropped` or `support_inbound_over_cap` with Resend's email id and a reason.
+  Nothing is ever sent back.
+- **Caps** (optional variables, with their defaults): answers stored per ticket per rolling day,
+  `SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY` (20), and for all tickets per rolling hour,
+  `SUPPORT_INBOUND_HOURLY_CAP` (60). Read from Resend, stored or not: mails per ticket per rolling
+  day, `SUPPORT_INBOUND_FETCH_MAX_PER_TICKET_PER_DAY` (40; one that Resend delivers again counts
+  once), and reads for all tickets per hour, `SUPPORT_INBOUND_FETCH_HOURLY_CAP` (120), never below
+  the first two. Over the hour's reads nothing is dropped: Resend gets a 503 and delivers again
+  (below). The other `SUPPORT_INBOUND_*` limits are in `apps/api/.env.example`.
+- **An answer over the hourly cap** (`support_inbound_over_cap`, reason `global_cap`, ERROR) may be
+  of a person who did nothing wrong. Resend was told 200 and does not send it again by itself: an
+  hour later, replay that event from the webhook's page in Resend, and it is stored.
+- **A 503 to Resend** means the mail could not be read now: `support_inbound_content_unavailable`
+  (ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong, sending-only or of another Resend
+  account), `support_inbound_reads_spent` (WARNING: the hour's reads are used up), or Redis is down.
+  Resend delivers again for about a day, and turns off a webhook that keeps failing: after a long
+  outage, look at the webhook's state there and replay what it missed.
+- **The quota:** Resend counts a received mail toward the plan's emails (the monthly ones, and the
+  daily ones of the free plan), the same ones the reset codes and the replies are sent from, and
+  anyone can write to a catch-all domain. That holds with the switch off too. An answer that
+  arrives above the quota never reaches its ticket, for Resend does not give its text, then or
+  later: the api logs `received_email_gone` (ERROR, `email_above_quota`). Raise the plan, and ask
+  that person to write again.
+
 #### Chat originals (#72)
 
 When the redactor masks a contact in a chat message, the API keeps what the sender typed,
@@ -495,7 +580,7 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `INTEREST_FORM_SECRET`          | required while the form is on: random, at least 32 characters; signs the form's token, never leaves the web server                                                                                                                                                                                                  | yes    | #409            |
 | `INTEREST_FORM_MIN_SECONDS`     | optional: how old the form's token must be to send (unset: `3`)                                                                                                                                                                                                                                                     | no     | #409            |
 | `INTEREST_FORM_MAX_AGE_SECONDS` | optional: how old it may be at most (unset: `7200`)                                                                                                                                                                                                                                                                 | no     | #409            |
-| `WEB_SERVICE_KEY`               | required: the api's `WEB_SERVICE_KEY`, the same value; sent only from the web server to the api, by the interest form (required at build while it is on), by the request flow (required while it is on) and by the panel's sign-in, refresh and sign-out (unset: the api counts every panel visitor as one address) | yes    | #409, #86, #530 |
+| `WEB_SERVICE_KEY`               | required: the api's `WEB_SERVICE_KEY`, the same value; sent only from the web server to the api, by the interest form (needed at build while on), the request flow and support form (needed while on) and the panel's sign-in, refresh, sign-out and password change (unset: the api sees the panel as one address) | yes    | #409, #86, #530 |
 | `CLIENT_IP_HEADER`              | `x-real-ip` on Railway (see below): the one edge header holding the visitor's address (its last value is forwarded; an `x-jfi-*` name is ignored; unset: no address is forwarded, and the panel's sign-ins share one limit)                                                                                         | no     | #409, #530      |
 | `REQUEST_FLOW_ENABLED`          | `true` turns on the web request flow, `/request` and `/es/request` (unset: off, a 404, and its server actions do nothing)                                                                                                                                                                                           | no     | #86             |
 | `REQUEST_FORM_SECRET`           | required while the flow is on: random, at least 32 characters; signs the request form's token, never leaves the web server                                                                                                                                                                                          | yes    | #86             |
@@ -667,6 +752,12 @@ page carries none of them.
   commit never reaches an environment. CI runs on pushes to `develop` and `main` for this.
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
+- Do not roll the api back to a build older than PR #877 while any agent has a temporary
+  password: `SELECT id, status FROM users WHERE must_change_password` lists them. The older build
+  ignores the flag and the expiry, so that password, even an expired one, signs in with no forced
+  change; and a new password that build writes leaves the flag on the row. If the rollback cannot
+  wait, deactivate those agents first and leave them deactivated until a build with #877 serves
+  again; then give each one a new temporary password before reactivating them.
 
 ## Health signals
 

@@ -13,13 +13,16 @@ import jwt
 import pytest
 from argon2 import PasswordHasher
 from fastapi import FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.middleware import NoStoreRoute
 from app.modules.audit.models import AuditLog
 from app.modules.auth import security
 from app.modules.auth.models import RefreshToken
+from app.modules.auth.schemas import AuthResponse
 from app.modules.users.errors import EmailAlreadyRegisteredError
 from app.modules.users.models import User
 from app.modules.users.service import UserService
@@ -496,6 +499,68 @@ async def test_responses_never_contain_password_hash(
         assert "argon2" not in response.text
         assert "password_hash" not in json.dumps(response.json())
         assert PASSWORD not in response.text
+
+
+# No HTTP cache keeps a token (#882)
+
+
+def test_every_auth_route_and_any_that_answers_tokens_is_a_no_store_route(app: FastAPI) -> None:
+    """Whatever route the app serves under the auth tag, and whatever route answers an
+    AuthResponse on any router, so a route added later cannot forget it."""
+    routes = {
+        (method, context.path): context.original_route
+        for context in iter_route_contexts(app.routes)
+        if isinstance(context.original_route, APIRoute)
+        for method in context.methods or ()
+    }
+    tokens = {key for key, route in routes.items() if route.response_model is AuthResponse}
+    auth = {key for key, route in routes.items() if "auth" in route.tags}
+
+    assert tokens == {
+        ("POST", "/v1/auth/register"),
+        ("POST", "/v1/auth/login"),
+        ("POST", "/v1/auth/refresh"),
+        ("POST", "/v1/auth/password/change"),
+    }
+    assert ("GET", "/v1/auth/me") in auth
+    assert {key for key in tokens | auth if not isinstance(routes[key], NoStoreRoute)} == set()
+
+
+async def test_answers_with_tokens_and_their_refusals_say_no_store(
+    db_client: httpx.AsyncClient,
+) -> None:
+    async def refresh(token: str) -> httpx.Response:
+        return await db_client.post("/v1/auth/refresh", json={"refresh_token": token})
+
+    async def change(session: httpx.Response, current: str, new: str) -> httpx.Response:
+        return await db_client.post(
+            "/v1/auth/password/change",
+            json={"current_password": current, "new_password": new},
+            headers={"Authorization": f"Bearer {session.json()['access_token']}"},
+        )
+
+    another = "another correct horse"
+    answers = {"register": await register(db_client), "login": await login(db_client)}
+    answers["refresh"] = await refresh(answers["login"].json()["refresh_token"])
+    answers["wrong change"] = await change(answers["refresh"], another, another)
+    answers["change"] = await change(answers["refresh"], PASSWORD, another)
+    answers["wrong login"] = await login(db_client)
+    answers["wrong refresh"] = await refresh("unknown")
+    answers["invalid login"] = await login(db_client, password="")
+
+    assert {name: answer.status_code for name, answer in answers.items()} == {
+        "register": 201,
+        "login": 200,
+        "refresh": 200,
+        "wrong change": 401,
+        "change": 200,
+        "wrong login": 401,
+        "wrong refresh": 401,
+        "invalid login": 422,
+    }
+    assert {name: answer.headers.get("cache-control") for name, answer in answers.items()} == (
+        dict.fromkeys(answers, "no-store")
+    )
 
 
 # App language (#218): PATCH /v1/auth/me {"locale": ...}

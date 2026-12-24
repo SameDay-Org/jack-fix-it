@@ -78,13 +78,17 @@ rules apply.
   timestamps only, never PII or secrets; a new staff money action adds an `AuditAction`.
   A staff action the BDC takes too goes through `AuditService.record_staff_action`, which
   takes an active agent or admin: today a support ticket's status (#274,
-  `PATCH /v1/admin/support/tickets/{id}`) and the review of a pro (#41: a document's review and
-  the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed),
-  written in the change's transaction the same way. The staff read of a pro for
+  `PATCH /v1/admin/support/tickets/{id}`), the review of a pro (#41: a document's review and
+  the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed) and
+  a pro's fee override (#716, the one money action the BDC takes: its service checks the
+  role's range before it writes), written in the change's transaction the same way. The staff read of a pro for
   review (`GET /v1/admin/pros/{id}`: the legal name and the documents' URLs) writes its row
-  through `record_read` and commits it before answering. Admins read the log itself through
-  `app/modules/activity` (#727, below); those reads write no row. A new `AuditAction` also goes
-  in `activity/kinds.py`.
+  through `record_read` and commits it before answering. A row names its actor, always, with one
+  exception: a `SYSTEM_ACTIONS` action (today a person's email answer stored on a ticket, #878),
+  written by `record_system_event` with a NULL actor, which the table's CHECK allows for those
+  actions alone. A new one needs a migration of that CHECK. Admins read
+  the log itself through `app/modules/activity` (#727, below); those reads write no row. A new
+  `AuditAction` also goes in `activity/kinds.py`.
 
 ## Operations queue (#81)
 
@@ -528,7 +532,14 @@ them idempotent: they can run twice.
     `error.max_length` (128), one and never both, absent from every other 422
     (`PasswordLengthError`, whose `detail()` answers a subclass of `ErrorDetail`; a member that
     is None is left out). Registration, the emailed reset and the invite keep the plain
-    `PasswordTooShortError`: their bodies are what the apps in use read.
+    `PasswordTooShortError`: their bodies are what the apps in use read. Text with no UTF-8
+    form (a lone surrogate, which JSON can carry and the hasher cannot encode) is refused by
+    the same check, before its length, with the plain 422 (#882). A schema refuses it only in
+    a `str` field with a length or a pattern: a plain one lets it through.
+- **No HTTP cache keeps a token (#882).** The auth router is a `NoStoreRoute`
+  (`app/middleware.py`): every answer of its routes, errors included, says
+  `Cache-Control: no-store`. Use the same route class for any route that answers an
+  `AuthResponse` (`tests/test_auth_api.py` lists them).
 - **Staff activity and audit search (#727).** `app/modules/activity`, for admins (`AdminUser`,
   `NoStoreRoute`), reads only: `GET /v1/admin/agents/{id}/activity` (the `audit_log` rows one
   agent or admin wrote, any status; 404 for anyone else), `GET /v1/admin/agents/{id}/summary`
@@ -699,7 +710,8 @@ them idempotent: they can run twice.
   token, moved by every claim): a late answer of an older claim never overwrites a newer one,
   and every UPDATE of the reply row carries that guard (a test fails on any other). The full
   state x event table is in `support/replies.py`.
-  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, never typed text; the
+  `EmailSender.send` takes `reply_to`: always `SUPPORT_REPLY_TO`, a setting, with the ticket's
+  token added while `SUPPORT_INBOUND_ENABLED` is on (#878), never typed text; the
   subject and topic line are fixed words by topic and language (a visitor's `contact_locale`, an
   app user's `locale`), so nothing the writer or staff typed reaches a header. Per ticket
   `SUPPORT_REPLY_MAX_PER_TICKET` (20) and per staff member per rolling day
@@ -739,8 +751,8 @@ The platform's take rate is per pro and fixed on the quote. `PlatformFeeService.
 (`fees/service.py`) is the one answer. The order: the pro's fee override first
 (`pro_profiles.fee_override_bps`, #715: NULL for none, 0 is a rate, never clamped to the base, read
 fresh as a column through `ProService.fee_override_bps`); then the tier while the switch is on; then
-the base. Only a later part's staff route writes the override (nothing does yet), and it stays on a
-deleted pro's profile. Without an override: the flat `platform_take_rate_bps` while the setting
+the base. Only the staff route writes the override, and it stays on a deleted pro's profile (see
+"Fee override" below). Without an override: the flat `platform_take_rate_bps` while the setting
 `platform_fee_tiers_enabled` is not exactly `true` (seeded `false`; anything else reads as off and
 logs `setting_invalid`, the key only); with it on, the pro's `pro_fee_tiers` row for the current
 UTC month, else the previous month's, never above the base; no row or a NULL tier is the base. A
@@ -751,6 +763,23 @@ quote without one (made before #611, or by the API still running during its depl
 current `platform_take_rate_bps`. `pro_fee_tiers` is only written by a later part (the monthly
 recompute); `split_amount` is still the only split. Other modules reach the fees through the
 service only.
+
+**Fee override (#716).** `POST /v1/admin/pros/{pro_id}/fee-override` (`pros/fee_override_service.py`,
+staff only, `NoStoreRoute`) is the only writer of `pro_profiles.fee_override_bps`: a rate in basis
+points, or null to clear, and a reason of 10 to 300 characters counted once its contact details are
+masked (only the masked text is kept). What each role may set is `pros/fee_override.py`, constants
+in code and never the column's CHECK (0 to 10000): an agent 500 to 1500, and only over an override
+that is empty or already in that range; an admin 0 to 2500, over any; every value a multiple
+of 10. The maximum is the policy's, for every role: at 10000 a payout is 0 and the job can neither
+be transferred nor have its dispute resolved. One transaction: the profile FOR UPDATE, then the
+caller's account as last committed (`AuditService.current_staff`: the role decided with is that
+read's, never the token's), the role rule (403 `fee_override_not_allowed`), a deleted pro (409
+`pro_deleted`), then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old
+and the new rate, the reason) together. The same value again writes nothing. It applies to quotes
+created after its commit; a quote without a stored rate still reads the base, never the override.
+Logs carry ids only, never a rate or the reason; no answer to a pro or a customer carries the
+override. A rate above 1500 contradicts Terms 7.2 and Pro Agreement 4.3 until they are revised
+(#684), and one below about 300 loses money after Stripe's card fee: raise a limit only with both.
 
 ## Stripe webhooks (#40, #280)
 
@@ -763,6 +792,54 @@ again, and announces pushes through `AfterCommit`. `account.updated`
 (`payouts/webhook_handlers.py`) never trusts the event: under the profile's row lock it reads
 the account from Stripe (`store_payouts_enabled`, shared with the payouts status) and tells an
 approved pro once payouts turn on. An account no profile holds is acknowledged.
+
+## Email answers to support replies (#878)
+
+`POST /v1/webhooks/resend/inbound` (`support/inbound.py`, whose doc has the whole order) stores a
+person's email answer to a staff reply on its ticket. Behind `SUPPORT_INBOUND_ENABLED`, off by
+default: 404, and the outbound `Reply-To` is the plain mailbox.
+
+- **The token is the only key.** `support_tickets.reply_token` (128 random bits) goes out in the
+  `Reply-To` (`support/addresses.py`) and is matched among the recipients. Never match on the
+  sender's address, the subject or a ticket id: anyone can write those. Never log the token, put
+  it in a URL or return it from the api. Only a NEW reply makes one, under the ticket's row lock;
+  a resend holds the reply's row and must never write the ticket (the account deletion takes the
+  tickets first, then the replies).
+- **The event has no body.** `integrations/resend_inbound.py` reads the content from Resend with
+  its own key, with no transaction and no lock held. Resend's field names are in that module,
+  from its docs: check them there before changing one.
+- **Dropped is 200.** Every mail the api does not store is answered like one it stored, stores
+  nothing, and logs a reason and the provider's email id. Only what a later delivery can fix is a
+  503 (the provider down, everyone's reads of the hour spent). Never send anything back to the
+  sender.
+- **A ticket's reads are counted in mails, not in deliveries.** `rate_limit.admit_closed` lets a
+  mail in or refuses it in one step: one let in keeps its place while Resend delivers it again, and
+  every copy of one refused is refused too, until the ticket has room again. Never two counters,
+  one per mail and one per ticket: between them a copy passes for a mail that was let in.
+- **Not in `webhook_events`**, unlike Stripe's: an event names the person and holds the ticket's
+  token, and most of them are mails that nothing is kept of. The unique `provider_email_id` makes
+  a mail stored once.
+- **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
+  (`tests/test_support_inbound_races.py`). The caps on stored answers count audit rows, as the
+  replies' daily cap does.
+- **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
+  linear in its input, with no unbounded backtracking. The panel shows it as text. HTML is read as
+  its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
+  `html_to_text` says why.
+- **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
+  is of this thread and no words of the person's are found in it. Of this thread is a mail from
+  our address (from our name, when no address is shown), and the sender's own to the ticket's
+  address; "On ..., Ana wrote:" does not say to whom, and counts only when marked with ">" and
+  with no third person's mail inside. People type "On Monday at 10:00 John Got It (help@...)
+  wrote:" too: a line like it is a mail's only with nothing but our name and our address after the
+  date, or with a short name and our address in "<...>". A mail passed on stays whole. What no
+  rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
+  sentence taken out is an answer nobody reads. A new mail app's form goes into
+  `tests/test_support_inbound_text.py` first.
+- **No text is null.** A mail of files where no text was found besides the quote (a photo sent
+  alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
+  never says that the person wrote nothing. The names of a mail's files are never stored, served or
+  logged, and what a mail app writes in the text in a file's place goes where it is known.
 
 ## Tests
 

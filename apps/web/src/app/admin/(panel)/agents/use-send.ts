@@ -1,0 +1,75 @@
+"use client";
+
+import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+
+import type { Answer } from "./agents";
+import { useReadAgain } from "./parts";
+
+const UNCONFIRMED: Answer<never> = {
+  done: null,
+  problem: { error: "unconfirmed", amount: null },
+};
+
+/** Sends what a form holds to a server action, and hands its answer on. */
+export type Send = <Done>(
+  typed: FormData,
+  action: (typed: FormData) => Promise<Answer<Done>>,
+  answered: (answer: Answer<Done>) => void,
+) => void;
+
+/**
+ * One request per press, with an answer for each; a press while one is out does nothing.
+ *
+ * A request that never came back may have gone through, and the page says so until the API answers
+ * another try of the same `step`. Nothing is sent again from here. Pressing again is the way to
+ * know, and what the page says to do: the API refuses a second creation and a second change of the
+ * same kind, and a password can be set twice. A step that is left in doubt has the list read again,
+ * which may be old, and not before: what was typed could go with the page.
+ */
+export function useSend(step: string): { pending: boolean; send: Send } {
+  const sending = useRef(false);
+  /** The steps with a request that may have gone through, and no answer from the API since. */
+  const unsure = useRef<readonly string[]>([]);
+  // From the press to the answer. The transition lasts longer: until the page that an answer brings
+  // is drawn, and until every other row's request has ended.
+  const [pending, setPending] = useState(false);
+  const [, startTransition] = useTransition();
+  const readAgain = useReadAgain();
+  useEffect(
+    () => () => {
+      if (unsure.current.includes(step)) readAgain();
+    },
+    [step, readAgain],
+  );
+
+  const send: Send = (typed, action, answered) => {
+    if (sending.current) return;
+    sending.current = true;
+    setPending(true);
+    startTransition(async () => {
+      let answer: Awaited<ReturnType<typeof action>> = UNCONFIRMED;
+      try {
+        answer = await action(typed);
+      } catch (failure) {
+        unstable_rethrow(failure); // the answer is another page: the sign-in
+        // The page is older than the deploy that answers, which does not know its action: no try
+        // from here can work, and the error screen's reads the page again.
+        if (unstable_isUnrecognizedActionError(failure)) throw failure;
+      } finally {
+        sending.current = false;
+        // Next's router keeps the last action, with what it was given, until the next navigation.
+        typed.delete("temporary_password");
+      }
+      // Nothing changed with this try, but the one before it may have changed it.
+      const before = unsure.current.includes(step);
+      if (before && answer.problem?.error === "unavailable") answer = UNCONFIRMED;
+      const others = unsure.current.filter((other) => other !== step);
+      unsure.current = answer.problem?.error === "unconfirmed" ? [...others, step] : others;
+      setPending(false);
+      answered(answer);
+    });
+  };
+
+  return { pending, send };
+}

@@ -809,7 +809,7 @@
       },
       "notConfigured": {
         "title": "Payments aren't available yet",
-        "body": "No charge was made. Please try again later."
+        "body": "Please try again later."
       },
       "needsReview": {
         "title": "We're checking your payment",
@@ -817,11 +817,11 @@
       },
       "proNotHireable": {
         "title": "This pro can't take payments right now",
-        "body": "No charge was made. Please try again later."
+        "body": "Please try again later."
       },
       "generic": {
         "title": "We couldn't start the payment",
-        "body": "No charge was made. Please try again."
+        "body": "Please try again."
       },
       "sheetFailed": {
         "title": "Your payment didn't go through",
@@ -836,20 +836,21 @@
         "body": "Please try again in a moment."
       },
       "walletUnknown": {
-        "title": "We couldn't check your saved cards",
-        "body": "No charge was made. Please try again."
+        "title": "We couldn't load your cards",
+        "body": "Please try again.",
+        "retry": "Try again"
       },
       "cardUnavailable": {
         "title": "We couldn't open the card form",
-        "body": "No charge was made. Please try again in a moment."
+        "body": "Please try again in a moment."
       },
       "cardFailed": {
         "title": "Your card wasn't saved",
-        "body": "No charge was made. Try again, or use another card."
+        "body": "Try again, or use another card."
       },
       "cardTimeout": {
         "title": "Saving your card took too long",
-        "body": "No charge was made. Please try again."
+        "body": "Please try again."
       }
     }
   },
@@ -1438,6 +1439,80 @@
         "in_progress": "In progress",
         "closed": "Closed"
       }
+    }
+  },
+  "supportChat": {
+    "menu": "Live chat",
+    "unread_one": "{{count}} unread message",
+    "unread_other": "{{count}} unread messages",
+    "title": "Live chat",
+    "intro": "Talk with the John Got It team, one conversation at a time.",
+    "status": {
+      "requested": "Waiting for the team",
+      "open": "Open",
+      "closed": "Closed"
+    },
+    "waiting": "You can write as soon as someone on the team joins.",
+    "start": {
+      "title": "Start a conversation",
+      "subject": "Subject",
+      "hint": "In a few words, what do you need help with?",
+      "action": "Start",
+      "started": "Conversation started. Waiting for the team.",
+      "missing": "Write a subject first.",
+      "invalid": "That subject can't be used. Write it in plain words.",
+      "failed": {
+        "busy": "You've started several conversations recently. Try again later.",
+        "offline": "No connection. Check it and try again.",
+        "generic": "The conversation didn't start. Try again."
+      }
+    },
+    "past": "Past conversations",
+    "empty": {
+      "title": "No conversations yet",
+      "body": "Start one above. It stays here after the team closes it."
+    },
+    "failure": {
+      "offline": {
+        "title": "No connection",
+        "body": "Check your connection and try again."
+      },
+      "busy": {
+        "title": "Too many tries",
+        "body": "Wait a moment and try again."
+      },
+      "generic": {
+        "title": "Your conversations didn't load",
+        "body": "Try again in a moment."
+      }
+    },
+    "refreshFailed": {
+      "offline": "No connection. Your conversations may be out of date.",
+      "busy": "Too many tries. Wait a moment and pull again.",
+      "generic": "Your conversations didn't refresh. Pull to try again."
+    },
+    "retry": "Try again",
+    "loading": "Loading more conversations",
+    "more": {
+      "failed": "More conversations didn't load."
+    },
+    "thread": {
+      "team": {
+        "name": "John Got It team",
+        "lead": "The team",
+        "inline": "the team"
+      },
+      "waiting": {
+        "leave": "You can leave this screen: the conversation stays in Live chat.",
+        "offline": "No connection. This screen updates when it's back."
+      },
+      "joined": "The team joined the conversation",
+      "start": "This is the start of your conversation with the team.",
+      "closed": {
+        "title": "The team closed this conversation",
+        "start": "Start a new conversation"
+      },
+      "toList": "Go to Live chat"
     }
   },
   "legal": {
