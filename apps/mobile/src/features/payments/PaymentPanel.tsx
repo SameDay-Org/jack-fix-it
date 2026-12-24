@@ -93,6 +93,9 @@ const CALM_FAILURES: ReadonlySet<PayFailure> = new Set([
  * the request's notice above the quotes (#64), said once. A quote accepted a moment ago opens the
  * sheet as soon as the request screen is back in front (`requestAutoPay`). The total shows above
  * Pay once the API has priced the sheet; a failure says what happened in a notice, and Pay stays.
+ * Saved cards that could not be loaded also get a Try again in the notice (#874): Pay's own flow
+ * from the start, which reads them again. That notice never says whether a charge was made: the app
+ * cannot always know it (the quote may be paid already, and not booked yet).
  */
 export function PaymentPanel({ requestId, quoteId, amountCents, pro, testID }: PaymentPanelProps) {
   const { t } = useTranslation();
@@ -193,7 +196,16 @@ export function PaymentPanel({ requestId, quoteId, amountCents, pro, testID }: P
           title={t(`payment.failure.${failure}.title`)}
           body={t(`payment.failure.${failure}.body`)}
           testID={`${testID}-failure`}
-        />
+        >
+          {failure === "walletUnknown" ? (
+            <Button
+              label={t("payment.failure.walletUnknown.retry")}
+              variant="secondary"
+              onPress={() => void pay()}
+              testID={`${testID}-failure-retry`}
+            />
+          ) : null}
+        </Notice>
       ) : null}
       <Button
         label={t("payment.pay", { price })}
