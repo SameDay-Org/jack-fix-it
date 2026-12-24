@@ -64,8 +64,8 @@ NOT_ALLOWED = {
 }
 OWN_PROFILE = {
     "error": {
-        "code": "fee_override_not_allowed",
-        "message": "You cannot change the platform fee of your own pro profile.",
+        "code": "own_pro_profile_not_allowed",
+        "message": "This is your own pro profile: someone else on the team has to do this.",
     }
 }
 VALIDATION_ERROR = {"error": {"code": "validation_error", "message": "The request is invalid."}}

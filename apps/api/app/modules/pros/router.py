@@ -191,13 +191,22 @@ Reviews = Annotated[ProReviewService, Depends(get_pro_review_service)]
 _INVALID_TOKEN = _error("invalid_token: missing, invalid or expired token.")
 
 
-def _staff_access(permissions: str) -> dict[int | str, dict[str, Any]]:
-    """The 401 and 403 of a staff route that asks for `permissions`."""
+# Nobody changes their own pro profile (#724): every staff route that changes one says it.
+_OWN_PROFILE = "own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too)."
+
+
+def _staff_access(permissions: str, *also: str) -> dict[int | str, dict[str, Any]]:
+    """The 401 and 403 of a staff route that asks for `permissions`; `also`: its other 403s."""
     return {
         status.HTTP_401_UNAUTHORIZED: _INVALID_TOKEN,
         status.HTTP_403_FORBIDDEN: _error(
-            "forbidden: only agents and admins. permission_required: an agent without "
-            f"{permissions}."
+            " ".join(
+                (
+                    "forbidden: only agents and admins.",
+                    f"permission_required: an agent without {permissions}.",
+                    *also,
+                )
+            )
         ),
     }
 
@@ -264,7 +273,7 @@ async def staff_get_pro(pro_id: uuid.UUID, user: ProReviewStaff, reviews: Review
     response_model=StaffDocumentReviewOut,
     summary="Approve or reject a pro's document (staff)",
     responses={
-        **_staff_access("review_documents"),
+        **_staff_access("review_documents", _OWN_PROFILE),
         status.HTTP_404_NOT_FOUND: _error(
             "document_not_found: this pro has no document with this id."
         ),
@@ -283,8 +292,9 @@ async def staff_review_document(
     reviews: Reviews,
 ) -> StaffDocumentReviewOut:
     """Reviews a pending document. A rejection needs a reason, which the pro reads. The same
-    decision again answers the document as first decided and changes nothing. Each review is
-    recorded in the audit log with the staff member who made it."""
+    decision again answers the document as first decided and changes nothing. Nobody reviews
+    the documents of their own pro profile. Each review is recorded in the audit log with the
+    staff member who made it."""
     return await reviews.review_document(user, pro_id, document_id, data)
 
 
@@ -293,7 +303,7 @@ async def staff_review_document(
     response_model=StaffProDecisionOut,
     summary="Approve or reject a pro (staff)",
     responses={
-        **_staff_access("approve_pros"),
+        **_staff_access("approve_pros", _OWN_PROFILE),
         status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
         status.HTTP_409_CONFLICT: _error(
             "pro_deleted: the pro deleted their account; their profile is never decided "
@@ -311,8 +321,9 @@ async def staff_decide_pro(
 ) -> StaffProDecisionOut:
     """Approves or rejects the profile. Only an approved pro (with payouts enabled) receives
     requests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected
-    pro can be approved later. The same decision again changes nothing. Each decision is
-    recorded in the audit log with the staff member who made it."""
+    pro can be approved later. The same decision again changes nothing. Nobody decides on
+    their own pro profile. Each decision is recorded in the audit log with the staff member
+    who made it."""
     return await reviews.decide(user, pro_id, data)
 
 
@@ -331,9 +342,10 @@ def get_fee_override_service(
         status.HTTP_403_FORBIDDEN: _error(
             "forbidden: only agents and admins, as their account is now. "
             "permission_required: an agent without edit_pro_fee. "
-            "fee_override_not_allowed: the pro profile is the caller's own (an admin's too), or "
-            "the caller's role may not make this change: the value is outside what the role "
-            "sets, or the stored override is outside what the role may change or clear."
+            f"{_OWN_PROFILE} "
+            "fee_override_not_allowed: the caller's role may not make this change: the value "
+            "is outside what the role sets, or the stored override is outside what the role "
+            "may change or clear."
         ),
         status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
         status.HTTP_409_CONFLICT: _error(

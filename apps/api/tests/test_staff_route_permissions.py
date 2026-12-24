@@ -7,11 +7,12 @@
   is called by every kind of caller. Whoever is refused gets the error alone and leaves nothing
   behind; whoever is not gets the route's answer. What an allowed call writes, sends and signs
   is listed too, which proves that a refused call that did it would be seen.
+- Nobody changes their own pro profile: every route that changes one is called by its owner.
 - The permissions are read on every request: one an admin takes away is refused at the next.
 
-The home board's cards are in tests/test_admin_home_api.py, a staff member's own fee in
-tests/test_pro_fee_override_api.py, and the agents with no permission stored in
-tests/test_agent_permissions_script.py.
+The home board's cards are in tests/test_admin_home_api.py, a staff member's own pro profile,
+case by case, in tests/test_pro_review_api.py and tests/test_pro_fee_override_api.py, and the
+agents with no permission stored in tests/test_agent_permissions_script.py.
 """
 
 import json
@@ -986,6 +987,60 @@ async def test_an_allowed_caller_is_served(
     assert response.status_code == route.status, response.text
     assert changed(rows, await fingerprint(db_session)) == route.writes
     assert changed(others, outside.seen()) == route.outside
+
+
+# --- their own pro profile ---------------------------------------------------------------------
+
+OWN_PRO_PROFILE: Final = {
+    "error": {
+        "code": "own_pro_profile_not_allowed",
+        "message": "This is your own pro profile: someone else on the team has to do this.",
+    }
+}
+# Every route that changes the pro profile its path names: a new one in ROUTES is here too.
+CHANGES_A_PRO: Final = tuple(
+    route for route in ROUTES if route.path.startswith("/pros/{pro_id}") and route.method != "GET"
+)
+
+
+def test_openapi_says_which_routes_refuse_the_profiles_owner(app: FastAPI) -> None:
+    paths = app.openapi()["paths"]
+    said = {
+        str(route)
+        for route in ROUTES
+        if "own_pro_profile_not_allowed"
+        in paths[route.key[1]][route.method.lower()]["responses"]["403"]["description"]
+    }
+
+    assert said == {str(route) for route in CHANGES_A_PRO}
+    assert len(said) == 3  # the decision, a document's review and the fee
+
+
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
+@pytest.mark.parametrize("route", CHANGES_A_PRO, ids=str)
+async def test_nobody_changes_their_own_pro_profile(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    outside: Outside,
+    route: Route,
+    role: UserRole,
+) -> None:
+    """A pro who became staff keeps their pro profile. The call is the one that works for
+    everybody else who may make it; an agent holds every permission here."""
+    scene = await seed(db_session)
+    profile = await db_session.get_one(ProProfile, scene.ids["pro_id"])
+    owner_id = profile.user_id
+    await db_session.execute(update(User).where(User.id == owner_id).values(role=role))
+    if role is UserRole.AGENT:
+        await grant(db_session, owner_id, permissions=ALL_PERMISSIONS)
+    await db_session.commit()
+    rows, others = await fingerprint(db_session), outside.seen()
+
+    response = await route.call(db_client, scene, headers_for(owner_id, role))
+
+    assert (response.status_code, response.json()) == (403, OWN_PRO_PROFILE)
+    assert changed(rows, await fingerprint(db_session)) == set()
+    assert changed(others, outside.seen()) == set()
 
 
 # --- an agent's whole panel --------------------------------------------------------------------

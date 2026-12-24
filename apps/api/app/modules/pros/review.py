@@ -15,6 +15,10 @@ reject the profile. Only an approved profile (with payouts enabled) receives req
   area: else a 422 that lists what is missing, in fixed words. A rejection needs a reason, kept
   on the profile for the pro to read; an approval clears it. A rejected pro can be approved
   later. The same decision with the same reason again changes and writes nothing.
+- Nobody reviews themselves (#724): a pro who became staff keeps their pro profile, and on that
+  one a decision and a document's review are 403 `own_pro_profile_not_allowed`, an admin's too,
+  whatever they ask, a replay included. Checked before a row is locked or anything else is
+  answered. They still read it.
 - A deleted pro (#97) keeps their profile and its status (pros/erasure.py), so the Pending list
   and its count leave deleted accounts out: that tab is the work to do. Approved and Rejected
   keep them as history. A decision on a deleted pro is a 409 `pro_deleted`, whatever the
@@ -61,6 +65,7 @@ from app.modules.pros.documents import (
 from app.modules.pros.errors import (
     DocumentNotPendingError,
     InvalidProListError,
+    OwnProProfileError,
     ProDeletedError,
     ProDocumentNotFoundError,
     ProNotApprovableError,
@@ -227,7 +232,9 @@ class ProReviewService:
     async def review_document(
         self, staff: UserAccount, pro_id: uuid.UUID, document_id: uuid.UUID, data: ProReviewIn
     ) -> StaffDocumentReviewOut:
-        """Approves or rejects a pending document of the pro, audited, and commits."""
+        """Approves or rejects a pending document of the pro, audited, and commits. Never one of
+        the caller's own pro profile (OwnProProfileError)."""
+        await self._refuse_own(staff, pro_id, "document_review")
         document = await self._documents.get_of_pro_for_update(pro_id, document_id)
         if document is None:
             raise ProDocumentNotFoundError
@@ -274,8 +281,10 @@ class ProReviewService:
         self, staff: UserAccount, pro_id: uuid.UUID, data: ProReviewIn
     ) -> StaffProDecisionOut:
         """Approves or rejects the profile, audited, and commits. An approval is refused
-        (ProNotApprovableError) while something it requires is missing; any decision on a
-        deleted pro (ProDeletedError), a replay included."""
+        (ProNotApprovableError) while something it requires is missing; any decision on the
+        caller's own profile (OwnProProfileError) or on a deleted pro (ProDeletedError), a
+        replay included."""
+        await self._refuse_own(staff, pro_id, "decision")
         profile = await self._profiles.get_by_id(pro_id, lock=True)
         if profile is None:
             raise ProNotFoundError
@@ -342,6 +351,17 @@ class ProReviewService:
             # Committed: requests no pro could take may be this pro's now (#478).
             await self._kick.after_commit(pro_id, "approved")
         return _decision_out(profile)
+
+    async def _refuse_own(self, staff: UserAccount, pro_id: uuid.UUID, refused: str) -> None:
+        """OwnProProfileError when `pro_id` is the caller's own pro profile (#724). A profile
+        never changes hands, so a plain read is enough."""
+        if await self._profiles.get_id_by_user_id(staff.id) != pro_id:
+            return
+        logger.info(
+            "pro_review_refused_own_profile",
+            extra={"pro_id": str(pro_id), "staff_id": str(staff.id), "refused": refused},
+        )
+        raise OwnProProfileError
 
     async def _required_types(self, category_ids: Sequence[uuid.UUID]) -> list[ProDocumentType]:
         return required_types(

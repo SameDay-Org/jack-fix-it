@@ -1999,7 +1999,7 @@
           "pros"
         ],
         "summary": "Approve or reject a pro's document (staff)",
-        "description": "Reviews a pending document. A rejection needs a reason, which the pro reads. The same\ndecision again answers the document as first decided and changes nothing. Each review is\nrecorded in the audit log with the staff member who made it.",
+        "description": "Reviews a pending document. A rejection needs a reason, which the pro reads. The same\ndecision again answers the document as first decided and changes nothing. Nobody reviews\nthe documents of their own pro profile. Each review is recorded in the audit log with the\nstaff member who made it.",
         "operationId": "staff_review_document_v1_admin_pros__pro_id__documents__document_id__review_post",
         "security": [
           {
@@ -2070,7 +2070,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins. permission_required: an agent without review_documents.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without review_documents. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2108,7 +2108,7 @@
           "pros"
         ],
         "summary": "Approve or reject a pro (staff)",
-        "description": "Approves or rejects the profile. Only an approved pro (with payouts enabled) receives\nrequests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected\npro can be approved later. The same decision again changes nothing. Each decision is\nrecorded in the audit log with the staff member who made it.",
+        "description": "Approves or rejects the profile. Only an approved pro (with payouts enabled) receives\nrequests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected\npro can be approved later. The same decision again changes nothing. Nobody decides on\ntheir own pro profile. Each decision is recorded in the audit log with the staff member\nwho made it.",
         "operationId": "staff_decide_pro_v1_admin_pros__pro_id__decision_post",
         "security": [
           {
@@ -2169,7 +2169,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins. permission_required: an agent without approve_pros.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without approve_pros. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2268,7 +2268,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins, as their account is now. permission_required: an agent without edit_pro_fee. fee_override_not_allowed: the pro profile is the caller's own (an admin's too), or the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear.",
+            "description": "forbidden: only agents and admins, as their account is now. permission_required: an agent without edit_pro_fee. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear.",
             "content": {
               "application/json": {
                 "schema": {

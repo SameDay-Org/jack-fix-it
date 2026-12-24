@@ -499,6 +499,12 @@ them idempotent: they can run twice.
   one taken away is refused at the next request, one already past the check finishes. A
   refusal logs `staff_permission_refused` (the staff id and the permission names).
 
+- **Their own pro profile (#724).** A pro who became staff keeps their pro profile, and someone
+  else on the team acts on it. The decision on it, the review of its documents and its fee
+  override answer its owner 403 `own_pro_profile_not_allowed`, an admin too, whatever they ask,
+  and write nothing (`pros/review.py`, `pros/fee_override_service.py`). They still read it. A
+  new staff route that changes a pro's profile takes the same rule: the registry's test calls
+  every one of `ROUTES` under `/pros/{pro_id}` as the profile's owner.
 - **Agents with no permission stored (#724).** An agent the API of before #723 made while that
   release was going out has no row, and is refused nearly the whole panel.
   `scripts/agent_permissions.py` finds and repairs them (`staff/backfill.py`): `check` lists
@@ -778,9 +784,8 @@ that is empty or already in that range; an admin 0 to 2500, over any; every valu
 of 10. The maximum is the policy's, for every role: at 10000 a payout is 0 and the job can neither
 be transferred nor have its dispute resolved. One transaction: the profile FOR UPDATE, then the
 caller's account as last committed (`AuditService.current_staff`: the role decided with is that
-read's, never the token's), their own pro profile (a pro who became staff keeps it: 403
-`fee_override_not_allowed`, an admin too, #724), the role rule (the same 403), a deleted pro (409
-`pro_deleted`), then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old
+read's, never the token's), their own pro profile (403 `own_pro_profile_not_allowed`, an admin
+too, #724), the role rule (403 `fee_override_not_allowed`), a deleted pro (409 `pro_deleted`), then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old
 and the new rate, the reason) together. The same value again writes nothing. It applies to quotes
 created after its commit; a quote without a stored rate still reads the base, never the override.
 Logs carry ids only, never a rate or the reason; no answer to a pro or a customer carries the

@@ -574,8 +574,9 @@ export interface paths {
         /**
          * Approve or reject a pro's document (staff)
          * @description Reviews a pending document. A rejection needs a reason, which the pro reads. The same
-         *     decision again answers the document as first decided and changes nothing. Each review is
-         *     recorded in the audit log with the staff member who made it.
+         *     decision again answers the document as first decided and changes nothing. Nobody reviews
+         *     the documents of their own pro profile. Each review is recorded in the audit log with the
+         *     staff member who made it.
          */
         post: operations["staff_review_document_v1_admin_pros__pro_id__documents__document_id__review_post"];
         delete?: never;
@@ -597,8 +598,9 @@ export interface paths {
          * Approve or reject a pro (staff)
          * @description Approves or rejects the profile. Only an approved pro (with payouts enabled) receives
          *     requests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected
-         *     pro can be approved later. The same decision again changes nothing. Each decision is
-         *     recorded in the audit log with the staff member who made it.
+         *     pro can be approved later. The same decision again changes nothing. Nobody decides on
+         *     their own pro profile. Each decision is recorded in the audit log with the staff member
+         *     who made it.
          */
         post: operations["staff_decide_pro_v1_admin_pros__pro_id__decision_post"];
         delete?: never;
@@ -11120,7 +11122,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. permission_required: an agent without review_documents. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without review_documents. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11191,7 +11193,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11262,7 +11264,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins, as their account is now. permission_required: an agent without edit_pro_fee. fee_override_not_allowed: the pro profile is the caller's own (an admin's too), or the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
+            /** @description forbidden: only agents and admins, as their account is now. permission_required: an agent without edit_pro_fee. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
             403: {
                 headers: {
                     [name: string]: unknown;

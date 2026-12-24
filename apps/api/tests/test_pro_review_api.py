@@ -33,6 +33,7 @@ from app.modules.pros.models import (
     ProVerificationStatus,
 )
 from app.modules.pros.service import ProService
+from app.modules.staff.types import Permission
 from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import UserRole
@@ -40,6 +41,7 @@ from app.observability import JsonFormatter
 from tests.audit_helpers import AuditRow, audit_rows
 from tests.conftest import make_settings
 from tests.job_world import JobWorld, Party, Pro, build_world, headers_for
+from tests.staff_helpers import grant
 from tests.test_dispatch import record_commits
 from tests.test_pros_profile_api import FakeStorage, make_areas, make_categories
 from tests.test_pros_profile_api import queue as queue
@@ -1222,6 +1224,138 @@ async def test_a_kick_that_cannot_be_queued_does_not_fail_the_approval(
     assert (failed.__dict__["pro_id"], failed.__dict__["reason"]) == (
         str(pro.profile_id),
         "approved",
+    )
+
+
+# --- Their own pro profile (#724) --------------------------------------------------------------
+
+OWN_PROFILE = {
+    "error": {
+        "code": "own_pro_profile_not_allowed",
+        "message": "This is your own pro profile: someone else on the team has to do this.",
+    }
+}
+
+
+async def on_the_team(session: AsyncSession, pro: Pro, role: UserRole) -> Party:
+    """The pro, made staff since: the account keeps its pro profile. An agent holds the two
+    permissions of a review and no other."""
+    await session.execute(update(User).where(User.id == pro.id).values(role=role))
+    if role is UserRole.AGENT:
+        await grant(
+            session, pro.id, permissions=[Permission.APPROVE_PROS, Permission.REVIEW_DOCUMENTS]
+        )
+    await session.commit()
+    return Party(pro.id, headers_for(pro.id, role))
+
+
+async def review_fields(session: AsyncSession, document_id: uuid.UUID) -> tuple[object, ...]:
+    document = await document_of(session, document_id)
+    return (
+        document.status,
+        document.rejection_reason,
+        document.reviewed_at,
+        document.reviewed_by,
+    )
+
+
+def own_profile_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str, str]]:
+    return [
+        (line.__dict__["pro_id"], line.__dict__["staff_id"], line.__dict__["refused"])
+        for line in caplog.records
+        if line.getMessage() == "pro_review_refused_own_profile"
+    ]
+
+
+@pytest.mark.parametrize("body", [APPROVE, REJECT], ids=["approve", "reject"])
+@pytest.mark.parametrize("status", list(ProVerificationStatus))
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
+async def test_nobody_decides_on_their_own_pro_profile(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    queue: RecordingQueue,
+    caplog: pytest.LogCaptureFixture,
+    role: UserRole,
+    status: ProVerificationStatus,
+    body: dict[str, str],
+) -> None:
+    """Whatever the decision and whatever the profile's status, the same decision again
+    included. Nothing is missing for an approval here: the refusal is the owner's and no other
+    rule's."""
+    own, _, _ = await ready_pro(db_session, status=status, payouts_enabled=True)
+    if status is ProVerificationStatus.REJECTED:
+        await db_session.execute(
+            update(ProProfile)
+            .where(ProProfile.id == own.profile_id)
+            .values(rejection_reason=REASON)
+        )
+    staff = await on_the_team(db_session, own, role)
+    before = await decision_fields(db_session, own)
+
+    with caplog.at_level(logging.INFO):
+        response = await db_client.post(decision_url(own), json=body, headers=staff.headers)
+
+    assert (response.status_code, response.json()) == (403, OWN_PROFILE)
+    assert response.headers["cache-control"] == "no-store"
+    assert await decision_fields(db_session, own) == before
+    assert await audit_rows(db_session) == []
+    assert queue.jobs == {}
+    assert own_profile_lines(caplog) == [(str(own.profile_id), str(staff.id), "decision")]
+
+
+@pytest.mark.parametrize("body", [APPROVE, REJECT], ids=["approve", "reject"])
+@pytest.mark.parametrize("status", list(ProDocumentStatus))
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
+async def test_nobody_reviews_the_documents_of_their_own_pro_profile(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    caplog: pytest.LogCaptureFixture,
+    role: UserRole,
+    status: ProDocumentStatus,
+    body: dict[str, str],
+) -> None:
+    """Whatever the review and whatever the document's status, the same review again included.
+    Under another pro's id the document is not found."""
+    own, other = await make_pro(db_session), await make_pro(db_session)
+    document = await add_document(db_session, own, ProDocumentType.ID, status)
+    document_id, urls = document.id, (review_url(own, document), review_url(other, document))
+    staff = await on_the_team(db_session, own, role)
+    before = await review_fields(db_session, document_id)
+
+    with caplog.at_level(logging.INFO):
+        responses = [await db_client.post(url, json=body, headers=staff.headers) for url in urls]
+
+    assert [(r.status_code, r.json()) for r in responses] == [
+        (403, OWN_PROFILE),
+        (404, DOCUMENT_NOT_FOUND),
+    ]
+    assert responses[0].headers["cache-control"] == "no-store"
+    assert await review_fields(db_session, document_id) == before
+    assert await audit_rows(db_session) == []
+    assert own_profile_lines(caplog) == [(str(own.profile_id), str(staff.id), "document_review")]
+
+
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
+async def test_a_staff_member_with_a_pro_profile_still_reviews_the_other_pros(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, role: UserRole
+) -> None:
+    """And someone else on the team reviews theirs."""
+    own, _, _ = await ready_pro(db_session)
+    other, _, _ = await ready_pro(db_session)
+    staff = await on_the_team(db_session, own, role)
+    responses = []
+    for pro, reviewer in ((other, staff), (own, world.agent)):
+        document = await add_document(db_session, pro, ProDocumentType.LICENSE)
+        for url in (review_url(pro, document), decision_url(pro)):
+            responses.append(await db_client.post(url, json=APPROVE, headers=reviewer.headers))
+
+    assert [r.status_code for r in responses] == [200] * 4, [r.text for r in responses]
+    assert (await profile_of(db_session, other)).reviewed_by == staff.id
+    assert (await profile_of(db_session, own)).reviewed_by == world.agent.id
+    assert sorted(str(row.actor_user_id) for row in await audit_rows(db_session)) == sorted(
+        [str(staff.id)] * 2 + [str(world.agent.id)] * 2
     )
 
 

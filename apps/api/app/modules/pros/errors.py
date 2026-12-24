@@ -76,12 +76,19 @@ class ProDeletedError(ConflictError):
 
 
 class FeeOverrideNotAllowedError(ForbiddenError):
-    """The caller may not make this change to the pro's fee override (#716): the value is
-    outside what their role sets, the stored one is outside what it may change or clear, or
-    the pro profile is their own (#724; the message says so)."""
+    """The caller's role may not make this change to the pro's fee override (#716): the value
+    is outside what the role sets, or the stored one is outside what it may change or clear."""
 
     code = "fee_override_not_allowed"
     message = "Your role cannot make this change to the platform fee."
+
+
+class OwnProProfileError(ForbiddenError):
+    """The pro profile is the caller's own (#724). A pro who became staff keeps it, and someone
+    else on the team decides on it, reviews its documents and sets its fee: an admin's too."""
+
+    code = "own_pro_profile_not_allowed"
+    message = "This is your own pro profile: someone else on the team has to do this."
 
 
 class ProNotApprovableError(AppError):

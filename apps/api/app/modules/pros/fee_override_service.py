@@ -10,8 +10,8 @@ One transaction, in this order:
    403 and nothing is written, and the role decided with is that read's, never the token's
    (an admin demoted to agent since is an agent);
 3. nobody changes their own fee (#724): a pro who became staff keeps their pro profile, and
-   on that one they get 403 `fee_override_not_allowed`, whatever the value and whatever
-   their role, an admin's too;
+   on that one they get 403 `own_pro_profile_not_allowed`, whatever the value and whatever
+   their role, an admin's too (as in pros/review.py);
 4. the role rule (403 `fee_override_not_allowed`), on the new value and on the stored one;
 5. a deleted pro (#97) is never changed again: 409 `pro_deleted`, the same value included.
    Their override stays as it was (pros/erasure.py);
@@ -41,6 +41,7 @@ from app.modules.audit.types import (
 )
 from app.modules.pros.errors import (
     FeeOverrideNotAllowedError,
+    OwnProProfileError,
     ProDeletedError,
     ProNotFoundError,
 )
@@ -55,7 +56,6 @@ logger = logging.getLogger(__name__)
 # The audited state's one key, before and after: the rate in basis points, null for none.
 AUDITED_FIELD = "fee_override_bps"
 PRO_DELETED_MESSAGE = "This pro deleted their account: their platform fee cannot be changed."
-OWN_PROFILE_MESSAGE = "You cannot change the platform fee of your own pro profile."
 
 
 class ProFeeOverrideService:
@@ -82,7 +82,7 @@ class ProFeeOverrideService:
                 "pro_fee_override_refused",
                 extra={"pro_id": str(pro_id), "staff_id": str(actor.id), "why": "own_profile"},
             )
-            raise FeeOverrideNotAllowedError(OWN_PROFILE_MESSAGE)
+            raise OwnProProfileError
         current, new = profile.fee_override_bps, data.fee_override_bps
         if not may_change(actor.role, current, new):
             await self._session.rollback()
