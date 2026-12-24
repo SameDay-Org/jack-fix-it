@@ -1177,6 +1177,66 @@ describe("the list behind it", () => {
     expect(listed()?.unread_total).toBe(1);
   });
 
+  /** Read a while ago; the list has heard since of 21 new messages. The thread asks for them. */
+  async function openBehindTheList(status: SupportChat, rest: Promise<ThreadAnswer>) {
+    const unread = { ...status, unread_count: 21 };
+    client.setQueryData<SupportThread>(
+      supportThreadQueryKey(ID, 1),
+      {
+        chat: OPEN,
+        messages: [HELLO],
+        olderCursor: null,
+        unreadCount: 0,
+        newestCursor: "held",
+        ended: false,
+      },
+      { updatedAt: NOW - 60_000 },
+    );
+    hold([unread], 21, NOW - 30_000);
+    const first = Array.from({ length: 20 }, (_, i) => supportMessage(105 + i));
+    api.read = (query) =>
+      query?.after === "next"
+        ? rest
+        : Promise.resolve(threadPage(unread, first, { more_after: true, newest_cursor: "next" }));
+    await open();
+    await screen.findByTestId("chat-list");
+    await waitFor(() => expect(reads().at(-1)).toEqual({ after: "next" }));
+  }
+
+  it("a closing told before the last page keeps what is unread, even if that page fails", async () => {
+    const rest = deferred<ThreadAnswer>();
+    await openBehindTheList(CLOSED, rest.promise);
+    expect(await screen.findByTestId("support-chat-closed")).toBeTruthy();
+    expect(listed()?.items[0]).toMatchObject({ status: "closed", unread_count: 21 });
+    expect(listed()?.unread_total).toBe(21);
+
+    await act(async () => rest.reject(new NetworkError(false)));
+    await waitFor(() =>
+      expect(client.getQueryState(supportThreadQueryKey(ID, 1))?.status).toBe("error"),
+    );
+    expect(listed()?.items[0]?.unread_count).toBe(21);
+    expect(listed()?.unread_total).toBe(21);
+  });
+
+  it("a page that says open writes nothing before the read ends", async () => {
+    const rest = deferred<ThreadAnswer>();
+    await openBehindTheList(OPEN, rest.promise);
+    const state = client.getQueryState<SupportThread>(supportThreadQueryKey(ID, 1));
+    expect(state?.dataUpdatedAt).toBe(NOW - 60_000);
+    expect(state?.data).toMatchObject({ chat: OPEN, unreadCount: 0 });
+    expect(listed()?.unread_total).toBe(21);
+
+    await act(async () =>
+      rest.resolve(threadPage({ ...OPEN, unread_count: 21 }, [supportMessage(101)])),
+    );
+    await waitFor(() =>
+      expect(client.getQueryState(supportThreadQueryKey(ID, 1))?.dataUpdatedAt).toBeGreaterThan(
+        NOW - 60_000,
+      ),
+    );
+    expect(listed()?.unread_total).toBe(21);
+  });
+
   it("a newer answer of the list's own stays", async () => {
     hold([{ ...OPEN, unread_count: 4 }], 4, NOW + 60_000);
     await openThread();

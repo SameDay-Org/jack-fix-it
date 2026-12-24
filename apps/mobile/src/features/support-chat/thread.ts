@@ -45,14 +45,17 @@ export const supportThreadQueryKey = (chatId: string, generation: number) =>
 
 /**
  * Closes the thread held as soon as any page says the team closed the conversation: closed is for
- * good, and no message can be sent from then on, whatever is still to be read (`changeThread`).
+ * good, and no message can be sent from then on, whatever is still to be read (`changeThread`). It
+ * takes the unread count that came with it: the list behind hears this write as news
+ * (`useKeepInList`), and an older count would show the team's last messages as read.
  */
 function closeHeld(client: QueryClient, generation: number, chat: SupportChat): void {
   changeThread<SupportThread>(
     client,
     supportThreadQueryKey(chat.id, generation),
     generation,
-    (thread) => (isClosed(thread.chat) ? undefined : { ...thread, chat }),
+    (thread) =>
+      isClosed(thread.chat) ? undefined : { ...thread, chat, unreadCount: chat.unread_count },
   );
 }
 
