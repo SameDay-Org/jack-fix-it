@@ -13,7 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import violated_constraint
 from tests.job_world import JobWorld, build_world
-from tests.test_schema_support_tickets import VERSIONS, migration, schema, step
+from tests.test_schema_support_tickets import (
+    INBOUND_MIGRATION,
+    VERSIONS,
+    migration,
+    schema,
+    step,
+)
 
 MIGRATION = VERSIONS / "20261220_5b2e9c71a4d8_support_ticket_replies.py"
 TABLE = "support_ticket_replies"
@@ -202,6 +208,9 @@ async def test_the_previous_api_still_writes_its_tickets(db_session: AsyncSessio
 async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession) -> None:
     # On the test session's transaction, which is rolled back: Postgres DDL is transactional.
     connection = await db_session.connection()
+    # A later one (#878) adds a column after this one's: off first, on last.
+    whole = await connection.run_sync(schema)
+    await step(db_session, "downgrade", INBOUND_MIGRATION)
     at_head = await connection.run_sync(schema)
 
     def without_new(tables: dict[str, Any]) -> dict[str, Any]:
@@ -222,3 +231,5 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
         # Every other table, and every other column, is the same on both sides.
         assert without_new(now) == without_new(at_head)
     assert await connection.run_sync(schema) == at_head
+    await step(db_session, "upgrade", INBOUND_MIGRATION)
+    assert await connection.run_sync(schema) == whole

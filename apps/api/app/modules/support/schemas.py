@@ -181,6 +181,14 @@ class StaffSupportTicketItem(_Out):
         description="How many replies staff sent on the ticket (#775): the panel shows it as "
         "answered when above zero."
     )
+    inbound_count: int = Field(
+        description="How many email answers of the person are stored on the ticket (#878)."
+    )
+    needs_reply: bool = Field(
+        description="True while the person wrote last: the ticket is not closed and an email "
+        "answer of theirs was stored no earlier than the latest staff reply, not counting a reply "
+        "whose email the provider refused (#878)."
+    )
 
 
 class StaffSupportTicketPage(_Out):
@@ -206,6 +214,11 @@ class StaffSupportTicketOut(StaffSupportTicketItem):
     )
     last_reply_at: datetime | None = Field(
         description="When the latest reply was written; null without one (#775)."
+    )
+    inbound_messages: list["SupportInboundMessageOut"] = Field(
+        description="The person's email answers to the staff replies, oldest first; at most "
+        "100, the newest kept (#878). Each is as stored when it arrived (`created_at`): show "
+        "them with `replies`, by time."
     )
 
 
@@ -246,6 +259,36 @@ class SupportReplyOut(_Out):
         "known (resend is refused for a few minutes); unconfirmed: its outcome stayed unknown "
         "for those minutes, so it may have been delivered (a new send needs "
         "confirm_may_duplicate)."
+    )
+
+
+class SupportInboundMessageOut(_Out):
+    """One email answer of the person (#878). A stranger's text: show it as text, never as
+    markup, and its address as what the mail claims."""
+
+    id: uuid.UUID
+    body: str | None = Field(
+        description="The mail's text alone, plain: never HTML, at most 10,000 characters. The "
+        "quoted mail and the signature are taken off where they can be told; a ticket's reply "
+        "address in it has lost its token. Null when the mail came with files and no text was "
+        "found besides the quoted mail (a photo sent alone): say so in the reader's language, with "
+        "`attachment_count`, which is then above 0, and that the whole mail is in the support "
+        "mailbox. Never say that the person wrote nothing: they may have typed inside the quote."
+    )
+    truncated: bool = Field(
+        description="True when the mail's text was longer than what is kept: the whole mail is "
+        "in the support mailbox."
+    )
+    sender_email: str = Field(
+        description="The address the mail claims to come from. UNVERIFIED: the mail reached "
+        "the ticket because it was sent to the ticket's reply address, which says nothing about "
+        "who wrote it. Label it so."
+    )
+    received_at: datetime = Field(description="When the provider received the mail.")
+    created_at: datetime = Field(description="When it was stored on the ticket.")
+    attachment_count: int = Field(
+        description="How many files came with the mail. None is stored or served: they are in "
+        "the support mailbox."
     )
 
 

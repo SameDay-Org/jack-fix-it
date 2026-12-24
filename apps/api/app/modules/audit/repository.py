@@ -76,10 +76,31 @@ class AuditRepository:
             )
         )
 
+    @staticmethod
+    def count_for_entity_since(
+        entity_type: str,
+        entity_id: uuid.UUID,
+        since: datetime | ColumnElement[datetime],
+        actions: Sequence[AuditAction],
+    ) -> Select[int]:
+        """How many rows about ONE entity are one of `actions` from `since` on, as a statement
+        for another module's query: a number, never a row (#878: the email answers stored on one
+        support ticket today). Postgres starts from the entity's rows (ix_audit_log_entity)."""
+        return (
+            select(func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.entity_type == entity_type,
+                AuditLog.entity_id == entity_id,
+                AuditLog.created_at >= since,
+                AuditLog.action.in_([action.value for action in actions]),
+            )
+        )
+
     async def add(
         self,
         *,
-        actor_user_id: uuid.UUID,
+        actor_user_id: uuid.UUID | None,
         action: str,
         entity_type: str,
         entity_id: uuid.UUID,

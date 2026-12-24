@@ -17,6 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.config import SUPPORT_REPLY_TOKEN_LENGTH
 from app.db import Base, IdTimestampsMixin, str_enum
 
 # The longest ticket message, in characters, as stored (trimmed).
@@ -34,6 +35,13 @@ IDEMPOTENCY_KEY_INDEX: Final = "uq_support_tickets_user_id_idempotency_key"
 REPLY_IDEMPOTENCY_KEY_INDEX: Final = "uq_support_ticket_replies_staff_user_id_idempotency_key"
 # The longest page language a visitor's ticket keeps (#775).
 CONTACT_LOCALE_MAX_LENGTH: Final = 8
+# A person's email answer (#878): the longest text kept of one, the longest sender address
+# (RFC 5321) and the longest provider id of a received email (a UUID today).
+INBOUND_BODY_MAX_LENGTH: Final = 10_000
+INBOUND_SENDER_MAX_LENGTH: Final = 254
+INBOUND_PROVIDER_ID_MAX_LENGTH: Final = 64
+# One stored message per received email: the index decides between two deliveries of one.
+INBOUND_PROVIDER_EMAIL_ID_INDEX: Final = "uq_support_ticket_inbound_messages_provider_email_id"
 
 
 class TicketTopic(StrEnum):
@@ -48,9 +56,9 @@ class TicketTopic(StrEnum):
 
 
 class TicketStatus(StrEnum):
-    OPEN = "open"  # nobody on the team took it yet
+    OPEN = "open"  # nobody on the team took it yet, or its writer answered by email (#878)
     IN_PROGRESS = "in_progress"  # someone on the team is on it
-    CLOSED = "closed"  # answered or settled; staff may reopen it
+    CLOSED = "closed"  # answered or settled; staff, or the writer's email answer, may reopen it
 
 
 class TicketRole(StrEnum):
@@ -80,8 +88,9 @@ class SupportTicket(IdTimestampsMixin, Base):
     neither.
     `role` is the writer's role when the ticket was written (a later role change does not
     rewrite it). `job_id` is a job the writer takes part in, when the ticket is about one.
-    `status` changes only by a staff action, audited (audit_log); `closed_at` is set while the
-    ticket is closed and cleared when staff reopen it.
+    `status` changes by a staff action, or by the writer's email answer, which puts the ticket
+    back to open (#878); each is audited (audit_log). `closed_at` is set while the ticket is
+    closed and cleared when it is reopened.
     """
 
     __tablename__ = "support_tickets"
@@ -127,6 +136,16 @@ class SupportTicket(IdTimestampsMixin, Base):
             unique=True,
             postgresql_where=text("idempotency_key IS NOT NULL"),
         ),
+        CheckConstraint(
+            f"reply_token ~ '^[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}$'", name="reply_token_form"
+        ),
+        # One ticket per reply token (#878).
+        Index(
+            "uq_support_tickets_reply_token",
+            "reply_token",
+            unique=True,
+            postgresql_where=text("reply_token IS NOT NULL"),
+        ),
     )
 
     # NULL for a visitor's ticket (#643).
@@ -154,6 +173,12 @@ class SupportTicket(IdTimestampsMixin, Base):
     # A visitor's page language, from the public form (#775): the language of a reply by email.
     # NULL for an app user's ticket (their account has it) and for a visitor's before #775.
     contact_locale: Mapped[str | None] = mapped_column(String(CONTACT_LOCALE_MAX_LENGTH))
+    # What a person's email answer names the ticket by (#878): 128 random bits in lower-case
+    # hex, in the Reply-To of the staff replies sent while SUPPORT_INBOUND_ENABLED is on
+    # (`<local>+<token>@<domain>`). NULL until the first such reply, and again once the writer's
+    # account is deleted (erasure.py), so a later answer matches nothing. A SECRET: whoever
+    # holds it can write into the ticket's thread. Never logged, audited or sent by the API.
+    reply_token: Mapped[str | None] = mapped_column(String(SUPPORT_REPLY_TOKEN_LENGTH))
 
 
 class ReplyEmailStatus(StrEnum):
@@ -224,3 +249,53 @@ class SupportTicketReply(IdTimestampsMixin, Base):
     )
     idempotency_key: Mapped[uuid.UUID | None]
     idempotency_fingerprint: Mapped[str | None] = mapped_column(String(64))
+
+
+class SupportTicketInboundMessage(IdTimestampsMixin, Base):
+    """What the person answered by email to a staff reply (#878), as the provider received it.
+
+    Everything here is UNVERIFIED and a stranger's: the mail reached the ticket because it was
+    sent to the ticket's reply token, which proves the sender holds the token, not who they are.
+    `sender_email` is the address the mail claims (one cleaned line, shown as unverified),
+    `body` its text alone (never HTML; the quoted history and the signature taken off as far as
+    that can be told, cut to INBOUND_BODY_MAX_LENGTH, `truncated` when it was longer),
+    `attachment_count` how many files came with it (none is stored: they stay in the support
+    mailbox). `body` is NULL for a mail of files where no text of the person's was found, a photo
+    sent alone: the panel says so in its own words, and never shows a file's name.
+    PII: `body` and `sender_email` are never logged and never in an audit row.
+    `provider_email_id` is the provider's id of the received email: one message per id, so a
+    delivery sent again stores nothing. `received_at` is when the provider received the mail;
+    `created_at` when the api stored it. Deleted with the writer's account (erasure.py).
+    """
+
+    __tablename__ = "support_ticket_inbound_messages"
+    __table_args__ = (
+        CheckConstraint(
+            f"char_length(body) BETWEEN 1 AND {INBOUND_BODY_MAX_LENGTH}", name="body_length"
+        ),
+        CheckConstraint("body ~ '[^[:space:]]'", name="body_not_blank"),
+        CheckConstraint("char_length(sender_email) >= 1", name="sender_email_not_empty"),
+        CheckConstraint("char_length(provider_email_id) >= 1", name="provider_email_id_not_empty"),
+        CheckConstraint("attachment_count >= 0", name="attachment_count_range"),
+        # A mail with neither is dropped (inbound.py): there is nothing of it to show.
+        CheckConstraint(
+            "body IS NOT NULL OR (attachment_count > 0 AND NOT truncated)",
+            name="text_or_attachment",
+        ),
+        # A ticket's thread, oldest first; also serves the ticket_id foreign key.
+        Index(
+            "ix_support_ticket_inbound_messages_ticket_id_created_at",
+            "ticket_id",
+            "created_at",
+            "id",
+        ),
+        Index(INBOUND_PROVIDER_EMAIL_ID_INDEX, "provider_email_id", unique=True),
+    )
+
+    ticket_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("support_tickets.id"))
+    provider_email_id: Mapped[str] = mapped_column(String(INBOUND_PROVIDER_ID_MAX_LENGTH))
+    sender_email: Mapped[str] = mapped_column(String(INBOUND_SENDER_MAX_LENGTH))
+    body: Mapped[str | None] = mapped_column(Text)
+    truncated: Mapped[bool] = mapped_column(server_default=text("false"))
+    attachment_count: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
