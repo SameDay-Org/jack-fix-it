@@ -1,10 +1,10 @@
-import "@/i18n";
+import i18n from "@/i18n";
 
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 
-import { ApiError, apiGet, apiPost, isCurrentGeneration } from "@/api";
+import { ApiError, apiGet, apiPost, isCurrentGeneration, NetworkError } from "@/api";
 
 import { deferred } from "../../../api/__tests__/helpers";
 import { freezeClock, newQueryClient, NOW } from "../../quotes/__tests__/helpers";
@@ -16,9 +16,10 @@ import {
   threadRows,
   type Pending,
   type Thread,
+  type ThreadMessage,
   type ThreadPage,
 } from "../thread";
-import { keepSent, keepUnread, readThread, useOlderPages } from "../threadApi";
+import { keepSent, keepUnread, readThread, readUnlessGone, useOlderPages } from "../threadApi";
 import { LIST_EDGE, ThreadList, useThreadScroll } from "../ThreadList";
 import { useNewestVisible } from "../useNewestVisible";
 import { useReadMarker } from "../useReadMarker";
@@ -192,6 +193,61 @@ describe("keepSent and keepUnread", () => {
   });
 });
 
+describe("a chat that is gone (404), at the chat's key", () => {
+  const before = held([message(1)], { olderCursor: "o1", unreadCount: 2 });
+  const gone = new ApiError(404, "not_found");
+  /** The thread was held, and its next read ended on `error`. */
+  const lastReadFailed = async (error: unknown) => {
+    client.setQueryData(KEY, before);
+    await client
+      .fetchQuery({ queryKey: KEY, queryFn: () => Promise.reject(error), retry: false })
+      .catch(() => undefined);
+  };
+  const lateAnswers = async () => {
+    const answer = deferred<ThreadPage<TeamMessage>>();
+    const { result } = await renderHook(() => useOlderPages(CHAT, 1, keyOf, () => answer.promise), {
+      wrapper,
+    });
+    await act(async () => void result.current.load());
+    keepUnread(client, KEY, 1, 0);
+    await keepSent(client, KEY, 1, message(2, "me"));
+    await act(async () => answer.resolve(page([message(0)])));
+  };
+
+  it("takes no late answer: the thread and the 404 its read ended on stay", async () => {
+    await lastReadFailed(gone);
+    await lateAnswers();
+
+    expect(client.getQueryState(KEY)).toMatchObject({ status: "error", error: gone });
+    expect(cached()).toBe(before);
+  });
+
+  it("a read that fails for another reason ends on the 404 again; an answer is taken", async () => {
+    const offline = new NetworkError(false);
+    const fails = () => Promise.reject(offline);
+    await lastReadFailed(gone);
+
+    await expect(readUnlessGone(client, KEY, 1, fails)).rejects.toBe(gone);
+    await expect(readUnlessGone(client, KEY, 1, () => Promise.resolve("back"))).resolves.toBe(
+      "back",
+    );
+    // A session that is over has its own error to tell, and a chat that is not gone its own.
+    jest.mocked(isCurrentGeneration).mockReturnValue(false);
+    await expect(readUnlessGone(client, KEY, 1, fails)).rejects.toBe(offline);
+    jest.mocked(isCurrentGeneration).mockReturnValue(true);
+    await lastReadFailed(new ApiError(502, "bad_gateway"));
+    await expect(readUnlessGone(client, KEY, 1, fails)).rejects.toBe(offline);
+  });
+
+  it("any other error is not the end: the answers still count", async () => {
+    await lastReadFailed(new ApiError(502, "bad_gateway"));
+    await lateAnswers();
+
+    expect(ids(cached())).toStrictEqual([message(2).id, message(1).id, message(0).id]);
+    expect(cached()?.unreadCount).toBe(0);
+  });
+});
+
 describe("useSendQueue with another chat's send", () => {
   const refusal = new ApiError(409, "team_chat_closed", undefined);
 
@@ -212,6 +268,32 @@ describe("useSendQueue with another chat's send", () => {
     expect(deliver.mock.calls).toStrictEqual([[client, CHAT, "Hello team", 1]]);
     expect(onDone).toHaveBeenCalledWith("sent");
     await waitFor(() => expect(result.current.pending).toStrictEqual([]));
+  });
+
+  it("tries a failed message once however many taps, and again once that try failed", async () => {
+    const retried = deferred<TeamMessage>();
+    const deliver = jest
+      .fn<Promise<unknown>, unknown[]>()
+      .mockRejectedValueOnce(new NetworkError(false))
+      .mockReturnValueOnce(retried.promise)
+      .mockResolvedValue(message(1, "me"));
+    const { result, onDone } = await sendWith({ deliver });
+    await waitFor(() => expect(result.current.pending[0]?.state).toBe("failed"));
+    const [failed] = result.current.pending;
+
+    const { retry } = result.current;
+    await act(async () => {
+      retry(failed!.localId);
+      retry(failed!.localId);
+    });
+    await act(async () => retried.reject(new NetworkError(true)));
+    await waitFor(() => expect(result.current.pending[0]?.state).toBe("failed"));
+    expect(deliver).toHaveBeenCalledTimes(2);
+
+    await act(async () => result.current.retry(failed!.localId));
+    await waitFor(() => expect(result.current.pending).toStrictEqual([]));
+    expect(deliver).toHaveBeenCalledTimes(3);
+    expect(onDone.mock.calls).toStrictEqual([["failed"], ["failed"], ["sent"]]);
   });
 
   it("takes the refusal the chat calls closed as closed", async () => {
@@ -251,8 +333,9 @@ describe("useReadMarker with another chat's mark", () => {
 describe("ThreadList without receipts", () => {
   const SENDING: Pending = { localId: "1-1", body: "On its way", at: NOW, state: "sending" };
 
-  function TeamList({ receipts }: { receipts?: boolean }) {
-    const rows = threadRows([message(2, "me"), message(1)], [SENDING]);
+  type TeamListProps = { receipts?: boolean; messages?: ThreadMessage[] };
+  function TeamList({ receipts, messages = [message(2, "me"), message(1)] }: TeamListProps) {
+    const rows = threadRows(messages, [SENDING]);
     const { listRef, toNewest: _toNewest, ...scroll } = useThreadScroll();
     const visible = useNewestVisible(1, rows, LIST_EDGE);
     return (
@@ -288,6 +371,29 @@ describe("ThreadList without receipts", () => {
 
     expect(within(mine()).getByTestId("chat-receipt", HIDDEN)).toBeTruthy();
     expect(mine().props.accessibilityLabel).toMatch(/: Message 2\. Sent$/);
+  });
+
+  // The note tells the writer their contact details were hidden: it has nothing to do with receipts.
+  it.each([
+    ["en", false, "We hid contact details. Keep the conversation in John Got It."],
+    ["en", true, "We hid contact details. Keep the conversation in John Got It."],
+    ["es", false, "Ocultamos datos de contacto. Mantén la conversación en John Got It."],
+    ["es", true, "Ocultamos datos de contacto. Mantén la conversación en John Got It."],
+  ])("my masked message says so, in %s, receipts %s", async (language, receipts, note) => {
+    await i18n.changeLanguage(language);
+    try {
+      const masked = { ...message(2, "me"), redacted: true };
+      await render(<TeamList receipts={receipts} messages={[masked, message(1)]} />);
+
+      expect(within(mine()).getByTestId("chat-redacted-note")).toHaveTextContent(note);
+      expect((mine().props.accessibilityLabel as string).endsWith(`. ${note}`)).toBe(true);
+      expect(screen.getAllByTestId("chat-redacted-note")).toHaveLength(1);
+      expect(within(mine()).queryAllByTestId("chat-receipt", HIDDEN)).toHaveLength(
+        receipts ? 1 : 0,
+      );
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("names the other side as the chat does, and starts with the chat's own line", async () => {

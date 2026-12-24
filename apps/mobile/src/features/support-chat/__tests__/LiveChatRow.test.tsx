@@ -74,7 +74,7 @@ describe("LiveChatRow", () => {
     [12, "Live chat, 12 unread messages"],
   ])("says the %i unread of every conversation, the API's total", async (total, label) => {
     // The total counts conversations on later pages too: it is not the sum of this page's rows.
-    answers.set(undefined, chatsPage([OPEN], "c1", total));
+    answers.set(undefined, chatsPage([{ ...OPEN, unread_count: 1 }], "c1", total));
     await renderWithQuery(<LiveChatRow />);
 
     expect(await screen.findByLabelText(label)).toBeTruthy();

@@ -24,6 +24,7 @@ const LINKS: { label: string; url: (id: string) => string; needsId: boolean }[] 
   { label: "Quote (no screen yet)", url: (id) => `/quotes/${id}`, needsId: true },
   { label: "Pro chat (job id)", url: (id) => `/jobs/${id}/chat`, needsId: true },
   { label: "Customer chat (request id)", url: (id) => `/requests/${id}/job/chat`, needsId: true },
+  { label: "Live chat (chat id)", url: (id) => `/support/chats/${id}`, needsId: true },
   { label: "Home", url: () => "/", needsId: false },
   { label: "Unknown path", url: () => "/settings", needsId: false },
 ];

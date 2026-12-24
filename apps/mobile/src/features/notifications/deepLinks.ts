@@ -8,6 +8,8 @@ import type { CustomerJob } from "@/features/jobs/phase";
 import { opportunityQueryOptions } from "@/features/opportunities/useOpportunity";
 import { proJobHref, proJobQueryOptions } from "@/features/pro-jobs/api";
 import { quotesQueryOptions } from "@/features/quotes/useRequestQuotes";
+import { supportChatHref } from "@/features/support-chat/links";
+import { supportThreadQueryOptions } from "@/features/support-chat/thread";
 
 /** An id as the API writes it into a push: a lowercase UUID (`_UUID` in `deep_links.py`). */
 export const PUSH_ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -153,8 +155,14 @@ const ROUTES: Record<IdPushPath, PushRoute | null> = {
     },
     probe: (client, id, generation) => client.fetchQuery(customerJobQueryOptions(id, generation)),
   },
-  // No screen opens a support chat yet (#740/#741 add it): the push opens nothing.
-  "/support/chats/{id}": null,
+  // A message of the team in the pro's live chat (#737): the conversation (#741), whose own read
+  // is the check.
+  "/support/chats/{id}": {
+    role: "pro",
+    href: supportChatHref,
+    probe: (client, id, generation) =>
+      client.fetchQuery(supportThreadQueryOptions(client, id, generation)),
+  },
 };
 
 /**

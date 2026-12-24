@@ -70,7 +70,8 @@ export type SendQueueOptions = {
  * stores them: one at a time and in the order typed, so the thread keeps that order. A stored
  * message leaves the queue (the thread holds it); a failure stays as a bubble that can be tried
  * again (`failed`) or that cannot (`refused`: the API refused the text; or the chat closed, which
- * `onClosed` also hears). `onDone` hears each outcome, for the screen's announcement.
+ * `onClosed` also hears). One try at a time: a second tap on a failed bubble before it redraws
+ * sends nothing more. `onDone` hears each outcome, for the screen's announcement.
  *
  * The queue belongs to the session generation and the chat it was typed in (#74 round 1): when
  * either changes (a sign-out, an expired session, another account), every bubble is dropped with
@@ -95,6 +96,9 @@ export function useSendQueue(
   const current = useRef(owner);
   const chain = useRef({ owner, tail: Promise.resolve() });
   const nextId = useRef(0);
+  // The bubbles being tried or already sent, known at once (`state` is what the last render drew):
+  // only a try that failed takes one out.
+  const trying = useRef(new Set<string>());
   const listeners = useRef({ onClosed, onDone });
   useEffect(() => {
     listeners.current = { onClosed, onDone };
@@ -126,6 +130,7 @@ export function useSendQueue(
       if (chain.current.owner !== itemOwner) {
         chain.current = { owner: itemOwner, tail: Promise.resolve() };
       }
+      trying.current.add(item.localId);
       chain.current.tail = chain.current.tail.then(async () => {
         if (current.current !== itemOwner) return;
         try {
@@ -137,6 +142,7 @@ export function useSendQueue(
           }));
           listeners.current.onDone("sent");
         } catch (error) {
+          trying.current.delete(item.localId);
           const outcome = outcomeOf(error, isClosed);
           if (outcome === "void" || current.current !== itemOwner) return;
           const retryable = outcome === "failed" || outcome === "tooFast";
@@ -169,7 +175,7 @@ export function useSendQueue(
     (localId: string) => {
       // Only this owner's bubbles: a dropped one is gone, and its retry with it.
       const item = pending.find((candidate) => candidate.localId === localId);
-      if (!item || item.state !== "failed") return;
+      if (!item || item.state !== "failed" || trying.current.has(localId)) return;
       update(owner, localId, "sending");
       attempt(item);
     },

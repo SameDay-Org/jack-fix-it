@@ -1,6 +1,23 @@
-import type { apiGet } from "@/api";
+import type { apiGet, GetResponse } from "@/api";
 
 import type { SupportChat, SupportChatPage } from "../api";
+import type { SupportMessage } from "../thread";
+import {
+  navigation,
+  NOW,
+  routerMock as baseRouterMock,
+} from "../../opportunities/__tests__/helpers";
+
+// One object for the screen's life, as the real one is.
+const screenNavigation = {
+  setParams: (params: Record<string, unknown>) => {
+    navigation.setParams(params as Record<string, string>);
+  },
+  isFocused: jest.fn(() => true),
+};
+/** Whether the list is still the screen on top (`navigation.isFocused`). */
+export const isFocused = screenNavigation.isFocused;
+export const routerMock = { ...baseRouterMock, useNavigation: () => screenNavigation };
 
 export {
   freezeClock,
@@ -8,7 +25,6 @@ export {
   newQueryClient,
   NOW,
   renderWithQuery,
-  routerMock,
 } from "../../opportunities/__tests__/helpers";
 export { apiMock } from "../../pro-jobs/__tests__/helpers";
 export { signedIn } from "../../home/__tests__/helpers";
@@ -77,3 +93,32 @@ export const chatCursors = (mock: jest.MockedFunction<typeof apiGet>) =>
   mock.mock.calls
     .filter(([path]) => (path as string) === CHATS)
     .map(([, options]) => (options as Sent | undefined)?.query?.cursor);
+
+export type ThreadAnswer = GetResponse<"/v1/support/chats/{chat_id}/messages">;
+
+/** A message of the team, `n` minutes before the frozen clock, unless a test says otherwise. */
+export const supportMessage = (
+  n: number,
+  overrides: Partial<SupportMessage> = {},
+): SupportMessage => ({
+  id: `7c000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+  sender: "team",
+  body: `Message ${n}`,
+  created_at: new Date(NOW - n * 60_000).toISOString(),
+  ...overrides,
+});
+
+/** A page of a conversation; its unread count is the conversation's own unless a test says so. */
+export const threadPage = (
+  of: SupportChat,
+  items: SupportMessage[] = [],
+  overrides: Partial<ThreadAnswer> = {},
+): ThreadAnswer => ({
+  chat: of,
+  items,
+  next_cursor: null,
+  newest_cursor: items[0] ? `at-${items[0].id}` : null,
+  more_after: false,
+  unread_count: of.unread_count,
+  ...overrides,
+});
