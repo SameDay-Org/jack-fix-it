@@ -97,11 +97,21 @@ const alerts = () => [...host.querySelectorAll('[role="alert"]')].map((node) => 
 const status = () => host.querySelector('[role="status"]')?.textContent;
 const values = () => Object.fromEntries(PASSWORD_FIELDS.map((name) => [name, field(name).value]));
 const types = () => PASSWORD_FIELDS.map((name) => field(name).type);
-const type = (typed: Partial<Record<PasswordField, string>>) => {
-  for (const name of PASSWORD_FIELDS) {
-    if (typed[name] !== undefined) field(name).value = typed[name];
-  }
-};
+/**
+ * Types as a browser does: the value through the element's own setter, then its events. A form
+ * that kept what is typed in React's state would see it, and React would write it in the markup.
+ */
+const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+const type = (typed: Partial<Record<PasswordField, string>>) =>
+  act(async () => {
+    for (const name of PASSWORD_FIELDS) {
+      if (typed[name] === undefined) continue;
+      setValue.call(field(name), typed[name]);
+      for (const event of ["input", "change"]) {
+        field(name).dispatchEvent(new Event(event, { bubbles: true }));
+      }
+    }
+  });
 const press = (button: HTMLButtonElement) => act(async () => button.click());
 
 /** The action, held until the test answers it. */
@@ -113,7 +123,7 @@ function holding(): { answer: (state: ChangeState) => Promise<void> } {
 
 /** Types all three, sends them, and has the server answer. */
 async function answered(error: ChangeError, amount: number | null = null): Promise<void> {
-  type(TYPED);
+  await type(TYPED);
   action.mockResolvedValueOnce({ error, amount });
   await press(save());
 }
@@ -147,7 +157,7 @@ describe("the fields", () => {
   });
 
   it("each one shows what is typed on its own button's press, and hides it on the next", async () => {
-    type(TYPED);
+    await type(TYPED);
     await press(eye("new_password"));
 
     expect(types()).toEqual(["password", "text", "password"]);
@@ -166,7 +176,7 @@ describe("the fields", () => {
   });
 
   it("are all hidden again when they are sent, and stay so after a refusal", async () => {
-    type(TYPED);
+    await type(TYPED);
     for (const name of PASSWORD_FIELDS) await press(eye(name));
     expect(types()).toEqual(["text", "text", "text"]);
     const held = holding();
@@ -189,7 +199,7 @@ describe("before anything is sent", () => {
       "repeat_password",
     ],
   ])("%s: it says so at the field, and keeps what was typed", async (_, typed, said, about) => {
-    type(typed);
+    await type(typed);
     await press(save());
 
     expect(action).not.toHaveBeenCalled();
@@ -216,7 +226,7 @@ describe("before anything is sent", () => {
 
 describe("sending", () => {
   it("sends the three fields once, however often it is pressed, and says it is saving", async () => {
-    type(TYPED);
+    await type(TYPED);
     const held = holding();
     await press(save());
 
@@ -242,7 +252,7 @@ describe("sending", () => {
 
   it("follows an answer that is another page: no error is said on the way", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    type(TYPED);
+    await type(TYPED);
     action.mockImplementationOnce(async () => redirect("/admin"));
     await press(save());
 
@@ -252,7 +262,7 @@ describe("sending", () => {
   });
 
   it("a request that never comes back says so, and what was typed stays", async () => {
-    type(TYPED);
+    await type(TYPED);
     action.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await press(save());
 
@@ -301,11 +311,11 @@ describe("a refusal", () => {
 
   it("is gone once the next try leaves, and once a later problem is put right", async () => {
     await answered("same");
-    type({ repeat_password: "something else" });
+    await type({ repeat_password: "something else" });
     await press(save());
     expect(alerts()).toEqual(["not the same"]); // one sentence at a time, the latest
 
-    type({ repeat_password: TYPED.new_password });
+    await type({ repeat_password: TYPED.new_password });
     const held = holding();
     await press(save());
     expect(alerts()).toEqual([]);
@@ -332,7 +342,7 @@ describe("what was typed", () => {
         expect(document.documentElement.outerHTML, when).not.toContain(secret);
       }
     };
-    type(TYPED);
+    await type(TYPED);
     unseen("typed");
     for (const name of PASSWORD_FIELDS) await press(eye(name));
     unseen("shown");
