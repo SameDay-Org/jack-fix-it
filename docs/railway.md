@@ -665,8 +665,43 @@ page carries none of them.
 - Enable **Wait for CI** on every service in both environments. Railway then waits for the
   GitHub Actions `CI` workflow on the pushed commit and skips the deploy when it fails, so a red
   commit never reaches an environment. CI runs on pushes to `develop` and `main` for this.
+- Before the first deploy with #724 (the panel's routes ask for the agents' permissions), in
+  each environment: list the agents with no permission stored. From that deploy on the API
+  refuses them nearly the whole panel (403 `permission_required`). An agent made while #723's
+  release was going out can be one. This only reads, and can run in any SQL console of the
+  environment's Postgres:
+
+  ```sql
+  SELECT u.id, u.status, u.created_at::date AS made,
+         EXISTS (SELECT 1 FROM audit_log a
+                 WHERE a.entity_type = 'user' AND a.entity_id = u.id
+                   AND a.action = 'staff.set_permission') AS turned_off_by_an_admin
+  FROM users u
+  WHERE u.role = 'agent' AND u.status IN ('active', 'suspended')
+    AND NOT EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id)
+  ORDER BY u.created_at;
+  ```
+
+  No row: deploy. A row with `turned_off_by_an_admin` true is on purpose: leave it. For each
+  other row, an admin gives that agent the permissions a new one starts with. The command
+  asks to confirm, is audited and changes nothing the second time:
+
+  ```sh
+  python -m scripts.agent_permissions check
+  python -m scripts.agent_permissions grant --agent <user id> --operator <admin email>
+  ```
+
+  The script ships with that deploy, so the running image does not have it. Before the
+  deploy, run it from a checkout of the commit to deploy (`apps/api`, with `uv run`), in a
+  terminal with the api service's variables and a `DATABASE_URL` that reaches that
+  environment's Postgres from outside Railway. Or right after it, from a shell in the service
+  (`railway ssh --service api`): until then those agents are refused; admins never are.
+
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
+- Rolling the api back to a build older than #724 is safe: that build does not read the
+  agents' permissions, so every agent may again call every staff route, as before. The stored
+  permissions stay, and are in force again once a build with #724 serves.
 - Do not roll the api back to a build older than PR #877 while any agent has a temporary
   password: `SELECT id, status FROM users WHERE must_change_password` lists them. The older build
   ignores the flag and the expiry, so that password, even an expired one, signs in with no forced
