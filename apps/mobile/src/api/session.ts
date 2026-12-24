@@ -370,9 +370,10 @@ async function revokeRemote(refreshToken: string): Promise<void> {
   await sendRevoke(refreshToken);
 }
 
-// The server refused a revoke for its rate limit (#880): this launch sends no more of the revoke
+// The server refused a revoke for its rate limit (#880): this process sends no more of the revoke
 // list, whichever revoke got that answer. The rest would be refused too, or would use up the next
-// window, which the person's own logout may need. Never lowered: the list goes on at the next launch.
+// window, which the person's own logout may need. Never lowered: the list goes on in the app's next
+// process, not at a second restore in this one.
 let revokesLimited = false;
 
 /**
@@ -416,9 +417,10 @@ async function revokeReplaced(token: string, startedIn: number): Promise<void> {
 }
 
 /**
- * Sends, one at a time, the revokes a previous process left on the list (#804), until the server
- * refuses a revoke for its rate limit: one of these, or any other of this launch, such as that of
- * a logout it finished (`revokesLimited`, #880). The rest stay for the next launch. Never rejects.
+ * Sends what the revoke list holds, one at a time: what a previous process left there (#804), and
+ * what this start let go of without a final answer. Stops once the server refuses a revoke of this
+ * process for its rate limit, one of these or any other (`revokesLimited`, #880): what is on the
+ * list then stays there for the next process. Never rejects.
  */
 async function revokeLeftBehind(): Promise<void> {
   for (const token of (await revocationStorage.read()) ?? []) {
