@@ -24,6 +24,7 @@ import {
   jsonResponse,
   ONBOARDING_MARKER_KEY,
   REFRESH_TOKEN_KEY,
+  REVOCATIONS_KEY,
   resetSecureStore,
   restoreSecureStore,
   secureStoreMock,
@@ -35,6 +36,7 @@ import {
   SIGN_OUT_INTENT_KEY,
   snapshotSecureStore,
   storedRefreshToken,
+  storedRevocations,
   storedSessionGeneration,
   storedSignOutIntent,
   user,
@@ -474,13 +476,17 @@ describe("a sign-in over a lost logout's token (#768, #798 review)", () => {
 
     expect(await signInB(broken)).toBe(true);
 
-    // The four writes the table below breaks one at a time.
+    // The six writes the table below breaks one at a time. A's token is on the revoke list before
+    // B's overwrites it, and off it once its revoke is answered (#804).
     expect(broken.writes).toEqual([
+      `set ${REVOCATIONS_KEY}`,
       `set ${REFRESH_TOKEN_KEY}`,
       `set ${SESSION_GENERATION_KEY}`,
       `delete ${SIGN_OUT_INTENT_KEY}`,
+      `delete ${REVOCATIONS_KEY}`,
       `delete ${ONBOARDING_MARKER_KEY}`,
     ]);
+    expect(storedRevocations()).toEqual([]);
     newStart();
     await restoreSession();
     expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
@@ -519,14 +525,21 @@ describe("a sign-in over a lost logout's token (#768, #798 review)", () => {
   });
 
   describe.each<Fault>(["fails", "dies"])("whose store write %s", (fault) => {
+    // The outcome when that write fails, then when the app dies there. Putting A's token on the
+    // revoke list is best effort: failed, the sign-in goes on; died there, A's token is still the
+    // stored one, and the start ends A's logout (#804). Taking it off after its revoke is answered
+    // is best effort too: failed, the next start sends that revoke again.
     it.each([
-      [1, "B's token", "signedOut"],
-      [2, "B's generation", "signedOut"],
-      [3, "the old intent's delete", "signedIn"],
-      [4, "the onboarding marker's delete", "signedIn"],
+      [1, "A's token onto the revoke list", { fails: "signedIn", dies: "signedOut" }],
+      [2, "B's token", { fails: "signedOut", dies: "signedOut" }],
+      [3, "B's generation", { fails: "signedOut", dies: "signedOut" }],
+      [4, "the old intent's delete", { fails: "signedIn", dies: "signedIn" }],
+      [5, "A's token off the revoke list", { fails: "signedIn", dies: "signedIn" }],
+      [6, "the onboarding marker's delete", { fails: "signedIn", dies: "signedIn" }],
     ])(
-      "at write %i (%s): A is never signed in again, and B is only once committed (%s)",
-      async (k, _write, next) => {
+      "at write %i (%s): A is never signed in again, and B is only once committed",
+      async (k, _write, outcome) => {
+        const next = outcome[fault];
         await welcomeOverLostLogout();
         const server = serveTwoAccounts();
         const broken = breakWrite(k, fault, server);
