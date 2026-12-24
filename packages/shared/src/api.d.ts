@@ -1543,11 +1543,13 @@ export interface paths {
         /**
          * Receive a Resend received-email event
          * @description A person's email answer to a staff reply (#878, support.inbound). No access token: the
-         *     Svix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A mail
-         *     sent to a ticket's reply address is stored on that ticket, once per received email; every
-         *     other mail is acknowledged and stored nowhere. The answer is the same 200 either way: it
-         *     never tells what happened to a mail. Limited per caller address before the signature is
-         *     looked at; any non-2xx makes Resend deliver the event again.
+         *     Svix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A
+         *     person's mail to a ticket's reply address is stored on that ticket, once per received email.
+         *     A mail that is not (no ticket's address, an automatic one, an empty one, one over a cap) is
+         *     acknowledged and stored nowhere, with the same 200: it never tells what happened to a mail.
+         *     A 503 stores nothing either and asks for the event again: the mail could not be read now.
+         *     Limited per caller address before the signature is looked at; any non-2xx makes Resend deliver
+         *     the event again.
          */
         post: operations["receive_resend_inbound_event_v1_webhooks_resend_inbound_post"];
         delete?: never;
