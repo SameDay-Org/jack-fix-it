@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PATH_HEADER, RETURN_PARAM, safeReturnPath, withReturn } from "./return-path";
-import { END_PATH, LOGIN_PATH, PANEL_PATH, REFRESH_PATH } from "./session";
+import { CHANGE_PATH, END_PATH, LOGIN_PATH, PANEL_PATH, REFRESH_PATH } from "./session";
 
 describe("safeReturnPath (#464)", () => {
   // Each one either leaves the site, is read differently by a browser or a decoder, or loops
@@ -51,6 +51,8 @@ describe("safeReturnPath (#464)", () => {
     "/admin/logout",
     "/admin/session/end",
     "/admin/session/refresh?next=/admin",
+    "/admin/change-password",
+    "/admin/change-password?x=1",
     `/admin/${"a".repeat(600)}`,
     "",
   ])("ignores %j", (probe) => {
@@ -74,13 +76,14 @@ describe("safeReturnPath (#464)", () => {
     ["/admin/support?status=all#ticket", "/admin/support?status=all"],
     ["/admin/queue?tab=urgent&_rsc=1x2y", "/admin/queue?tab=urgent"],
     ["/admin/loginx", "/admin/loginx"],
+    ["/admin/change-passwords", "/admin/change-passwords"],
   ])("keeps the panel path %j", (raw, expected) => {
     expect(safeReturnPath(raw)).toBe(expected);
   });
 
-  it("leaves the sign-in and session routes out by the same names session.ts uses", () => {
+  it("leaves the sign-in, session and change routes out by the same names session.ts uses", () => {
     expect(PANEL_PATH).toBe("/admin");
-    for (const route of [LOGIN_PATH, REFRESH_PATH, END_PATH, `${PANEL_PATH}/logout`]) {
+    for (const route of [LOGIN_PATH, REFRESH_PATH, END_PATH, CHANGE_PATH, `${PANEL_PATH}/logout`]) {
       expect(safeReturnPath(route), route).toBeNull();
     }
   });

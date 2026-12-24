@@ -78,6 +78,33 @@ class UserAccount:
     home_state: str | None = None
     # The ID photo's upload key (#250); the API signs a URL for it, never shows the key.
     photo_key: str | None = None
+    # The password is a temporary one an admin typed (#856), until this time: set and cleared
+    # together. Read `password_state` rather than either field.
+    must_change_password: bool = False
+    temp_password_expires_at: datetime | None = None
+
+
+class PasswordState(StrEnum):
+    """Whose password an account holds (#856)."""
+
+    # An admin typed it and it still works: the holder signs in and may only choose their own.
+    TEMPORARY = "temporary"
+    # An admin typed it and its time passed: it is a wrong password wherever one is checked.
+    TEMPORARY_EXPIRED = "temporary_expired"
+    # The holder chose it (or nobody did: an invited agent who has not accepted yet, #721).
+    OWN = "own"
+
+
+def password_state(account: UserAccount, now: datetime) -> PasswordState:
+    """The one reading of must_change_password and temp_password_expires_at: the login, the
+    change of password and the team list all ask it. A temporary password without an expiry
+    (the database's CHECK refuses one) reads as expired, never as one that works for ever."""
+    if not account.must_change_password:
+        return PasswordState.OWN
+    expires_at = account.temp_password_expires_at
+    if expires_at is None or expires_at <= now:
+        return PasswordState.TEMPORARY_EXPIRED
+    return PasswordState.TEMPORARY
 
 
 @dataclass(frozen=True)

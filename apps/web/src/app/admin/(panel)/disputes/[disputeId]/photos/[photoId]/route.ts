@@ -35,7 +35,7 @@ type Params = { params: Promise<{ disputeId: string; photoId: string }> };
 export async function GET(_request: Request, { params }: Params): Promise<Response> {
   const { disputeId, photoId } = await params;
   if (!isUuid(disputeId) || !isUuid(photoId)) return fail(404);
-  // A staff session or a redirect (to the refresh or the end of the session), as for a page.
+  // A staff session or the redirect a page gets (`requireStaff`).
   const auth = await staffAuth();
 
   let signed: string | undefined;

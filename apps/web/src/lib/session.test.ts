@@ -35,14 +35,18 @@ import {
   ACCESS_COOKIE,
   BUSY_PATH,
   busyPath,
+  CHANGE_PATH,
   END_PATH,
   endSession,
   LOGIN_PATH,
+  mustChangePassword,
   PANEL_PATH,
+  passwordChangeAuth,
   REFRESH_COOKIE,
   REFRESH_PATH,
   REFRESHED_COOKIE,
   refreshStaffSession,
+  requirePasswordChange,
   SESSION_COOKIE,
   requireStaff,
   setSession,
@@ -338,6 +342,150 @@ describe("staffActionAuth", () => {
 
     expect(await redirectOf(staffActionAuth)).toBe(LOGIN_PATH);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("an account with a temporary password (#857)", () => {
+  const SIGNED_IN = {
+    [SESSION_COOKIE]: MARKER,
+    [ACCESS_COOKIE]: bound("at-1"),
+    [REFRESH_COOKIE]: bound("rt-1"),
+  };
+  const unauthorized = () => Response.json({ error: { code: "invalid_token" } }, { status: 401 });
+  const temporary = (role: "agent" | "admin" | "customer" = "agent") =>
+    Response.json(user(role, { password_change_required: true }));
+  /** The change's credentials, asked for by a page drawn for the account signed in. */
+  const changeAuth = () => passwordChangeAuth(user("agent").id);
+  /** The account's own password: said so, or not said at all (an API older than #856). */
+  const own = [
+    ["false", { password_change_required: false }],
+    ["absent", {}],
+  ] as const;
+
+  beforeEach(() => {
+    cookies.reset(SIGNED_IN);
+    fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": () => temporary() }));
+  });
+
+  it("is the one /me says must change it: anything but true is a password of their own", () => {
+    expect(mustChangePassword({ password_change_required: true })).toBe(true);
+    expect(mustChangePassword({ password_change_required: false })).toBe(false);
+    expect(mustChangePassword({})).toBe(false);
+  });
+
+  it.each([
+    ["a page", requireStaff],
+    ["a route handler", staffAuth],
+    ["a server action", staffActionAuth],
+  ])("%s sends it to the change page, still signed in, and gives it nothing", async (_, check) => {
+    expect(await redirectOf(check)).toBe(CHANGE_PATH);
+
+    expect(calledPaths()).toEqual(["/v1/auth/me"]);
+    expect(cookies.sets).toEqual([]);
+    expect(cookies.deletes).toEqual([]);
+  });
+
+  it("an admin's too", async () => {
+    fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": () => temporary("admin") }));
+
+    expect(await redirectOf(requireStaff)).toBe(CHANGE_PATH);
+  });
+
+  it("the change page takes it, and gives back who it is", async () => {
+    expect(await requirePasswordChange()).toMatchObject({ id: user("agent").id, role: "agent" });
+  });
+
+  it.each(own)("any other account goes from the change to the panel (%s)", async (_, said) => {
+    fetchMock.mockImplementation(
+      routeFetch({ "/v1/auth/me": () => Response.json(user("agent", said)) }),
+    );
+
+    expect(await redirectOf(requirePasswordChange)).toBe(PANEL_PATH);
+    expect(await redirectOf(changeAuth)).toBe(PANEL_PATH);
+    // And the panel takes it, as ever.
+    expect((await requireStaff()).role).toBe("agent");
+    expect(new Headers((await staffActionAuth()).headers).get("Authorization")).toBe("Bearer at-1");
+  });
+
+  it("the change page has the panel's own checks: the session's end, and the one refresh", async () => {
+    incoming.current = new Headers({ [PATH_HEADER]: CHANGE_PATH });
+    // A refused token: the refresh. It names no page to come back to: the panel sends it here.
+    fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": unauthorized }));
+    expect(await redirectOf(requirePasswordChange)).toBe(REFRESH_PATH);
+
+    // Not staff, whatever its password; then no session at all.
+    fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": () => temporary("customer") }));
+    expect(await redirectOf(requirePasswordChange)).toBe(END_PATH);
+    expect(await redirectOf(requireStaff)).toBe(END_PATH);
+    cookies.reset({});
+    expect(await redirectOf(requirePasswordChange)).toBe(END_PATH);
+  });
+
+  it("the change itself gets its bearer and the visitor's address, and is never stored", async () => {
+    vi.stubEnv("WEB_SERVICE_KEY", "web-service-key-for-tests-0123456789abcdef");
+    vi.stubEnv("CLIENT_IP_HEADER", "x-forwarded-for");
+    incoming.current = new Headers({
+      "x-forwarded-for": "6.6.6.6, 203.0.113.9",
+      "x-jfi-client-ip": "9.9.9.9",
+      "x-jfi-web-key": "a-key-the-browser-made-up",
+      authorization: "Bearer a-token-the-browser-made-up",
+    });
+
+    const init = await changeAuth();
+
+    expect(Object.fromEntries(new Headers(init.headers))).toEqual({
+      authorization: "Bearer at-1",
+      "x-jfi-client-ip": "203.0.113.9",
+      "x-jfi-web-key": "web-service-key-for-tests-0123456789abcdef",
+    });
+    expect(init.cache).toBe("no-store");
+    expect(cookies.sets).toEqual([]);
+  });
+
+  it("the change renews an expired access token in place, as the panel's actions do", async () => {
+    cookies.reset({ [SESSION_COOKIE]: MARKER, [REFRESH_COOKIE]: bound("rt-old") });
+    fetchMock.mockImplementation(
+      routeFetch({
+        "/v1/auth/me": () => temporary(),
+        "/v1/auth/refresh": () => Response.json(auth("agent")),
+      }),
+    );
+
+    const init = await changeAuth();
+
+    expect(new Headers(init.headers).get("Authorization")).toBe(`Bearer ${TOKENS.access_token}`);
+    expect(calledPaths()).toEqual(["/v1/auth/refresh", "/v1/auth/me"]);
+    expect(cookies.get(SESSION_COOKIE)?.value).toBe(MARKER);
+  });
+
+  it("the change is for the account its page was drawn for, and no other", async () => {
+    const another = "9b0e6c1e-0000-4000-8000-00000000000a";
+    expect(await redirectOf(() => passwordChangeAuth(another))).toBe(CHANGE_PATH);
+    expect(calledPaths()).toEqual(["/v1/auth/me"]);
+    expect(cookies.sets).toEqual([]);
+    expect(cookies.deletes).toEqual([]);
+  });
+
+  it("the change ends a session that is over", async () => {
+    fetchMock.mockImplementation(
+      routeFetch({ "/v1/auth/me": unauthorized, "/v1/auth/refresh": unauthorized }),
+    );
+    expect(await redirectOf(changeAuth)).toBe(LOGIN_PATH);
+    expect([...cookies.values.keys()]).toEqual([]);
+  });
+
+  it("a busy API at the refresh is the change's own to say: no busy page, still signed in", async () => {
+    cookies.reset({ [SESSION_COOKIE]: MARKER, [REFRESH_COOKIE]: bound("rt-old") });
+    fetchMock.mockImplementation(
+      routeFetch({
+        "/v1/auth/refresh": () =>
+          Response.json({ error: { code: "x" } }, { status: 429, headers: { "Retry-After": "2" } }),
+      }),
+    );
+    await expect(changeAuth()).rejects.toThrow("too busy to renew the session");
+    // The panel's actions still leave for the busy page (#530).
+    expect(await redirectOf(staffActionAuth)).toBe(`${BUSY_PATH}?wait=2`);
+    expect([...cookies.values.keys()].sort()).toEqual([REFRESH_COOKIE, SESSION_COOKIE].sort());
   });
 });
 

@@ -1,0 +1,79 @@
+import type { apiGet } from "@/api";
+
+import type { SupportChat, SupportChatPage } from "../api";
+
+export {
+  freezeClock,
+  navigation,
+  newQueryClient,
+  NOW,
+  renderWithQuery,
+  routerMock,
+} from "../../opportunities/__tests__/helpers";
+export { apiMock } from "../../pro-jobs/__tests__/helpers";
+export { signedIn } from "../../home/__tests__/helpers";
+export { METRICS } from "../../auth/__tests__/helpers";
+
+export const CHATS = "/v1/support/chats";
+
+export const chatId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+/** A closed conversation started `n` days before the frozen clock (2026-10-28), nothing unread. */
+export const chat = (n: number, overrides: Partial<SupportChat> = {}): SupportChat => {
+  const day = String(28 - n).padStart(2, "0");
+  return {
+    id: chatId(n),
+    subject: `Question ${n}`,
+    status: "closed",
+    created_at: `2026-10-${day}T09:00:00Z`,
+    accepted_at: `2026-10-${day}T09:05:00Z`,
+    closed_at: `2026-10-${day}T10:00:00Z`,
+    last_message_at: `2026-10-${day}T09:50:00Z`,
+    unread_count: 0,
+    ...overrides,
+  };
+};
+
+/** Started today and not accepted yet: nobody has written. */
+export const WAITING = chat(0, {
+  subject: "Payout question",
+  status: "requested",
+  accepted_at: null,
+  closed_at: null,
+  last_message_at: null,
+});
+
+/** Accepted, with two of the team's messages unread. */
+export const OPEN = chat(0, {
+  subject: "Payout question",
+  status: "open",
+  closed_at: null,
+  unread_count: 2,
+});
+
+/** A page whose unread total is its rows' own unless a test says otherwise. */
+export const chatsPage = (
+  items: SupportChat[],
+  next_cursor: string | null = null,
+  unread_total = items.reduce((sum, item) => sum + item.unread_count, 0),
+): SupportChatPage => ({ items, next_cursor, unread_total });
+
+type Sent = { query?: { cursor?: string } };
+/** The answer for a cursor (none for the first page): a page, or an error to reject with. */
+export type Answers = Map<string | undefined, SupportChatPage | Error>;
+
+/** Answers the conversations by cursor; any other path is an error a test would see. */
+export function routeChats(mock: jest.MockedFunction<typeof apiGet>, answers: Answers) {
+  const route = (path: string, options?: Sent) => {
+    if (path !== CHATS) return Promise.reject(new Error(`unexpected GET ${path}`));
+    const answer = answers.get(options?.query?.cursor);
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+  };
+  mock.mockImplementation(route as unknown as typeof apiGet);
+}
+
+/** The cursor of each GET of the conversations, in order (undefined for the first page). */
+export const chatCursors = (mock: jest.MockedFunction<typeof apiGet>) =>
+  mock.mock.calls
+    .filter(([path]) => (path as string) === CHATS)
+    .map(([, options]) => (options as Sent | undefined)?.query?.cursor);

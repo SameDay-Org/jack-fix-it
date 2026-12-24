@@ -18,7 +18,9 @@ rules apply.
   `PanelUser` (agent, admin), `CustomerUser`, `ProUser`, `AdminUser` or `require_roles(...)`. A
   wrong role is 403. Resources addressed by id call `ensure_owner` (404 for anyone else) or a
   feature rule, and carry a test proving user A cannot read or change user B's.
-  `tests/test_route_permissions.py` fails CI on a route with no decision.
+  `tests/test_route_permissions.py` fails CI on a route with no decision. Never
+  `AuthenticatedUser` on a new route: it lets in an account that must change its password
+  (#856, below), and `tests/test_password_change_gate.py` fails on it.
 - Sessions (#161): an access token names its refresh family (`sid`). Every authenticated
   request reads the account (status and role) and whether that family is still live, never
   cached, so logout, reuse detection, a password reset, a suspension or a demotion take effect
@@ -76,9 +78,10 @@ rules apply.
   timestamps only, never PII or secrets; a new staff money action adds an `AuditAction`.
   A staff action the BDC takes too goes through `AuditService.record_staff_action`, which
   takes an active agent or admin: today a support ticket's status (#274,
-  `PATCH /v1/admin/support/tickets/{id}`) and the review of a pro (#41: a document's review and
-  the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed),
-  written in the change's transaction the same way. The staff read of a pro for
+  `PATCH /v1/admin/support/tickets/{id}`), the review of a pro (#41: a document's review and
+  the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed) and
+  a pro's fee override (#716, the one money action the BDC takes: its service checks the
+  role's range before it writes), written in the change's transaction the same way. The staff read of a pro for
   review (`GET /v1/admin/pros/{id}`: the legal name and the documents' URLs) writes its row
   through `record_read` and commits it before answering.
 
@@ -465,6 +468,73 @@ them idempotent: they can run twice.
   `staff.set_permission` whose before and after hold `permissions`, the sorted names joined by
   commas. `GET /v1/admin/agents` items carry `permissions`; `GET /v1/admin/me` (`PanelUser`)
   answers `{id, role, permissions}`.
+- **Temporary passwords (#856).** The panel's way to make an agent. `POST
+/v1/admin/agents/temporary` (`AdminUser`: the invite's body plus `temporary_password`) creates
+  the account with the password the admin typed, hashed as every password, with the default
+  permissions, and answers the invite's `AgentCreatedOut` with `invite` null and
+  `invite_email_sent` false: nothing is emailed and `PANEL_INVITE_URL` is not needed. `PUT
+/v1/admin/agents/{id}/temporary-password` (`AdminUser`, 204) sets a new one for an agent (an
+  admin, the caller included, a customer, a pro or an unknown id is 404; a suspended agent gets
+  it and stays suspended): under the agent's users row FOR NO KEY UPDATE it writes the hash,
+  revokes every session and DELETES the agent's invites when none was accepted, so the link
+  dies, the agent stops being "invited, never accepted" (#722) and a re-send is 409
+  `invite_not_pending`; an accepted invite keeps its rows.
+  - **Who is named is decided before their row is asked for.** The caller holds their own
+    users row FOR SHARE from the admin check on, so the reset refuses an account that is not
+    an agent on a plain read, with no lock (`staff.service._takes_temporary_password`), and
+    only an agent's row is then taken FOR NO KEY UPDATE and read again: an agent promoted or
+    deleted meanwhile is the same 404. Taking the row of whoever was named first made two
+    admins naming each other (or one admin naming themselves twice) wait on each other's
+    share lock until Postgres ended one: a 500 where the 404 is promised (PR #877,
+    `tests/test_staff_temporary_password_locks.py`).
+  - **The state.** `users.must_change_password` and `temp_password_expires_at` (now +
+    `staff.service.TEMPORARY_PASSWORD_TTL`: 7 days, a constant on purpose, not a setting), kept
+    together by a CHECK and written only by `UserService`, with the hash, in one UPDATE:
+    `set_temporary_password`, `set_own_password` (the change, the emailed reset, an invite's
+    accept: they clear it) and `rehash_password` (the same password, so its kind stays).
+    `users.types.password_state` is the one reading: `temporary`, `temporary_expired` or `own`;
+    `GET /v1/admin/agents` items carry it as `password_state`.
+  - **An expired one is a wrong password.** The login and the change answer the wrong
+    password's own 401 `invalid_credentials`, decided after the one Argon2 verify and before
+    any lock, so neither the answer nor its cost confirms the password. Sessions are not ended
+    at the expiry: they reach what the gate leaves them, and cannot finish the change.
+  - **The gate.** `get_current_user` (every route's dependency, directly or through a role
+    alias) answers 403 `password_change_required` while the account's row says
+    `must_change_password`: read at each request, never from the token, so an admin's new
+    temporary password holds a token that names no session at once, and choosing a password
+    lifts it at once. `get_optional_user` reads such an account as anonymous. Only `GET
+/v1/auth/me` and `POST /v1/auth/password/change` take `AuthenticatedUser`
+    (`permissions.PASSWORD_CHANGE_ROUTES`); the refresh and the logout take the refresh token.
+    `UserOut.password_change_required` says it at login, refresh and `/me`.
+  - **The change.** `POST /v1/auth/password/change` (`{current_password, new_password}`, any
+    account): the new password passes the registration's rule, the current one is checked as a
+    login checks it, the same one again is 422 `same_password`; then, under the users row FOR
+    NO KEY UPDATE and with the hash read again, it writes the new hash, clears the temporary
+    state, revokes every session and answers a new one (`AuthResponse`). Limited per caller
+    address (`AUTH_RATE_LIMIT_REQUESTS`) and per account (`LOGIN_RATE_LIMIT_PER_EMAIL`), every
+    try counted; no new variable.
+  - **The emailed reset** does not serve an account whose password is still temporary: `forgot`
+    sends nothing and `reset` refuses a code that exists, as for an unknown email (the mailbox
+    would get in without the temporary password, and past its expiry).
+  - **Audit and logs.** `staff.create_with_temporary_password` and
+    `staff.set_temporary_password` (`record`: the admin), `user.change_password` (the account):
+    the role, the password's state, its expiry and the removed invites' count and open id.
+    Never a password or a hash, in a row, a log, a response or an error.
+  - **A password outside the length rule says the limit, on these three routes only.** The
+    change's `new_password` and the two `temporary_password` fields are checked by the service
+    (`auth.errors.check_new_password_length`), not the schema: the 422 keeps `validation_error`
+    and its message and adds `error.min_length` (the `PASSWORD_MIN_LENGTH` in force) or
+    `error.max_length` (128), one and never both, absent from every other 422
+    (`PasswordLengthError`, whose `detail()` answers a subclass of `ErrorDetail`; a member that
+    is None is left out). Registration, the emailed reset and the invite keep the plain
+    `PasswordTooShortError`: their bodies are what the apps in use read. Text with no UTF-8
+    form (a lone surrogate, which JSON can carry and the hasher cannot encode) is refused by
+    the same check, before its length, with the plain 422 (#882). A schema refuses it only in
+    a `str` field with a length or a pattern: a plain one lets it through.
+- **No HTTP cache keeps a token (#882).** The auth router is a `NoStoreRoute`
+  (`app/middleware.py`): every answer of its routes, errors included, says
+  `Cache-Control: no-store`. Use the same route class for any route that answers an
+  `AuthResponse` (`tests/test_auth_api.py` lists them).
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the
@@ -648,8 +718,8 @@ The platform's take rate is per pro and fixed on the quote. `PlatformFeeService.
 (`fees/service.py`) is the one answer. The order: the pro's fee override first
 (`pro_profiles.fee_override_bps`, #715: NULL for none, 0 is a rate, never clamped to the base, read
 fresh as a column through `ProService.fee_override_bps`); then the tier while the switch is on; then
-the base. Only a later part's staff route writes the override (nothing does yet), and it stays on a
-deleted pro's profile. Without an override: the flat `platform_take_rate_bps` while the setting
+the base. Only the staff route writes the override, and it stays on a deleted pro's profile (see
+"Fee override" below). Without an override: the flat `platform_take_rate_bps` while the setting
 `platform_fee_tiers_enabled` is not exactly `true` (seeded `false`; anything else reads as off and
 logs `setting_invalid`, the key only); with it on, the pro's `pro_fee_tiers` row for the current
 UTC month, else the previous month's, never above the base; no row or a NULL tier is the base. A
@@ -660,6 +730,23 @@ quote without one (made before #611, or by the API still running during its depl
 current `platform_take_rate_bps`. `pro_fee_tiers` is only written by a later part (the monthly
 recompute); `split_amount` is still the only split. Other modules reach the fees through the
 service only.
+
+**Fee override (#716).** `POST /v1/admin/pros/{pro_id}/fee-override` (`pros/fee_override_service.py`,
+staff only, `NoStoreRoute`) is the only writer of `pro_profiles.fee_override_bps`: a rate in basis
+points, or null to clear, and a reason of 10 to 300 characters counted once its contact details are
+masked (only the masked text is kept). What each role may set is `pros/fee_override.py`, constants
+in code and never the column's CHECK (0 to 10000): an agent 500 to 1500, and only over an override
+that is empty or already in that range; an admin 0 to 2500, over any; every value a multiple
+of 10. The maximum is the policy's, for every role: at 10000 a payout is 0 and the job can neither
+be transferred nor have its dispute resolved. One transaction: the profile FOR UPDATE, then the
+caller's account as last committed (`AuditService.current_staff`: the role decided with is that
+read's, never the token's), the role rule (403 `fee_override_not_allowed`), a deleted pro (409
+`pro_deleted`), then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old
+and the new rate, the reason) together. The same value again writes nothing. It applies to quotes
+created after its commit; a quote without a stored rate still reads the base, never the override.
+Logs carry ids only, never a rate or the reason; no answer to a pro or a customer carries the
+override. A rate above 1500 contradicts Terms 7.2 and Pro Agreement 4.3 until they are revised
+(#684), and one below about 300 loses money after Stripe's card fee: raise a limit only with both.
 
 ## Stripe webhooks (#40, #280)
 

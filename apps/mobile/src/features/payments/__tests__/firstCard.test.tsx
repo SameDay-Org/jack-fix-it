@@ -7,7 +7,9 @@ import {
   presentPaymentSheet,
   resetPaymentSheetCustomer,
 } from "@stripe/stripe-react-native";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react-native";
+import { createElement, type PropsWithChildren } from "react";
 import { AccessibilityInfo } from "react-native";
 
 import { apiGet, apiPost, ApiError, NetworkError, SessionExpiredError } from "@/api";
@@ -36,6 +38,7 @@ import {
 } from "../../quotes/__tests__/helpers";
 import { paymentStore, type PaymentSheetOut } from "../paymentStore";
 import { claimSheet } from "../sheetLock";
+import { usePayQuote } from "../usePayQuote";
 import {
   ACCEPT_PATH,
   ACCEPTED,
@@ -99,12 +102,23 @@ const WALLET_CHANGE = { mutationKey: ["payment-methods", "change"] };
 const CANCELED: Presented = {
   error: { code: PaymentSheetError.Canceled, message: "The payment flow has been canceled" },
 };
+const CARDS_NOT_LOADED = "We couldn't load your cards";
+const TRY_AGAIN = "Please try again.";
 const LOG_METHODS = ["log", "info", "warn", "error", "debug"] as const;
 
 const payButton = () => screen.getByRole("button", { name: PAY_NAME });
 /** Pay's state under any label (busy, it reads differently). */
 const payState = () => screen.getByTestId(`${payTestId(ACCEPTED)}-pay`).props.accessibilityState;
 const failure = () => screen.queryByTestId(`${payTestId(ACCEPTED)}-failure`);
+/** Reads the wallet again: only the notice that says the cards could not be loaded offers it. */
+const retry = (name = "Try again") => within(failure()!).getByRole("button", { name });
+const cardsNotLoaded = () => new ApiError(502, "stripe_error");
+/** What a screen reader heard of a notice with this title, each time it was announced. */
+const heard = (title: string) =>
+  jest
+    .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
+    .mock.calls.map(([message]) => message)
+    .filter((message) => message.startsWith(title));
 /** The total as the API priced the payment: on the card only once the API was asked for it. */
 const total = () => screen.queryByTestId(`${payTestId(ACCEPTED)}-total`);
 const said = () => jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.flat();
@@ -142,6 +156,7 @@ beforeEach(() => {
   jest.mocked(presentPaymentSheet).mockReset().mockResolvedValue({});
   jest.mocked(resetPaymentSheetCustomer).mockReset().mockResolvedValue(null);
   jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+  jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
 });
 
 afterEach(async () => {
@@ -158,6 +173,7 @@ async function openUnpaid(client = newQueryClient()) {
 }
 
 const pressPay = () => act(async () => fireEvent.press(payButton()));
+const pressRetry = () => act(async () => fireEvent.press(retry()));
 
 /** The payment gave the app's one sheet back: the next flow can take it. */
 const sheetIsFree = () =>
@@ -401,6 +417,7 @@ describe("a customer with no saved card adds one first (#565)", () => {
     expect(within(notice).getByText(title)).toBeTruthy();
     expect(within(notice).getByText(body)).toBeTruthy();
     expect(notice.props.accessibilityRole).toBe("alert");
+    expect(within(notice).queryByRole("button")).toBeNull(); // Pay is the way on
     expect(screen.queryByText(/4000|jane@|seti_/)).toBeNull();
     // No payment, no sheet for one, and nothing confirming: the card came first and did not
     // get in.
@@ -530,8 +547,8 @@ describe("a customer with no saved card adds one first (#565)", () => {
     [
       "the saved cards could not be listed",
       () => (api.wallet = () => Promise.reject(new ApiError(502, "stripe_error"))),
-      "No pudimos comprobar tus tarjetas guardadas",
-      "No se hizo ningún cargo. Inténtalo de nuevo.",
+      "No pudimos cargar tus tarjetas",
+      "Inténtalo de nuevo.",
       [],
     ],
     [
@@ -577,9 +594,11 @@ describe("a customer with no saved card adds one first (#565)", () => {
   });
 });
 
-describe("a wallet that could not be read (#565)", () => {
+describe("a wallet that could not be read (#565, #874)", () => {
   it.each([
-    ["a refusal (502)", () => new ApiError(502, "stripe_error")],
+    ["a refusal (502)", cardsNotLoaded],
+    ["a server error (500)", () => new ApiError(500, "internal_error")],
+    ["payments not set up (503)", () => new ApiError(503, "not_configured")],
     ["too many reads (429)", () => new ApiError(429, "rate_limited")],
     ["an answer that is no answer", () => new TypeError("Unexpected token <")],
   ])("%s opens no sheet at all, says so, and Pay stays", async (_, error) => {
@@ -588,8 +607,11 @@ describe("a wallet that could not be read (#565)", () => {
     await pressPay();
 
     const notice = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
-    expect(within(notice).getByText("We couldn't check your saved cards")).toBeTruthy();
-    expect(within(notice).getByText("No charge was made. Please try again.")).toBeTruthy();
+    expect(within(notice).getByText(CARDS_NOT_LOADED)).toBeTruthy();
+    expect(within(notice).getByText(TRY_AGAIN)).toBeTruthy();
+    expect(notice.props.accessibilityRole).toBe("alert");
+    expect(heard(CARDS_NOT_LOADED)).toEqual([`${CARDS_NOT_LOADED}. ${TRY_AGAIN}`]);
+    expect(retry()).toBeEnabled();
     // Neither sheet: the payment's without the step would take a card it cannot keep. And no
     // payment: whether a card comes first is not known.
     expect(initStripe).not.toHaveBeenCalled();
@@ -614,8 +636,147 @@ describe("a wallet that could not be read (#565)", () => {
 
     const notice = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
     expect(within(notice).getByText("No connection")).toBeTruthy();
+    expect(within(notice).getByText("Check your internet and try again.")).toBeTruthy();
+    expect(within(notice).queryByRole("button")).toBeNull(); // as before #874: Pay is the way on
     expect(initPaymentSheet).not.toHaveBeenCalled();
     expect(jest.mocked(apiPost).mock.calls).toEqual([]);
+  });
+
+  it("Try again reads the wallet again: with a saved card, the payment goes on", async () => {
+    api.wallet = () => Promise.reject(cardsNotLoaded());
+    const { client } = await openUnpaid();
+    await pressPay();
+    await waitFor(() => expect(failure()).not.toBeNull());
+
+    api.wallet = () => Promise.resolve([VISA]);
+    jest.mocked(presentPaymentSheet).mockResolvedValueOnce(CANCELED);
+    await pressRetry();
+    await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(payState()).toMatchObject({ busy: false }));
+
+    expect(failure()).toBeNull();
+    expect(opened()).toEqual(["payment"]);
+    expect(callsTo(apiGet, WALLET_PATH)).toEqual([
+      [WALLET_PATH, { auth: true, generation: 1 }],
+      [WALLET_PATH, { auth: true, generation: 1 }],
+    ]);
+    expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(cachedWallet(client)).toEqual([`${VISA.id}*`]);
+
+    // The wallet is known from here on: the next Pay reads nothing.
+    await pressPay();
+    expect(await screen.findByText(CONFIRMING)).toBeTruthy();
+    expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2);
+  });
+
+  it("Try again with no card saved: the card first, then the payment", async () => {
+    api.wallet = () => Promise.reject(cardsNotLoaded());
+    await openUnpaid();
+    await pressPay();
+    await waitFor(() => expect(failure()).not.toBeNull());
+
+    const cardSheet = deferred<Presented>();
+    api.wallet = () => Promise.resolve([]);
+    jest.mocked(presentPaymentSheet).mockReturnValueOnce(cardSheet.promise);
+    await pressRetry();
+    await waitFor(() => expect(opened()).toEqual(["card"]));
+    expect(failure()).toBeNull();
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
+
+    api.wallet = () => Promise.resolve([NEW]);
+    await act(async () => cardSheet.resolve({}));
+    expect(await screen.findByText(CONFIRMING)).toBeTruthy();
+    expect(opened()).toEqual(["card", "payment"]);
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+  });
+
+  it("Try again that fails again says the same, once more, and asks nothing by itself", async () => {
+    api.wallet = () => Promise.reject(cardsNotLoaded());
+    await openUnpaid();
+    await pressPay();
+    await waitFor(() => expect(failure()).not.toBeNull());
+
+    const again = deferred<Wallet>();
+    api.wallet = () => again.promise;
+    await pressRetry();
+    await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2));
+    // While it reads: the notice is gone, Pay is busy, and a tap on it reads nothing more.
+    expect(failure()).toBeNull();
+    expect(payState()).toMatchObject({ busy: true });
+    await act(async () => fireEvent.press(screen.getByTestId(`${payTestId(ACCEPTED)}-pay`)));
+    expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2);
+
+    await act(async () => again.reject(cardsNotLoaded()));
+    await waitFor(() => expect(failure()).not.toBeNull());
+    expect(within(failure()!).getByText(CARDS_NOT_LOADED)).toBeTruthy();
+    expect(within(failure()!).getByText(TRY_AGAIN)).toBeTruthy();
+    expect(retry()).toBeEnabled();
+    expect(heard(CARDS_NOT_LOADED)).toHaveLength(2);
+    await act(async () => undefined);
+    expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2);
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
+    expect(initPaymentSheet).not.toHaveBeenCalled();
+    await sheetIsFree();
+  });
+
+  it("two presses in one frame read the wallet once", async () => {
+    const wallet = deferred<Wallet>();
+    api.wallet = () => wallet.promise;
+    const client = newQueryClient();
+    const { result } = await renderHook(() => usePayQuote(REQUEST_ID, ACCEPTED.id), {
+      wrapper: ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+    await act(async () => {
+      void result.current.pay();
+      void result.current.pay();
+    });
+    expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1);
+
+    await act(async () => wallet.reject(cardsNotLoaded()));
+    await waitFor(() => expect(result.current).toMatchObject({ failure: "walletUnknown" }));
+    expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1);
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
+  });
+
+  it("speaks Spanish, Try again included", async () => {
+    await act(() => i18n.changeLanguage("es"));
+    api.wallet = () => Promise.reject(cardsNotLoaded());
+    await renderWithQuery(<App />);
+    await screen.findByRole("button", { name: /^Pagar / });
+    await act(async () => fireEvent.press(screen.getByTestId(`${payTestId(ACCEPTED)}-pay`)));
+    await waitFor(() => expect(failure()).not.toBeNull());
+
+    const title = "No pudimos cargar tus tarjetas";
+    const body = "Inténtalo de nuevo.";
+    expect(within(failure()!).getByText(title)).toBeTruthy();
+    expect(within(failure()!).getByText(body)).toBeTruthy();
+    expect(within(failure()!).queryByText(/cargo|cobr/i)).toBeNull();
+    expect(heard(title)).toEqual([`${title}. ${body}`]);
+    expect(retry("Intentar de nuevo")).toBeEnabled();
+  });
+
+  it.each<[string, () => unknown]>([
+    ["a refusal (502)", cardsNotLoaded],
+    ["no connection", () => new NetworkError(false)],
+    ["an expired session", () => new SessionExpiredError()],
+  ])("%s that answers a session gone meanwhile says nothing", async (_, error) => {
+    const wallet = deferred<Wallet>();
+    api.wallet = () => wallet.promise;
+    await openUnpaid();
+    await pressPay();
+    await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(1));
+
+    // The session ends while the wallet is read, with this screen still up.
+    session.generation += 1;
+    await act(async () => wallet.reject(error()));
+    await sheetIsFree();
+
+    expect(failure()).toBeNull();
+    expect(heard(CARDS_NOT_LOADED)).toEqual([]);
+    expect(jest.mocked(apiPost).mock.calls).toEqual([]);
+    session.generation = 1;
   });
 
   it("a session that expired on the wallet's read says nothing and opens nothing", async () => {
@@ -651,6 +812,136 @@ describe("a wallet that could not be read (#565)", () => {
   });
 });
 
+describe("cards that could not be loaded, whatever came before (#874)", () => {
+  /**
+   * The notice asks to try again and says nothing of a charge, drawn or spoken: the quote may be
+   * paid already (another phone, a sheet that timed out, a payment not booked yet).
+   */
+  const saysNothingOfACharge = async () => {
+    await waitFor(() => expect(screen.getByText(CARDS_NOT_LOADED)).toBeTruthy());
+    expect(within(failure()!).getByText(TRY_AGAIN)).toBeTruthy();
+    expect(within(failure()!).queryByText(/charge/i)).toBeNull();
+    expect(heard(CARDS_NOT_LOADED).at(-1)).toBe(`${CARDS_NOT_LOADED}. ${TRY_AGAIN}`);
+  };
+  const walletFails = () => {
+    api.wallet = () => Promise.reject(cardsNotLoaded());
+  };
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      "the first Pay",
+      async () => {
+        walletFails();
+        await openUnpaid();
+        await pressPay();
+      },
+    ],
+    [
+      "a quote accepted a moment ago",
+      async () => {
+        walletFails();
+        api.quotes = () => Promise.resolve(list([QUOTE, OTHER]));
+        await renderWithQuery(<App />);
+        await fireEvent.press(
+          await screen.findByRole("button", { name: "Accept the quote from María P. for $180.50" }),
+        );
+        api.quotes = () => Promise.resolve(list([ACCEPTED, OTHER]));
+        await fireEvent.press(screen.getByTestId("accept-quote-confirm"));
+      },
+    ],
+    [
+      "Pay with no connection before",
+      async () => {
+        api.wallet = () => Promise.reject(new NetworkError(false));
+        await openUnpaid();
+        await pressPay();
+        await screen.findByText("No connection");
+        walletFails();
+        await pressPay();
+      },
+    ],
+    [
+      "Try again",
+      async () => {
+        walletFails();
+        await openUnpaid();
+        await pressPay();
+        await saysNothingOfACharge();
+        await pressRetry();
+        await waitFor(() => expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(2));
+      },
+    ],
+    [
+      "Pay after the card form was closed",
+      async () => {
+        jest.mocked(presentPaymentSheet).mockResolvedValueOnce(CANCELED);
+        await openUnpaid();
+        await pressPay();
+        await waitFor(() => expect(presentPaymentSheet).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(payState()).toMatchObject({ busy: false }));
+        walletFails();
+        await pressPay();
+      },
+    ],
+    [
+      "Pay after a card that was not saved",
+      async () => {
+        jest
+          .mocked(presentPaymentSheet)
+          .mockResolvedValueOnce(sheetFailed(PaymentSheetError.Failed, "declined"));
+        await openUnpaid();
+        await pressPay();
+        await screen.findByText("Your card wasn't saved");
+        walletFails();
+        await pressPay();
+      },
+    ],
+    [
+      "Pay when the look at the job failed too",
+      async () => {
+        walletFails();
+        api.job = () => Promise.reject(new ApiError(503, "unavailable"));
+        await openUnpaid();
+        await pressPay();
+      },
+    ],
+  ])("%s: no payment is asked for, and nothing is said of a charge", async (_, arrive) => {
+    await arrive();
+
+    await saysNothingOfACharge();
+    // The API creates the payment when it is asked for its sheet: never, on any of these ways.
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(0);
+    expect(opened()).not.toContain("payment");
+    expect(retry()).toBeEnabled();
+  });
+
+  it("Pay after a payment's sheet timed out: nothing is said of a charge, and it goes on", async () => {
+    // The first card goes in, but the wallet cannot be listed after it: it stays cached as empty.
+    jest
+      .mocked(presentPaymentSheet)
+      .mockImplementationOnce(() => {
+        walletFails();
+        return Promise.resolve({});
+      })
+      .mockResolvedValueOnce(sheetFailed(PaymentSheetError.Timeout, "timeout"));
+    const { client } = await openUnpaid();
+    await pressPay();
+    expect(await screen.findByText("The payment took too long")).toBeTruthy();
+    expect(opened()).toEqual(["card", "payment"]);
+    expect(cachedWallet(client)).toEqual([]);
+
+    await pressPay();
+    await saysNothingOfACharge();
+    expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1); // the first attempt's
+
+    // The way on is the same: the card saved then is listed now, and pays.
+    api.wallet = () => Promise.resolve([NEW]);
+    await pressRetry();
+    expect(await screen.findByText(CONFIRMING)).toBeTruthy();
+    expect(opened()).toEqual(["card", "payment", "payment"]);
+  });
+});
+
 describe("a customer with a saved card pays as before (#565)", () => {
   it("a wallet already listed with a card asks nothing: no other call than the payment's", async () => {
     // It would fail if it were asked.
@@ -664,6 +955,8 @@ describe("a customer with a saved card pays as before (#565)", () => {
     expect(callsTo(apiGet, WALLET_PATH)).toHaveLength(0);
     expect(callsTo(apiPost, SETUP_PATH)).toHaveLength(0);
     expect(callsTo(apiPost, PAYMENT_PATH)).toHaveLength(1);
+    expect(jest.mocked(apiPost)).toHaveBeenCalledTimes(1);
+    expect(heard(CARDS_NOT_LOADED)).toEqual([]);
     expect(opened()).toEqual(["payment"]);
     expect(said()).toEqual([TOTAL]);
     expect(toast()).toBeNull();

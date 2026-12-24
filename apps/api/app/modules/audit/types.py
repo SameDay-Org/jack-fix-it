@@ -46,6 +46,9 @@ class AuditAction(StrEnum):
     PRO_DOCUMENT_REVIEW = "pro_document.review"
     # A staff member approved or rejected a pro profile (#41).
     PRO_PROFILE_SET_VERIFICATION = "pro_profile.set_verification"
+    # A staff member set, changed or cleared a pro's fee override (#716): the old and the new
+    # rate in basis points (null: none) and the reason they typed, contact details masked.
+    PRO_FEE_OVERRIDE_SET = "pro_profile.set_fee_override"
     # A staff read of a job's transfer to its pro (#68).
     JOB_TRANSFER_READ = "job.read_transfer"
     # A staff read of a request's card: the customer's name, phone, email and address (#81).
@@ -101,6 +104,14 @@ class AuditAction(StrEnum):
     # An admin turned one of a BDC agent's permissions on or off (#723): the agent's sorted
     # permission set before and after.
     STAFF_SET_PERMISSION = "staff.set_permission"
+    # An admin made a BDC agent's account with a temporary password, or set a new temporary
+    # password for an agent (every session ended, the unaccepted invites removed) (#856). The
+    # kind of password and its expiry only: never a password or a hash.
+    STAFF_CREATE_TEMPORARY = "staff.create_with_temporary_password"
+    STAFF_SET_TEMPORARY_PASSWORD = "staff.set_temporary_password"  # noqa: S105 - an action name
+    # An account holder replaced their own password with one they chose, their current one
+    # checked (#856): the kind of password before and after.
+    PASSWORD_CHANGE = "user.change_password"  # noqa: S105 - an action name
 
 
 class AuditEntityType(StrEnum):

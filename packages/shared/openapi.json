@@ -2,6 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Jack Fix It API",
+    "description": "An account whose password is a temporary one an administrator typed must choose its own before anything else: until then every route that takes the access token answers **403 `password_change_required`**, whatever else the route documents. Only `GET /v1/auth/me` (its `password_change_required` is then true) and `POST /v1/auth/password/change` answer such an account; `POST /v1/auth/refresh` and `POST /v1/auth/logout` take the refresh token and work as always.",
     "version": "0.1.0"
   },
   "paths": {
@@ -338,7 +339,7 @@
           "auth"
         ],
         "summary": "Current user",
-        "description": "The caller's own account, with the ID card fields (#250): the public code, the home\ncity and state, the ID photo as a signed URL and the member-since date.",
+        "description": "The caller's own account, with the ID card fields (#250): the public code, the home\ncity and state, the ID photo as a signed URL and the member-since date.\n\nOne of the routes an account with a temporary password may call (#856): its\n`password_change_required` is then true, and every other route answers 403\npassword_change_required until the password is changed.",
         "operationId": "me_v1_auth_me_get",
         "responses": {
           "200": {
@@ -583,6 +584,81 @@
           },
           "503": {
             "description": "verification_unavailable: the SMS provider is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited: too many requests from this client; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current limit window ends.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/password/change": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change my password",
+        "description": "Replaces the caller's password with one they chose, their current one checked.\n\nEvery session of the account ends, this one included (its access token answers 401\ninvalid_token from now on), and the response carries a new one. For an account with a\ntemporary password (#856) this is the way out: afterwards `password_change_required` is\nfalse and every route answers again. Tries are limited per caller address and per\naccount.",
+        "operationId": "change_password_v1_auth_password_change_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a missing or extra field, or the new password's length. For the length alone the error also says the limit: `min_length` (the server's minimum) when it is shorter, `max_length` (128) when it is longer. same_password: the new password is the current one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordLengthErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired access token, or its session ended. invalid_credentials: the current password is wrong, or it is a temporary password that has expired (the same answer).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2114,6 +2190,105 @@
           },
           "409": {
             "description": "pro_deleted: the pro deleted their account; their profile is never decided again, whatever its status, the same decision again included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/pros/{pro_id}/fee-override": {
+      "post": {
+        "tags": [
+          "pros"
+        ],
+        "summary": "Set or clear a pro's platform fee override (staff)",
+        "description": "Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes\nbefore the pro's tier and the default rate, and applies to quotes created after the\nchange: a quote already made keeps the rate it was created with. Each role has its own\nrange, and an agent changes or clears only an override inside theirs. The same value again\nchanges nothing. Each change is recorded in the audit log with the staff member, the old\nand the new rate and the reason. The pro is not told.",
+        "operationId": "staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "pro_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Pro Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProFeeOverrideIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProFeeOverrideOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: fee_override_bps missing, not a whole number or null, outside 0 to 2500 or not a multiple of 10; a reason missing, or shorter than 10 or longer than 300 characters once its contact details are masked; another field; an id that is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only agents and admins, as their account is now. fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "pro_not_found: no pro profile with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "pro_deleted: the pro deleted their account; their override is never changed again, the same value again included.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8586,8 +8761,8 @@
         "tags": [
           "staff"
         ],
-        "summary": "The team: agents and admins, with each invite's state",
-        "description": "Every agent and admin, any status, oldest first (at most 500).",
+        "summary": "The team: agents and admins, with each invite's and password's state",
+        "description": "Every agent and admin, any status, oldest first (at most 500). `password_state` says\nwhether the account's password is a temporary one an admin typed, and whether that one\nhas expired (#856).",
         "operationId": "list_staff_v1_admin_agents_get",
         "responses": {
           "200": {
@@ -8621,7 +8796,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only admins.",
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8686,7 +8861,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only admins.",
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8721,6 +8896,165 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/v1/admin/agents/temporary": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Create a BDC agent with a temporary password",
+        "description": "Creates the agent's account with the password the admin typed (#856). Nothing is\nemailed and PANEL_INVITE_URL is not needed: the admin hands the password over. It signs\nthe agent in for 7 days, and at that first sign-in `password_change_required` is true:\nthe agent can only choose their own password (POST /v1/auth/password/change). The answer\nis the invite's, with `invite` null and `invite_email_sent` false; it never carries the\npassword. Audited (`staff.create_with_temporary_password`).",
+        "operationId": "create_agent_with_temporary_password_v1_admin_agents_temporary_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemporaryAgentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCreatedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a name or email that is invalid, an unknown locale, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field (the role cannot be chosen). For the password's length alone the error also says the limit: `min_length` or `max_length`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordLengthErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "email_already_registered: the email has an account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/agents/{user_id}/temporary-password": {
+      "put": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Set a new temporary password for an agent",
+        "description": "Replaces the agent's password with the one the admin typed (#856), valid 7 days. Every\nsession of the agent ends at once (access and refresh tokens), and at their next sign-in\nthey can only choose their own password. An invite the agent never accepted is removed:\nits link stops working and it cannot be sent again (409 invite_not_pending). A suspended\nagent gets the password and stays suspended. Audited (`staff.set_temporary_password`).",
+        "operationId": "set_agent_temporary_password_v1_admin_agents__user_id__temporary_password_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemporaryPasswordIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The temporary password is set; every session of the agent ended."
+          },
+          "422": {
+            "description": "validation_error: a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, or any other field. For the password's length alone the error also says the limit: `min_length` or `max_length`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordLengthErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no agent with this id (an admin, the caller included, is not one).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/admin/agents/{user_id}/invite": {
@@ -8780,7 +9114,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only admins.",
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8906,7 +9240,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only admins.",
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9012,7 +9346,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only admins.",
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9119,7 +9453,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only admins.",
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9181,7 +9515,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only staff.",
+            "description": "forbidden: only staff. password_change_required: the caller's password is a temporary one (#856): GET /v1/auth/me says so, this route does not answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13523,12 +13857,20 @@
             "title": "Created At"
           },
           "invite": {
-            "$ref": "#/components/schemas/InviteOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InviteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The invite that was emailed; null for an agent made with a temporary password (POST /v1/admin/agents/temporary, #856), who has none."
           },
           "invite_email_sent": {
             "type": "boolean",
             "title": "Invite Email Sent",
-            "description": "False when the email provider failed: the account and invite stand, and POST /v1/admin/agents/{id}/invite sends it again."
+            "description": "False when the email provider failed: the account and invite stand, and POST /v1/admin/agents/{id}/invite sends it again. Always false for an agent made with a temporary password: nothing is emailed."
           }
         },
         "type": "object",
@@ -18368,6 +18710,30 @@
         ],
         "title": "OpportunitySummary"
       },
+      "PasswordChangeRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "New Password",
+            "description": "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration, and not the current one. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChangeRequest",
+        "description": "POST /v1/auth/password/change (#856): the caller's current password and the next one."
+      },
       "PasswordForgotRequest": {
         "properties": {
           "email": {
@@ -18381,6 +18747,47 @@
           "email"
         ],
         "title": "PasswordForgotRequest"
+      },
+      "PasswordLengthDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "min_length": {
+            "type": "integer",
+            "title": "Min Length",
+            "description": "Only when the new password is shorter than the server's minimum (setting PASSWORD_MIN_LENGTH): that minimum."
+          },
+          "max_length": {
+            "type": "integer",
+            "title": "Max Length",
+            "description": "Only when the new password is longer than the maximum: that maximum (128)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "PasswordLengthDetail",
+        "description": "The `error` of a 422 for a NEW password outside the length rule (#856): the code\nand the message of every invalid request, and the limit that was broken, so an app\ncan say it. One of the two, never both; no other 422 carries either. A limit that does\nnot apply is absent from the body, never null: the schema says so too."
+      },
+      "PasswordLengthErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/PasswordLengthDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "PasswordLengthErrorResponse"
       },
       "PasswordResetRequest": {
         "properties": {
@@ -18409,6 +18816,16 @@
           "new_password"
         ],
         "title": "PasswordResetRequest"
+      },
+      "PasswordState": {
+        "type": "string",
+        "enum": [
+          "temporary",
+          "temporary_expired",
+          "own"
+        ],
+        "title": "PasswordState",
+        "description": "Whose password an account holds (#856)."
       },
       "PaymentCreate": {
         "properties": {},
@@ -19036,6 +19453,70 @@
           "background_check"
         ],
         "title": "ProDocumentType"
+      },
+      "ProFeeOverrideIn": {
+        "properties": {
+          "fee_override_bps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "multipleOf": 10.0,
+                "maximum": 2500.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Override Bps",
+            "description": "The pro's platform fee in basis points (1250 is 12.5%), a whole number in steps of 10; null clears the override. Always sent: there is no default. What the caller's role may set is checked after the body (403)."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "pattern": "^[^\\x00]*$",
+            "title": "Reason",
+            "description": "Why, as plain text: 10 to 300 characters once contact details are masked. Kept in the audit log; the pro never reads it."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fee_override_bps",
+          "reason"
+        ],
+        "title": "ProFeeOverrideIn",
+        "description": "Staff set, change or clear one pro's platform fee."
+      },
+      "ProFeeOverrideOut": {
+        "properties": {
+          "pro_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Pro Id",
+            "description": "The pro profile's id."
+          },
+          "fee_override_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Override Bps",
+            "description": "In basis points; null when the pro has none. It applies to new quotes."
+          }
+        },
+        "type": "object",
+        "required": [
+          "pro_id",
+          "fee_override_bps"
+        ],
+        "title": "ProFeeOverrideOut",
+        "description": "The pro's fee override as stored now."
       },
       "ProJob": {
         "properties": {
@@ -25461,6 +25942,10 @@
             ],
             "description": "The latest invite, or null for an account that never had one."
           },
+          "password_state": {
+            "$ref": "#/components/schemas/PasswordState",
+            "description": "`temporary`: an admin typed the password and it still works; the agent must replace it at their next sign-in. `temporary_expired`: its 7 days passed and it no longer signs in; set a new one (PUT /v1/admin/agents/{id}/temporary-password). `own`: any other account (#856)."
+          },
           "permissions": {
             "items": {
               "$ref": "#/components/schemas/Permission"
@@ -25480,9 +25965,73 @@
           "status",
           "created_at",
           "invite",
+          "password_state",
           "permissions"
         ],
         "title": "TeamMemberOut"
+      },
+      "TemporaryAgentIn": {
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "First Name"
+          },
+          "last_name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Last Name"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es"
+            ],
+            "title": "Locale",
+            "default": "en"
+          },
+          "temporary_password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Temporary Password",
+            "description": "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "temporary_password"
+        ],
+        "title": "TemporaryAgentIn",
+        "description": "An agent made with a temporary password instead of an invite (#856): no email is sent,\nthe admin hands the password over. The role is not a field here either."
+      },
+      "TemporaryPasswordIn": {
+        "properties": {
+          "temporary_password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Temporary Password",
+            "description": "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "temporary_password"
+        ],
+        "title": "TemporaryPasswordIn",
+        "description": "A new temporary password for an agent (#856)."
       },
       "TermsAcceptanceIn": {
         "properties": {
@@ -26190,6 +26739,11 @@
             "type": "boolean",
             "title": "Terms Required",
             "description": "True while a legal document in force for the account is not accepted in its version (GET /v1/me/terms): the app asks for it before anything else (#97). Absent from an API older than #97: read it as false."
+          },
+          "password_change_required": {
+            "type": "boolean",
+            "title": "Password Change Required",
+            "description": "True while the account's password is a temporary one an admin typed (#856): the holder must choose their own (POST /v1/auth/password/change) before anything else. Until then every route that takes the access token answers 403 password_change_required, except that one and GET /v1/auth/me. Absent from an API older than #856: read it as false."
           }
         },
         "type": "object",

@@ -182,6 +182,12 @@ default schedule. There is no withdraw button, and the app never stores bank det
 **Live chat** (support chat): a pro's conversation with the BDC, opened with a subject, one
 active at a time. Its states are under "Support chat states".
 
+**Temporary password** (senha temporária): the password an admin types when creating a BDC
+agent in the panel, or when setting a new one for an agent (#856). Nothing is emailed: the admin
+hands it over. It signs the agent in for 7 days, and until the agent chooses their own password
+the account can do nothing else in the panel. The team list shows each account's password
+state: `temporary`, `temporary_expired` (set a new one) or `own`.
+
 **Address book** (caderno de endereços): a customer's saved addresses, up to 4, each with a
 name ("Home", "Work"). Separate from the address a request stores.
 
@@ -190,7 +196,8 @@ quote when the quote is created (#611); the payment uses the quote's rate. While
 switch is off, every pro without a fee override pays the flat `platform_take_rate_bps`.
 
 **Fee override**: a platform fee set for one pro by staff (#715); it comes before the tier and the
-default, and applies to quotes created after the change.
+default, and applies to quotes created after the change. Staff set, change or clear it with a
+reason, and each change is audited (#716): an agent within 5% to 15%, an admin within 0% to 25%.
 
 **Fee tier**: a lower take rate a pro earns from their completed jobs and ratings of the last 12
 months (#611, decided 2026-12-17: base 15%, down to a 5% floor). Stored per pro and month in

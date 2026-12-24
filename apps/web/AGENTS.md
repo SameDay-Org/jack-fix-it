@@ -28,7 +28,8 @@ apply.
   route handlers may write cookies, so an expired access token goes through
   `/admin/session/refresh` (one refresh, both cookies rotated) and any failure through
   `/admin/session/end`. Each login gets a session id: `jfi_sid` is `<sid>.<user id>` and only
-  login sets it; the token cookies are `<sid>.<token>` and count only under the current sid, with
+  login sets it (and the change of a temporary password, which the API answers with a new
+  session); the token cookies are `<sid>.<token>` and count only under the current sid, with
   `/me` answering that user (a late refresh cannot revive a logout or switch user). Both session routes act only on
   same-origin requests (`fromThisSite`). Every API call has the `API_TIMEOUT_MS` deadline, body
   included, and sign-out clears the cookies before it revokes. Server actions keep Next's
@@ -42,6 +43,15 @@ apply.
   not redirect to `/admin/session/refresh` or `/admin/session/end`: Next follows an action's
   redirect on the server and drops its Set-Cookie, so the refresh token would rotate while the
   browser kept the old cookies. `staffActionAuth()` renews or ends the session in place.
+- An account whose password is the temporary one an admin typed (`/me` says
+  `password_change_required`, #856) opens only `/admin/change-password` (#857). The sign-in goes
+  straight there, and `requireStaff()`, `staffAuth()` and `staffActionAuth()` send it there, so a
+  panel page, route handler or action that takes its session from them needs no check of its own.
+  `(panel)/temporary-password.test.ts` opens every page and route handler to prove it; no test
+  opens the actions, whose `staffActionAuth()` is held by `src/lib/session.test.ts`. The change
+  page and its action use `requirePasswordChange()` and `passwordChangeAuth()`, which send every
+  other account to the panel. What is typed there stays in the inputs: no action state, prop,
+  address or log carries a password.
 - The panel's home board (`src/app/admin/(panel)/(home)/`, #778) is drawn on the server, then
   kept current in the browser by one reader (`use-live-home.ts`, on `queue/poller.ts`: one
   request at a time, never a second timer; slow while the tab is hidden, after a read that
