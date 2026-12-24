@@ -6,7 +6,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -35,6 +35,7 @@ from app.modules.pros.fee_override_service import ProFeeOverrideService
 from app.modules.pros.models import ProProfile
 from app.modules.pros.repository import ProProfileRepository
 from app.modules.pros.schemas import ProFeeOverrideIn
+from app.modules.staff.types import Permission
 from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import UserRole
@@ -42,6 +43,7 @@ from app.observability import JsonFormatter
 from tests.audit_helpers import AuditRow, audit_rows
 from tests.conftest import Committed, backend_pid, wait_until_blocked
 from tests.job_world import JobWorld, Party, Pro, build_world, headers_for
+from tests.staff_helpers import grant, revoke_all
 from tests.test_pro_review_api import delete_pro, make_pro
 
 STAFF: Final = "/v1/admin/pros"
@@ -58,6 +60,12 @@ NOT_ALLOWED = {
     "error": {
         "code": "fee_override_not_allowed",
         "message": "Your role cannot make this change to the platform fee.",
+    }
+}
+OWN_PROFILE = {
+    "error": {
+        "code": "fee_override_not_allowed",
+        "message": "You cannot change the platform fee of your own pro profile.",
     }
 }
 VALIDATION_ERROR = {"error": {"code": "validation_error", "message": "The request is invalid."}}
@@ -372,6 +380,78 @@ async def test_the_service_refuses_a_rate_above_the_maximum_whatever_the_body_le
 
     assert await stored(db_session, pro) is None
     assert await audit_rows(db_session) == []
+
+
+# --- Their own pro profile (#724) --------------------------------------------------------------
+
+
+async def pro_on_the_team(session: AsyncSession, role: UserRole) -> Pro:
+    """A pro made staff since (scripts/create_staff_user.py --promote changes the role only): the
+    account keeps its pro profile. An agent holds edit_pro_fee and nothing else."""
+    pro = await make_pro(session)
+    await session.execute(
+        update(User)
+        .where(User.id == pro.id)
+        .values(role=role)
+        .execution_options(synchronize_session=False)
+    )
+    if role is UserRole.AGENT:
+        await grant(session, pro.id, permissions=[Permission.EDIT_PRO_FEE])
+    await session.commit()
+    return replace(pro, headers=headers_for(pro.id, role))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [1000, None, 1200, 2000],
+    ids=["another", "clear", "the_same_again", "above_an_agents_range"],
+)
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
+async def test_nobody_changes_the_fee_of_their_own_pro_profile(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+    role: UserRole,
+    value: int | None,
+) -> None:
+    """Whatever the value and whatever the role: nothing is written, the audit log included."""
+    own = await pro_on_the_team(db_session, role)
+    await put(db_session, own, 1200)
+
+    with caplog.at_level(logging.INFO):
+        response = await post(db_client, own, own, value)
+
+    assert (response.status_code, response.json()) == (403, OWN_PROFILE)
+    assert await stored(db_session, own) == 1200
+    assert await audit_rows(db_session) == []
+    [line] = [r for r in caplog.records if r.getMessage() == "pro_fee_override_refused"]
+    assert {key: line.__dict__[key] for key in ("pro_id", "staff_id", "why")} == {
+        "pro_id": str(own.profile_id),
+        "staff_id": str(own.id),
+        "why": "own_profile",
+    }
+
+
+async def test_an_agent_with_a_pro_profile_still_changes_another_pros_fee(
+    db_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    """From 5% to 15% and no further, with edit_pro_fee alone."""
+    agent, other = await pro_on_the_team(db_session, UserRole.AGENT), await a_pro(db_session)
+
+    responses = [
+        await post(db_client, agent, other, value) for value in (500, 1500, 490, 1510, None)
+    ]
+
+    assert [response.status_code for response in responses] == [200, 200, 403, 403, 200]
+    assert [response.json() for response in responses[2:4]] == [NOT_ALLOWED] * 2
+    assert await stored(db_session, other) is None
+    assert unordered(await audit_rows(db_session)) == unordered(
+        [
+            row(agent, other, None, 500),
+            row(agent, other, 500, 1500),
+            row(agent, other, 1500, None),
+        ]
+    )
 
 
 # --- The body ----------------------------------------------------------------------------------
@@ -785,6 +865,7 @@ async def scene(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> AsyncI
         owner = User(email=f"fee716-{tag}-pro@x.com", password_hash="x", role=UserRole.PRO)
         session.add_all([agent, owner])
         await session.flush()
+        await grant(session, agent.id)
         profile = ProProfile(user_id=owner.id)
         session.add(profile)
         await session.commit()
@@ -796,6 +877,7 @@ async def scene(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> AsyncI
     finally:
         async with committed.sessions() as session:
             await session.execute(delete(ProProfile).where(ProProfile.id == pro.profile_id))
+            await revoke_all(session, *users)
             await session.execute(delete(User).where(User.id.in_(users)))
             await session.commit()
 

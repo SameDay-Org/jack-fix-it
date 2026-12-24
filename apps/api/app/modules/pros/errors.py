@@ -76,8 +76,9 @@ class ProDeletedError(ConflictError):
 
 
 class FeeOverrideNotAllowedError(ForbiddenError):
-    """The caller's role may not make this change to the pro's fee override (#716): the value
-    is outside what the role sets, or the stored one is outside what it may change or clear."""
+    """The caller may not make this change to the pro's fee override (#716): the value is
+    outside what their role sets, the stored one is outside what it may change or clear, or
+    the pro profile is their own (#724; the message says so)."""
 
     code = "fee_override_not_allowed"
     message = "Your role cannot make this change to the platform fee."
