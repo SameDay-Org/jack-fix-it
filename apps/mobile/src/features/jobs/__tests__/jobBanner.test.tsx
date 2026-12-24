@@ -235,6 +235,8 @@ beforeEach(() => {
       }
       // A pro's History lists their jobs (#467): none here.
       if (path === "/v1/pros/me/jobs") return { items: [], next_cursor: null };
+      // The Account tab counts what a pro has unread in the live chat: nothing here.
+      if (path === "/v1/support/chats") return { items: [], next_cursor: null, unread_total: 0 };
       return CATEGORIES;
     }) as unknown as typeof apiGet);
 });

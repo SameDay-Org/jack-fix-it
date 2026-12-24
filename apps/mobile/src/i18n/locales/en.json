@@ -836,8 +836,9 @@
         "body": "Please try again in a moment."
       },
       "walletUnknown": {
-        "title": "We couldn't check your saved cards",
-        "body": "No charge was made. Please try again."
+        "title": "We couldn't load your cards",
+        "body": "Please try again.",
+        "retry": "Try again"
       },
       "cardUnavailable": {
         "title": "We couldn't open the card form",
@@ -1494,6 +1495,24 @@
     "loading": "Loading more conversations",
     "more": {
       "failed": "More conversations didn't load."
+    },
+    "thread": {
+      "team": {
+        "name": "John Got It team",
+        "lead": "The team",
+        "inline": "the team"
+      },
+      "waiting": {
+        "leave": "You can leave this screen: the conversation stays in Live chat.",
+        "offline": "No connection. This screen updates when it's back."
+      },
+      "joined": "The team joined the conversation",
+      "start": "This is the start of your conversation with the team.",
+      "closed": {
+        "title": "The team closed this conversation",
+        "start": "Start a new conversation"
+      },
+      "toList": "Go to Live chat"
     }
   },
   "legal": {

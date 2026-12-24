@@ -9,7 +9,7 @@ import { dismissToast, toastStore } from "@/components/ui/toast";
 import { openSetupSheet } from "@/features/payments/paymentSheet";
 import i18n from "@/i18n";
 
-import { deferred, settle } from "../../../api/__tests__/helpers";
+import { deferred } from "../../../api/__tests__/helpers";
 import { PAYMENT_METHODS_QUERY_KEY, useAddCard, useDeleteCard, useSetDefaultCard } from "../api";
 import type { SavedCard, Wallet } from "../cards";
 import { PaymentCardSheet } from "../PaymentCardSheet";
@@ -24,6 +24,7 @@ import {
   MASTER,
   newQueryClient,
   renderWallet,
+  settle,
   SETUP,
   SETUP_PATH,
   toast,
@@ -522,6 +523,7 @@ describe("one change of the wallet at a time", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "Set as default" }));
     await waitFor(() => expect(cachedWallet(client)).toEqual(["pm_visa", "pm_master*", "pm_amex"]));
+    await act(() => settle());
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Set as default" })).toBeDisabled(),
@@ -836,6 +838,7 @@ describe("an open sheet follows the wallet until it acts", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Set as default" }));
     // The change is drawn on the wallet at once, under the closing sheet...
     await waitFor(() => expect(cachedWallet(client)).toEqual(["pm_visa", "pm_master*", "pm_amex"]));
+    await act(() => settle());
     expect(screen.getByTestId("wallet-pocket-default")).toHaveTextContent(
       "DefaultMastercard •••• 4444",
     );
