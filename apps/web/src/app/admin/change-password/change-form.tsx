@@ -49,6 +49,10 @@ const AUTOCOMPLETE: Record<PasswordField, string> = {
  *
  * It posts, never a GET, and its presses wait for the script (#750). A form the browser posts by
  * itself would get nowhere: Next would only draw the page again, with what was typed gone.
+ *
+ * `autoComplete="off"` is for a password that is shown: that makes it a text field, and a browser
+ * writes those in clear to a file of its profile, to restore the tab with. Each field still says
+ * what it is to the password manager.
  */
 export function ChangeForm({
   action,
@@ -112,7 +116,13 @@ export function ChangeForm({
   const about = said === null ? null : FIELD_OF[said.error];
 
   return (
-    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-4">
+    <form
+      method="post"
+      autoComplete="off"
+      onSubmit={submit}
+      noValidate
+      className="flex flex-col gap-4"
+    >
       {/* No name: for the password manager only, never sent. */}
       <input type="text" autoComplete="username" defaultValue={email} readOnly hidden />
       {PASSWORD_FIELDS.map((name) => (

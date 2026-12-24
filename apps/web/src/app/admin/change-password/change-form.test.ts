@@ -177,6 +177,16 @@ describe("the fields", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  it("ask the browser to keep no copy of what is shown, to restore the tab with", async () => {
+    // Without it Edge writes a shown password to its profile, in clear (measured on this form).
+    // jsdom has no profile: what is held here is the attribute that stops it.
+    expect(host.querySelector("form")!.getAttribute("autocomplete")).toBe("off");
+    await type(TYPED);
+    await press(eye("new_password"));
+    expect(field("new_password").type).toBe("text");
+    expect(host.querySelector("form")!.getAttribute("autocomplete")).toBe("off");
+  });
+
   it("are all hidden again when they are sent, and stay so after a refusal", async () => {
     await type(TYPED);
     for (const name of PASSWORD_FIELDS) await press(eye(name));
