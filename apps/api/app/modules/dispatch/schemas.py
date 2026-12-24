@@ -97,8 +97,9 @@ class OpportunityDetail(_Out):
     take_rate_bps: int = Field(
         examples=[1500],
         description="The rate this pro's quote would be charged at now, in basis points "
-        "(1500 = 15%), for the quote form's live 'you'll receive' preview only: the quote's "
-        "response carries the amounts that count.",
+        "(1500 = 15%), for the quote form's live 'you'll receive' preview: the quote's "
+        "response carries the amounts that count. Send it back with the quote (`fee_rate_bps`): "
+        "one that changed meanwhile is then refused, never stored.",
     )
     quote_max_amount_cents: int | None = Field(
         examples=[250000],
