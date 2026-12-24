@@ -7,12 +7,13 @@ import { logout, useSession } from "@/api";
 import { ACCOUNT_GLYPHS } from "@/components/icons";
 import { ListGroup, ListRow } from "@/components/ui";
 import { useSavedAddresses } from "@/features/addresses";
+import { LiveChatRow } from "@/features/support-chat";
 
 /**
  * The Account tab's short list: Settings, Addresses (a customer's, with how many are saved),
- * Payment methods (a customer's wallet, #253), Pro profile, Documents and Payouts (a pro's), Help
- * and Legal open their screens; Log out sits apart, has no chevron (it opens nothing) and asks
- * first.
+ * Payment methods (a customer's wallet, #253), Pro profile, Documents, Payouts and Live chat (a
+ * pro's, the last with the team's unread messages, #740), Help and Legal open their screens; Log
+ * out sits apart, has no chevron (it opens nothing) and asks first.
  */
 export function AccountMenu() {
   const { t } = useTranslation();
@@ -115,6 +116,7 @@ export function AccountMenu() {
               onPress={() => router.push("/pro/payouts")}
               testID="account-pro-payouts"
             />
+            <LiveChatRow />
           </>
         ) : null}
         <ListRow
