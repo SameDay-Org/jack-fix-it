@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
@@ -181,17 +181,21 @@ export function SupportChatScreen() {
   );
 }
 
-/** Says out loud that the team joined or closed the conversation while the pro had it open. */
+/**
+ * Says out loud that the team joined or closed the conversation while the pro had it open. Only
+ * the screen in front says it: the same conversation may be open under it too, from a push (#893).
+ */
 function useStatusAnnouncement(status: SupportChatStatus | undefined): void {
   const { t } = useTranslation();
+  const focused = useIsFocused();
   const last = useRef(status);
   useEffect(() => {
     const before = last.current;
     last.current = status;
-    if (before === undefined || before === status) return;
+    if (!focused || before === undefined || before === status) return;
     if (status === "open") announce(t("supportChat.thread.joined"));
     if (status === "closed") announce(t("supportChat.thread.closed.title"));
-  }, [status, t]);
+  }, [focused, status, t]);
 }
 
 /** Who the pro talks with and what about; the screen's name alone when no subject is known. */
