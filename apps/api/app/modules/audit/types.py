@@ -172,8 +172,8 @@ class AuditRows:
 @dataclass(frozen=True)
 class AuditEntry:
     """A row of the log as an admin reads it (#727). Never `before` or `after` themselves:
-    they hold Stripe ids and idempotency keys. Of `after`, only the status the action led to
-    and the pro it names."""
+    they hold Stripe ids and idempotency keys. Of `after`, only the status it recorded and the
+    pro it names."""
 
     id: uuid.UUID
     created_at: datetime
@@ -182,7 +182,8 @@ class AuditEntry:
     entity_type: str
     entity_id: uuid.UUID
     reason: str | None
-    # after.status, or a pro's after.verification_status.
+    # after.status, or a pro's after.verification_status: not always one the action set, nor
+    # always the entity's own.
     status: str | None
     # after.pro_id, a pro_profiles id: whose document it was, or whom a request was given to.
     pro_id: uuid.UUID | None

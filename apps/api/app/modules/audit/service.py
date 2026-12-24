@@ -28,7 +28,9 @@ transaction, as for `record`.
 Admins read the log itself (#727: a staff member's activity, the search of the whole log):
 `entries` and `counts_by_action`, for the activity module, whose routes take an admin only. Those
 reads are NOT audited: a row per look would bury what was done under who looked at it, in the
-very log being read. The activity module logs each one with ids only instead.
+very log being read. They do show `reason`, staff's free text (a dispute's is its resolution
+note, shown elsewhere only by the dispute's own audited read), so the activity module logs who
+read whose rows, of which days and how many.
 
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
 (names, emails, phones, addresses) or secrets.

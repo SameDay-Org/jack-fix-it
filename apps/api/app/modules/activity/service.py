@@ -1,10 +1,10 @@
 """What an admin reads of the audit log (#727): one staff member's activity and its summary, and
 the search of the whole log.
 
-- Admins only: the router's AdminUser is the check, and there is no other. A staff member does not
-  read their own activity here.
-- Reads only, and not audited (audit.service says why). Each one logs one line with ids alone,
-  since the access log does not say who asked.
+- Admins only: the router's AdminUser is the check, and there is no other. An agent does not read
+  even their own activity.
+- Reads only, and not audited (audit.service says why). Each one logs one line instead, with ids,
+  days and counts alone: the access log says neither who asked nor for what.
 - A list is newest first by (created_at, id), with a cursor. Rows of one transaction share its
   time, so the id is part of the position.
 - The live support chat's messages are one row each and bury everything else, so both lists leave
@@ -12,8 +12,9 @@ the search of the whole log.
 - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive, as the metrics read them.
 - A row's facts come from subjects.py. `before` and `after` never leave the audit module: they
   hold Stripe ids and idempotency keys.
-- The cents are what disputes.resolved_by decided. They need not add up with the dispute rows
-  counted: a refund's row belongs to whoever sent it to Stripe last.
+- The cents are what disputes.resolved_by decided, on the day the dispute was resolved. The
+  dispute rows counted are those the person wrote: an admin who sends another's refund to Stripe
+  again has rows, and no cents.
 """
 
 import base64
@@ -31,7 +32,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.errors import NotFoundError
 from app.modules.activity.errors import InvalidActivityInputError, InvalidActivityRangeError
-from app.modules.activity.kinds import CHAT_MESSAGES, KIND_ACTIONS, ActivityKind, kind_of
+from app.modules.activity.kinds import (
+    CHAT_MESSAGES,
+    KIND_ACTIONS,
+    STATUS_ACTIONS,
+    ActivityKind,
+    kind_of,
+)
 from app.modules.activity.schemas import (
     ActivityCounts,
     ActivityItem,
@@ -108,7 +115,15 @@ class ActivityService:
         await self._ensure_staff(user_id)
         page, next_cursor = await self._page(rows, paging)
         subjects = await read_subjects(self._session, page, actors=False)
-        _log_read(admin, "activity", staff_id=user_id, kind=kind)
+        _log_read(
+            admin,
+            "activity",
+            days,
+            user_id=user_id,
+            kind=kind,
+            include_chat_messages=include_chat_messages,
+            rows=len(page),
+        )
         return ActivityPage(
             items=[_item(entry, subjects) for entry in page], next_cursor=next_cursor
         )
@@ -129,7 +144,7 @@ class ActivityService:
             elif kind is not None:
                 by_kind[kind] += count
         decided = await decided_cents(self._session, user_id, rows.start, rows.end)
-        _log_read(admin, "summary", staff_id=user_id)
+        _log_read(admin, "summary", days, user_id=user_id)
         return ActivitySummaryOut(
             counts=ActivityCounts(**{kind.value: by_kind[kind] for kind in ActivityKind}),
             chat_messages=chat_messages,
@@ -166,10 +181,13 @@ class ActivityService:
         _log_read(
             admin,
             "search",
+            days,
             action=action,
             actor_id=actor_id,
             entity_type=entity_type,
             entity_id=entity_id,
+            include_chat_messages=include_chat_messages,
+            rows=len(page),
         )
         return AuditSearchPage(
             items=[
@@ -220,7 +238,7 @@ def _item(entry: AuditEntry, subjects: Subjects) -> ActivityItem:
         created_at=entry.created_at,
         action=entry.action,
         kind=kind_of(entry.action),
-        status=entry.status,
+        status=entry.status if entry.action in STATUS_ACTIONS else None,
         entity_type=entry.entity_type,
         entity_id=entry.entity_id,
         reason=entry.reason,
@@ -228,10 +246,23 @@ def _item(entry: AuditEntry, subjects: Subjects) -> ActivityItem:
     )
 
 
-def _log_read(admin: UserAccount, read: str, **about: uuid.UUID | StrEnum | None) -> None:
-    """Who read what: ids and fixed names only."""
-    named = {name: str(value) for name, value in about.items() if value is not None}
-    logger.info("audit_log_read", extra={"admin_id": str(admin.id), "read": read, **named})
+def _log_read(
+    admin: UserAccount, read: str, days: Days, **about: uuid.UUID | StrEnum | int | None
+) -> None:
+    """Who read what, in place of an audit row: ids, days, counts and fixed names only."""
+    what = {"first_day": days.first, "last_day": days.last, **about}
+    logger.info(
+        "audit_log_read",
+        extra={
+            "admin_id": str(admin.id),
+            "read": read,
+            **{
+                name: value if isinstance(value, int) else str(value)
+                for name, value in what.items()
+                if value is not None
+            },
+        },
+    )
 
 
 def _encode_cursor(entry: AuditEntry) -> str:

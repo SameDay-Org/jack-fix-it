@@ -22,11 +22,13 @@ from app.modules.support.models import TicketTopic
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
 from tests.activity_rows import (
+    ADMIN_LAST,
     AGENT_LAST,
     AGENT_NAME,
     CHAT_SUBJECT,
     DISPUTE_TEXT,
     NOON,
+    RESOLUTION_NOTE,
     TICKET_TEXT,
     VISITOR_EMAIL,
     VISITOR_NAME,
@@ -38,12 +40,13 @@ from tests.activity_rows import (
     code_of,
     read,
     read_all,
+    read_lines,
     wrote,
 )
 from tests.audit_helpers import audit_rows
 from tests.conftest import make_settings
 from tests.job_world import CUSTOMER_FIRST, LEAKS, JobWorld, Party, make_job
-from tests.test_activity_kinds import KINDS, NO_KIND
+from tests.test_activity_kinds import KINDS, NO_KIND, SETS_STATUS
 
 PAGE: Final = 4  # the list's default page size here, from the setting
 MOST: Final = 30  # and its maximum
@@ -65,6 +68,7 @@ NOT_FOUND = {"error": {"code": "not_found", "message": "Resource not found."}}
 PRIVATE: Final = (
     *LEAKS,
     CUSTOMER_FIRST,
+    ADMIN_LAST,
     AGENT_LAST,
     "Pérez",
     "zq727-before",
@@ -74,7 +78,6 @@ PRIVATE: Final = (
     CHAT_SUBJECT,
     VISITOR_NAME,
     VISITOR_EMAIL,
-    "zq727 note",
 )
 
 
@@ -200,10 +203,11 @@ async def test_the_activity_is_what_they_did_newest_first(
 async def test_rows_of_one_instant_are_neither_skipped_nor_repeated(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
-    """The rows of one transaction share its time: the id places them."""
+    """The rows of one transaction share its time, to the microsecond: the id places them."""
     agent, path = world.agent, activity(world.agent.id)
-    older = await wrote(db_session, agent, CLAIM, at=NOON - SECOND)
-    tied = [await wrote(db_session, agent, CLAIM) for _ in range(6)]
+    older = await wrote(db_session, agent, CLAIM, at=NOON)
+    instant = NOON + timedelta(microseconds=512_345)
+    tied = [await wrote(db_session, agent, CLAIM, at=instant) for _ in range(6)]
     newer = await wrote(db_session, agent, CLAIM, at=NOON + SECOND)
     expected = [newer, *sorted(tied, reverse=True), older]
 
@@ -345,9 +349,10 @@ async def one_of_each(session: AsyncSession, world: JobWorld, actor: Party) -> d
     job = await make_job(session, world, JobStatus.COMPLETED)
     split = await make_job(session, world, JobStatus.DISPUTED)
     waiting = await make_job(session, world, JobStatus.DISPUTED)
+    asked_about = await make_job(session, world, JobStatus.COMPLETED)
     decided = await add_dispute(session, split, by=world.admin, refund=4_000, release=8_000)
     undecided = await add_dispute(session, waiting)
-    about_a_job = await add_ticket(session, TicketTopic.PAYMENT, job=job)
+    about_a_job = await add_ticket(session, TicketTopic.PAYMENT, job=asked_about)
     a_visitors = await add_ticket(session, TicketTopic.ACCOUNT)
     chat = await add_chat(session, world.pro)
 
@@ -406,7 +411,7 @@ async def one_of_each(session: AsyncSession, world: JobWorld, actor: Party) -> d
             thing.SUPPORT_TICKET,
             about_a_job,
             None,
-            {"request": request, "ticket_topic": "payment"},
+            {"request": await request_of(asked_about.request_id), "ticket_topic": "payment"},
         ),
         (
             action.SUPPORT_TICKET_REPLY,
@@ -471,6 +476,45 @@ async def test_each_row_names_what_it_is_about_and_nothing_private(
     assert {item["id"]: item["subject"] for item in response.json()["items"]} == expected
     for private in PRIVATE:
         assert private not in response.text
+
+
+async def test_a_status_is_answered_only_when_the_action_set_it(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """Every action, with a status in its row: a request's card read while a pro is sought, or a
+    job's transfer that failed, would read as "moved it to finding_pro" and "the job failed"."""
+    every = {action for actions in KINDS.values() for action in actions} | NO_KIND
+    for action in every:
+        await wrote(db_session, world.agent, action, after={"status": "zq"})
+
+    items = await read_all(
+        db_client, world.admin, activity(world.agent.id), limit=MOST, include_chat_messages=True
+    )
+
+    assert {item["action"] for item in items} == every
+    assert {item["action"] for item in items if item["status"] == "zq"} == SETS_STATUS
+    assert {item["status"] for item in items if item["action"] not in SETS_STATUS} == {None}
+
+
+async def test_a_disputes_reason_is_the_note_its_admin_typed(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """Free text, answered as typed: the one field of a row that can hold a contact, and only one
+    a staff member wrote."""
+    job = await make_job(db_session, world, JobStatus.DISPUTED)
+    dispute = await add_dispute(db_session, job, by=world.admin, refund=21_400)
+    await wrote(
+        db_session,
+        world.admin,
+        AuditAction.DISPUTE_RESOLVE,
+        AuditEntityType.DISPUTE,
+        dispute,
+        reason=RESOLUTION_NOTE,
+    )
+
+    (item,) = (await read(db_client, world.admin, activity(world.admin.id)))["items"]
+
+    assert item["reason"] == RESOLUTION_NOTE
 
 
 async def test_a_deleted_pro_has_no_name_and_says_so(
@@ -584,13 +628,13 @@ async def test_a_read_writes_nothing_and_logs_who_read_what(
 
     with caplog.at_level(logging.INFO):
         await read(db_client, world.admin, activity(world.agent.id), kind="pros")
-        await read(db_client, world.admin, summary(world.agent.id))
+        await read(db_client, world.admin, summary(world.agent.id), **{"from": "2031-04-20"})
 
     assert await audit_rows(db_session) == before
-    logged = [r.__dict__ for r in caplog.records if r.getMessage() == "audit_log_read"]
-    assert [(r["admin_id"], r["read"], r["staff_id"], r.get("kind")) for r in logged] == [
-        (str(world.admin.id), "activity", str(world.agent.id), "pros"),
-        (str(world.admin.id), "summary", str(world.agent.id), None),
+    about = {"admin_id": str(world.admin.id), "user_id": str(world.agent.id)}
+    assert read_lines(caplog) == [
+        {**about, "read": "activity", "kind": "pros", "include_chat_messages": False, "rows": 2},
+        {**about, "read": "summary", "first_day": "2031-04-20"},
     ]
     for private in (*PRIVATE, "María"):
         assert private not in caplog.text

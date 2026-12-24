@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 import httpx
+import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +21,7 @@ from app.modules.support.models import SupportTicket, TicketRole, TicketTopic
 from app.modules.support_chat.models import SupportChat
 from app.modules.users.models import User
 from tests.job_world import JobWorld, Party, build_world
+from tests.log_fields import log_fields
 
 # Not the default zone (America/New_York): the tests prove the days are read in the setting's.
 ZONE: Final = "America/Chicago"
@@ -28,16 +30,17 @@ AGENT_LAST: Final = "Agentlastzq"
 DISPUTE_TEXT: Final = "zq727 the sink still leaks"
 TICKET_TEXT: Final = "zq727 call me on 305 555 0188"
 CHAT_SUBJECT: Final = "zq727 where is my payout"
+RESOLUTION_NOTE: Final = "zq727 note: called 305 555 0142, she agrees"
 VISITOR_NAME: Final = "Visitor Zqname"
 VISITOR_EMAIL: Final = "visitor-zq727@leak.example"
-# The agent has both names, the admin a first name alone (scripts/create_staff_user.py).
+ADMIN_LAST: Final = "Vancezq"
 AGENT_NAME: Final = "Eva A."
-ADMIN_NAME: Final = "Omar"
+ADMIN_NAME: Final = "Omar V."
 
 
 async def build_staffed_world(session: AsyncSession) -> JobWorld:
     world = await build_world(session)
-    for party, first, last in ((world.agent, "Eva", AGENT_LAST), (world.admin, ADMIN_NAME, None)):
+    for party, first, last in ((world.agent, "Eva", AGENT_LAST), (world.admin, "Omar", ADMIN_LAST)):
         await session.execute(
             update(User).where(User.id == party.id).values(first_name=first, last_name=last)
         )
@@ -98,7 +101,7 @@ async def add_dispute(
             "resolution": resolution,
             "resolved_by": by.id,
             "resolved_at": at,
-            "resolution_note": "zq727 note",
+            "resolution_note": RESOLUTION_NOTE,
             "customer_refund_cents": refund,
             "pro_release_cents": release,
         }
@@ -154,3 +157,13 @@ async def read_all(
         cursor = page["next_cursor"]
         if cursor is None:
             return items
+
+
+def read_lines(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    """What each read of the log left in the application's own log, whole."""
+    fixed = {"level", "logger", "message", "request_id"}
+    return [
+        {name: value for name, value in log_fields(record).items() if name not in fixed}
+        for record in caplog.records
+        if record.getMessage() == "audit_log_read"
+    ]

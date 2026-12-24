@@ -7,6 +7,7 @@ import pytest
 from app.modules.activity.kinds import (
     CHAT_MESSAGES,
     KIND_ACTIONS,
+    STATUS_ACTIONS,
     WITHOUT_KIND,
     ActivityKind,
     kind_of,
@@ -77,10 +78,28 @@ NO_KIND: Final = {
 }
 
 
+SETS_STATUS: Final = {
+    "pro_document.review",
+    "pro_profile.set_verification",
+    "dispute.resolve",
+    "service_request.ask_info",
+    "service_request.change_status",
+    "service_request.assign_pro",
+    "support_ticket.set_status",
+    "support_chat.accept",
+    "support_chat.close",
+    "staff.deactivate",
+    "staff.reactivate",
+    "job.cancel",
+    "user.delete",
+}
+
+
 def test_each_action_is_in_the_kind_it_was_given() -> None:
     assert {kind.value: set(actions) for kind, actions in KIND_ACTIONS.items()} == KINDS
     assert set(WITHOUT_KIND) == NO_KIND
     assert set(CHAT_MESSAGES) == {"support_chat.message_sent"}
+    assert set(STATUS_ACTIONS) == SETS_STATUS
 
 
 def test_every_action_has_a_kind_or_is_said_to_have_none() -> None:

@@ -2,7 +2,8 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, Select, and_, any_, func, literal, or_, select, tuple_
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
@@ -99,9 +100,15 @@ class AuditRepository:
                 after("pro_id"),
             )
             .where(*_taken_by(rows))
-            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
             .limit(limit)
         )
+        if rows.actor_user_id is not None:
+            # The person first, which changes no page: it has Postgres read their rows by
+            # (person, time), ix_audit_log_actor_user_id_created_at. By time alone it walks
+            # everyone's newer rows to reach those of someone who left (#727: 34 ms against 0.3
+            # in a log of 250,000 rows, and more as it grows).
+            statement = statement.order_by(AuditLog.actor_user_id.desc())
+        statement = statement.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         if before is not None:
             statement = statement.where(tuple_(AuditLog.created_at, AuditLog.id) < tuple_(*before))
         return [
@@ -157,7 +164,10 @@ def _taken_by(rows: AuditRows) -> list[ColumnElement[bool]]:
     """The conditions of a read of the log: one per field that is set."""
     taken: list[ColumnElement[bool]] = []
     if rows.actor_user_id is not None:
-        taken.append(AuditLog.actor_user_id == rows.actor_user_id)
+        # ANY of one, not `=`: Postgres drops a column it knows to be constant from an order,
+        # and `entries` needs this one there.
+        person = literal(rows.actor_user_id, AuditLog.actor_user_id.type)
+        taken.append(AuditLog.actor_user_id == any_(array([person])))
     if rows.actions is not None:
         taken.append(AuditLog.action.in_(rows.actions))
     if rows.without_actions:

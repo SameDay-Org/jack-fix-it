@@ -17,6 +17,7 @@ from app.modules.jobs.models import JobStatus
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
 from tests.activity_rows import (
+    ADMIN_LAST,
     ADMIN_NAME,
     AGENT_LAST,
     AGENT_NAME,
@@ -26,6 +27,7 @@ from tests.activity_rows import (
     code_of,
     read,
     read_all,
+    read_lines,
     wrote,
 )
 from tests.audit_helpers import audit_rows
@@ -148,8 +150,26 @@ async def test_the_search_reads_everyones_rows_and_says_who_wrote_each(
         },
     }
     assert items[3]["subject"]["account"] == gone
-    for private in (*LEAKS, AGENT_LAST, "zq727-before", "re_zq727after"):
+    for private in (*LEAKS, ADMIN_LAST, AGENT_LAST, "zq727-before", "re_zq727after"):
         assert private not in response.text
+
+
+async def test_a_name_that_is_the_accounts_own_contact_is_withheld(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """No pattern sees this one, only the account's own email: an admin is no exception."""
+    handle = "eva.arroyo"
+    await db_session.execute(
+        update(User)
+        .where(User.id == world.agent.id)
+        .values(first_name=handle, last_name="Arroyo", email=f"{handle}@staff.example")
+    )
+    await wrote(db_session, world.agent, CLAIM)
+
+    response = await db_client.get(PATH, headers=world.admin.headers)
+
+    assert response.json()["items"][0]["actor"]["name"] is None
+    assert handle not in response.text
 
 
 async def test_the_filters_add_up(
@@ -331,6 +351,7 @@ async def test_a_search_writes_nothing_and_logs_who_searched_for_what(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Not audited: Postgres itself refuses a write here (SQLSTATE 25006), and it answers."""
+    chat = uuid.uuid4()
     await wrote(db_session, world.customer, AuditAction.JOB_CANCEL, reason="zq727 reason")
     before = await audit_rows(db_session)
     bind = db_session.bind
@@ -339,14 +360,30 @@ async def test_a_search_writes_nothing_and_logs_who_searched_for_what(
 
     with caplog.at_level(logging.INFO):
         found = await read(db_client, world.admin, PATH, actor_id=str(world.customer.id))
-        await read(db_client, world.admin, PATH, action=MESSAGE.value)
+        await read(
+            db_client,
+            world.admin,
+            PATH,
+            action=MESSAGE.value,
+            entity_type=CHAT.value,
+            entity_id=str(chat),
+            **{"from": "2031-04-20", "to": "2031-04-21"},
+        )
 
     assert len(found["items"]) == 1
     assert await audit_rows(db_session) == before
-    logged = [r.__dict__ for r in caplog.records if r.getMessage() == "audit_log_read"]
-    assert [(r["admin_id"], r["read"], r.get("actor_id"), r.get("action")) for r in logged] == [
-        (str(world.admin.id), "search", str(world.customer.id), None),
-        (str(world.admin.id), "search", None, "support_chat.message_sent"),
+    search = {"admin_id": str(world.admin.id), "read": "search", "include_chat_messages": False}
+    assert read_lines(caplog) == [
+        {**search, "actor_id": str(world.customer.id), "rows": 1},
+        {
+            **search,
+            "action": "support_chat.message_sent",
+            "entity_type": "support_chat",
+            "entity_id": str(chat),
+            "first_day": "2031-04-20",
+            "last_day": "2031-04-21",
+            "rows": 0,
+        },
     ]
     for private in (*LEAKS, CUSTOMER_FIRST, ADMIN_NAME, "zq727 reason"):
         assert private not in caplog.text

@@ -85,8 +85,8 @@ KIND_ACTIONS: Final[Mapping[ActivityKind, frozenset[str]]] = {
     ),
 }
 
-# Money overrides run from a script, and what an account's own holder did: in no kind, listed
-# only when no kind is asked for.
+# Overrides of a payment, a tip or a payout account, run from a script, and what an account's own
+# holder did: in no kind, listed only when no kind is asked for.
 WITHOUT_KIND: Final = _names(
     AuditAction.PAYMENT_INTENT_ADOPT,
     AuditAction.PAYMENT_INTENT_ALLOW_NEW,
@@ -96,6 +96,25 @@ WITHOUT_KIND: Final = _names(
     AuditAction.JOB_CANCEL,
     AuditAction.ACCOUNT_DELETE,
     AuditAction.PASSWORD_CHANGE,
+)
+
+# The actions that leave what they are about in a status of their choosing: the only ones whose
+# recorded status is answered. Others record one that would mislead: the one the thing already had
+# (a read, a new category), or something else's (a job's transfer, a dispute's refund).
+STATUS_ACTIONS: Final = _names(
+    AuditAction.PRO_DOCUMENT_REVIEW,
+    AuditAction.PRO_PROFILE_SET_VERIFICATION,
+    AuditAction.DISPUTE_RESOLVE,
+    AuditAction.REQUEST_ASK_INFO,
+    AuditAction.REQUEST_CHANGE_STATUS,
+    AuditAction.REQUEST_ASSIGN_PRO,
+    AuditAction.SUPPORT_TICKET_SET_STATUS,
+    AuditAction.SUPPORT_CHAT_ACCEPT,
+    AuditAction.SUPPORT_CHAT_CLOSE,
+    AuditAction.STAFF_DEACTIVATE,
+    AuditAction.STAFF_REACTIVATE,
+    AuditAction.JOB_CANCEL,
+    AuditAction.ACCOUNT_DELETE,
 )
 
 _KIND_OF: Final = {action: kind for kind, actions in KIND_ACTIONS.items() for action in actions}

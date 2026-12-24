@@ -3227,7 +3227,7 @@ export interface components {
             id: string;
             /**
              * Name
-             * @description First name and last initial ("Ana P."), or the first name alone when there is no last name; null when there is neither, when it shows a contact detail, and for a deleted account.
+             * @description First name and last initial ("Ana P."); null when the account has no name, when it shows a contact detail, and for a deleted account.
              */
             name: string | null;
             role: components["schemas"]["UserRole"];
@@ -3297,11 +3297,11 @@ export interface components {
              * @example pro_profile.set_verification
              */
             action: string;
-            /** @description Null for a row in none of the six: a money override run from a script, a cancel, an account deletion or a change of one's own password. */
+            /** @description Null for a row in none of the six: an override of a payment, a tip or a payout account run from a script, a job cancelled, an account deleted, or a change of one's own password. */
             kind: components["schemas"]["ActivityKind"] | null;
             /**
              * Status
-             * @description The status the row recorded for the thing it is about: `approved` or `rejected` for a review, the new status of a ticket, a chat, a request or an account. Null when it recorded none.
+             * @description The status the action left the thing it is about in: `approved` or `rejected` for a review, the new one of a request, a dispute, a ticket, a chat, a job or an account. Null for an action that sets none, such as a read.
              * @example approved
              */
             status: string | null;
@@ -3318,7 +3318,7 @@ export interface components {
             entity_id: string;
             /**
              * Reason
-             * @description Why, as a staff member typed it: plain text, never markup.
+             * @description Why, as a staff member typed it: free text, never markup, which may hold a contact they wrote. A dispute's is its resolution note.
              */
             reason: string | null;
             subject: components["schemas"]["ActivitySubject"];
@@ -3396,7 +3396,7 @@ export interface components {
             counts: components["schemas"]["ActivityCounts"];
             /**
              * Chat Messages
-             * @description Messages sent in the live support chat, which the activity leaves out until asked (`include_chat_messages`).
+             * @description The `support_chat.message_sent` rows, which the activity leaves out until asked (`include_chat_messages`). The message that accepts a chat is part of its `support_chat.accept` row, counted in `support`.
              */
             chat_messages: number;
             /**
@@ -3617,11 +3617,11 @@ export interface components {
              * @example pro_profile.set_verification
              */
             action: string;
-            /** @description Null for a row in none of the six: a money override run from a script, a cancel, an account deletion or a change of one's own password. */
+            /** @description Null for a row in none of the six: an override of a payment, a tip or a payout account run from a script, a job cancelled, an account deleted, or a change of one's own password. */
             kind: components["schemas"]["ActivityKind"] | null;
             /**
              * Status
-             * @description The status the row recorded for the thing it is about: `approved` or `rejected` for a review, the new status of a ticket, a chat, a request or an account. Null when it recorded none.
+             * @description The status the action left the thing it is about in: `approved` or `rejected` for a review, the new one of a request, a dispute, a ticket, a chat, a job or an account. Null for an action that sets none, such as a read.
              * @example approved
              */
             status: string | null;
@@ -3638,7 +3638,7 @@ export interface components {
             entity_id: string;
             /**
              * Reason
-             * @description Why, as a staff member typed it: plain text, never markup.
+             * @description Why, as a staff member typed it: free text, never markup, which may hold a contact they wrote. A dispute's is its resolution note.
              */
             reason: string | null;
             subject: components["schemas"]["ActivitySubject"];

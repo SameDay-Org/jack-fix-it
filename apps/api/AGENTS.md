@@ -535,21 +535,27 @@ them idempotent: they can run twice.
   (how many of each kind, and the cents of the disputes whose `resolved_by` they are, as
   decided) and `GET /v1/admin/audit` (everyone's rows, filtered). No other module imports it: it
   composes theirs, as the home board does.
-  - **Not audited.** A row per look would bury what was done under who looked at it. Each read
-    logs `audit_log_read` instead: the admin, the read and its ids.
-  - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND`
-    (script overrides, and what an account's own holder did); `tests/test_activity_kinds.py`
-    fails for a new action until it is in one.
+  - **Not audited.** A row per look would bury what was done under who looked at it. They do show
+    `reason`, staff's free text as typed (it may hold a contact they wrote; a dispute's is its
+    resolution note, shown elsewhere only by the audited `GET /v1/admin/disputes/{id}`). Each
+    read logs `audit_log_read` instead: the admin, whose rows or which filters, the days and how
+    many.
+  - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
+    override of a payment, a tip or a payout account, and what an account's own holder did);
+    `tests/test_activity_kinds.py` fails for a new action until it is in one. An action that sets
+    the status of what it is about also goes in `STATUS_ACTIONS`: no other row's is answered.
   - **Chat messages.** `support_chat.message_sent` is one row a message: both lists leave it out
     until `include_chat_messages` (or, in the search, until that action is asked for), and the
     summary counts it apart, so a count is what its list shows.
   - **What a row shows.** Never `before` or `after`, which hold Stripe ids and idempotency keys:
-    the status the action led to, the reason as typed (plain text), and a subject built from the
-    owning modules' by-id reads (`subjects.py`, at most eight statements a page). A row whose
-    thing is gone, or that was recorded by hand (docs/stripe-money.md), still lists.
+    the status the action set, the reason, and a subject built from the owning modules' by-id
+    reads (`subjects.py`, at most eight statements a page). A row whose thing is gone, or that
+    was recorded by hand (docs/stripe-money.md), still lists.
   - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive. The lists run on
     `ix_audit_log_actor_user_id_created_at` and `ix_audit_log_created_at`, which also bound the
-    counts of a day (`count_since`, #795).
+    counts of a day (`count_since`, #795). A page of one person's rows is ordered by the person
+    first (`AuditRepository.entries` says why): keep it, or the page of someone who left walks
+    everyone's newer rows.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the
