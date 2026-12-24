@@ -5,14 +5,14 @@ import { useCallback, useEffect, useRef } from "react";
 import { useInForeground } from "@/features/jobs/api";
 
 import { markRead } from "./api";
-import type { Thread } from "./thread";
+import type { Thread, ThreadMessage } from "./thread";
 
 /**
  * Where the newest of the `unread` messages from the other side sits in `messages` (newest
  * first), as far back as an unread one can be: the API counts unread the other side's messages
  * after the marker. -1 when nothing counts unread.
  */
-function oldestUnreadIndex(messages: Thread["messages"], unread: number): number {
+function oldestUnreadIndex(messages: readonly ThreadMessage[], unread: number): number {
   if (unread <= 0) return -1;
   let counted = 0;
   for (let index = 0; index < messages.length; index += 1) {
@@ -29,14 +29,16 @@ function oldestUnreadIndex(messages: Thread["messages"], unread: number): number
  * the foreground, and only when what is on screen could be unread. The marker never moves back:
  * one mark per newer message; a failed mark waits for a newer one or the next focus rather than
  * repeating on every poll. `onUnread` hears the count the API answers with (the job views show
- * it).
+ * it). `mark` moves the marker: the job chat's, or another chat's own (#741), the same function
+ * on every render.
  */
 export function useReadMarker(
-  jobId: string,
+  chatId: string,
   generation: number,
-  thread: Thread | undefined,
+  thread: Thread<ThreadMessage> | undefined,
   newestVisible: string | undefined,
   onUnread: (count: number) => void,
+  mark: typeof markRead = markRead,
 ): void {
   const client = useQueryClient();
   const focused = useIsFocused();
@@ -65,6 +67,17 @@ export function useReadMarker(
       if (done !== -1 && done <= seen) return;
     }
     marked.current = { generation, id: newestVisible };
-    markRead(client, jobId, newestVisible, generation).then(onUnread, () => undefined);
-  }, [client, focused, foreground, generation, jobId, messages, newestVisible, onUnread, unread]);
+    mark(client, chatId, newestVisible, generation).then(onUnread, () => undefined);
+  }, [
+    chatId,
+    client,
+    focused,
+    foreground,
+    generation,
+    mark,
+    messages,
+    newestVisible,
+    onUnread,
+    unread,
+  ]);
 }
