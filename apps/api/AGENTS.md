@@ -783,10 +783,10 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   nothing, and logs a reason and the provider's email id. Only what a later delivery can fix is a
   503 (the provider down, everyone's reads of the hour spent). Never send anything back to the
   sender.
-- **A ticket's reads are counted in mails, not in deliveries.** `RateLimiter.admit` lets a mail in
-  or refuses it in one step: one let in keeps its place while Resend delivers it again, and every
-  copy of one refused is refused. Never two counters, one per mail and one per ticket: between them
-  a copy passes for a mail that was let in.
+- **A ticket's reads are counted in mails, not in deliveries.** `rate_limit.admit_closed` lets a
+  mail in or refuses it in one step: one let in keeps its place while Resend delivers it again, and
+  every copy of one refused is refused too, until the ticket has room again. Never two counters,
+  one per mail and one per ticket: between them a copy passes for a mail that was let in.
 - **Not in `webhook_events`**, unlike Stripe's: an event names the person and holds the ticket's
   token, and most of them are mails that nothing is kept of. The unique `provider_email_id` makes
   a mail stored once.
@@ -794,16 +794,19 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   (`tests/test_support_inbound_races.py`). The caps on stored answers count audit rows, as the
   replies' daily cap does.
 - **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
-  linear in its input: no HTML parser, no unbounded backtracking. The panel shows it as text. The
-  first mail quoted decides: it is taken off only when it is of this thread and no words of the
-  person's are found in it. Of this thread is a mail from our address (from our name, when no
-  address is shown), and the sender's own to the ticket's address; "On ..., Ana wrote:" does not
-  say to whom, and counts only when marked with ">" and with no third person's mail inside. People
-  type "On Monday at 10:00 John Got It (help@...) wrote:" too: a line like it is a mail's only
-  with nothing but our name and our address after the date, or with a short name and our address
-  in "<...>". A mail passed on stays whole. What no rule can tell, and is taken off, is listed in
-  the module's doc. A quote left in is noise, a sentence taken out is an answer nobody reads. A
-  new mail app's form goes into `tests/test_support_inbound_text.py` first.
+  linear in its input, with no unbounded backtracking. The panel shows it as text. HTML is read as
+  its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
+  `html_to_text` says why.
+- **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
+  is of this thread and no words of the person's are found in it. Of this thread is a mail from
+  our address (from our name, when no address is shown), and the sender's own to the ticket's
+  address; "On ..., Ana wrote:" does not say to whom, and counts only when marked with ">" and
+  with no third person's mail inside. People type "On Monday at 10:00 John Got It (help@...)
+  wrote:" too: a line like it is a mail's only with nothing but our name and our address after the
+  date, or with a short name and our address in "<...>". A mail passed on stays whole. What no
+  rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
+  sentence taken out is an answer nobody reads. A new mail app's form goes into
+  `tests/test_support_inbound_text.py` first.
 - **No text is null.** A mail of files where no text was found besides the quote (a photo sent
   alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
   never says that the person wrote nothing. The names of a mail's files are never stored, served or

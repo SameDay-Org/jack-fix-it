@@ -1,6 +1,7 @@
 """The text kept of a person's email answer, and the addresses of its thread (#878):
 `support.inbound_text` and `support.addresses`, alone. A stranger writes every input here."""
 
+import random
 import re
 import time
 from dataclasses import replace
@@ -1037,16 +1038,80 @@ def test_a_mail_with_nothing_of_the_persons_own_says_so_and_is_kept_whole(mail: 
         # Broken where the app breaks a long line, at a space.
         "[image:\nIMG_20261223_100000.jpg]",
         "[image: Screenshot 2026-12-23 at 10.00.00 AM Ana\nLima payment\nfailed.png]",
+        # What Office says of it by itself: Outlook, when nobody wrote another text for it.
+        "[Background pattern  Description automatically generated with low confidence]",
+        "[A pipe under a sink\n\nDescription automatically generated]",
+        "[A sink Description automatically generated][A tap Description automatically generated]",
+        "[IMG_2034.png] [A pipe Description automatically generated]",
+        "[cid:image001.png@01DB][A pipe Description automatically generated] [cid:b.png@01DB]",
+        "[IMG_2034.png] [cid:image001.png@01DB]",
+        f"[{'a' * 401} Description automatically generated]",
     ],
 )
 def test_what_a_mail_app_writes_for_a_picture_is_not_text(picture: str) -> None:
-    """It holds the file's name, which nobody is shown, and makes no words of a picture alone."""
+    """The file's name, which nobody is shown, or a program's words: none makes words of a picture
+    alone."""
     assert kept_of(picture) is None
     assert kept_of(f"\n{picture}\n\n{picture}\n") is None
     assert body_of(f"The leak:\n{picture}\nIt is worse.") == "The leak:\n\nIt is worse."
     alone = kept_of(f"{picture}\n\n{GMAIL}\n> {OURS}")
     assert alone is not None
     assert (alone.own, alone.body) == (False, f"{GMAIL}\n> {OURS}")
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Description automatically generated",
+        "Description automatically generated with low confidence",
+        "Description automatically generated with medium confidence",
+        "Description automatically generated with high confidence",
+        "Description generated with high confidence",
+        "Description generated with very high confidence",
+        "Descripción generada automáticamente",
+        "Descripción generada automáticamente con confianza baja",
+        "Descripción generada automáticamente con confianza media",
+        "Descripción generada automáticamente con confianza alta",
+        "Descripción generada con mucha confianza",
+        "Descripción generada con confianza alta",
+        "Descripción generada con confianza muy alta",
+        "Descrição gerada automaticamente",
+        "Descrição gerada automaticamente com confiança baixa",
+        "Descrição gerada automaticamente com confiança média",
+        "Descrição gerada automaticamente com confiança alta",
+        "Descrição gerada com confiança alta",
+        "Descrição gerada com confiança elevada",
+        "Descrição gerada com confiança muito alta",
+        "Descrição gerada com confiança muito elevada",
+        "Description générée automatiquement",
+        "Description générée automatiquement avec une confiance faible",
+        "Description générée automatiquement avec une confiance moyenne",
+        "Description générée automatiquement avec une confiance élevée",
+        "Description générée avec un niveau de confiance élevé",
+        "Description générée avec un niveau de confiance très élevé",
+        "AI-generated content may be incorrect.",
+        "AI-generated content may be incorrect",
+        "El contenido generado por IA puede ser incorrecto.",
+        "El contenido generado por IA puede ser incorrecto",
+        "O conteúdo gerado por IA pode estar incorreto.",
+        "O conteúdo gerado por IA pode estar incorreto",
+        "Le contenu généré par l\u2019IA peut être incorrect.",
+        "Le contenu généré par l'IA peut être incorrect",
+    ],
+)
+def test_what_office_says_of_a_picture_is_a_programs_only_as_it_writes_it(said: str) -> None:
+    """Whole, in its letter case, after what the picture shows, and alone on its line. Words that a
+    person types are never taken for it."""
+    assert kept_of(f"[A pipe under a sink  {said}]") is None
+    for typed in (
+        f"Under my photo it says [A pipe {said}]. Why?",
+        f"[A pipe {said}] is wrong.",
+        f"[A pipe {said.lower()}]",
+        f"[A pipe {said} Why?]",
+        f"[{said}]",
+        f"A pipe {said}",
+    ):
+        assert body_of(typed) == typed
 
 
 @pytest.mark.parametrize(
@@ -1249,6 +1314,16 @@ def test_words_in_brackets_stay() -> None:
         # Not past what a file's name takes, nor over more lines than an app breaks it in.
         f"[image: {'a' * 400}]",
         "[image: a\nb\nc\nd]",
+        # Office's words, but not what Office wrote: not in brackets, not at their end, too far.
+        "Your description automatically generated with low confidence is wrong.",
+        "[Your description automatically generated with low confidence is wrong]",
+        "[Your description generated with AI]",
+        "[AI-generated content may be incorrect, I know]",
+        "[It is the bathroom, not the kitchen. I did not write the description generated]",
+        "[No es la cocina, es el baño. Cambien la descripción generada]",
+        "Cancel it please [the price does not match the description generated]. Thanks",
+        "[A pipe Description generated]",
+        f"[{'a' * 402} Description automatically generated]",
     ):
         assert body_of(text) == text
 
@@ -1475,6 +1550,7 @@ def test_words_after_a_long_run_of_markup_are_found() -> None:
         "<html><head><style>" + "p{color:red}" * 30_000 + "</style></head><body><p>words</p>",
         '<img src="data:image/png;base64,' + "A" * 400_000 + '"><p>words</p>',
         "<!--" + "x" * 400_000 + "--><p>words</p>",
+        "<template>" + "x" * 400_000 + "</template><p>words</p>",
         "<html><head><meta charset='utf-8'><body><p>words</p>",  # a head that is never closed
     ):
         assert body_of(None, markup) == "words"
@@ -1563,6 +1639,186 @@ def test_the_quote_of_an_html_mail_is_taken_off() -> None:
     assert (body_of(None, gmail), body_of(None, outlook)) == ("Works now", "Works now")
 
 
+# Each has a ">" that ends no tag, for it is in a value.
+SIGNS_IN_A_VALUE = {
+    "double_quotes": '<img alt="alto > ancho" src="cid:scan.png">',
+    "single_quotes": "<img alt='alto > ancho' src='cid:scan.png'>",
+    "each_quote_in_the_other": """<img alt="it's > 'a'" title='say "b" > "c"'>""",
+    "spaces_around_the_equals_sign": '<img alt \n=\t "alto > ancho" >',
+    "on_many_lines": '<img\r\nalt="alto\n>\nancho"\r\nsrc="cid:scan.png"\f/>',
+    "after_an_unquoted_value": '<img src=cid:scan.png alt="alto > ancho">',
+    "after_a_name_alone": '<img hidden alt="alto > ancho">',
+    "nothing_between_two_attributes": '<a href="a>b"title="c>d"/class="e>f">',
+    "markup": '<img alt="</p><b>x</b> <!-- --> ]]> </style>">',
+    "references_to_quotes": '<img alt="&quot;alto&quot; > &#34;ancho&#34;">',
+    "upper_case": '<IMG ALT="alto > ancho">',
+    "names_with_a_colon": '<v:imagedata src="cid:scan.png" o:title="alto > ancho"/>',
+    "an_end_tag": '</span title="alto > ancho">',
+    "an_empty_value_first": """<img src="" longdesc='' alt="alto > ancho">""",
+}
+
+
+@pytest.mark.parametrize("tag", SIGNS_IN_A_VALUE.values(), ids=SIGNS_IN_A_VALUE.keys())
+def test_a_sign_in_an_attributes_value_ends_no_tag(tag: str) -> None:
+    """What a person's photo is called, what a link says: attributes, which no reader sees."""
+    assert html_to_text(f"Ya {tag}llegó.") == "Ya llegó."
+    assert body_of(None, f"<p>Gracias, ya llegó. 🙂</p>{tag}") == "Gracias, ya llegó. 🙂"
+    assert kept_of(None, f"<div>{tag}</div>") is None
+
+
+@pytest.mark.parametrize("space", ["\t", "\n", "\f", "\r", " "])
+def test_every_white_space_of_html_ends_a_name_and_stands_around_an_equals_sign(space: str) -> None:
+    tag = f"<p{space}title{space}={space}'alto > ancho'{space}class=x{space}>"
+    assert html_to_text(f"Hi{tag}there") == "Hi\nthere"
+    assert html_to_text(f"<style{space}>a</style{space}>Hi") == "Hi"
+
+
+def test_no_value_of_an_attribute_is_ever_shown() -> None:
+    chosen = random.Random(878)  # noqa: S311 - reproducible test data, not secrets
+    pieces = [
+        ">",
+        "<",
+        "=",
+        "/",
+        " ",
+        "\n",
+        "-->",
+        "<!--",
+        "]]>",
+        "</style>",
+        "<p>",
+        "&gt;",
+        "&",
+        "b",
+    ]
+    for quote, other in (('"', "'"), ("'", '"')):
+        for _ in range(2_000):
+            value = "".join(chosen.choices([*pieces, other], k=chosen.randint(0, 9)))
+            markup = f"Ya <img alt={quote}{value}{quote}>llegó."
+            assert html_to_text(markup) == "Ya llegó.", markup
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "<span don't>",  # in an attribute's name
+        "<span ' title=x>",  # a name of its own
+        '<img alt="6" pipe" src="x">',  # after a value, one too many
+        '<img alt=6">',  # in a value that began without one
+        "<img src=o'neill.png title=x>",
+        '<span ="x>',  # with no name before the "="
+    ],
+)
+def test_a_quote_that_opens_no_value_hides_no_words(tag: str) -> None:
+    """Taken for the start of a value, it would take the person's words up to the next quote."""
+    words = """Don't send the "other" part: it isn't mine."""
+    assert html_to_text(f"{tag}{words}") == words
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        '<img alt="alto > ancho',
+        """<img alt='alto > ancho" src="cid:scan.png">""",
+        "<img alt=",
+        "<img alt",
+        "<img",
+        "</span",
+        "</span title='a > b",
+        "<!-- alto > ancho",
+        "<!-- alto > ancho --",
+        "<!doctype",
+        "<?xml version='1.0'",
+        "<![CDATA[alto",
+        "<style>p > a{}",
+        "<style>p > a{}</style",
+        "<script>if (a > b) x()</scrip>",
+        "<title>alto > ancho",
+        '<template><p title="a > b">alto > ancho</p>',
+    ],
+)
+def test_what_never_ends_shows_nothing(rest: str) -> None:
+    """A mail cut in the middle of its markup. A mail app shows no more than this either."""
+    assert body_of(None, f"<div>Hi{rest}") == "Hi"
+    assert kept_of(None, rest) is None
+
+
+@pytest.mark.parametrize(
+    ("markup", "shown"),
+    [
+        # Comments: quotes mean nothing in them, and there is more than one way to end one.
+        ('<!-- alto > "ancho" -->Hi', "Hi"),
+        ("<!-- it's \"open -->Hi", "Hi"),
+        ("<!-->Hi", "Hi"),
+        ("<!--->Hi", "Hi"),
+        ("<!---->Hi", "Hi"),
+        ("<!-- a --!>Hi", "Hi"),
+        ("<!-- a -- > b - -> c --->Hi", "Hi"),
+        ("<!--!>a-->Hi", "Hi"),
+        ("<!--a-->Hi<!--b-->", "Hi"),
+        ("<!--\n p > a {}\r\n--\n>\n-->Hi", "Hi"),
+        ("<!--[if gte mso 9]><xml><o:x>96</o:x></xml><![endif]-->Hi", "Hi"),
+        ("<!--[if !mso]><!-->Hi<!--<![endif]-->", "Hi"),
+        # What else starts with "<!", "<?" or "</": up to the first ">".
+        ("<![if !supportLists]>Hi<![endif]>", "Hi"),
+        ("<!doctype html><?xml version='1.0'?>Hi", "Hi"),
+        ("<!>Hi<!-x>", "Hi"),
+        ("</>Hi</ p>", "Hi"),
+        ("Hi </", "Hi </"),
+        # XML's own. A whole mail wrapped in one is a mail all the same.
+        ("<![CDATA[alto > ancho]]>Hi", "Hi"),
+        ("<![CDATA[]]>Hi", "Hi"),
+        ("<![CDATA[alto > Hi", "Hi"),
+        ("<![CDATA[<p>Hi</p>]]>", "Hi\n]]>"),
+        # What is not shown is not markup, up to its own end tag, which may have attributes.
+        ("<style>p > a{content:'<b>x</b>'}</style>Hi", "Hi"),
+        ("<style>a</style title='b > c'>Hi", "Hi"),
+        ("<style>a</STYLE\n>Hi", "Hi"),
+        ("<style>a</style/>Hi", "Hi"),
+        ("<style>a</styles>b</ style>c</sty</style>Hi", "Hi"),
+        ("<style>a</\u017ftyle>b</style>Hi", "Hi"),
+        ("<style title='a > b'>c</style>Hi", "Hi"),
+        ("<script>if (a > b) x('<p>c</p>')</script>Hi", "Hi"),
+        ("<title>a > <b>b</b></title>Hi", "Hi"),
+        # A template's content is markup, and may hold another template: its own end tag ends it.
+        ("<template><p>a < b</p></template>Hi", "Hi"),
+        ('<template><p title="</template>">a</p><!-- </template> --></template>Hi', "Hi"),
+        ("<template><style></template></style>a</template>Hi", "Hi"),
+        ("<template>a<template>b</template>c</template>Hi", "Hi"),
+        ("a</template>Hi", "aHi"),
+        ("Hi<template><blockquote>a<p></template> there</template>!", "Hi there!"),
+        # What closes itself holds nothing, as in an SVG icon: the words after it are kept.
+        ("<svg><title/><path d='M0 0'/></svg>Hi", "Hi"),
+        ("<head><title /></head><style type='a > b'/>Hi", "Hi"),
+        ("<template/>Hi", "Hi"),
+        ("<p>Hi</p><blockquote/><p>there</p>", "Hi\n\nthere"),
+        ("<blockquote>Hi<blockquote/>there</blockquote>!", "> Hi\n> there\n!"),
+        # An end tag with no start opens no quote.
+        ("a</blockquote>Hi", "a\nHi"),
+        # Its "/" is the last thing before the ">", and not the end of a value.
+        ("<iframe src=https://example.com/>No frames.</iframe>Hi", "Hi"),
+        ("<iframe src='a'/hidden>No frames.</iframe>Hi", "Hi"),
+        ("<iframe / >No frames.</iframe>Hi", "Hi"),
+        ("a</title/>Hi", "aHi"),
+        ("<iframe src='a>b'>Your browser shows no frames.</iframe>Hi", "Hi"),
+        ("<noembed>a</noembed><noframes>b</noframes>Hi", "Hi"),
+        ("a</style>Hi", "aHi"),
+        # A name is all of it.
+        ("<title-bar>Hi</title-bar>", "Hi"),
+        ("<style:x>Hi</style:x>", "Hi"),
+        ("<p-x>Hi</p-x> there", "Hi there"),
+        ("<P\nclass=x>Hi</P\n>there", "Hi\nthere"),
+        ("<br/>Hi<br/>there", "Hi\nthere"),
+        # References: text in a text, and never made of the texts of two elements.
+        ('&lt;img alt="alto > ancho"&gt;', '<img alt="alto > ancho">'),
+        ("Q&#x<b>amp;</b>A", "Q&#xamp;A"),
+        ("5 &l<i>t;</i> 6", "5 &lt; 6"),
+    ],
+)
+def test_html_is_read_as_its_standard_reads_it(markup: str, shown: str) -> None:
+    assert html_to_text(markup).strip("\n") == shown
+
+
 def test_a_text_part_wins_over_the_html_part() -> None:
     assert body_of("from text", "<p>from html</p>") == "from text"
     assert body_of("  \n", "<p>from html</p>") == "from html"
@@ -1576,7 +1832,6 @@ def test_a_text_part_wins_over_the_html_part() -> None:
         "a < b and c > d",
         "<!-- never closed",
         "<script>never closed",
-        "<a title='x>y'>z</a>",
         "<<<>>>",
         "</p></p></blockquote>after",
         "<!doctype html><?xml version='1.0'?>x",
@@ -1600,6 +1855,14 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "<![CDATA[" * (MARKUP_MAX // 9),
         "<blockquote>x" * (MARKUP_MAX // 13),
         "<a " + "b" * MARKUP_MAX,
+        "<a " + "b " * (MARKUP_MAX // 2),
+        "<a " + "b=" * (MARKUP_MAX // 2),
+        "<a " + 'b="' * (MARKUP_MAX // 3),
+        "<a b" + " " * MARKUP_MAX,
+        "<a " + "= " * (MARKUP_MAX // 2),
+        "<a b='c'>" * (MARKUP_MAX // 9),
+        "<!--" + "-" * MARKUP_MAX,
+        "<![CDATA[>" * (MARKUP_MAX // 10),
         "<" + " " * MARKUP_MAX + ">",
         "&#" + "7" * MARKUP_MAX,
         "&#7777777" * (MARKUP_MAX // 9),
@@ -1615,6 +1878,14 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "cdata",
         "quotes",
         "endless_tag",
+        "attributes",
+        "values_without_an_end",
+        "open_quotes",
+        "spaces_after_a_name",
+        "equals_signs",
+        "short_tags",
+        "a_comment_of_dashes",
+        "short_sections",
         "blank_tag",
         "a_long_reference",
         "many_references",
@@ -1646,6 +1917,8 @@ def test_no_markup_costs_more_than_its_length(markup: str) -> None:
         ("answers " + "in the " * 4) * (PARSE_INPUT_MAX // 36),
         "[image:a\nb\n" * (PARSE_INPUT_MAX // 11),
         "[image:\n" + ">" * PARSE_INPUT_MAX,
+        ("[a" + " Description automatically generated with" * 9 + "]\n") * (PARSE_INPUT_MAX // 373),
+        "[a Description automatically generated]" * (PARSE_INPUT_MAX // 39) + "x",
         ("[" + "a." * 100) * (PARSE_INPUT_MAX // 201),
         TOKEN[0] + "\n> " * (PARSE_INPUT_MAX // 3),
         TOKEN[:-1] * (PARSE_INPUT_MAX // 31),
@@ -1679,6 +1952,8 @@ def test_no_markup_costs_more_than_its_length(markup: str) -> None:
         "words_that_almost_say_inside",
         "broken_pictures",
         "a_picture_and_quote_marks",
+        "words_of_office_and_no_picture",
+        "pictures_of_office_in_a_sentence",
         "names_in_brackets",
         "a_broken_token",
         "almost_tokens",

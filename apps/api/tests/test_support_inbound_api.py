@@ -1101,6 +1101,7 @@ async def test_mail_from_a_delivery_system_from_us_or_from_nobody_stores_nothing
         ("  \r\n\t ", None),
         ("\u200b\ufeff", "<p> </p>"),
         (None, "<img src='https://example.com/pixel.png'><script>x()</script>"),
+        (None, '<img alt="alto > ancho" src="https://example.com/pixel.png">'),
         (f"[image: {FILENAME}]", None),  # a picture's place, and no picture
     ],
 )
@@ -1150,11 +1151,13 @@ OURS_QUOTED: Final = (
     [
         content(text=None, attachments=2),  # shared from the phone's gallery
         content(text=" \n", html=f'<div><img src="cid:ii_1" alt="{FILENAME}"></div>'),
+        content(text=None, html='<img alt="alto > ancho" src="cid:scan.png">'),
+        content(text=None, html="<p title='a > b'><img alt='alto > ancho' src='cid:scan.png'></p>"),
         content(text=f"[image: {FILENAME}]\n[image: {FILENAME}]\n\n{OURS_QUOTED}"),  # Gmail
         content(text=f"Sent from my iPhone\n\n{OURS_QUOTED}", attachments=2),
         content(text=f"-- \nAna Lima\n305-555-0100\n\n{OURS_QUOTED}", attachments=2),
     ],
-    ids=["nothing", "html", "gmail", "phone", "signature"],
+    ids=["nothing", "html", "html_double_quotes", "html_quotes", "gmail", "phone", "signature"],
 )
 async def test_photos_sent_alone_are_stored_without_text_and_with_their_number(
     db_client: httpx.AsyncClient,
@@ -1189,16 +1192,28 @@ async def test_photos_sent_alone_are_stored_without_text_and_with_their_number(
     assert "zq878-file" not in logged(caplog)
 
 
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        (f"It leaks here:\n[image: {FILENAME}]\nSince Monday.\n\n{OURS_QUOTED}", None),
+        (
+            None,
+            f'<p title="A > B">It leaks here:</p><img alt="1 > 2 {FILENAME}" src="cid:ii_1">'
+            "<p class='a > b'>Since Monday.</p>",
+        ),
+    ],
+    ids=["text", "html"],
+)
 async def test_words_sent_with_a_photo_are_stored_without_its_name(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     reader: FakeReader,
     thread: tuple[uuid.UUID, str],
+    text: str | None,
+    html: str | None,
 ) -> None:
     ticket_id, address = thread
-    reader.answer = content(
-        text=f"It leaks here:\n[image: {FILENAME}]\nSince Monday.\n\n{OURS_QUOTED}", attachments=1
-    )
+    reader.answer = content(text=text, html=html, attachments=1)
 
     assert (await deliver(db_client, event(address))).status_code == 200
     [message] = await inbound_of(db_session, ticket_id)

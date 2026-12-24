@@ -8,7 +8,8 @@ and loses its address, an image leaves nothing.
 part), cleaned, without the quoted mail and the signature under it, and cut to a length. It says
 too when there was nothing else in it (`MessageText.own`): a picture sent alone still comes with
 the quote of our mail, or with the line a phone adds. What a mail app writes in a picture's place
-("[image: IMG_2034.png]") is a file's name, not the person's words, and is taken out.
+("[image: IMG_2034.png]") is a file's name, or what Office sees in the picture, not the person's
+words, and is taken out.
 
 TAKING THE QUOTE OFF is best effort, and errs on keeping it: a quote left in is noise, a person's
 sentence taken out is an answer nobody reads. So:
@@ -40,12 +41,11 @@ A quoted header may hold the ticket's reply address: its token, a secret, is tak
 
 Every step is linear in the input: the start of a line, of a fixed length, is what is compared
 with a mark; a pattern repeats one class of characters or a bounded number of times; HTML is
-walked once with `str.find`; and both the text and the elements read are bounded.
+walked once, always forward; and both the text and the elements read are bounded.
 """
 
 import html
 import re
-import string
 import unicodedata
 from dataclasses import dataclass, field
 from itertools import takewhile
@@ -67,18 +67,42 @@ _BLANK_LINES: Final = re.compile(r"\n{3,}")
 _LINE_BREAKS: Final = re.compile("\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
 # What a mail app writes in the text part in a picture's place: Gmail "[image: IMG_2034.png]" (the
 # name may hold brackets of its own, and a long one is broken over two or three lines), Outlook
-# "[cid:image001.png@01DB]", Apple U+FFFC. Outlook also writes the name alone, "[IMG_2034.png]",
-# and Apple Mail "<lease.pdf>" where a quoted mail had a file: a person may type both in a
-# sentence, so they are a mail app's only on a line with nothing else but a quote's marks.
+# "[cid:image001.png@01DB]", Apple U+FFFC.
 _FILE_NAME: Final = r"(?:[^\[\]\n]|\[[^\[\]\n]{0,40}\])"
+_PICTURE: Final = re.compile(
+    rf"\ufffc|\[(?:image|cid):{_FILE_NAME}{{0,300}}(?:\n{_FILE_NAME}{{1,300}}){{0,2}}\]",
+    re.IGNORECASE,
+)
+# Outlook also writes the name alone, "[IMG_2034.png]", or what Office says of a picture that nobody
+# described, and Apple Mail "<lease.pdf>" where a quoted mail had a file. A person may type each of
+# them in a sentence, so they are a mail app's only on a line with nothing else but a quote's marks.
 _FILE_TYPE: Final = (
     r"\.(?:jpe?g|png|gif|hei[cf]|webp|tiff?|bmp|mov|mp4|m4[av]|3gp|webm|avi|mp3|wav|aac|ogg"
     r"|pdf|docx?|xlsx?|pptx?|odt|rtf|txt|csv|pages|numbers|zip|eml|vcf|ics)"
 )
-_PICTURE: Final = re.compile(
-    rf"\ufffc|\[(?:image|cid):{_FILE_NAME}{{0,300}}(?:\n{_FILE_NAME}{{1,300}}){{0,2}}\]"
-    r"|^([> \t]*)(?:(?:"
+# How Office ends what it says of one, in its own letter case: "[A pipe under a sink  Description
+# automatically generated with medium confidence]". Whole sentences, never a part of one: a person
+# writes "[the price does not match the description generated]".
+_BY_OFFICE: Final = "|".join(
+    (
+        "Description automatically generated(?: with (?:low|medium|high) confidence)?",
+        "Description generated with (?:very )?high confidence",
+        "Descripción generada automáticamente(?: con confianza (?:baja|media|alta))?",
+        "Descripción generada con (?:mucha confianza|confianza (?:muy )?alta)",
+        "Descrição gerada automaticamente(?: com confiança (?:baixa|média|alta))?",
+        "Descrição gerada com confiança (?:muito )?(?:alta|elevada)",
+        "Description générée automatiquement(?: avec une confiance (?:faible|moyenne|élevée))?",
+        "Description générée avec un niveau de confiance (?:très )?élevé",
+        r"AI-generated content may be incorrect\.?",
+        r"El contenido generado por IA puede ser incorrecto\.?",
+        r"O conteúdo gerado por IA pode estar incorreto\.?",
+        r"Le contenu généré par l['\u2019]IA peut être incorrect\.?",
+    )
+)
+_LINE_OF_PICTURES: Final = re.compile(
+    r"^([> \t]*)(?:(?:"
     rf"\[[^\[\]\n/:;,?!$]{{1,120}}{_FILE_TYPE}\]|<[^<>\n/@]{{1,200}}{_FILE_TYPE}>"
+    rf"|\[[^\s\[\]][^\[\]]{{0,400}}\s(?-i:{_BY_OFFICE})\]"
     r")[ \t]*)+$",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -301,7 +325,8 @@ def _without_tokens(text: str, thread: Thread) -> str:
 
 def _clean(text: str) -> str:
     text = _LINE_BREAKS.sub("\n", text[:PARSE_INPUT_MAX])
-    text = _PICTURE.sub(r"\1", UNSAFE_CHARACTERS.sub("", text))
+    text = _PICTURE.sub("", UNSAFE_CHARACTERS.sub("", text))
+    text = _LINE_OF_PICTURES.sub(r"\1", text)
     return _ATTRIBUTION_AND_QUOTE.sub(r"\1\n", text)
 
 
@@ -521,9 +546,37 @@ def _mark(line: str) -> str:
     return read if len(line) <= _MARK_LINE_MAX else f"{read} @"
 
 
-# The elements whose content is not text a person wrote. (Not `head`: its end tag is optional.)
-_UNREAD: Final = ("script", "style", "title", "template")
-_UNREAD_END: Final = {name: re.compile(rf"</{name}\s*>", re.IGNORECASE) for name in _UNREAD}
+# HTML is read as its standard reads it (https://html.spec.whatwg.org/multipage/parsing.html,
+# "Tokenization"), as a mail app does: what it shows is text, and nothing else is. What never ends
+# (a tag, a comment, a quoted value) takes the rest of the markup, and shows nothing.
+_SPACE: Final = r"\t\n\f\r "
+# A tag, up to the ">" that ends it: its name, then its attributes. A ">" in a quoted value is part
+# of the value. A quote opens a value only after an attribute's "=", and is a character like any
+# other elsewhere ("<p don't>"). Every part is possessive ("*+", "++"): what is read stays read.
+_TAG: Final = re.compile(
+    rf"""
+    <(?P<end>/?)(?P<name>[A-Za-z][^{_SPACE}/>]*+)
+    (?:
+        [{_SPACE}/]++(?P<closed>(?<=/)(?=>))?+           # between two attributes; "/" at the end
+      | [^{_SPACE}/>][^{_SPACE}/>=]*+                    # an attribute's name, and its value
+        (?:[{_SPACE}]*+=[{_SPACE}]*+(?:"[^"]*+"?+|'[^']*+'?+|[^{_SPACE}>]*+))?+
+    )*+
+    """,
+    re.VERBOSE,
+)
+# What else a "<" opens, and shows nothing: a comment ("<!-->" is a whole one, and "--!>" ends one
+# too); a CDATA section with no markup in it, which is XML's; anything else that starts with "<!",
+# "<?" or "</", up to the first ">", quoted or not. Any other "<" is text ("under <$100").
+_UNSHOWN: Final = re.compile(
+    r"<!--(?:-?>|.*?(?:--!?>|\Z))|<!\[CDATA\[[^<]*?\]\]>|<(?:[!?]|/(?!\Z))[^>]*+(?:>|\Z)", re.DOTALL
+)
+# The elements whose content is not shown and is no markup: it is skipped whole, whatever it looks
+# like, up to the first end tag of theirs. (Not `head`: its end tag is optional.) A template's is
+# not shown either, but is markup, so it is walked.
+_UNREAD_END: Final = {
+    name: re.compile(rf"</{name}(?=[{_SPACE}/>])", re.IGNORECASE | re.ASCII)
+    for name in ("script", "style", "title", "iframe", "noembed", "noframes")
+}
 # The elements that end a line.
 _BLOCKS: Final = frozenset(
     {
@@ -561,28 +614,30 @@ _BLOCKS: Final = frozenset(
         "ul",
     }
 )
-_TAG_NAME: Final = re.compile(r"/?\s*([A-Za-z][A-Za-z0-9]{0,31})")
-# What makes a "<" the start of markup. Before anything else it is text ("under <$100").
-_MARKUP_AFTER: Final = frozenset(string.ascii_letters + "/!?")
 # A numeric reference with more digits than any character has: `html.unescape` raises on one of
-# thousands (Python bounds what `int` reads).
+# thousands (Python bounds what `int` reads). A character takes its place: without one, what is
+# around it could form another.
 _LONG_REFERENCE: Final = re.compile(r"&#[0-9]{8,};?")
 
 
 def html_to_text(markup: str) -> str:
     """The text nodes of `markup`, one line per block, a quoted block's lines starting with ">":
-    at most PARSE_INPUT_MAX characters of them, from at most MARKUP_STEPS_MAX elements. One
-    pass, every search moving forward from the last, so the time grows with the length whatever
-    the markup is (nothing closed, a thousand comments, a tag that never ends). Markup that is
-    wrong costs tidiness at most: what comes out is text either way."""
+    at most PARSE_INPUT_MAX characters of them, from at most MARKUP_STEPS_MAX elements. One pass,
+    always forward, so the time grows with the length whatever the markup is (nothing closed, a
+    thousand comments, a tag that never ends).
+
+    An element that closes itself ("<title/>", as XML writes it) holds nothing. HTML, outside an
+    SVG, reads it as an open one, which would take all the words after it.
+
+    Not with Python's `html.parser`: that of 3.12.10 takes more than six seconds over 20,000
+    characters of hostile markup, and gives a comment or a tag that is broken as text; that of a
+    later version does not, and which one runs differs by machine."""
     lines: list[str] = []
     line: list[str] = []
-    quoted = gathered = position = 0
+    quoted = templates = gathered = position = 0
 
     def end_line() -> None:
-        # A character in its place: without one, what is around it could form another.
-        decoded = html.unescape(_LONG_REFERENCE.sub("\ufffd", "".join(line)))
-        words = " ".join(decoded.split())
+        words = " ".join("".join(line).split())
         line.clear()
         if words:
             lines.append(f"> {words}" if quoted else words)
@@ -591,39 +646,35 @@ def html_to_text(markup: str) -> str:
 
     for _ in range(MARKUP_STEPS_MAX):
         opening = markup.find("<", position)
-        text_end = len(markup) if opening == -1 else opening
-        text = markup[position : min(text_end, position + PARSE_INPUT_MAX - gathered)]
-        line.append(text)
-        gathered += len(text)
+        if not templates:
+            text_end = len(markup) if opening == -1 else opening
+            text = markup[position : min(text_end, position + PARSE_INPUT_MAX - gathered)]
+            # Each text on its own: one that ends in "&#x" makes no reference with the next one's.
+            line.append(html.unescape(_LONG_REFERENCE.sub("\ufffd", text)))
+            gathered += len(text)
         if opening == -1 or gathered >= PARSE_INPUT_MAX:
             break
-        if markup[opening + 1 : opening + 2] not in _MARKUP_AFTER:
-            line.append("<")
-            gathered += 1
-            position = opening + 1
+        tag = _TAG.match(markup, opening)
+        if tag is None:
+            unshown = _UNSHOWN.match(markup, opening)
+            if unshown is None and not templates:
+                line.append("<")
+                gathered += 1
+            position = opening + 1 if unshown is None else unshown.end()
             continue
-        if markup.startswith("<!--", opening):
-            closing = markup.find("-->", opening + 4)
-            if closing == -1:
-                break
-            position = closing + 3
-            continue
-        closing = markup.find(">", opening + 1)
-        if closing == -1:
-            break  # a tag that never ends: the rest is markup
-        position = closing + 1
-        named = _TAG_NAME.match(markup, opening + 1, closing)
-        if named is None:
-            continue  # "<!doctype", "<?xml", "</>": not an element
-        name, is_end = named.group(1).lower(), markup.startswith("/", opening + 1)
-        if name in _UNREAD_END and not is_end:
+        position = tag.end() + 1
+        name, is_end = tag["name"].lower(), bool(tag["end"])
+        is_start = not is_end and tag["closed"] is None
+        if name in _UNREAD_END and is_start:
             end = _UNREAD_END[name].search(markup, position)
             if end is None:
                 break
-            position = end.end()
-        elif name in _BLOCKS:
+            position = end.start()
+        elif name == "template":
+            templates = max(0, templates + is_start - is_end)
+        elif name in _BLOCKS and not templates:
             end_line()
             if name == "blockquote":
-                quoted = max(0, quoted - 1) if is_end else quoted + 1
+                quoted = max(0, quoted + is_start - is_end)
     end_line()
     return "\n".join(lines)
