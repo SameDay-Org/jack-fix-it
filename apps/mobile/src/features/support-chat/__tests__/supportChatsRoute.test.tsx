@@ -56,10 +56,10 @@ describe("/support/chats is a pro's route (#740)", () => {
   it("builds the conversations screen for a pro", async () => {
     jest.mocked(useSession).mockReturnValue(signedIn({ role: "pro" }));
     await renderWithQuery(<SupportLayout />);
-    await flush();
 
     expect(screen.getByTestId("support-chats-screen")).toBeTruthy();
-    expect(screen.getByTestId("support-chat-start")).toBeTruthy();
+    // The form shows once the list has answered, whenever that is drawn.
+    expect(await screen.findByTestId("support-chat-start")).toBeTruthy();
     expect(mockRedirect).not.toHaveBeenCalled();
   });
 

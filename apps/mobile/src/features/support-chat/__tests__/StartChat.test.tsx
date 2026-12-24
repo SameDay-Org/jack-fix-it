@@ -135,20 +135,26 @@ describe("starting a conversation", () => {
     mockApiPost.mockImplementation((() => answer.promise) as unknown as typeof apiPost);
     await openForm();
     await type("Payout question");
+    const button = () => screen.getByTestId("support-chat-start-action");
+    // Two taps with nothing drawn between them: an act draws only once it ends, so the second tap
+    // meets the button the first one met (not busy yet), and only the form's own lock stops it.
     await act(async () => {
-      const button = screen.getByTestId("support-chat-start-action");
-      // Two taps in one frame: the second arrives before anything has re-rendered.
-      void fireEvent.press(button);
-      await fireEvent.press(button);
+      await fireEvent.press(button());
+      await fireEvent.press(button());
     });
-
     expect(mockApiPost).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("support-chat-start-action").props.accessibilityState).toMatchObject({
-      busy: true,
-      disabled: true,
-    });
+
+    // The answer is held back, so the busy state stays, however late it is drawn.
+    await waitFor(() =>
+      expect(button().props.accessibilityState).toMatchObject({ busy: true, disabled: true }),
+    );
+    // A tap on the busy button sends nothing either.
+    await start();
+    expect(mockApiPost).toHaveBeenCalledTimes(1);
+
     await act(async () => answer.resolve(WAITING));
     expect(await screen.findByTestId(row(0))).toBeTruthy();
+    expect(mockApiPost).toHaveBeenCalledTimes(1);
   });
 
   it.each([
