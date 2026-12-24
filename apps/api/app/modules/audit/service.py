@@ -23,7 +23,9 @@ Staff actions that are not about money and that the BDC takes too (#274: a suppo
 status; #41: the review of a pro's documents and profile) go through `record_staff_action`:
 the actor must be an active agent or admin as this transaction reads the account (a caller
 that never checked a role is refused here), and the row is flushed in the caller's
-transaction, as for `record`.
+transaction, as for `record`. One action about money goes through it as well, because the BDC
+takes it too: a pro's fee override (#716), whose caller decides what each role may set
+(pros/fee_override.py) with the role `current_staff` reads, before it writes.
 
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
 (names, emails, phones, addresses) or secrets.
@@ -234,8 +236,10 @@ class AuditService:
         commits the change it describes. ActorNotStaffError when the actor is not an active
         agent or admin, as this transaction reads the account: the route checked the role
         already, so this refuses a caller that did not. `reason` is why, as the staff member
-        typed it (#41: why a document or a pro was rejected). Money overrides never come
-        through here: `record` takes an admin only."""
+        typed it (#41: why a document or a pro was rejected). It authorizes no amount and no
+        rate: a pro's fee override (#716), the one money action the BDC takes, comes through
+        here only after its caller checked the role's own range under the profile's lock.
+        Every other money override goes through `record`, which takes an admin only."""
         if not _active_staff(await self._users.get_by_id(actor_id)):
             raise ActorNotStaffError
         await self._audit.add(

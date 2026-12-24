@@ -50,6 +50,9 @@ class AuditAction(StrEnum):
     PRO_DOCUMENT_REVIEW = "pro_document.review"
     # A staff member approved or rejected a pro profile (#41).
     PRO_PROFILE_SET_VERIFICATION = "pro_profile.set_verification"
+    # A staff member set, changed or cleared a pro's fee override (#716): the old and the new
+    # rate in basis points (null: none) and the reason they typed, contact details masked.
+    PRO_FEE_OVERRIDE_SET = "pro_profile.set_fee_override"
     # A staff read of a job's transfer to its pro (#68).
     JOB_TRANSFER_READ = "job.read_transfer"
     # A staff read of a request's card: the customer's name, phone, email and address (#81).

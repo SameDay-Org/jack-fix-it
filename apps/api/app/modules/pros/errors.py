@@ -1,4 +1,4 @@
-from app.errors import AppError, ConflictError, NotFoundError
+from app.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 
 
 class InvalidProfileError(AppError):
@@ -73,6 +73,14 @@ class ProDeletedError(ConflictError):
 
     code = "pro_deleted"
     message = "This pro deleted their account: there is nothing to review."
+
+
+class FeeOverrideNotAllowedError(ForbiddenError):
+    """The caller's role may not make this change to the pro's fee override (#716): the value
+    is outside what the role sets, or the stored one is outside what it may change or clear."""
+
+    code = "fee_override_not_allowed"
+    message = "Your role cannot make this change to the platform fee."
 
 
 class ProNotApprovableError(AppError):
