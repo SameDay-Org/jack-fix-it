@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, type Href } from "expo-router";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -190,21 +190,10 @@ function peerNames(t: TFunction, peer: ChatPeer): PeerNames {
 const AVATAR_SIZE = 48;
 const NAME_WIDTH = "45%";
 
-/** The navy bar: the way back, then who the chat is with (a placeholder until the job answers). */
+/** Who the chat is with, in the bar (a placeholder until the job answers). */
 function ChatTopBar({ peer, name, role }: { peer: ChatPeer; name: string; role: string }) {
-  const { t } = useTranslation();
   return (
-    <View
-      className="z-10 flex-row items-center gap-3 rounded-b-xl bg-navy-900 px-4 pb-4 pt-2"
-      testID="chat-top-bar"
-    >
-      <Button
-        glyph="back"
-        variant="hero"
-        label={t("common.back")}
-        onPress={() => backToPrevious("/")}
-        testID="chat-back"
-      />
+    <ChatBar fallback="/">
       {peer.known ? (
         <>
           {/* Decorative: the name beside it says who; with no name, a plain circle. */}
@@ -226,19 +215,46 @@ function ChatTopBar({ peer, name, role }: { peer: ChatPeer; name: string; role: 
           </View>
         </>
       ) : (
-        <View
-          className="flex-1 flex-row items-center gap-3"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          testID="chat-peer-loading"
-        >
-          <View
-            className="rounded-pill bg-white/15"
-            style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
-          />
-          <View className="h-4 rounded-pill bg-white/15" style={{ width: NAME_WIDTH }} />
-        </View>
+        <ChatBarPlaceholder />
       )}
+    </ChatBar>
+  );
+}
+
+/** A chat's navy bar: the way back (to `fallback` with no screen behind), then what it is about. */
+export function ChatBar({ fallback, children }: { fallback: Href; children: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <View
+      className="z-10 flex-row items-center gap-3 rounded-b-xl bg-navy-900 px-4 pb-4 pt-2"
+      testID="chat-top-bar"
+    >
+      <Button
+        glyph="back"
+        variant="hero"
+        label={t("common.back")}
+        onPress={() => backToPrevious(fallback)}
+        testID="chat-back"
+      />
+      {children}
+    </View>
+  );
+}
+
+/** The bar's picture and name while they are not known. */
+export function ChatBarPlaceholder() {
+  return (
+    <View
+      className="flex-1 flex-row items-center gap-3"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      testID="chat-peer-loading"
+    >
+      <View
+        className="rounded-pill bg-white/15"
+        style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
+      />
+      <View className="h-4 rounded-pill bg-white/15" style={{ width: NAME_WIDTH }} />
     </View>
   );
 }

@@ -75,11 +75,15 @@ export async function readThread<M extends ThreadMessage>(
  * screen comes back into focus or the app to the foreground, and every `chatConfig.pollMs`
  * while the screen is focused and the app in the foreground. A blur, the background or a sign-out
  * stops the asking: the signed-out shell unmounts the screen, and a key from a signed-out session
- * is never enabled. A chat that answered 404 is gone for this caller: nothing asks again.
+ * is never enabled. A chat that answered 404 is gone for this caller: nothing asks again. Nor does
+ * anything once the thread is `settled`: what it holds can no longer change.
  */
 export function useThread<T, K extends QueryKey>(
   optionsFor: (client: QueryClient, generation: number) => UseQueryOptions<T, Error, T, K>,
-  { enabled = true } = {},
+  {
+    enabled = true,
+    settled = () => false,
+  }: { enabled?: boolean; settled?: (thread: T) => boolean } = {},
 ) {
   const client = useQueryClient();
   const generation = useSessionGeneration();
@@ -87,14 +91,16 @@ export function useThread<T, K extends QueryKey>(
   const focused = useIsFocused();
   const foreground = useInForeground();
   const live = enabled && signedIn;
+  const rests = (thread: T | undefined, error: Error | null) =>
+    isChatGone(error) || (thread !== undefined && settled(thread));
   const query = useQuery({
     ...optionsFor(client, generation),
     enabled: live,
-    refetchInterval: (current) =>
-      live && focused && foreground && !isChatGone(current.state.error) ? chatConfig.pollMs : false,
+    refetchInterval: ({ state }) =>
+      live && focused && foreground && !rests(state.data, state.error) ? chatConfig.pollMs : false,
   });
   const { refetch: refetchQuery } = query;
-  const asking = live && !isChatGone(query.error);
+  const asking = live && !rests(query.data, query.error);
   // `refetch` runs even on a disabled query: nothing is asked for a signed-out session.
   const refetch = useCallback(
     () => (asking ? refetchQuery() : Promise.resolve()),

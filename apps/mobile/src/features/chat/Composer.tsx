@@ -41,7 +41,7 @@ export function useKeyboardShown(): boolean {
 }
 
 /** The bottom bar's padding: over the home indicator, or right on the keyboard while it is up. */
-function useBarBottom(): number {
+export function useBarBottom(): number {
   const { bottom } = useSafeAreaInsets();
   const keyboard = useKeyboardShown();
   return (keyboard ? 0 : bottom) + BAR_BOTTOM;

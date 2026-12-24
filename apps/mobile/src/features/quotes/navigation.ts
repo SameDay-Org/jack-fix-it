@@ -1,4 +1,11 @@
-import { type Href, unstable_useIsNavigating, useRouter } from "expo-router";
+import type { NavigationProp, ParamListBase } from "expo-router/react-navigation";
+import {
+  type Href,
+  unstable_useIsNavigating,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { useCallback, useEffect, useRef } from "react";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -50,4 +57,25 @@ export function useGuardedPush(): (href: Href) => void {
     },
     [router],
   );
+}
+
+/**
+ * Opens a screen over this one when a link asked for it (`?<param>=<value>`, written by
+ * `redirectSystemPath`): once per link. The param is cleared on this screen's own route
+ * (`router.setParams` would set it on the root's) as the push goes out, so a later mount of this
+ * screen (back from the other, a session change) opens nothing again. Anyone can write such a
+ * link: `open` checks the value, and one it gives no screen for is cleared and opens nothing.
+ * `open` is the same function while the screen shows the same thing.
+ */
+export function useLinkParam(param: string, open: (value: unknown) => Href | null): void {
+  const value = useLocalSearchParams<Record<string, string | string[]>>()[param];
+  const navigation = useNavigation<NavigationProp<ParamListBase>>();
+  const push = useGuardedPush();
+
+  useEffect(() => {
+    if (value === undefined) return;
+    navigation.setParams({ [param]: undefined });
+    const href = open(value);
+    if (href !== null) push(href);
+  }, [navigation, open, param, push, value]);
 }
