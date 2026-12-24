@@ -71,8 +71,8 @@ class TransferReader:
         return None if transfer is None else TransferOut.model_validate(transfer)
 
     async def staff_transfer(self, staff: UserAccount, job_id: uuid.UUID) -> JobTransferOut:
-        """Any job's transfer row for the BDC and admins (None before the job's first
-        release); 404 for an unknown job. Read-only, and audited."""
+        """Any job's transfer row, for admins and the agents with financial_actions (#724; None
+        before the job's first release); 404 for an unknown job. Read-only, and audited."""
         if not await self._jobs.exists(job_id):
             raise NotFoundError
         transfer = await self._transfers.get_of_job(job_id)

@@ -1,8 +1,8 @@
 """The live support chat, what the team does with a conversation (#736): accept a requested one
 with the first message (POST /v1/admin/support/chats/{id}/accept), write in it (POST
 .../messages), close it (POST .../close) and hand it over (PATCH .../assignee, admins only),
-each audited; and an admin's badge for the open conversations whose assignee is no longer
-active staff (the Vault's N1 on #838). Races on real commits: test_support_chat_action_races."""
+each audited; and an admin's badge for the open conversations whose assignee cannot attend
+them (the Vault's N1 on #838; #724). Races on real commits: test_support_chat_action_races."""
 
 import json
 import logging
@@ -40,6 +40,7 @@ from tests.test_chat_originals import _app, _client
 from tests.test_quote_list_api import counted_statements
 from tests.test_sentry_scrubbing import TEST_DSN, MemoryTransport, _payloads, sentry_transport
 from tests.test_staff_deactivation_api import deactivate
+from tests.test_staff_permissions_api import put as set_permission
 from tests.test_support_chat_api import (
     BODY,
     CLOSED,
@@ -1058,7 +1059,7 @@ async def test_a_failed_action_sends_no_text_to_sentry_or_the_logs(
         assert leak not in logs
 
 
-# --- The admins' badge: a deactivated assignee's chats (N1) ---------------------------------
+# --- The admins' badge: the chats whose assignee cannot attend them (N1, #724) ---------------
 
 
 async def test_a_deactivated_agents_chats_reach_every_admins_badge(
@@ -1100,6 +1101,56 @@ async def test_a_deactivated_agents_chats_reach_every_admins_badge(
     assert await summary(db_client, team.rosa) == {"requested": 0, "unread_chats": 1}
     assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
     assert await summary(db_client, team.tomas) == {"requested": 0, "unread_chats": 2}
+
+
+async def test_the_chats_of_an_agent_without_support_chat_reach_every_admins_badge(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, team: Team
+) -> None:
+    """An agent keeps their open chats when support_chat is turned off, and the routes refuse
+    them (#724): what the pro writes then is on each admin's badge, not on nobody's, until the
+    permission is back or an admin hands the chat over. The other six permissions, which the
+    agent may keep, say nothing here."""
+    at = await clock(db_session)
+    first, second, third = await pros(db_session, 3)
+    lucias = await chat_of(db_session, first, OPEN, at=at(0), agent=team.lucia)
+    tomas = await chat_of(db_session, second, OPEN, at=at(0), agent=team.tomas)
+    rosas = await chat_of(db_session, third, OPEN, at=at(0), agent=team.rosa)
+    for chat, pro in ((tomas, second), (rosas, third)):
+        await write(db_session, chat, pro, 1, team=False)
+    other_admin = await _user(db_session, UserRole.ADMIN, first_name="Olga")
+
+    async def turn(granted: bool) -> None:
+        response = await set_permission(
+            db_client, team.rosa.headers, team.lucia.id, "support_chat", granted
+        )
+        assert response.status_code == 200, response.text
+
+    await turn(False)
+    # Nothing of the pro's to answer yet.
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
+    written = await db_client.post(
+        f"{PRO_BASE}/{lucias.id}/messages", json={"body": BODY}, headers=first.headers
+    )
+    assert written.status_code == 201, written.text
+
+    refused = await db_client.get(f"{BASE}/summary", headers=team.lucia.headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (
+        403,
+        "permission_required",
+    )
+    assert await summary(db_client, team.rosa) == {"requested": 0, "unread_chats": 2}
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 1}
+    # An agent's badge stays their own chats.
+    assert await summary(db_client, team.tomas) == {"requested": 0, "unread_chats": 1}
+    # Turned on again: the chat is Lucía's, and on her badge alone.
+    await turn(True)
+    assert await summary(db_client, team.lucia) == {"requested": 0, "unread_chats": 1}
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
+    # Turned off once more and handed over to Tomás: on his.
+    await turn(False)
+    assert (await reassign(db_client, team.rosa, lucias.id, team.tomas.id)).status_code == 200
+    assert await summary(db_client, team.tomas) == {"requested": 0, "unread_chats": 2}
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
 
 
 @pytest.mark.parametrize("change", ["suspended", "deleted", "no-longer-staff", "active-admin"])

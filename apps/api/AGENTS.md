@@ -148,11 +148,12 @@ panel's home: each card is one statement in the module that owns its table (`app
 read through that module's service, and a request stays within 12 statements (a test counts
 them). A new card is a `Board` read in its module plus a source in `AdminHomeService`, never
 a join from `adminhome`, and its line in `CARD_PERMISSIONS` (#724): the permissions of the
-route its rows open, or none. An agent gets no card, and no number of `me`, for what they
-cannot open: it is not read either. Rows carry safe facts (`label`), never a sentence, a
-contact or text someone typed; a source that fails answers `available: false` alone; the
-urgent targets are the `HOME_*` settings (1 to 30 days each: outside that the API does not
-start).
+route its rows open, or none. A card an agent cannot open is neither listed nor read;
+`me.claimed_open` and `me.followups_due` are null without `manage_requests`, and
+`me.resolved_today`, what they closed themselves, stays. Rows carry safe facts (`label`), never
+a sentence, a contact or text someone typed; a source that fails answers `available: false`
+alone; the urgent targets are the `HOME_*` settings (1 to 30 days each: outside that the API
+does not start).
 
 ## Live support chat (#732)
 
@@ -246,11 +247,12 @@ actions (#736), and the BDC's email and the pro's push (#737).
   in the caller's counts, and a staff message is never news. `GET .../summary` answers
   `requested` (every chat waiting) and `unread_chats` (the caller's own open chats, assigned to
   them, with news) in one statement: the panel's badge and tab title. An admin's
-  `unread_chats` also counts the open chats whose assignee does not attend them (#736): no
-  longer an active agent or admin, or an invitee who never accepted the invite
-  (`InviteAcceptanceService.never_accepted`). A deactivated agent (#722) keeps their chats, and
-  only an admin hands them over, so the pro's next message reaches every admin's badge, not
-  nobody's.
+  `unread_chats` also counts the open chats whose assignee cannot attend them (#736): no
+  longer an active agent or admin, an agent without `support_chat` (#724,
+  `AgentPermissions.holder_ids`), or an invitee who never accepted the invite
+  (`InviteAcceptanceService.never_accepted`). A deactivated agent (#722), and one whose
+  permission is turned off, keep their chats, and only an admin hands them over, so the pro's
+  next message reaches every admin's badge, not nobody's.
 - **The team's thread and read position (#735).** `GET .../{id}/messages` pages and polls as
   the pro's thread (`cursor`, `after`, `newest_cursor`, `more_after`); each message is `pro` or
   `staff`, a staff one with its writer's first name. `POST .../{id}/read {up_to}` moves the
@@ -283,7 +285,8 @@ actions (#736), and the BDC's email and the pro's push (#737).
   (`support_chat.accept|message_sent|close|reassign`, entity `support_chat`: ids and statuses,
   never a subject or a body) in its own transaction, so an audit failure leaves nothing of it.
   Logs carry ids and a body's length. All of it asks for `support_chat` (#724), but the
-  hand-over, which is for admins; who may be an assignee does not look at permissions.
+  hand-over, which is for admins; who may be an assignee does not look at permissions (a chat
+  given to an agent without this one is on the admins' badge).
 - **What it announces (#737)** (`support_chat/notify.py`), each after the commit and never failing
   the request. A create emails the BDC once: `BDC_ALERT_EMAIL` in `BDC_ALERT_LOCALE`, fixed words
   (`support_chat/email_copy.py`, never the subject), Resend key `support-chat-requested:<chat id>`;

@@ -43,7 +43,9 @@ OPEN_TO_ANY_STAFF: Final[Mapping[tuple[str, str], str]] = {
     ("GET", "/v1/admin/staff"): "First names and roles of the team, for the assignee pickers.",
     ("GET", "/v1/admin/metrics"): "The dashboard's totals: no name, contact or id.",
     ("GET", "/v1/admin/disputes"): "Every staff member follows the disputes; an admin decides.",
-    ("GET", "/v1/admin/disputes/{dispute_id}"): "As the list; every read is audited.",
+    ("GET", "/v1/admin/disputes/{dispute_id}"): (
+        "As the list, with the job's payment, refund and transfer. Every read is audited."
+    ),
 }
 
 

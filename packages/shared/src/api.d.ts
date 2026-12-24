@@ -855,8 +855,9 @@ export interface paths {
          * @description Any job's transfer to its pro, for admins and the agents with financial_actions: the
          *     amount (the pro's payout frozen at payment), the status, Stripe's transfer id once it is
          *     made, the attempts so far and the last error code. `transfer` is null until the job's
-         *     first release, which follows its confirmation. Read-only: nothing here releases, retries
-         *     or reverses a transfer. Every read is recorded in the audit log.
+         *     first release, which follows its confirmation. A disputed job's is also in the dispute's
+         *     detail, for any staff member. Read-only: nothing here releases, retries or reverses a
+         *     transfer. Every read is recorded in the audit log.
          */
         get: operations["read_job_transfer_v1_admin_jobs__job_id__transfer_get"];
         put?: never;
@@ -8653,7 +8654,7 @@ export interface components {
             requested: number;
             /**
              * Unread Chats
-             * @description The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee is no longer an active agent or admin, which only an admin can hand over.
+             * @description The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee cannot attend them (no longer an active agent or admin, or an agent without support_chat), which only an admin can hand over.
              */
             unread_chats: number;
         };

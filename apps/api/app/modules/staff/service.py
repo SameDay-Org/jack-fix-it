@@ -210,6 +210,17 @@ class AgentPermissions:
             return await self._permissions.granted(account.id)
         return frozenset()
 
+    @staticmethod
+    def holder_ids(permission: Permission) -> CompoundSelect[uuid.UUID]:
+        """Who holds this permission now, as a statement for another module's query (the
+        support chat's badge): every active admin, and the active agents it is stored
+        for."""
+        return UserService.active_ids_of_role(UserRole.ADMIN).union(
+            UserService.active_ids_of_role(UserRole.AGENT).intersect(
+                StaffPermissionRepository.ids_granted(permission)
+            )
+        )
+
     async def grant_defaults(self, user_id: uuid.UUID) -> None:
         """A new agent's starting permissions, in the caller's transaction (the invite that
         makes the account, the staff script). Ones the agent already has are left as they are."""
