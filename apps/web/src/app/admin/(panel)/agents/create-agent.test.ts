@@ -483,6 +483,24 @@ describe("a request that never came back may have made the agent (#887)", () => 
     expect(caught).not.toHaveBeenCalled();
   });
 
+  it("the fields look as locked as they are, while another try is out too", async () => {
+    const locked = () =>
+      everything.filter((name) =>
+        find(host, `[name="${name}"]`).classList.contains("bg-panel-sunken"),
+      );
+    expect(locked()).toEqual(everything);
+    let answer: (refusal: Awaited<ReturnType<typeof create>>) => void = () => undefined;
+    answers(() => new Promise((resolve) => (answer = resolve)));
+    await press(submit());
+    expect(locked()).toEqual(everything);
+    await act(async () => answer(refusedWith("email_taken")));
+    expect(locked()).toEqual([]);
+    // Each keeps the edge it has when it is refused.
+    for (const name of FIELDS) {
+      expect(field(name).classList).toContain("aria-invalid:border-panel-danger");
+    }
+  });
+
   it("meanwhile her password can be shown and copied", async () => {
     const writeText = clipboard();
     await press(buttonIn(host, "password.copy"));

@@ -16,10 +16,11 @@ import { Input, Label, Select } from "@/components/panel/field";
 import { PageHeader } from "@/components/panel/page-header";
 import { NAME_MAX_LENGTH } from "@/features/request-flow/input";
 import { EMAIL_MAX_LENGTH } from "@/lib/public-form/email";
+import { cn } from "@/lib/utils";
 
 import { type AgentField, type Answer, FIELD_OF, fill, newAgentIn, type Problem } from "./agents";
 import { Handover } from "./handover";
-import { ErrorLine, focusField, FormButtons } from "./parts";
+import { ErrorLine, focusField, FormButtons, LOCKED } from "./parts";
 import { PasswordField } from "./password-field";
 import type { CreateAgentText } from "./text";
 import { useSend } from "./use-send";
@@ -110,8 +111,9 @@ function NewAgent({
   const { pending, send } = useSend("create");
   // The agent may have been made, and only this form knows with which password (#887). It stays as
   // it was sent until the API answers another try, which says whether the address has an account.
-  const unsure = problems.some(({ error }) => error === "unconfirmed");
+  const [unsure, setUnsure] = useState(false);
   const locked = pending || unsure;
+  const look = unsure ? LOCKED : undefined;
   const wrong = problems.map(({ error }) => FIELD_OF[error]);
   const first = wrong.find((field) => field !== undefined);
 
@@ -142,6 +144,7 @@ function NewAgent({
       event.currentTarget.querySelector<HTMLElement>('[type="submit"]')?.focus();
     }
     send(typed, create, ({ done, problem }) => {
+      setUnsure(problem?.error === "unconfirmed");
       if (problem !== null) setProblems([problem]);
       else setMade({ login: done.login, password: agent.temporary_password });
     });
@@ -193,6 +196,7 @@ function NewAgent({
           label={text.firstName}
           maxLength={NAME_MAX_LENGTH}
           readOnly={locked}
+          className={look}
           {...about("first_name")}
         />
         <Field
@@ -200,6 +204,7 @@ function NewAgent({
           label={text.lastName}
           maxLength={NAME_MAX_LENGTH}
           readOnly={locked}
+          className={look}
           {...about("last_name")}
         />
         <Field
@@ -211,6 +216,7 @@ function NewAgent({
           spellCheck={false}
           maxLength={EMAIL_MAX_LENGTH}
           readOnly={locked}
+          className={look}
           help={text.emailHelp}
           {...about("email")}
         />
@@ -221,6 +227,7 @@ function NewAgent({
             name="locale"
             defaultValue={text.languages[0]?.value}
             disabled={locked} // it has no `readOnly`, and what shows is what was sent
+            className={look}
             aria-describedby={`${id}-locale-help`}
           >
             {text.languages.map(({ value, name }) => (
@@ -259,6 +266,7 @@ function Field({
   error,
   press,
   quiet,
+  className,
   ...input
 }: {
   name: AgentField;
@@ -282,7 +290,7 @@ function Field({
         required
         aria-invalid={error !== null ? true : undefined}
         aria-describedby={described.length > 0 ? described.join(" ") : undefined}
-        className="aria-invalid:border-panel-danger"
+        className={cn("aria-invalid:border-panel-danger", className)}
         {...input}
       />
       {error !== null ? (

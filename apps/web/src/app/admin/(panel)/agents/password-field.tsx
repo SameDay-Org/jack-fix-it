@@ -6,8 +6,9 @@ import { flushSync } from "react-dom";
 
 import { Button } from "@/components/panel/button";
 import { Input, Label } from "@/components/panel/field";
+import { cn } from "@/lib/utils";
 
-import { ErrorLine, SaidLine, useCopy } from "./parts";
+import { ErrorLine, LOCKED, SaidLine, useCopy } from "./parts";
 import { generatePassword } from "./password";
 import type { PasswordFieldText } from "./text";
 
@@ -93,7 +94,10 @@ export function PasswordField({
               }}
               aria-invalid={error !== null ? true : undefined}
               aria-describedby={error !== null ? `${id}-error` : undefined}
-              className="pr-12 font-mono aria-invalid:border-panel-danger [&::-ms-reveal]:hidden"
+              className={cn(
+                "pr-12 font-mono aria-invalid:border-panel-danger [&::-ms-reveal]:hidden",
+                locked && LOCKED,
+              )}
             />
             <button
               type="button"
