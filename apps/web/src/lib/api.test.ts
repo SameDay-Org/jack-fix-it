@@ -194,4 +194,47 @@ describe("apiPost", () => {
       expect((refusal as ApiError).retryAfterSeconds, String(header)).toBe(seconds);
     }
   });
+
+  it("keeps the length limit a refusal names, and only a whole number of characters (#857)", async () => {
+    const cases: [limits: Record<string, unknown>, min: number | null, max: number | null][] = [
+      [{ min_length: 10 }, 10, null],
+      [{ max_length: 128 }, null, 128],
+      [{}, null, null],
+      [{ min_length: null, max_length: null }, null, null],
+      [{ min_length: "10" }, null, null],
+      [{ min_length: 0 }, null, null],
+      [{ min_length: -1 }, null, null],
+      [{ min_length: 10.5 }, null, null],
+      [{ max_length: { of: 128 } }, null, null],
+    ];
+    for (const [limits, min, max] of cases) {
+      const error = { code: "validation_error", message: "m", ...limits };
+      fetchMock.mockResolvedValueOnce(Response.json({ error }, { status: 422 }));
+      const refusal = await apiPost("/v1/auth/refresh", { refresh_token: "rt" }).catch(
+        (failure: unknown) => failure,
+      );
+      expect(refusal, JSON.stringify(limits)).toMatchObject({
+        status: 422,
+        code: "validation_error",
+        minLength: min,
+        maxLength: max,
+      });
+    }
+  });
+
+  it("says no more than the status of a refusal whose body is not the error contract", async () => {
+    for (const body of ["", "<html>", "null", "[]", '"text"', '{"error":null}', '{"error":"x"}']) {
+      fetchMock.mockResolvedValueOnce(new Response(body, { status: 502 }));
+      const refusal = await apiPost("/v1/auth/refresh", { refresh_token: "rt" }).catch(
+        (failure: unknown) => failure,
+      );
+      expect(refusal, body).toBeInstanceOf(ApiError);
+      expect(refusal, body).toMatchObject({
+        status: 502,
+        retryAfterSeconds: null,
+        minLength: null,
+        maxLength: null,
+      });
+    }
+  });
 });

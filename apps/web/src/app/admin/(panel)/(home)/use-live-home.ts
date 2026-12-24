@@ -19,6 +19,11 @@ export type Reading = {
   slowMs: number;
   /** The sign-in page: a read that ends there means the session is over. */
   signInPath: string;
+  /**
+   * The change of a temporary password (#857): a read that ends there means the browser is now
+   * signed in with one (in another tab), and the panel is closed until it is changed.
+   */
+  changePath: string;
   /** The panel's "busy" page: a read that ends there met a renewal that did not answer in time. */
   busyPath: string;
 };
@@ -36,18 +41,19 @@ function isBoard(body: unknown): body is HomeAnswer {
 
 /**
  * What one read brought: the board; "ended" when the read was sent to the sign-in page (the
- * session is over); "busy" when it was sent to the panel's "busy" page (the session could not
- * be renewed just now); null when it failed otherwise: the handler's fixed status, any other
- * page, or a board no card of which could be read.
+ * session is over) or to the change of a temporary password (the panel is closed until then);
+ * "busy" when it was sent to the panel's "busy" page (the session could not be renewed just
+ * now); null when it failed otherwise: the handler's fixed status, any other page, or a board no
+ * card of which could be read.
  */
 async function boardIn(
   response: Response,
-  { signInPath, busyPath }: Pick<Reading, "signInPath" | "busyPath">,
+  { signInPath, changePath, busyPath }: Pick<Reading, "signInPath" | "changePath" | "busyPath">,
 ): Promise<HomeAnswer | "ended" | "busy" | null> {
   if (!response.ok) return null;
   if (!response.headers.get("Content-Type")?.includes("application/json")) {
     const { pathname } = new URL(response.url, window.location.href);
-    if (pathname === signInPath) return "ended";
+    if (pathname === signInPath || pathname === changePath) return "ended";
     return pathname === busyPath ? "busy" : null;
   }
   const body: unknown = await response.json();
@@ -118,7 +124,8 @@ function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
  * - Offline (the browser says so), nothing is asked: each read is one that failed. Back online,
  *   it reads at once if the last read is older than `everyMs`, else when it is.
  * - A read that ends at the sign-in page means the session is over: the page itself is read
- *   again (`router.refresh()`), and its own check takes the reader to the sign-in.
+ *   again (`router.refresh()`), and its own check takes the reader to the sign-in. The same for
+ *   one that ends at the change of a temporary password (#857).
  * - When the page is read again (the error state's "Try again", the Home link, a change of
  *   language), its board is a read like any other: it is taken, and the reader starts over
  *   from it, a whole interval before its next read.
@@ -128,7 +135,7 @@ function later(last: HomeAnswer | null, next: HomeAnswer): HomeAnswer {
  */
 export function useLiveHome(
   initial: HomeAnswer | null,
-  { everyMs, slowMs, signInPath, busyPath }: Reading,
+  { everyMs, slowMs, signInPath, changePath, busyPath }: Reading,
 ): LiveHome {
   const router = useRouter();
   const [answer, setAnswer] = useState(() => drawable(initial));
@@ -171,7 +178,7 @@ export function useLiveHome(
       const deadline = window.setTimeout(() => mine.abort(), slow);
       try {
         const response = await fetch(HOME_DATA_PATH, { cache: "no-store", signal: mine.signal });
-        return await boardIn(response, { signInPath, busyPath });
+        return await boardIn(response, { signInPath, changePath, busyPath });
       } catch {
         return null; // no answer, an answer cut short or given up, or not JSON after all
       } finally {
@@ -225,7 +232,7 @@ export function useLiveHome(
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, [initial, router, everyMs, slowMs, signInPath, busyPath]);
+  }, [initial, router, everyMs, slowMs, signInPath, changePath, busyPath]);
 
   return {
     answer,
