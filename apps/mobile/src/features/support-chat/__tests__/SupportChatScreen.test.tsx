@@ -140,6 +140,18 @@ async function send(text: string) {
   await act(async () => fireEvent.press(screen.getByTestId("chat-send")));
 }
 
+/** Two presses the screen has not redrawn between. */
+const pressTwice = (target: () => Parameters<typeof fireEvent.press>[0]) =>
+  act(async () => {
+    await fireEvent.press(target());
+    await fireEvent.press(target());
+  });
+/** What the list does when it is scrolled near its top (its end, the list being upside down). */
+const reachTop = () =>
+  act(async () => {
+    (screen.getByTestId("chat-list").props.onEndReached as (info: object) => void)({});
+  });
+
 /** An open conversation on screen, with the team's hello. */
 const HELLO = supportMessage(5, { body: "Hello, how can we help?" });
 async function openThread(items = [HELLO], overrides: Partial<ThreadAnswer> = {}) {
@@ -484,6 +496,229 @@ describe("closed", () => {
     await open();
     expect(await screen.findByText("The team closed this conversation")).toBeTruthy();
     expect(screen.queryByTestId("support-chat-start-new")).toBeNull();
+  });
+});
+
+describe("one press, one message (#886 round 2)", () => {
+  const storedAs = (n: number, body: string) =>
+    supportMessage(n, { sender: "me", body, created_at: at(n) });
+
+  it("Send pressed twice before the screen redraws sends once; the same words can go again", async () => {
+    const first = deferred<SupportMessage>();
+    api.send = () => first.promise;
+    await openThread();
+    await type("Same words");
+    await pressTwice(() => screen.getByTestId("chat-send"));
+    expect(screen.getAllByText("Same words")).toHaveLength(1);
+
+    await act(async () => first.resolve(storedAs(901, "Same words")));
+    await waitFor(() => expect(said()).toEqual(["Message sent"]));
+    expect(posts(MESSAGES)).toEqual([{ body: "Same words" }]);
+
+    // Typed again on purpose, the same words are another message.
+    api.send = (body) => Promise.resolve(storedAs(902, body));
+    await send("Same words");
+    await waitFor(() => expect(said()).toEqual(["Message sent", "Message sent"]));
+    expect(posts(MESSAGES)).toEqual([{ body: "Same words" }, { body: "Same words" }]);
+    expect(screen.getAllByText("Same words")).toHaveLength(2);
+  });
+
+  it("a message not sent, tapped twice, is tried once; failed again, a tap tries again", async () => {
+    await openThread();
+    api.send = () => Promise.reject(new NetworkError(false));
+    await send("Are you there?");
+    await screen.findByText(NOT_SENT);
+    const bubble = () => screen.getByLabelText("You, not sent: Are you there?");
+
+    const retried = deferred<SupportMessage>();
+    api.send = () => retried.promise;
+    await pressTwice(bubble);
+    await act(async () => retried.reject(new NetworkError(false)));
+    await waitFor(() => expect(said()).toEqual(["Message not sent", "Message not sent"]));
+    expect(posts(MESSAGES)).toHaveLength(2);
+
+    api.send = (body) => Promise.resolve(storedAs(903, body));
+    await waitFor(() => expect(bubble()).toBeTruthy());
+    await act(async () => fireEvent.press(bubble()));
+    await waitFor(() => expect(said().at(-1)).toBe("Message sent"));
+    expect(posts(MESSAGES)).toHaveLength(3);
+    expect(screen.getAllByText("Are you there?")).toHaveLength(1);
+  });
+});
+
+describe("gone stays gone (#886 round 2)", () => {
+  type Late = { answer: () => void; fail: () => void };
+  const lateFor = <T,>(value: T): [Promise<T>, Late] => {
+    const { promise, resolve, reject } = deferred<T>();
+    return [
+      promise,
+      { answer: () => resolve(value), fail: () => reject(new ApiError(404, "not_found")) },
+    ];
+  };
+  /** Each asks something while the conversation is open; its answer comes when the test says. */
+  const asks: [string, () => Promise<Late>][] = [
+    [
+      "a read mark",
+      async () => {
+        const [answer, late] = lateFor({ unread_count: 0 });
+        api.mark = () => answer;
+        await openThread();
+        await see(HELLO);
+        await waitFor(() => expect(posts(READ)).toHaveLength(1));
+        return late;
+      },
+    ],
+    [
+      "an older page",
+      async () => {
+        const [answer, late] = lateFor(threadPage(OPEN, [supportMessage(48)]));
+        await openThread([HELLO], { next_cursor: "older" });
+        api.read = () => answer;
+        await reachTop();
+        return late;
+      },
+    ],
+    [
+      "an older page that says closed",
+      async () => {
+        const [answer, late] = lateFor(threadPage(CLOSED, [supportMessage(48)]));
+        await openThread([HELLO], { next_cursor: "older" });
+        api.read = () => answer;
+        await reachTop();
+        return late;
+      },
+    ],
+    [
+      "a send",
+      async () => {
+        const [answer, late] = lateFor(supportMessage(0, { sender: "me", body: "On its way" }));
+        api.send = () => answer;
+        await openThread();
+        await send("On its way");
+        return late;
+      },
+    ],
+  ];
+
+  it.each(
+    asks.flatMap(([name, ask]) =>
+      (["answer", "fail"] as const).map((how) => [name, how, ask] as const),
+    ),
+  )(
+    "%s that lands after the 404 (%s) brings nothing back and asks nothing",
+    async (_name, how, ask) => {
+      const late = await ask();
+      api.read = () => Promise.reject(new ApiError(404, "not_found"));
+      await nextPoll();
+      await screen.findByTestId("support-chat-gone");
+      const asked = reads().length;
+      const marked = posts(READ).length;
+
+      // Were it asked again, the answer would never come: only what the late one does shows.
+      api.read = () => deferred<ThreadAnswer>().promise;
+      await act(async () => late[how]());
+      await nextPoll();
+      await setAppState("background");
+      await setAppState("active");
+      await nextPoll();
+
+      expect(screen.getByTestId("support-chat-gone")).toBeTruthy();
+      expect(screen.queryByTestId("chat-list")).toBeNull();
+      expect(screen.queryByText(HELLO.body)).toBeNull();
+      expect(screen.queryByTestId("chat-composer")).toBeNull();
+      expect(screen.queryByTestId("support-chat-closed")).toBeNull();
+      expect(reads()).toHaveLength(asked);
+      expect(posts(READ)).toHaveLength(marked);
+    },
+  );
+});
+
+describe("closed, told by an older page (#886 round 2)", () => {
+  const LAST = supportMessage(1, { body: "All sorted. Closing this now." });
+  const OLDER = supportMessage(48);
+
+  /** The conversation open on screen, its older page on its way. */
+  async function askingOlder(first: Partial<ThreadAnswer> = {}) {
+    await openThread([HELLO], { next_cursor: "older", ...first });
+    const older = deferred<ThreadAnswer>();
+    const poll = deferred<ThreadAnswer>();
+    api.read = (query) => (query?.cursor ? older.promise : poll.promise);
+    await reachTop();
+    expect(reads().at(-1)).toEqual({ cursor: "older" });
+    return { older, poll };
+  }
+  const isReadOnly = async () => {
+    expect(await screen.findByTestId("support-chat-closed")).toBeTruthy();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+  };
+
+  it("read-only at once; one more read brings the team's last words, then nothing asks", async () => {
+    const { older } = await askingOlder();
+    await act(async () => older.resolve(threadPage(CLOSED, [OLDER])));
+    await isReadOnly(); // no time has passed: no poll yet
+    expect(screen.getByText(OLDER.body)).toBeTruthy();
+    expect(screen.getByText(HELLO.body)).toBeTruthy();
+    expect(screen.queryByText(LAST.body)).toBeNull();
+    expect(reads()).toHaveLength(2);
+
+    api.read = () => Promise.resolve(threadPage(CLOSED, [LAST]));
+    await nextPoll();
+    expect(await screen.findByText(LAST.body)).toBeTruthy();
+    expect(reads().at(-1)).toEqual({ after: `at-${HELLO.id}` });
+    await nextPoll();
+    await setAppState("background");
+    await setAppState("active");
+    await nextPoll();
+    expect(reads()).toHaveLength(3);
+    expect(screen.getByText(OLDER.body)).toBeTruthy();
+    expect(said()).toEqual(["The team closed this conversation"]);
+  });
+
+  it("a read asked before the closing keeps its messages, and does not open it again", async () => {
+    const { older, poll } = await askingOlder();
+    await nextPoll();
+    await act(async () => older.resolve(threadPage(CLOSED, [OLDER])));
+    await isReadOnly();
+
+    await act(async () => poll.resolve(threadPage(OPEN, [LAST])));
+    expect(await screen.findByText(LAST.body)).toBeTruthy();
+    await isReadOnly();
+
+    // That read could not know what came last: one more is owed, and only one.
+    const asked = reads().length;
+    api.read = () => Promise.resolve(threadPage(CLOSED));
+    await nextPoll();
+    await nextPoll();
+    expect(reads()).toHaveLength(asked + 1);
+    expect(said()).toEqual(["The team closed this conversation"]);
+  });
+
+  it("closes it even when its messages have no place any more", async () => {
+    // With no position to ask from, a poll reads the newest page; one that does not reach what is
+    // held starts the thread over, and the older page asked before belongs to no thread.
+    const { older, poll } = await askingOlder({ newest_cursor: null });
+    await nextPoll();
+    await act(async () => poll.resolve(threadPage(OPEN, [LAST], { next_cursor: "other" })));
+    expect(await screen.findByText(LAST.body)).toBeTruthy();
+    expect(screen.queryByText(HELLO.body)).toBeNull();
+
+    await act(async () => older.resolve(threadPage(CLOSED, [OLDER])));
+    await isReadOnly();
+    expect(screen.queryByText(OLDER.body)).toBeNull();
+  });
+
+  it("a message not sent can no longer be tried again", async () => {
+    await openThread([HELLO], { next_cursor: "older" });
+    api.send = () => Promise.reject(new NetworkError(false));
+    await send("Are you there?");
+    await screen.findByText(NOT_SENT);
+    api.read = () => Promise.resolve(threadPage(CLOSED, [OLDER]));
+    await reachTop();
+    await isReadOnly();
+
+    expect(screen.getByTestId("chat-pending-status")).toHaveTextContent(/^Not sent$/);
+    await act(async () => fireEvent.press(screen.getByLabelText("You, not sent: Are you there?")));
+    expect(posts(MESSAGES)).toHaveLength(1);
   });
 });
 

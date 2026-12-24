@@ -75,8 +75,9 @@ export async function readThread<M extends ThreadMessage>(
  * screen comes back into focus or the app to the foreground, and every `chatConfig.pollMs`
  * while the screen is focused and the app in the foreground. A blur, the background or a sign-out
  * stops the asking: the signed-out shell unmounts the screen, and a key from a signed-out session
- * is never enabled. A chat that answered 404 is gone for this caller: nothing asks again. Nor does
- * anything once the thread is `settled`: what it holds can no longer change.
+ * is never enabled. A chat that answered 404 is gone for this caller: nothing asks again, and what
+ * it held is no longer given (`data`). Nor does anything ask once the thread is `settled`: what it
+ * holds can no longer change.
  */
 export function useThread<T, K extends QueryKey>(
   optionsFor: (client: QueryClient, generation: number) => UseQueryOptions<T, Error, T, K>,
@@ -107,7 +108,24 @@ export function useThread<T, K extends QueryKey>(
     [asking, refetchQuery],
   );
   useRefetchOnReturn(refetch, asking);
-  return { ...query, refetch, generation };
+  const data = isChatGone(query.error) ? undefined : query.data;
+  return { ...query, data, refetch, generation };
+}
+
+/**
+ * Changes a held thread with an answer that came beside its reads (a send's, a mark's, an older
+ * page's), for the session that asked. Never a thread that is gone: a write would clear the 404 its
+ * last read ended on, and bring back the messages, the composer and the polling. `change` returns
+ * nothing to leave the thread as it is.
+ */
+export function changeThread<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  generation: number,
+  change: (thread: T) => T | undefined,
+): void {
+  if (!isCurrentGeneration(generation) || isChatGone(client.getQueryState(queryKey)?.error)) return;
+  client.setQueryData<T>(queryKey, (thread) => (thread === undefined ? undefined : change(thread)));
 }
 
 export type OlderState = "idle" | "loading" | "failed";
@@ -117,9 +135,9 @@ export type OlderPages = { state: OlderState; load: () => Promise<void> };
 
 /**
  * The messages before the oldest one held, a page at a time through the thread's cursor. A page
- * lands only in the thread it was asked for: after a sign-out, another sign-in, or a poll that
- * started the thread over (its cursor moved), the answer goes nowhere. `keyOf` and `ask` are the
- * chat's own, the same functions on every render.
+ * lands only in the thread it was asked for: after a sign-out, another sign-in, a chat that is gone
+ * (`changeThread`), or a poll that started the thread over (its cursor moved), the answer goes
+ * nowhere. `keyOf` and `ask` are the chat's own, the same functions on every render.
  */
 export function useOlderPages<M extends ThreadMessage>(
   chatId: string,
@@ -139,10 +157,9 @@ export function useOlderPages<M extends ThreadMessage>(
     setState("loading");
     try {
       const page = await ask(chatId, generation, cursor);
-      const current = client.getQueryData<Thread<M>>(key);
-      if (isCurrentGeneration(generation) && current?.olderCursor === cursor) {
-        client.setQueryData(key, appendOlder(current, page));
-      }
+      changeThread<Thread<M>>(client, key, generation, (thread) =>
+        thread.olderCursor === cursor ? appendOlder(thread, page) : undefined,
+      );
       setState("idle");
     } catch {
       setState("failed");
@@ -167,10 +184,7 @@ export async function keepSent<M extends ThreadMessage>(
 ): Promise<void> {
   if (!isCurrentGeneration(generation)) return;
   await client.cancelQueries({ queryKey });
-  if (!isCurrentGeneration(generation)) return;
-  client.setQueryData<Thread<M>>(queryKey, (thread) =>
-    thread ? addSent(thread, message) : thread,
-  );
+  changeThread<Thread<M>>(client, queryKey, generation, (thread) => addSent(thread, message));
 }
 
 /** Gives the thread the unread count a mark answered with, for the session that asked. */
@@ -180,8 +194,8 @@ export function keepUnread(
   generation: number,
   unread: number,
 ): void {
-  if (!isCurrentGeneration(generation)) return;
-  client.setQueryData<Thread<ThreadMessage>>(queryKey, (thread) =>
-    thread ? { ...thread, unreadCount: unread } : thread,
-  );
+  changeThread<Thread<ThreadMessage>>(client, queryKey, generation, (thread) => ({
+    ...thread,
+    unreadCount: unread,
+  }));
 }

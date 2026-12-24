@@ -31,7 +31,7 @@ import { signedIn } from "../../home/__tests__/helpers";
 import type { CustomerJob, JobStatus } from "../../jobs/phase";
 import { freezeClock, newQueryClient, NOW } from "../../quotes/__tests__/helpers";
 import { ChatScreen } from "../ChatScreen";
-import { MESSAGE_COUNTER_FROM, MESSAGE_MAX_LENGTH } from "../config";
+import { chatConfig, MESSAGE_COUNTER_FROM, MESSAGE_MAX_LENGTH } from "../config";
 import type { ChatMessage, ChatPage, Row } from "../thread";
 
 jest.mock("@/api", () => ({
@@ -1394,6 +1394,115 @@ describe("the job chat screen (#74)", () => {
       expect(postCalls(READ_PATH)).toHaveLength(0);
     });
   });
+});
+
+describe("the chat's shared pieces in the job chat (#886 round 2)", () => {
+  const FIRST = message(5);
+  /** Two presses the screen has not redrawn between. */
+  const pressTwice = (target: () => Parameters<typeof fireEvent.press>[0]) =>
+    act(async () => {
+      await fireEvent.press(target());
+      await fireEvent.press(target());
+    });
+  const openChat = async (overrides: Partial<ChatPage> = {}) => {
+    mockApi.messages = () => Promise.resolve(page([FIRST], overrides));
+    await renderChat();
+    await screen.findByTestId("chat-list");
+  };
+
+  it("Send pressed twice before the screen redraws sends once; the same words can go again", async () => {
+    const first = deferred<ChatMessage>();
+    mockApi.send = () => first.promise;
+    await openChat();
+    await type("On my way");
+    await pressTwice(sendButton);
+    await act(async () =>
+      first.resolve(message(903, { sender: "me", body: "On my way", created_at: iso(0) })),
+    );
+    await flush();
+    expect(postCalls(MESSAGES_PATH).map(([, body]) => body)).toEqual([{ body: "On my way" }]);
+    expect(screen.getAllByText("On my way")).toHaveLength(1);
+
+    mockApi.send = (body) =>
+      Promise.resolve(message(904, { sender: "me", body, created_at: iso(1) }));
+    await typeAndSend("On my way");
+    await flush();
+    expect(postCalls(MESSAGES_PATH)).toHaveLength(2);
+    expect(await screen.findAllByText("On my way")).toHaveLength(2);
+  });
+
+  it("a message not sent, tapped twice, is tried once; failed again, a tap tries again", async () => {
+    await openChat();
+    mockApi.send = () => Promise.reject(new NetworkError(false));
+    await typeAndSend("Running late");
+    await flush();
+    const failed = () => screen.getByRole("button", { name: /Running late/ });
+
+    const retried = deferred<ChatMessage>();
+    mockApi.send = () => retried.promise;
+    await pressTwice(failed);
+    await act(async () => retried.reject(new NetworkError(false)));
+    await flush();
+    expect(postCalls(MESSAGES_PATH)).toHaveLength(2);
+
+    await act(async () => fireEvent.press(failed()));
+    await flush();
+    expect(postCalls(MESSAGES_PATH)).toHaveLength(3);
+  });
+
+  it.each<[string, () => Promise<() => void>]>([
+    [
+      "a read mark",
+      async () => {
+        const mark = deferred<{ unread_count: number }>();
+        mockApi.read = () => mark.promise;
+        await openChat({ unread_count: 1 });
+        await see(FIRST);
+        await waitFor(() => expect(postCalls(READ_PATH)).toHaveLength(1));
+        return () => mark.resolve({ unread_count: 0 });
+      },
+    ],
+    [
+      "an older page",
+      async () => {
+        const older = deferred<ChatPage>();
+        await openChat({ next_cursor: "cursor-1" });
+        mockApi.messages = () => older.promise;
+        await reachTop();
+        return () => older.resolve(page([message(90)]));
+      },
+    ],
+    [
+      "a send",
+      async () => {
+        const sent = deferred<ChatMessage>();
+        mockApi.send = () => sent.promise;
+        await openChat();
+        await typeAndSend("Late answer");
+        return () => sent.resolve(message(905, { sender: "me", created_at: iso(0) }));
+      },
+    ],
+  ])(
+    "%s that lands after a 404 brings nothing back: no message, no composer, no read",
+    async (_, ask) => {
+      const answer = await ask();
+      mockApi.messages = () => Promise.reject(new ApiError(404, "not_found"));
+      await act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
+      await screen.findByTestId("chat-not-found");
+      const asked = getCalls(MESSAGES_PATH).length;
+
+      mockApi.messages = () => deferred<ChatPage>().promise;
+      await act(async () => answer());
+      await flush();
+      await act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
+      await act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
+
+      expect(screen.getByTestId("chat-not-found")).toBeTruthy();
+      expect(screen.queryByText(FIRST.body)).toBeNull();
+      expect(screen.queryByTestId("chat-composer")).toBeNull();
+      expect(getCalls(MESSAGES_PATH)).toHaveLength(asked);
+    },
+  );
 });
 
 describe("round 1 (#74): the session and the viewport bound what the chat does", () => {

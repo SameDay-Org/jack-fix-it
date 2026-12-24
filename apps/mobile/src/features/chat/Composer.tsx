@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, Platform, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -56,21 +56,27 @@ export type ComposerProps = {
   onSend: (body: string) => void;
 };
 
+/** Whether the API takes this text: it holds something, within the limit. */
+const fits = (text: string): boolean => {
+  const length = textLength(text);
+  return length > 0 && length <= MESSAGE_MAX_LENGTH;
+};
+
 /**
  * The bar at the bottom of the chat: a growing field and the round send button, which takes the
  * text only when it holds something and fits the API's limit (counted as the API counts it, in
  * characters). Near the limit a counter says how many are left, or how many are over. A send
- * clears the field and keeps the keyboard up for the next message.
+ * clears the field and keeps the keyboard up for the next message. The press takes the draft at
+ * once: a second one before the field redraws finds nothing to send.
  */
 export function Composer({ name, sending, notice, onSend }: ComposerProps) {
   const { t } = useTranslation();
   const { fontScale } = useWindowDimensions();
   const [text, setText] = useState("");
+  const draft = useRef(""); // The field's text now; `text` is what the last render drew.
   const [focused, focus, blur] = useFlag();
   const paddingBottom = useBarBottom();
-  const length = textLength(text);
-  const left = MESSAGE_MAX_LENGTH - length;
-  const canSend = length > 0 && left >= 0 && !sending;
+  const left = MESSAGE_MAX_LENGTH - textLength(text);
   const counter =
     left < 0
       ? t("chat.composer.over", { count: -left })
@@ -82,10 +88,16 @@ export function Composer({ name, sending, notice, onSend }: ComposerProps) {
   // live region reads it).
   useCounterAnnouncement(counter ?? undefined, left < 0, focused);
 
+  const write = (next: string) => {
+    draft.current = next;
+    setText(next);
+  };
+
   const send = () => {
-    if (!canSend) return;
-    onSend(text.trim());
-    setText("");
+    const body = draft.current;
+    if (sending || !fits(body)) return;
+    write("");
+    onSend(body.trim());
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
   };
 
@@ -107,7 +119,7 @@ export function Composer({ name, sending, notice, onSend }: ComposerProps) {
         >
           <TextInput
             value={text}
-            onChangeText={setText}
+            onChangeText={write}
             onFocus={focus}
             onBlur={blur}
             multiline
@@ -124,7 +136,7 @@ export function Composer({ name, sending, notice, onSend }: ComposerProps) {
           glyph="send"
           label={t("chat.composer.send")}
           onPress={send}
-          disabled={!canSend}
+          disabled={sending || !fits(text)}
           testID="chat-send"
         />
       </View>

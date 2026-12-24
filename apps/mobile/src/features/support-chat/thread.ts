@@ -1,9 +1,10 @@
 import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 
 import { apiGet, apiPost, type ApiError, type GetResponse } from "@/api";
 import type { Thread } from "@/features/chat/thread";
 import {
+  changeThread,
   keepSent,
   keepUnread,
   readThread,
@@ -20,11 +21,18 @@ export type SupportMessage = SupportThreadPage["items"][number];
 
 /** A conversation's messages as any chat's thread holds them, with the conversation itself. */
 export type SupportThread = Thread<SupportMessage> & {
-  /** Its subject and where it stands, from the newest page read. */
+  /** Its subject and where it stands: from the newest page read, or any page that says closed. */
   chat: SupportChat;
+  /**
+   * The newest messages were read with the conversation closed: nothing can follow them. A closing
+   * an older page told of still owes that read, for what the team wrote last.
+   */
+  ended: boolean;
 };
 
 const MESSAGES = "/v1/support/chats/{chat_id}/messages";
+
+const isClosed = (chat: SupportChat): boolean => chat.status === "closed";
 
 /**
  * One conversation's thread as the session that opened it sees it: the generation is part of the
@@ -35,7 +43,8 @@ export const supportThreadQueryKey = (chatId: string, generation: number) =>
 
 /**
  * The conversation as the API has it now (`readThread`). Every page says where the conversation
- * stands; the last one read is the newest word on it.
+ * stands; the last one read is the newest word on it, except that closed is for good: a read asked
+ * before the closing can land after an older page told of it, and does not open it again.
  */
 export const supportThreadQueryOptions = (
   client: QueryClient,
@@ -57,16 +66,21 @@ export const supportThreadQueryOptions = (
           return page;
         },
       );
-      return { ...thread, chat };
+      const ended = isClosed(chat);
+      const held = client.getQueryData<SupportThread>(queryKey)?.chat;
+      return { ...thread, chat: !ended && held && isClosed(held) ? held : chat, ended };
     },
     retry: false,
   });
 };
 
-/** Closed is for good: no message and no state can follow it, so nothing asks again. */
-const isSettled = ({ chat }: SupportThread): boolean => chat.status === "closed";
+/** No message and no state can follow: nothing asks again. */
+const isSettled = ({ ended }: SupportThread): boolean => ended;
 
-/** One conversation, kept fresh while it is on screen (`useThread`) until the team closes it. */
+/**
+ * One conversation, kept fresh while it is on screen (`useThread`) until the team closes it and its
+ * last messages are read.
+ */
 export function useSupportThread(chatId: string, { enabled = true } = {}) {
   return useThread((client, generation) => supportThreadQueryOptions(client, chatId, generation), {
     enabled,
@@ -74,12 +88,35 @@ export function useSupportThread(chatId: string, { enabled = true } = {}) {
   });
 }
 
-const askOlder = (chatId: string, generation: number, cursor: string) =>
-  apiGet(MESSAGES, { auth: true, generation, params: { chat_id: chatId }, query: { cursor } });
-
-/** The conversation's older messages, a page at a time (`useOlderPages`). */
-export const useOlderSupportMessages = (chatId: string, generation: number): OlderPages =>
-  useOlderPages(chatId, generation, supportThreadQueryKey, askOlder);
+/**
+ * The conversation's older messages, a page at a time (`useOlderPages`). An older page that says the
+ * team closed it closes it at once, even when its messages have no place in the thread any more;
+ * open or waiting is the newest read's to say.
+ */
+export function useOlderSupportMessages(chatId: string, generation: number): OlderPages {
+  const client = useQueryClient();
+  const ask = useCallback(
+    async (id: string, session: number, cursor: string) => {
+      const page = await apiGet(MESSAGES, {
+        auth: true,
+        generation: session,
+        params: { chat_id: id },
+        query: { cursor },
+      });
+      if (isClosed(page.chat)) {
+        changeThread<SupportThread>(
+          client,
+          supportThreadQueryKey(id, session),
+          session,
+          (thread) => (isClosed(thread.chat) ? undefined : { ...thread, chat: page.chat }),
+        );
+      }
+      return page;
+    },
+    [client],
+  );
+  return useOlderPages(chatId, generation, supportThreadQueryKey, ask);
+}
 
 /** Sends one message for the session it was typed in; the stored one is in the thread at once. */
 export async function sendSupportMessage(

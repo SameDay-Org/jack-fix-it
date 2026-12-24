@@ -4,7 +4,7 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 
-import { ApiError, apiGet, apiPost, isCurrentGeneration } from "@/api";
+import { ApiError, apiGet, apiPost, isCurrentGeneration, NetworkError } from "@/api";
 
 import { deferred } from "../../../api/__tests__/helpers";
 import { freezeClock, newQueryClient, NOW } from "../../quotes/__tests__/helpers";
@@ -193,6 +193,44 @@ describe("keepSent and keepUnread", () => {
   });
 });
 
+describe("a chat that is gone (404), at the chat's key", () => {
+  const before = held([message(1)], { olderCursor: "o1", unreadCount: 2 });
+  const gone = new ApiError(404, "not_found");
+  /** The thread was held, and its next read ended on `error`. */
+  const lastReadFailed = async (error: unknown) => {
+    client.setQueryData(KEY, before);
+    await client
+      .fetchQuery({ queryKey: KEY, queryFn: () => Promise.reject(error), retry: false })
+      .catch(() => undefined);
+  };
+  const lateAnswers = async () => {
+    const answer = deferred<ThreadPage<TeamMessage>>();
+    const { result } = await renderHook(() => useOlderPages(CHAT, 1, keyOf, () => answer.promise), {
+      wrapper,
+    });
+    await act(async () => void result.current.load());
+    keepUnread(client, KEY, 1, 0);
+    await keepSent(client, KEY, 1, message(2, "me"));
+    await act(async () => answer.resolve(page([message(0)])));
+  };
+
+  it("takes no late answer: the thread and the 404 its read ended on stay", async () => {
+    await lastReadFailed(gone);
+    await lateAnswers();
+
+    expect(client.getQueryState(KEY)).toMatchObject({ status: "error", error: gone });
+    expect(cached()).toBe(before);
+  });
+
+  it("any other error is not the end: the answers still count", async () => {
+    await lastReadFailed(new ApiError(502, "bad_gateway"));
+    await lateAnswers();
+
+    expect(ids(cached())).toStrictEqual([message(2).id, message(1).id, message(0).id]);
+    expect(cached()?.unreadCount).toBe(0);
+  });
+});
+
 describe("useSendQueue with another chat's send", () => {
   const refusal = new ApiError(409, "team_chat_closed", undefined);
 
@@ -213,6 +251,32 @@ describe("useSendQueue with another chat's send", () => {
     expect(deliver.mock.calls).toStrictEqual([[client, CHAT, "Hello team", 1]]);
     expect(onDone).toHaveBeenCalledWith("sent");
     await waitFor(() => expect(result.current.pending).toStrictEqual([]));
+  });
+
+  it("tries a failed message once however many taps, and again once that try failed", async () => {
+    const retried = deferred<TeamMessage>();
+    const deliver = jest
+      .fn<Promise<unknown>, unknown[]>()
+      .mockRejectedValueOnce(new NetworkError(false))
+      .mockReturnValueOnce(retried.promise)
+      .mockResolvedValue(message(1, "me"));
+    const { result, onDone } = await sendWith({ deliver });
+    await waitFor(() => expect(result.current.pending[0]?.state).toBe("failed"));
+    const [failed] = result.current.pending;
+
+    const { retry } = result.current;
+    await act(async () => {
+      retry(failed!.localId);
+      retry(failed!.localId);
+    });
+    await act(async () => retried.reject(new NetworkError(true)));
+    await waitFor(() => expect(result.current.pending[0]?.state).toBe("failed"));
+    expect(deliver).toHaveBeenCalledTimes(2);
+
+    await act(async () => result.current.retry(failed!.localId));
+    await waitFor(() => expect(result.current.pending).toStrictEqual([]));
+    expect(deliver).toHaveBeenCalledTimes(3);
+    expect(onDone.mock.calls).toStrictEqual([["failed"], ["failed"], ["sent"]]);
   });
 
   it("takes the refusal the chat calls closed as closed", async () => {
