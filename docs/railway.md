@@ -683,13 +683,10 @@ page carries none of them.
   ```
 
   No row: merge. A row with `turned_off_by_an_admin` true is on purpose: leave it. For each
-  other row, an admin gives that agent the permissions a new one starts with. The command
-  asks to confirm, is audited and changes nothing the second time:
-
-  ```sh
-  python -m scripts.agent_permissions check
-  python -m scripts.agent_permissions grant --agent <user id> --operator <admin email>
-  ```
+  other row, an admin gives that agent the permissions a new one starts with:
+  `python -m scripts.agent_permissions grant --agent <user id> --operator <admin email>`
+  asks to confirm, is audited and changes nothing the second time.
+  `python -m scripts.agent_permissions check` lists the same agents and only reads.
 
   The script ships with that deploy, so the running image does not have it. Before the
   merge, run it from a checkout of the branch to merge (`apps/api`, with `uv run`), in a
