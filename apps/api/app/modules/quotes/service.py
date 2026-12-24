@@ -12,7 +12,9 @@ lock, so two quotes on one request take turns) it checks, in this order:
   to an invalid value is not "no cap": 503 not_configured, like a missing TTL;
 - the platform's take rate (settings `platform_take_rate_bps`, default 1500) is valid when
   set: else 503 not_configured, never a fee of 0. It is read before any write, and the pro's
-  rate (settings `platform_fee_tiers_enabled`, `pro_fee_tiers`) is stored on the quote.
+  rate (settings `platform_fee_tiers_enabled`, `pro_fee_tiers`) is stored on the quote;
+- the rate the app showed the pro (`fee_rate_bps`), when it sent one, is that rate: else 409
+  fee_rate_changed, which carries the rate now (#884).
 Then, in the caller's transaction: the quote (pending, expires_at = now + TTL), the dispatch
 marked quoted, and the first quote moves the request from finding_pro to quote_ready (SYSTEM).
 Once that commits, the customer gets a new quote push (#55); a push that cannot be queued is
@@ -22,6 +24,10 @@ fixed on the quote when it is created (#611: PlatformFeeService.rate_for, the fl
 while the fee tiers' switch is off), and the response shows the pro what they will receive: the
 amount split at that rate by app.money.split_amount (#246). The split itself is not stored: the
 job freezes it at payment (#58, #61), with the same function and the quote's own rate.
+The rate is read once: the value compared with what the app showed is the value stored. So a
+change by staff (#716) at the same moment needs no lock: the quote keeps the rate it was checked
+against, or it is refused, and is never stored at a rate the pro did not see. An app built
+before #884 sends no rate, and its quote is fixed at the rate now, unchecked.
 
 The customer reads the quotes of their own request (else 404, the same body as the request
 itself) while it shows the quote screen (quote_ready, and accepted while the payment is
@@ -83,6 +89,7 @@ from app.modules.jobs.service import SYSTEM
 from app.modules.notifications.events import push_new_quote, push_quote_accepted
 from app.modules.pros.service import ProCard, ProService
 from app.modules.quotes.errors import (
+    FeeRateChangedError,
     NotQuotableError,
     QuoteExistsError,
     QuoteNotAcceptableError,
@@ -165,6 +172,8 @@ class QuoteService:
             raise SettingNotConfiguredError
         await self._check_caps(data)
         take_rate_bps = await self._take_rate_bps(pro_id)
+        if data.fee_rate_bps is not None and data.fee_rate_bps != take_rate_bps:
+            raise FeeRateChangedError(take_rate_bps)
 
         now = datetime.now(UTC)
         savepoint = await self._session.begin_nested()

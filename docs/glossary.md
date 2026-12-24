@@ -193,7 +193,9 @@ name ("Home", "Work"). Separate from the address a request stores.
 
 **Take rate**: the platform's percentage of each completed job. It is per pro and fixed on the
 quote when the quote is created (#611); the payment uses the quote's rate. While the fee tiers'
-switch is off, every pro without a fee override pays the flat `platform_take_rate_bps`.
+switch is off, every pro without a fee override pays the flat `platform_take_rate_bps`. An app that
+sends the rate it showed the pro has the quote refused when the rate changed meanwhile, so the pro
+reviews the new one first (409 `fee_rate_changed`, #884).
 
 **Fee override**: a platform fee set for one pro by staff (#715); it comes before the tier and the
 default, and applies to quotes created after the change. Staff set, change or clear it with a

@@ -16,8 +16,10 @@ One transaction, in this order:
    with its contact details masked), flushed together: a failed audit write changes nothing.
 
 The change applies to quotes created after its commit: a quote stores its rate when it is
-created (PlatformFeeService.rate_for) and the payment uses the quote's. Nobody is notified;
-no answer to the pro says that staff changed their fee, or who did.
+created (PlatformFeeService.rate_for) and the payment uses the quote's. One being sent at that
+moment keeps the rate it read. Nobody is notified. A quote sent with a rate the app read before
+the change is refused with the new one (409 fee_rate_changed, #884); an opportunity read after it
+just shows the new rate. No answer to the pro says that staff changed their fee, or who did.
 
 Logs carry ids only: never a rate next to a pro, and never the reason.
 """
