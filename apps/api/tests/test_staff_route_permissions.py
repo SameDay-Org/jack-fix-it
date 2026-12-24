@@ -8,6 +8,7 @@
   behind; whoever is not gets the route's answer. What an allowed call writes, sends and signs
   is listed too, which proves that a refused call that did it would be seen.
 - Nobody changes their own pro profile: every route that changes one is called by its owner.
+  Nor does anybody assign a request to it.
 - The permissions are read on every request: one an admin takes away is refused at the next.
 
 The home board's cards are in tests/test_admin_home_api.py, a staff member's own pro profile,
@@ -19,7 +20,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Annotated, Any, Final, get_args
@@ -70,7 +71,7 @@ from tests.conftest import Committed, InMemoryRateLimiter, make_settings
 from tests.job_world import JobWorld, Party, _user, build_world, headers_for, record_pushes
 from tests.staff_helpers import grant, revoke_all
 from tests.test_dispute_resolution_api import FakeStripeRefunds, disputed
-from tests.test_ops_actions_api import cover
+from tests.test_ops_actions_api import cover, cover_with
 from tests.test_ops_queue_api import make_request
 from tests.test_pro_review_api import add_document, make_pro
 from tests.test_pros_profile_api import FakeStorage
@@ -1045,6 +1046,48 @@ async def test_nobody_changes_their_own_pro_profile(
     assert (response.status_code, response.json()) == (403, OWN_PRO_PROFILE)
     assert changed(rows, await fingerprint(db_session)) == set()
     assert changed(others, outside.seen()) == set()
+
+
+PRO_NOT_FOUND: Final = {"error": {"code": "pro_not_found", "message": "Pro not found."}}
+
+
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
+async def test_nobody_assigns_a_request_to_their_own_pro_profile(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, outside: Outside, role: UserRole
+) -> None:
+    """The profile takes a request while its owner is a pro. Once they are staff they cannot
+    give it one, and they give that same request to another eligible pro. An agent holds
+    manage_requests and nothing else here."""
+    scene = await seed(db_session)
+    own, other = scene.world.pro, scene.world.other_pro
+    await cover_with(db_session, scene.world, other)
+    await db_session.commit()
+    assign = next(route for route in ROUTES if route.path == f"{REQUEST}/assign")
+    while_a_pro = await assign.call(db_client, scene, scene.world.admin.headers)
+    assert while_a_pro.status_code == 200, while_a_pro.text
+    await db_session.execute(update(User).where(User.id == own.id).values(role=role))
+    if role is UserRole.AGENT:
+        await grant(db_session, own.id, permissions=REQUESTS)
+    await db_session.commit()
+    headers = headers_for(own.id, role)
+    to_their_own = replace(assign, where=FREE)
+    to_another = replace(to_their_own, body=says(pro_id=str(other.profile_id)))
+    rows, others = await fingerprint(db_session), outside.seen()
+
+    refused = await to_their_own.call(db_client, scene, headers)
+
+    # DECIDED by the Foreman on #907 (2026-12-24), not an oversight: this route keeps #82's
+    # answer for an account that is no longer an active pro, 404 pro_not_found. It is not the
+    # 403 own_pro_profile_not_allowed of the routes above.
+    assert (refused.status_code, refused.json()) == (404, PRO_NOT_FOUND)
+    assert changed(rows, await fingerprint(db_session)) == set()
+    assert changed(others, outside.seen()) == {LIMIT}  # the slot any call takes, and no job
+
+    assigned = await to_another.call(db_client, scene, headers)
+
+    assert assigned.status_code == 200, assigned.text
+    assert changed(rows, await fingerprint(db_session)) == assign.writes
+    assert changed(others, outside.seen()) == assign.outside
 
 
 # --- an agent's whole panel --------------------------------------------------------------------
