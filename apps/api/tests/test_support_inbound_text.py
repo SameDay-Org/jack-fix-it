@@ -300,6 +300,19 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "A Pixel.",
             id="a_space_before_the_comma",
         ),
+        # Another name before our address: her contacts', or one that we had.
+        pytest.param(
+            "A Pixel.\n\nOn Tue, Dec 23, 2026 at 10:00 AM Support <no-reply@mail.example.com> "
+            f"wrote:\n\n> {OURS}",
+            "A Pixel.",
+            id="our_address_with_another_name",
+        ),
+        pytest.param(
+            "Un Pixel.\n\nEl mar, 23 dic 2026 a las 10:00 a. m. EST, John Got It Support "
+            f"(<help@support.example.com>) escribió:\n\n{OURS}",
+            "Un Pixel.",
+            id="our_address_with_a_long_name_after_a_zone",
+        ),
         # Our address, however it stands after the date.
         pytest.param(
             f"A Pixel.\n\nOn Dec 23, 2026, at 10:00 AM, no-reply@mail.example.com wrote:\n> {OURS}",
@@ -420,6 +433,15 @@ SHE_PAID = "I paid you $500 and the leak is still there."
 )
 def test_the_quote_and_the_signature_are_taken_off(mail: str, kept: str) -> None:
     assert body_of(mail) == kept
+
+
+@pytest.mark.parametrize("name", ["24/7 support", "the john got it customer support team"])
+def test_our_own_name_is_known_however_long_it_is_and_whatever_it_holds(name: str) -> None:
+    thread = replace(THREAD, name=name)
+    wrote = f"On Tue, Dec 23, 2026 at 10:00 AM {name.title()} <no-reply@mail.example.com> wrote:"
+    kept = message_text(f"A Pixel.\n\n{wrote}\n\n{OURS}", None, thread=thread, max_chars=MAX)
+    assert kept is not None
+    assert kept.body == "A Pixel."
 
 
 @pytest.mark.parametrize(
@@ -800,6 +822,16 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "Hi.\nOn Monday 21 at 10:00 nobody came, so I complained, and John Got It "
             "(help@support.example.com) wrote:\nhe is on the way\nHe never came.",
             id="our_name_and_address_after_other_words",
+        ),
+        pytest.param(  # as a mail app writes our address, and more words than a name has
+            "Hi.\nOn Monday 21 at 10:00 nobody came, and then John <help@support.example.com> "
+            "wrote:\nhe is on the way\nHe never came.",
+            id="our_address_in_a_mail_apps_brackets_in_a_sentence",
+        ),
+        pytest.param(  # few words, and an address that the app made a link
+            "Hi.\nOn Monday 21 at 10:00 nobody came.\nThen help@support.example.com "
+            "<mailto:help@support.example.com> wrote:\nhe is on the way\nHe never came.",
+            id="our_address_as_a_link_after_a_space",
         ),
         pytest.param(  # with a marked line under it too
             "Hi.\nOn Monday 21 at 10:00 nobody came :( I wrote to help@support.example.com and you "

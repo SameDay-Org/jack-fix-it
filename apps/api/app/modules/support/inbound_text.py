@@ -18,8 +18,9 @@ sentence taken out is an answer nobody reads. So:
   mail the person passes on stays, to its end. So does an exchange with a third person, and with
   it, when no ">" marks where it ends, the signature under it: it may be that person's. A list
   with "From: 12 Main St" is no mail;
-- "On <date>, John Got It <...> wrote:" is a line that a person types too, to tell what happened.
-  It is ours only with nothing but our name and our address after the date;
+- "On <date>, John Got It (...) wrote:" is a line that a person types too, to tell what happened.
+  It is ours only with nothing but our name and our address after the date, or a short name and
+  our address in "<...>", as only mail apps write it;
 - a quote with lines marked with ">" goes only when nothing was written under it or between its
   lines. One with none (Outlook, Yahoo) runs to the end of the mail. Either stays when the words
   above it say that the answer is below, or in another color (`_BELOW` has the ways to say it);
@@ -111,9 +112,11 @@ _IN_BRACKETS: Final = re.compile(
 )
 # How its date ends, right before a name or an address: "2026,", "10:00", "10:00 ,", "10:00 a. m.",
 # "10:00:00 AM EST,", "10:00:00 GMT-5,", "-0500 (EST)".
-_DATE_END: Final = re.compile(
-    r"(?:\d|(?<![a-zà-ÿ])[ap]\.? ?m\.?)(?: \(?(?:[a-z]{1,4}t|utc)(?:[+-][\d:]+)?\)?)?(?: ?,)?$"
+_DATE: Final = (
+    r"(?:\d|(?<![a-zà-ÿ])[ap]\.? ?m\.?)(?: \(?(?:[a-z]{1,4}t|utc)(?:[+-][\d:]+)?\)?)?(?: ?,)?"
 )
+_DATE_END: Final = re.compile(rf"{_DATE}$")
+_DATE_AND_NAME_END: Final = re.compile(rf"{_DATE}(?: [^\s\d]+){{0,4}}$")
 _ORIGINAL_MESSAGE: Final = ("original message", "mensaje original", "mensagem original")
 # The header of a quoted mail: "From: ..." then "Sent: ..." and "To: ..." or "Subject: ...".
 _HEADER_FROM: Final = ("from:", "de:", "de :")
@@ -236,14 +239,18 @@ class Thread:
                     authors == {self.person} and self.token in opening.to
                 )
             return opening.author.strip("\"' ") == self.name and opening.to != ""
-        said = _without_address(opening.author)
+        said, named = _before_address(opening.author)
         if authors == {self.person}:  # it does not say to whom: with no mark, it is not taken off
             return opening.sure and opening.marked and said != opening.author
-        # After the date of ours there is nothing but our name and our address.
+        if not opening.sure or not authors <= self.ours:
+            return False
+        # A sentence shows our address too: of ours, nothing but our name stands after the date.
         said = said.rstrip("\"', ")
         date = said.removesuffix(self.name or "").rstrip("\"' ")
-        shown = bool(authors) or date != said
-        return opening.sure and authors <= self.ours and shown and bool(_DATE_END.search(date))
+        if _DATE_END.search(date) is not None:
+            return bool(authors) or date != said
+        # The name may be another one: what the person's contacts have.
+        return named and _DATE_AND_NAME_END.search(said) is not None
 
 
 @dataclass(frozen=True)
@@ -448,14 +455,16 @@ def _field(fields: list[str], names: tuple[str, ...]) -> str | None:
     return " ".join([fields[start].partition(":")[2], *rest]).strip()
 
 
-def _without_address(author: str) -> str:
-    """`author` without the address that it ends with, in brackets or not, nor one in the place of
-    the name before it."""
+def _before_address(author: str) -> tuple[str, bool]:
+    """What `author` says before the address that it ends with; and whether that is "Name <a@b.c>",
+    as mail apps write it and people do not: they type "(a@b.c)", or the address alone, which an
+    app may make a link, "a@b.c <mailto:a@b.c>"."""
     found = _IN_BRACKETS.search(author)
     words = author[: found.start() if found else None].rstrip(" (").split(" ")
+    named = found is not None and found[0].startswith("<") and "@" not in words[-1]
     while words and "@" in words[-1]:
         words.pop()
-    return " ".join(words)
+    return " ".join(words), named
 
 
 def _addresses(said: str) -> set[str]:

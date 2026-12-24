@@ -795,11 +795,11 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   person's are found in it. Of this thread is a mail from our address (from our name, when no
   address is shown), and the sender's own to the ticket's address; "On ..., Ana wrote:" does not
   say to whom, and counts only when marked with ">" and with no third person's mail inside. People
-  type "On Monday at 10:00 John Got It wrote:" too: a line like it is a mail's only when nothing
-  but the name and the address stands after the date. A mail passed on stays whole. What no rule
-  can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a sentence
-  taken out is an answer nobody reads. A new mail app's form goes into
-  `tests/test_support_inbound_text.py` first.
+  type "On Monday at 10:00 John Got It (help@...) wrote:" too: a line like it is a mail's only
+  with nothing but our name and our address after the date, or with a short name and our address
+  in "<...>". A mail passed on stays whole. What no rule can tell, and is taken off, is listed in
+  the module's doc. A quote left in is noise, a sentence taken out is an answer nobody reads. A
+  new mail app's form goes into `tests/test_support_inbound_text.py` first.
 - **No text is null.** A mail of files where no text was found besides the quote (a photo sent
   alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
   never says that the person wrote nothing. The names of a mail's files are never stored, served or
