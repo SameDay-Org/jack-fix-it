@@ -15,6 +15,7 @@ import {
   type Act,
   alerts,
   buttonIn,
+  changeable,
   clipboard,
   described,
   escape,
@@ -474,8 +475,12 @@ describe("each step", () => {
       actions[step].mockResolvedValueOnce(refusedWith("not_accepted"));
       await press(submit());
       expect(alerts(host)).toEqual(["errors.not_accepted"]);
+      const field = step === "setPassword" ? "temporary_password" : "reason";
+      expect(changeable(find(opened()!, "form"))).toEqual([field]);
       const answer = held(actions[step]);
       await press(submit());
+      // What shows is what was sent.
+      expect(changeable(find(opened()!, "form"))).toEqual([]);
       expect(alerts(host)).toEqual([]);
       const status = opened()!.querySelectorAll('[role="status"]');
       expect([...status].at(-1)?.textContent).toBe("saving");

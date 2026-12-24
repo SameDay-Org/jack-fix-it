@@ -16,6 +16,7 @@ import {
   type Act,
   alerts,
   buttonIn,
+  changeable,
   clipboard,
   described,
   escape,
@@ -247,7 +248,7 @@ describe("sending it", () => {
     expect(submit().disabled).toBe(false);
     // Hidden again as it leaves, and none of it can change under way.
     expect(field("temporary_password").type).toBe("password");
-    expect(FIELDS.every((name) => field(name).readOnly)).toBe(true);
+    expect(changeable(find(host, "form"))).toEqual([]);
 
     await press(submit());
     await press(buttonIn(host, "cancel"));
@@ -256,6 +257,30 @@ describe("sending it", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(Object.fromEntries(create.mock.calls[0]![0])).toEqual({ ...NEW, locale: "en" });
     await answer(ok({ login: LOGIN }));
+  });
+
+  it("the language that shows is the one that was sent, and another can be chosen after a refusal", async () => {
+    await fill();
+    const language = () => find<HTMLSelectElement>(host, "select");
+    language().value = "es";
+    const answer = held(create);
+    await press(submit());
+    expect(create.mock.calls[0]![0].get("locale")).toBe("es");
+    expect([language().value, language().disabled]).toEqual(["es", true]);
+    await answer(refusedWith("email_taken"));
+    expect([language().value, language().disabled]).toEqual(["es", false]);
+    expect(changeable(find(host, "form"))).toEqual([
+      "first_name",
+      "last_name",
+      "email",
+      "locale",
+      "temporary_password",
+    ]);
+
+    language().value = "en";
+    create.mockResolvedValueOnce(ok({ login: LOGIN }));
+    await press(submit());
+    expect(create.mock.calls[1]![0].get("locale")).toBe("en");
   });
 
   it.each(["copies", "refuses"] as const)(

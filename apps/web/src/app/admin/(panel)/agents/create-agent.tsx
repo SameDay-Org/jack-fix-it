@@ -208,6 +208,7 @@ function NewAgent({
             id={`${id}-locale`}
             name="locale"
             defaultValue={text.languages[0]?.value}
+            disabled={pending} // it has no `readOnly`, and what shows is what was sent
             aria-describedby={`${id}-locale-help`}
           >
             {text.languages.map(({ value, name }) => (

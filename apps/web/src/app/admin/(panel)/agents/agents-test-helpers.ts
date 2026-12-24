@@ -98,6 +98,14 @@ export function submissions() {
   return { byTheBrowser, stop: () => window.removeEventListener("submit", listen) };
 }
 
+/** The fields of a form that someone can still change, by name. */
+export const changeable = (form: HTMLFormElement): string[] =>
+  [...form.elements].flatMap((field) => {
+    if (field instanceof HTMLSelectElement) return field.disabled ? [] : [field.name];
+    const typed = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+    return typed && !field.readOnly && !field.disabled ? [field.name] : [];
+  });
+
 export const alerts = (root: ParentNode) =>
   [...root.querySelectorAll('[role="alert"]')].map((node) => node.textContent);
 
