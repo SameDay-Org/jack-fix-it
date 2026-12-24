@@ -99,6 +99,7 @@ const open = (initial: HomeAnswer | null, locale: "en" | "es" = "en") =>
             everyMs: EVERY,
             slowMs: SLOW,
             signInPath: "/admin/login",
+            changePath: "/admin/change-password",
             busyPath: "/admin/session/busy",
           },
         }),

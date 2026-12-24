@@ -309,6 +309,7 @@ describe("the panel's home (#778)", () => {
       everyMs: 10_000,
       slowMs: 60_000,
       signInPath: "/admin/login",
+      changePath: "/admin/change-password",
       busyPath: "/admin/session/busy",
     });
     vi.stubEnv("HOME_REFRESH_SECONDS", "5");

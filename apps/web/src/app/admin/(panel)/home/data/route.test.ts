@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FakeCookieJar, RedirectSignal, routeFetch } from "@/lib/test-helpers";
+import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar, asked } = vi.hoisted(() => ({
   jar: { current: null as unknown },
@@ -127,6 +127,13 @@ describe("the home board's data for the browser, GET /admin/home/data (#778)", (
     await expect(ask()).rejects.toMatchObject({
       url: "/admin/session/end?next=%2Fadmin%2Fhome%2Fdata",
     });
+    expect(requestsTo(fetchMock.mock.calls, HOME)).toHaveLength(0);
+  });
+
+  it("gives an account with a temporary password no data: it goes to the change of it (#857)", async () => {
+    api(() => Response.json(user("agent", { password_change_required: true })));
+
+    await expect(ask()).rejects.toMatchObject({ url: "/admin/change-password" });
     expect(requestsTo(fetchMock.mock.calls, HOME)).toHaveLength(0);
   });
 

@@ -571,7 +571,7 @@ is missing from either table, so this list cannot fall behind `app/config.py`.
 | `INTEREST_FORM_SECRET`          | required while the form is on: random, at least 32 characters; signs the form's token, never leaves the web server                                                                                                                                                                                                  | yes    | #409            |
 | `INTEREST_FORM_MIN_SECONDS`     | optional: how old the form's token must be to send (unset: `3`)                                                                                                                                                                                                                                                     | no     | #409            |
 | `INTEREST_FORM_MAX_AGE_SECONDS` | optional: how old it may be at most (unset: `7200`)                                                                                                                                                                                                                                                                 | no     | #409            |
-| `WEB_SERVICE_KEY`               | required: the api's `WEB_SERVICE_KEY`, the same value; sent only from the web server to the api, by the interest form (required at build while it is on), by the request flow (required while it is on) and by the panel's sign-in, refresh and sign-out (unset: the api counts every panel visitor as one address) | yes    | #409, #86, #530 |
+| `WEB_SERVICE_KEY`               | required: the api's `WEB_SERVICE_KEY`, the same value; sent only from the web server to the api, by the interest form (needed at build while on), the request flow and support form (needed while on) and the panel's sign-in, refresh, sign-out and password change (unset: the api sees the panel as one address) | yes    | #409, #86, #530 |
 | `CLIENT_IP_HEADER`              | `x-real-ip` on Railway (see below): the one edge header holding the visitor's address (its last value is forwarded; an `x-jfi-*` name is ignored; unset: no address is forwarded, and the panel's sign-ins share one limit)                                                                                         | no     | #409, #530      |
 | `REQUEST_FLOW_ENABLED`          | `true` turns on the web request flow, `/request` and `/es/request` (unset: off, a 404, and its server actions do nothing)                                                                                                                                                                                           | no     | #86             |
 | `REQUEST_FORM_SECRET`           | required while the flow is on: random, at least 32 characters; signs the request form's token, never leaves the web server                                                                                                                                                                                          | yes    | #86             |
@@ -743,6 +743,12 @@ page carries none of them.
   commit never reaches an environment. CI runs on pushes to `develop` and `main` for this.
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
+- Do not roll the api back to a build older than PR #877 while any agent has a temporary
+  password: `SELECT id, status FROM users WHERE must_change_password` lists them. The older build
+  ignores the flag and the expiry, so that password, even an expired one, signs in with no forced
+  change; and a new password that build writes leaves the flag on the row. If the rollback cannot
+  wait, deactivate those agents first and leave them deactivated until a build with #877 serves
+  again; then give each one a new temporary password before reactivating them.
 
 ## Health signals
 

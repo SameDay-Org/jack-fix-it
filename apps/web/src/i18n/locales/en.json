@@ -532,6 +532,37 @@
       "body": "You're still signed in; try again in a moment.",
       "retry": "Try again"
     },
+    "changePassword": {
+      "title": "Choose your own password",
+      "lead": "You signed in with a temporary password. Choose your own to continue.",
+      "account": "Signed in as {{email}}",
+      "fields": {
+        "current": "Current password",
+        "new": "New password",
+        "repeat": "Repeat the new password"
+      },
+      "show": {
+        "current": "Show the current password",
+        "new": "Show the new password",
+        "repeat": "Show the repeated password"
+      },
+      "submit": "Save and continue",
+      "submitting": "Saving…",
+      "errors": {
+        "current_missing": "Enter the current password.",
+        "new_missing": "Enter a new password.",
+        "mismatch": "The two new passwords are not the same.",
+        "wrong_or_expired": "The current password is wrong or has expired. If it expired, ask an admin for a new one.",
+        "same": "Choose a password other than the current one.",
+        "too_short": "Use at least {{min}} characters.",
+        "too_long": "Use up to {{max}} characters.",
+        "not_accepted": "One of these passwords is too short or too long. Check them and try again.",
+        "rate_limited_in": "Too many tries. Try again in {{minutes}}\u00a0min.",
+        "rate_limited": "Too many tries. Try again later.",
+        "unavailable": "We couldn't save your password. Try again in a moment.",
+        "unconfirmed": "We couldn't confirm that your password was saved. Try again. If you have to sign in again, use the new password first."
+      }
+    },
     "nav": {
       "label": "Panel",
       "home": "Home",
