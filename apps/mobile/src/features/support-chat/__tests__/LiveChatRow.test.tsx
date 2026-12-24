@@ -153,4 +153,36 @@ describe("LiveChatRow", () => {
     expect(await screen.findByLabelText("Live chat, 1 unread message")).toBeTruthy();
     expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
   });
+
+  it.each([
+    [
+      "the tab",
+      async () => {
+        await act(async () => navigation.setFocused(false));
+        await act(async () => navigation.setFocused(true));
+      },
+    ],
+    ["the app", () => act(async () => appMoves("active"))],
+  ])(
+    "back in %s with no connection, it keeps the last count and fails quietly",
+    async (_, back) => {
+      answers.set(undefined, chatsPage([{ ...OPEN, unread_count: 2 }]));
+      const client = newQueryClient();
+      await renderWithQuery(<LiveChatRow />, client);
+      expect(await screen.findByLabelText("Live chat, 2 unread messages")).toBeTruthy();
+      mockApiGet.mockClear();
+
+      // A rejection nobody handles fails the test: Jest reports it as the test's own error.
+      answers.set(undefined, new NetworkError(false, new Error("down")));
+      await back();
+      await readEnds(client, "error");
+      expect(chatCursors(mockApiGet)).toStrictEqual([undefined]);
+      expect(rowLabel()).toBe("Live chat, 2 unread messages");
+
+      // The connection is back: so is the count, the next time.
+      answers.set(undefined, chatsPage([{ ...OPEN, unread_count: 5 }]));
+      await back();
+      expect(await screen.findByLabelText("Live chat, 5 unread messages")).toBeTruthy();
+    },
+  );
 });

@@ -66,7 +66,9 @@ export function useSettledError(data: unknown, error: unknown): unknown {
  * Refetches whenever the screen comes back into focus (a sheet over it closed, a pushed screen
  * went back) and whenever the app returns to the foreground while it is focused: new quotes
  * arrive while the customer is away. The first focus is the mount, which already fetched. With
- * `enabled` false (a request that is not found) it does nothing: the answer would not change.
+ * `enabled` false (a request that is not found) it does nothing: the answer would not change. A
+ * refetch that fails (no connection, #894) is left to its query, which keeps the error for the
+ * screen to show: nobody waits for it here.
  */
 export function useRefetchOnReturn(refetch: () => Promise<unknown>, enabled = true): void {
   const mounted = useRef(false);
@@ -78,10 +80,13 @@ export function useRefetchOnReturn(refetch: () => Promise<unknown>, enabled = tr
 
   useFocusEffect(
     useCallback(() => {
-      if (mounted.current && active.current) void refetch();
+      const ask = () => {
+        if (active.current) refetch().catch(() => undefined);
+      };
+      if (mounted.current) ask();
       mounted.current = true;
       const subscription = AppState.addEventListener("change", (state) => {
-        if (state === "active" && active.current) void refetch();
+        if (state === "active") ask();
       });
       return () => subscription.remove();
     }, [refetch]),
