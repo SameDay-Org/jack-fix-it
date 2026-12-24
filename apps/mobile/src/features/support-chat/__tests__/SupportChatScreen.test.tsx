@@ -1,0 +1,579 @@
+import i18n from "@/i18n";
+
+import { QueryClientProvider } from "@tanstack/react-query";
+import { router, Slot, useLocalSearchParams } from "expo-router";
+import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
+import { createElement } from "react";
+import { AccessibilityInfo, AppState, Text } from "react-native";
+import * as Reanimated from "react-native-reanimated";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+
+import { ApiError, apiGet, apiPost, NetworkError, useSession } from "@/api";
+import { dismissToast, toastStore } from "@/components/ui/toast";
+import { chatConfig } from "@/features/chat/config";
+
+import { deferred } from "../../../api/__tests__/helpers";
+import { supportChatsQueryKey, type SupportChat } from "../api";
+import { SupportChatScreen } from "../SupportChatScreen";
+import { supportThreadQueryKey, type SupportMessage, type SupportThread } from "../thread";
+import {
+  chat,
+  chatId,
+  chatsPage,
+  freezeClock,
+  METRICS,
+  newQueryClient,
+  NOW,
+  OPEN,
+  signedIn,
+  supportMessage,
+  threadPage,
+  WAITING,
+  type ThreadAnswer,
+} from "./helpers";
+
+jest.mock("@/api", () => jest.requireActual("./helpers").apiMock());
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null, useVerticalBarEdgeIOS: () => null }));
+jest.mock(
+  "react-native-safe-area-context",
+  () => jest.requireActual("react-native-safe-area-context/jest/mock").default,
+);
+jest.mock("expo-haptics", () => ({
+  impactAsync: jest.fn(() => Promise.resolve()),
+  ImpactFeedbackStyle: { Light: "light" },
+}));
+
+type Options = {
+  generation?: number;
+  params?: object;
+  query?: { cursor?: string; after?: string };
+};
+
+const ID = chatId(0);
+const LIST = "/support/chats";
+const URL = `${LIST}/${ID}`;
+const MESSAGES = "/v1/support/chats/{chat_id}/messages";
+const READ = "/v1/support/chats/{chat_id}/read";
+const CLOSED = chat(0, { subject: "Payout question" });
+const HIDDEN = { includeHiddenElements: true };
+const NOT_SENT = "Not sent. Tap to try again.";
+const TOO_FAST = "You're sending messages too fast. Wait a moment, then try again.";
+
+// What the API answers, per test.
+const api = {
+  read: (_query: Options["query"]): Promise<ThreadAnswer> => Promise.resolve(threadPage(OPEN)),
+  send: (body: string): Promise<SupportMessage> =>
+    Promise.resolve(supportMessage(900, { sender: "me", body, created_at: at(0) })),
+  mark: (_upTo: string): Promise<{ unread_count: number }> => Promise.resolve({ unread_count: 0 }),
+};
+const at = (ms: number) => new Date(NOW + ms).toISOString();
+
+const reads = () =>
+  (jest.mocked(apiGet).mock.calls as unknown as [string, Options][])
+    .filter(([path]) => path === MESSAGES)
+    .map(([, options]) => options.query);
+const posts = (path: string) =>
+  (jest.mocked(apiPost).mock.calls as unknown as [string, object, Options][])
+    .filter(([called]) => called === path)
+    .map(([, body]) => body);
+const said = () =>
+  jest
+    .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
+    .mock.calls.map(([words]) => words);
+
+const ORIGINAL_STATE = Object.getOwnPropertyDescriptor(AppState, "currentState");
+/** The app goes to the background or comes back, as every listener hears it. */
+const setAppState = (state: "active" | "background") =>
+  act(async () => {
+    Object.defineProperty(AppState, "currentState", { configurable: true, get: () => state });
+    jest
+      .mocked(AppState.addEventListener)
+      .mock.calls.forEach(([event, listener]) => event === "change" && listener(state));
+  });
+
+/** One poll later. */
+const nextPoll = () => act(async () => jest.advanceTimersByTime(chatConfig.pollMs));
+
+let client = newQueryClient();
+function Root() {
+  return createElement(
+    SafeAreaProvider,
+    { initialMetrics: METRICS },
+    createElement(QueryClientProvider, { client }, createElement(Slot)),
+  );
+}
+function ListStub() {
+  const { start } = useLocalSearchParams<{ start?: string }>();
+  return <Text>{`conversations ${start ?? "-"}`}</Text>;
+}
+const open = (initialUrl = URL) =>
+  renderRouter(
+    {
+      _layout: Root,
+      index: () => <Text>home</Text>,
+      "support/chats/index": ListStub,
+      "support/chats/[id]": SupportChatScreen,
+    },
+    { initialUrl },
+  );
+
+/** What the list reports once these messages are on screen (no layout runs under Jest). */
+const see = (...shown: SupportMessage[]) =>
+  act(async () => {
+    type Pair = { onViewableItemsChanged: (info: object) => void };
+    const pairs = screen.getByTestId("chat-list").props.viewabilityConfigCallbackPairs as Pair[];
+    const viewableItems = shown.map((message, index) => ({
+      item: { kind: "message", key: message.id, message },
+      key: message.id,
+      index,
+      isViewable: true,
+    }));
+    pairs.forEach((pair) => pair.onViewableItemsChanged({ viewableItems, changed: viewableItems }));
+  });
+
+async function type(text: string) {
+  await act(async () => fireEvent.changeText(screen.getByTestId("chat-input"), text));
+}
+async function send(text: string) {
+  await type(text);
+  await act(async () => fireEvent.press(screen.getByTestId("chat-send")));
+}
+
+/** An open conversation on screen, with the team's hello. */
+const HELLO = supportMessage(5, { body: "Hello, how can we help?" });
+async function openThread(items = [HELLO], overrides: Partial<ThreadAnswer> = {}) {
+  api.read = (query) =>
+    Promise.resolve(query?.after ? threadPage(OPEN) : threadPage(OPEN, items, overrides));
+  const result = await open();
+  await screen.findByTestId("chat-list");
+  return result;
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  freezeClock();
+  client = newQueryClient();
+  jest.mocked(useSession).mockReturnValue(signedIn({ role: "pro" }));
+  jest
+    .spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions")
+    .mockImplementation(() => undefined);
+  // The skeleton's pulse and the waiting mark's breath never settle under fake timers.
+  jest.spyOn(Reanimated, "useReducedMotion").mockReturnValue(true);
+  api.read = () => Promise.resolve(threadPage(OPEN, [HELLO]));
+  api.send = (body) =>
+    Promise.resolve(supportMessage(900, { sender: "me", body, created_at: at(0) }));
+  api.mark = () => Promise.resolve({ unread_count: 0 });
+  jest
+    .mocked(apiGet)
+    .mockImplementation(((path: string, options: Options) =>
+      path === MESSAGES
+        ? api.read(options.query)
+        : Promise.reject(new Error(`unexpected GET ${path}`))) as unknown as typeof apiGet);
+  jest
+    .mocked(apiPost)
+    .mockImplementation(((path: string, body: { body: string; up_to: string }) =>
+      path === MESSAGES
+        ? api.send(body.body)
+        : path === READ
+          ? api.mark(body.up_to)
+          : Promise.reject(new Error(`unexpected POST ${path}`))) as unknown as typeof apiPost);
+});
+
+afterEach(async () => {
+  dismissToast();
+  if (ORIGINAL_STATE) Object.defineProperty(AppState, "currentState", ORIGINAL_STATE);
+  await act(async () => i18n.changeLanguage("en"));
+});
+
+describe("waiting for the team", () => {
+  beforeEach(() => {
+    api.read = () => Promise.resolve(threadPage(WAITING));
+  });
+
+  it("a full-screen wait: what for, when the pro can write, and no composer", async () => {
+    await open();
+    expect(await screen.findByTestId("support-chat-waiting")).toBeTruthy();
+
+    expect(screen.getByText("Waiting for the team")).toBeTruthy();
+    expect(screen.getByText("You can write as soon as someone on the team joins.")).toBeTruthy();
+    expect(
+      screen.getByText("You can leave this screen: the conversation stays in Live chat."),
+    ).toBeTruthy();
+    // Its subject on the bar.
+    expect(screen.getByTestId("support-chat-subject-title")).toHaveTextContent("Payout question");
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    expect(screen.queryByTestId("chat-list")).toBeNull();
+    expect(screen.queryByTestId("support-chat-closed")).toBeNull();
+    expect(posts(READ)).toEqual([]);
+  });
+
+  it("the team's first message turns it into the conversation, with nothing to tap", async () => {
+    await open();
+    await screen.findByTestId("support-chat-waiting");
+    const accepted = deferred<ThreadAnswer>();
+    api.read = () => accepted.promise;
+    await nextPoll();
+    // Nothing held yet: every look asks for the newest page.
+    expect(reads()).toEqual([undefined, undefined]);
+    expect(screen.getByTestId("support-chat-waiting")).toBeTruthy();
+
+    await act(async () => accepted.resolve(threadPage(OPEN, [HELLO])));
+    expect(await screen.findByText("Hello, how can we help?")).toBeTruthy();
+    expect(screen.queryByTestId("support-chat-waiting")).toBeNull();
+    expect(screen.getByTestId("chat-composer")).toBeTruthy();
+    expect(said()).toEqual(["The team joined the conversation"]);
+  });
+
+  it("a look that gets no answer says so and keeps waiting; the next answer takes it away", async () => {
+    await open();
+    await screen.findByTestId("support-chat-waiting");
+    expect(screen.queryByTestId("support-chat-waiting-offline")).toBeNull();
+
+    api.read = () => Promise.reject(new NetworkError(false));
+    await nextPoll();
+    expect(await screen.findByTestId("support-chat-waiting-offline")).toHaveTextContent(
+      "No connection. This screen updates when it's back.",
+    );
+    expect(screen.getByText("Waiting for the team")).toBeTruthy();
+
+    api.read = () => Promise.resolve(threadPage(WAITING));
+    await nextPoll();
+    await waitFor(() => expect(screen.queryByTestId("support-chat-waiting-offline")).toBeNull());
+  });
+
+  it("asks only while the screen is up and the app in front", async () => {
+    await open();
+    await screen.findByTestId("support-chat-waiting");
+    await nextPoll();
+    expect(reads()).toHaveLength(2);
+
+    await setAppState("background");
+    await nextPoll();
+    await nextPoll();
+    expect(reads()).toHaveLength(2);
+
+    // Back in front: asked at once, then again each poll.
+    await setAppState("active");
+    expect(reads()).toHaveLength(3);
+    await nextPoll();
+    expect(reads()).toHaveLength(4);
+  });
+});
+
+describe("open", () => {
+  it("the team's and my bubbles with their times, and no receipt on mine", async () => {
+    const mine = supportMessage(3, { sender: "me", body: "My payout is late" });
+    await openThread([mine, HELLO]);
+
+    expect(screen.getByLabelText(/^The team, .+: Hello, how can we help\?$/)).toBeTruthy();
+    // Nothing after the text: no "Sent", no "Seen".
+    expect(screen.getByLabelText(/^You, .+: My payout is late$/)).toBeTruthy();
+    expect(screen.getAllByTestId("chat-time")).toHaveLength(2);
+    expect(screen.queryByTestId("chat-receipt", HIDDEN)).toBeNull();
+    expect(screen.getByText("This is the start of your conversation with the team.")).toBeTruthy();
+    expect(screen.getByTestId("chat-input").props.placeholder).toBe("Message the team");
+  });
+
+  it("polls only for what is new, and shows it", async () => {
+    await openThread();
+    const next = supportMessage(1, { body: "Which payout is it?" });
+    api.read = () => Promise.resolve(threadPage(OPEN, [next]));
+    await nextPoll();
+
+    expect(await screen.findByText("Which payout is it?")).toBeTruthy();
+    expect(screen.getByText("Hello, how can we help?")).toBeTruthy();
+    expect(reads()).toEqual([undefined, { after: `at-${HELLO.id}` }]);
+  });
+
+  it("older messages come through the cursor, and the conversation stays open", async () => {
+    await openThread([HELLO], { next_cursor: "older" });
+    const first = supportMessage(50, { body: "The very first one" });
+    api.read = (query) =>
+      Promise.resolve(threadPage(OPEN, query?.cursor ? [first] : [], { newest_cursor: null }));
+    await act(async () => {
+      (screen.getByTestId("chat-list").props.onEndReached as (info: object) => void)({});
+    });
+
+    expect(await screen.findByText("The very first one")).toBeTruthy();
+    expect(reads()).toEqual([undefined, { cursor: "older" }]);
+    expect(screen.getByTestId("chat-composer")).toBeTruthy();
+    expect(screen.getByText("This is the start of your conversation with the team.")).toBeTruthy();
+  });
+
+  it("marks read up to the newest message on screen, never one still below it", async () => {
+    const newer = supportMessage(1);
+    api.mark = (upTo) => Promise.resolve({ unread_count: upTo === newer.id ? 0 : 1 });
+    await openThread([newer, HELLO]);
+    await see(HELLO);
+    await waitFor(() => expect(posts(READ)).toEqual([{ up_to: HELLO.id }]));
+
+    await see(newer, HELLO);
+    await waitFor(() => expect(posts(READ)).toEqual([{ up_to: HELLO.id }, { up_to: newer.id }]));
+  });
+
+  it("a send shows at once with its clock, then as stored, and is said", async () => {
+    await openThread();
+    const stored = deferred<SupportMessage>();
+    api.send = () => stored.promise;
+    await send("  It is late  ");
+
+    expect(posts(MESSAGES)).toEqual([{ body: "It is late" }]);
+    expect(screen.getByLabelText("You, sending: It is late")).toBeTruthy();
+    expect(screen.getByTestId("chat-receipt", HIDDEN)).toBeTruthy();
+
+    const mine = supportMessage(900, { sender: "me", body: "It is late", created_at: at(0) });
+    await act(async () => stored.resolve(mine));
+    expect(await screen.findByTestId(`chat-message-${mine.id}`)).toBeTruthy();
+    expect(screen.queryByTestId("chat-receipt", HIDDEN)).toBeNull();
+    expect(said()).toEqual(["Message sent"]);
+    // The conversation is still the open one it was.
+    expect(screen.getByTestId("chat-composer")).toBeTruthy();
+    expect(client.getQueryData<SupportThread>(supportThreadQueryKey(ID, 1))?.chat).toEqual(OPEN);
+  });
+
+  it("closed meanwhile (409): the text stays as not sent and the screen shows it closed", async () => {
+    await openThread();
+    api.send = () => Promise.reject(new ApiError(409, "support_chat_closed"));
+    api.read = () => Promise.resolve(threadPage(CLOSED));
+    await send("One more thing");
+
+    expect(await screen.findByTestId("support-chat-closed")).toBeTruthy();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    expect(screen.getByLabelText("You, not sent: One more thing")).toBeTruthy();
+    expect(screen.getByTestId("chat-pending-status")).toHaveTextContent("Not sent");
+    expect(screen.getByText("Hello, how can we help?")).toBeTruthy();
+    // Asked at once, not at the next poll (no time has passed).
+    expect(reads()).toEqual([undefined, { after: `at-${HELLO.id}` }]);
+    expect(said()).toEqual(["Message not sent", "The team closed this conversation"]);
+  });
+
+  it("not accepted after all (409): the screen goes back to waiting", async () => {
+    await openThread();
+    api.send = () => Promise.reject(new ApiError(409, "support_chat_not_accepted"));
+    api.read = () => Promise.resolve(threadPage(WAITING));
+    await send("Hello?");
+
+    expect(await screen.findByTestId("support-chat-waiting")).toBeTruthy();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    expect(said()).toEqual(["Message not sent"]);
+  });
+
+  it("too fast (429): a toast says why, and the bubble can be tried again", async () => {
+    await openThread();
+    api.send = () => Promise.reject(new ApiError(429, "rate_limited"));
+    await send("Fast");
+
+    expect(await screen.findByText(NOT_SENT)).toBeTruthy();
+    expect(toastStore.getState().current).toMatchObject({ message: TOO_FAST, tone: "danger" });
+    expect(screen.queryByTestId("chat-too-fast")).toBeNull();
+    // The toast speaks for itself: nothing is said twice.
+    expect(said()).toEqual([]);
+
+    api.send = (body) =>
+      Promise.resolve(supportMessage(900, { sender: "me", body, created_at: at(0) }));
+    await act(async () => fireEvent.press(screen.getByLabelText("You, not sent: Fast")));
+    await waitFor(() => expect(screen.queryByText(NOT_SENT)).toBeNull());
+    expect(posts(MESSAGES)).toEqual([{ body: "Fast" }, { body: "Fast" }]);
+  });
+
+  it("refused (422): not sent, said under the bubble, with nothing to try again", async () => {
+    await openThread();
+    api.send = () => Promise.reject(new ApiError(422, "validation_error"));
+    await send("Odd text");
+
+    expect(await screen.findByTestId("chat-pending-status")).toHaveTextContent("Not sent");
+    expect(screen.queryByText(NOT_SENT)).toBeNull();
+    expect(toastStore.getState().current).toBeNull();
+    expect(screen.getByTestId("chat-composer")).toBeTruthy();
+    expect(reads()).toEqual([undefined]);
+  });
+});
+
+describe("closed", () => {
+  const LAST = supportMessage(1, { body: "All sorted. Closing this now." });
+  beforeEach(() => {
+    api.read = () => Promise.resolve(threadPage(CLOSED, [LAST, HELLO]));
+  });
+
+  it("read-only: the messages, that the team closed it, and no composer", async () => {
+    await open();
+    expect(await screen.findByTestId("support-chat-closed")).toBeTruthy();
+
+    expect(screen.getByText("The team closed this conversation")).toBeTruthy();
+    expect(screen.getByText("All sorted. Closing this now.")).toBeTruthy();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    // It was closed before the pro came: nothing changed under them.
+    expect(said()).toEqual([]);
+  });
+
+  it("closed is final: no poll, and nothing asked on the way back to it", async () => {
+    await open();
+    await screen.findByTestId("support-chat-closed");
+    await nextPoll();
+    await nextPoll();
+    await setAppState("background");
+    await setAppState("active");
+    await nextPoll();
+    expect(reads()).toEqual([undefined]);
+  });
+
+  it("the team closes it on screen: the composer goes, and it is said", async () => {
+    await openThread();
+    api.read = () => Promise.resolve(threadPage(CLOSED, [LAST]));
+    await nextPoll();
+
+    expect(await screen.findByTestId("support-chat-closed")).toBeTruthy();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    expect(said()).toEqual(["The team closed this conversation"]);
+  });
+
+  it("still marks the last message read", async () => {
+    api.read = () => Promise.resolve(threadPage({ ...CLOSED, unread_count: 1 }, [LAST, HELLO]));
+    await open();
+    await screen.findByTestId("chat-list");
+    await see(LAST, HELLO);
+    await waitFor(() => expect(posts(READ)).toEqual([{ up_to: LAST.id }]));
+  });
+
+  it("Start a new conversation goes to the conversations, the form in view", async () => {
+    const result = await open(LIST);
+    await act(async () => router.push(URL));
+    await fireEvent.press(await screen.findByTestId("support-chat-start-new"));
+
+    expect(await screen.findByText("conversations 1")).toBeTruthy();
+    expect(result.getPathname()).toBe(LIST);
+  });
+
+  it("offers no start while another conversation is going: there is one at a time", async () => {
+    const going = chat(1, { status: "requested", closed_at: null });
+    client.setQueryData(supportChatsQueryKey(1), {
+      pages: [chatsPage([going, CLOSED])],
+      pageParams: [undefined],
+    });
+    await open();
+    expect(await screen.findByText("The team closed this conversation")).toBeTruthy();
+    expect(screen.queryByTestId("support-chat-start-new")).toBeNull();
+  });
+});
+
+describe("gone, loading and errors", () => {
+  it("a 404: not available, a way to the conversations, and nothing asked again", async () => {
+    api.read = () => Promise.reject(new ApiError(404, "not_found"));
+    const result = await open();
+    expect(await screen.findByTestId("support-chat-gone")).toBeTruthy();
+    expect(screen.getByText("This conversation isn't available")).toBeTruthy();
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+    await nextPoll();
+    expect(reads()).toHaveLength(1);
+
+    await fireEvent.press(screen.getByTestId("support-chat-gone-action"));
+    expect(await screen.findByText("conversations -")).toBeTruthy();
+    expect(result.getPathname()).toBe(LIST);
+  });
+
+  it.each(["123", "7C000000-0000-4000-8000-000000000001", `${ID}0`])(
+    "an id that is not one (%s): not available, and nothing asked",
+    async (id) => {
+      await open(`${LIST}/${id}`);
+      expect(await screen.findByTestId("support-chat-gone")).toBeTruthy();
+      await nextPoll();
+      expect(apiGet).not.toHaveBeenCalled();
+    },
+  );
+
+  it("placeholders while it loads, under the subject the list already knows", async () => {
+    const first = deferred<ThreadAnswer>();
+    api.read = () => first.promise;
+    client.setQueryData(supportChatsQueryKey(1), {
+      pages: [chatsPage([OPEN])],
+      pageParams: [undefined],
+    });
+    await open();
+    expect(screen.getByTestId("chat-loading")).toBeTruthy();
+    expect(screen.getByTestId("support-chat-subject-title")).toHaveTextContent("Payout question");
+    expect(screen.queryByTestId("chat-composer")).toBeNull();
+
+    await act(async () => first.resolve(threadPage(OPEN, [HELLO])));
+    expect(await screen.findByTestId("chat-list")).toBeTruthy();
+    expect(screen.queryByTestId("chat-loading")).toBeNull();
+  });
+
+  it("no subject known yet: a placeholder on the bar too", async () => {
+    const first = deferred<ThreadAnswer>();
+    api.read = () => first.promise;
+    await open();
+    expect(screen.getByTestId("chat-peer-loading", HIDDEN)).toBeTruthy();
+    expect(screen.queryByTestId("support-chat-subject-title")).toBeNull();
+    await act(async () => first.resolve(threadPage(OPEN, [HELLO])));
+    expect(await screen.findByTestId("support-chat-subject-title")).toBeTruthy();
+  });
+
+  it("no answer at all: says so, and Try again asks again", async () => {
+    api.read = () => Promise.reject(new NetworkError(false));
+    await open();
+    expect(await screen.findByTestId("support-chat-error")).toBeTruthy();
+    expect(screen.getByText("We couldn't load your messages")).toBeTruthy();
+
+    api.read = () => Promise.resolve(threadPage(OPEN, [HELLO]));
+    await fireEvent.press(screen.getByTestId("support-chat-error-action"));
+    expect(await screen.findByTestId("chat-list")).toBeTruthy();
+  });
+
+  it("Back with nothing behind goes to the conversations", async () => {
+    const result = await openThread();
+    await fireEvent.press(screen.getByTestId("chat-back"));
+    await waitFor(() => expect(result.getPathname()).toBe(LIST));
+  });
+});
+
+describe("the list behind it", () => {
+  const listed = () =>
+    client.getQueryData<{ pages: { items: SupportChat[]; unread_total: number }[] }>(
+      supportChatsQueryKey(1),
+    )?.pages[0];
+  const hold = (items: SupportChat[], total: number, updatedAt: number) =>
+    client.setQueryData(
+      supportChatsQueryKey(1),
+      { pages: [chatsPage(items, null, total)], pageParams: [undefined] },
+      { updatedAt },
+    );
+
+  it("takes where the conversation stands and what was read in it", async () => {
+    const other = chat(1, { unread_count: 1 });
+    hold([OPEN, other], 3, NOW - 60_000);
+    await openThread();
+    await see(HELLO);
+    await waitFor(() => expect(listed()?.items[0]?.unread_count).toBe(0));
+    // Two read here; the other conversation's one is still unread.
+    expect(listed()?.unread_total).toBe(1);
+    expect(listed()?.items[1]).toEqual(other);
+
+    api.read = () => Promise.resolve(threadPage({ ...CLOSED, unread_count: 0 }));
+    await nextPoll();
+    await waitFor(() => expect(listed()?.items[0]?.status).toBe("closed"));
+    expect(listed()?.unread_total).toBe(1);
+  });
+
+  it("a newer answer of the list's own stays", async () => {
+    hold([{ ...OPEN, unread_count: 4 }], 4, NOW + 60_000);
+    await openThread();
+    await see(HELLO);
+    await waitFor(() => expect(posts(READ)).toHaveLength(1));
+    await nextPoll();
+    expect(listed()?.items[0]?.unread_count).toBe(4);
+    expect(listed()?.unread_total).toBe(4);
+  });
+});
+
+describe("in Spanish", () => {
+  it("every state reads in it", async () => {
+    await act(async () => i18n.changeLanguage("es"));
+    await openThread();
+    expect(screen.getByTestId("chat-input").props.placeholder).toBe("Escribe a nuestro equipo");
+    expect(screen.getByLabelText(/^El equipo, .+: Hello, how can we help\?$/)).toBeTruthy();
+    api.read = () => Promise.resolve(threadPage(CLOSED));
+    await nextPoll();
+    expect(await screen.findByText("El equipo cerró esta conversación")).toBeTruthy();
+    expect(screen.getByText("Iniciar una conversación nueva")).toBeTruthy();
+  });
+});
