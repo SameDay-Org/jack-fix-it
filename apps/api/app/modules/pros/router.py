@@ -13,12 +13,22 @@ from app.modules.auth.permissions import PanelUser, ProUser
 from app.modules.categories.service import CategoryService
 from app.modules.dispatch.kicks import RedispatchKick
 from app.modules.pros.documents import ProDocumentService
+from app.modules.pros.fee_override import (
+    FEE_OVERRIDE_MAX_BPS,
+    FEE_OVERRIDE_MIN_BPS,
+    FEE_OVERRIDE_REASON_MAX_LENGTH,
+    FEE_OVERRIDE_REASON_MIN_LENGTH,
+    FEE_OVERRIDE_STEP_BPS,
+)
+from app.modules.pros.fee_override_service import ProFeeOverrideService
 from app.modules.pros.models import REVIEW_REASON_MAX_LENGTH, ProVerificationStatus
 from app.modules.pros.review import ProReviewConfig, ProReviewService
 from app.modules.pros.schemas import (
     DocumentOut,
     DocumentsOut,
     DocumentSubmission,
+    ProFeeOverrideIn,
+    ProFeeOverrideOut,
     ProProfileOut,
     ProProfileUpdate,
     ProReviewIn,
@@ -287,3 +297,51 @@ async def staff_decide_pro(
     pro can be approved later. The same decision again changes nothing. Each decision is
     recorded in the audit log with the staff member who made it."""
     return await reviews.decide(user, pro_id, data)
+
+
+def get_fee_override_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ProFeeOverrideService:
+    return ProFeeOverrideService(session)
+
+
+@staff_router.post(
+    "/{pro_id}/fee-override",
+    response_model=ProFeeOverrideOut,
+    summary="Set or clear a pro's platform fee override (staff)",
+    responses={
+        status.HTTP_401_UNAUTHORIZED: _STAFF_ACCESS[status.HTTP_401_UNAUTHORIZED],
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only agents and admins, as their account is now. "
+            "fee_override_not_allowed: the caller's role may not make this change: the value "
+            "is outside what the role sets, or the stored override is outside what the role may "
+            "change or clear."
+        ),
+        status.HTTP_404_NOT_FOUND: _PRO_NOT_FOUND,
+        status.HTTP_409_CONFLICT: _error(
+            "pro_deleted: the pro deleted their account; their override is never changed "
+            "again, the same value again included."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "validation_error: fee_override_bps missing, not a whole number or null, outside "
+            f"{FEE_OVERRIDE_MIN_BPS} to {FEE_OVERRIDE_MAX_BPS} or not a multiple of "
+            f"{FEE_OVERRIDE_STEP_BPS}; a reason missing, or shorter than "
+            f"{FEE_OVERRIDE_REASON_MIN_LENGTH} or longer than {FEE_OVERRIDE_REASON_MAX_LENGTH} "
+            "characters once its contact details are masked; another field; an id that is "
+            "not a UUID."
+        ),
+    },
+)
+async def staff_set_fee_override(
+    pro_id: uuid.UUID,
+    data: ProFeeOverrideIn,
+    user: PanelUser,
+    overrides: Annotated[ProFeeOverrideService, Depends(get_fee_override_service)],
+) -> ProFeeOverrideOut:
+    """Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes
+    before the pro's tier and the default rate, and applies to quotes created after the
+    change: a quote already made keeps the rate it was created with. Each role has its own
+    range, and an agent changes or clears only an override inside theirs. The same value again
+    changes nothing. Each change is recorded in the audit log with the staff member, the old
+    and the new rate and the reason. The pro is not told."""
+    return await overrides.set(user, pro_id, data)

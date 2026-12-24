@@ -78,9 +78,10 @@ rules apply.
   timestamps only, never PII or secrets; a new staff money action adds an `AuditAction`.
   A staff action the BDC takes too goes through `AuditService.record_staff_action`, which
   takes an active agent or admin: today a support ticket's status (#274,
-  `PATCH /v1/admin/support/tickets/{id}`) and the review of a pro (#41: a document's review and
-  the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed),
-  written in the change's transaction the same way. The staff read of a pro for
+  `PATCH /v1/admin/support/tickets/{id}`), the review of a pro (#41: a document's review and
+  the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed) and
+  a pro's fee override (#716, the one money action the BDC takes: its service checks the
+  role's range before it writes), written in the change's transaction the same way. The staff read of a pro for
   review (`GET /v1/admin/pros/{id}`: the legal name and the documents' URLs) writes its row
   through `record_read` and commits it before answering.
 
@@ -717,8 +718,8 @@ The platform's take rate is per pro and fixed on the quote. `PlatformFeeService.
 (`fees/service.py`) is the one answer. The order: the pro's fee override first
 (`pro_profiles.fee_override_bps`, #715: NULL for none, 0 is a rate, never clamped to the base, read
 fresh as a column through `ProService.fee_override_bps`); then the tier while the switch is on; then
-the base. Only a later part's staff route writes the override (nothing does yet), and it stays on a
-deleted pro's profile. Without an override: the flat `platform_take_rate_bps` while the setting
+the base. Only the staff route writes the override, and it stays on a deleted pro's profile (see
+"Fee override" below). Without an override: the flat `platform_take_rate_bps` while the setting
 `platform_fee_tiers_enabled` is not exactly `true` (seeded `false`; anything else reads as off and
 logs `setting_invalid`, the key only); with it on, the pro's `pro_fee_tiers` row for the current
 UTC month, else the previous month's, never above the base; no row or a NULL tier is the base. A
@@ -729,6 +730,23 @@ quote without one (made before #611, or by the API still running during its depl
 current `platform_take_rate_bps`. `pro_fee_tiers` is only written by a later part (the monthly
 recompute); `split_amount` is still the only split. Other modules reach the fees through the
 service only.
+
+**Fee override (#716).** `POST /v1/admin/pros/{pro_id}/fee-override` (`pros/fee_override_service.py`,
+staff only, `NoStoreRoute`) is the only writer of `pro_profiles.fee_override_bps`: a rate in basis
+points, or null to clear, and a reason of 10 to 300 characters counted once its contact details are
+masked (only the masked text is kept). What each role may set is `pros/fee_override.py`, constants
+in code and never the column's CHECK (0 to 10000): an agent 500 to 1500, and only over an override
+that is empty or already in that range; an admin 0 to 2500, over any; every value a multiple
+of 10. The maximum is the policy's, for every role: at 10000 a payout is 0 and the job can neither
+be transferred nor have its dispute resolved. One transaction: the profile FOR UPDATE, then the
+caller's account as last committed (`AuditService.current_staff`: the role decided with is that
+read's, never the token's), the role rule (403 `fee_override_not_allowed`), a deleted pro (409
+`pro_deleted`), then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old
+and the new rate, the reason) together. The same value again writes nothing. It applies to quotes
+created after its commit; a quote without a stored rate still reads the base, never the override.
+Logs carry ids only, never a rate or the reason; no answer to a pro or a customer carries the
+override. A rate above 1500 contradicts Terms 7.2 and Pro Agreement 4.3 until they are revised
+(#684), and one below about 300 loses money after Stripe's card fee: raise a limit only with both.
 
 ## Stripe webhooks (#40, #280)
 
