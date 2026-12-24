@@ -1326,7 +1326,7 @@
       },
       "cancel": {
         "question": "¿Puedo cancelar después de reservar?",
-        "answer": "Sí, hasta que empiece el trabajo. En la página de tu trabajo, toca Cancelar trabajo: ves el costo antes de confirmar. Es gratis hasta que tu profesional esté en camino; después, hay un cargo. Si no puedes cancelar ahí, escríbenos desde Habla con John, al final de esta página."
+        "answer": "Sí, hasta que empiece el trabajo. En la página de tu trabajo, toca Cancelar trabajo. Es gratis hasta que tu profesional esté en camino. Después, puede aplicarse un cargo: ves el costo exacto antes de confirmar. Si no puedes cancelar ahí, escríbenos desde Habla con John, al final de esta página."
       },
       "whenPay": {
         "question": "¿Cuándo pago?",

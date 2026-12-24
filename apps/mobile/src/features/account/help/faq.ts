@@ -27,11 +27,12 @@ const entry = (id: FaqId, section: FaqSection): FaqEntry => ({
  * under `help.faq.<id>` in en.json and es.json (faq.test.ts fails on strings no entry shows).
  *
  * The answers state only what the product docs decide and the app does today. `cancel` gives the
- * decided rule (#3) as Cancel job applies it: free until the pro is on the way, then a fee, and
- * not once the work has started. Its rate is the API's setting, shown on that screen. The problem
- * window (#4) is still open, so `problem` says that the team reviews it. No answer names an amount,
- * a rate or a number of hours, or says that money is held, released or returned (legal copy rule). Contacts are
- * never exchanged: `chat` and `privacy` send people to the job's chat, which opens after booking.
+ * decided rule (#3) as Cancel job applies it: free until the pro is on the way, then a fee may
+ * apply, and no cancel once the work has started. The fee's rate is the API's setting, which can
+ * be zero; Cancel job shows the exact cost. The problem window (#4) is still open, so `problem`
+ * says that the team reviews it. No answer names an amount, a rate or a number of hours, or says
+ * that money is held, released or returned (legal copy rule). Contacts are never exchanged: `chat`
+ * and `privacy` send people to the job's chat, which opens after booking.
  */
 export const FAQ: readonly FaqEntry[] = [
   entry("request", "booking"),
