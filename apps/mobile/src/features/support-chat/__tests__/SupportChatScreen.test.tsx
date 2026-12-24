@@ -1,3 +1,5 @@
+import { inspect } from "node:util";
+
 import openapi from "../../../../../../packages/shared/openapi.json";
 import i18n from "@/i18n";
 
@@ -11,6 +13,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ApiError, apiGet, apiPost, NetworkError, useSession } from "@/api";
 import { dismissToast, toastStore } from "@/components/ui/toast";
+import { chatQueryKey } from "@/features/chat/api";
 import { chatConfig, MESSAGE_MAX_LENGTH } from "@/features/chat/config";
 
 import { deferred } from "../../../api/__tests__/helpers";
@@ -463,26 +466,31 @@ describe("closed", () => {
   it.each([
     ["joined", threadPage(OPEN, [HELLO]), "The team joined the conversation"],
     ["closed", threadPage(CLOSED, [LAST]), "The team closed this conversation"],
-  ])("open twice, one over the other: that the team %s is said once", async (_what, page, words) => {
-    api.read = () => Promise.resolve(threadPage(WAITING));
-    await open(URL, StackRoot);
-    await screen.findByTestId("support-chat-waiting");
-    await act(async () => router.push(URL as Href));
-    await waitFor(() =>
-      expect(screen.getAllByTestId("support-chat-waiting", HIDDEN)).toHaveLength(2),
-    );
+  ])(
+    "open twice, one over the other: that the team %s is said once",
+    async (_what, page, words) => {
+      api.read = () => Promise.resolve(threadPage(WAITING));
+      await open(URL, StackRoot);
+      await screen.findByTestId("support-chat-waiting");
+      await act(async () => router.push(URL as Href));
+      await waitFor(() =>
+        expect(screen.getAllByTestId("support-chat-waiting", HIDDEN)).toHaveLength(2),
+      );
 
-    api.read = () => Promise.resolve(page);
-    await nextPoll();
-    // Both show it...
-    await waitFor(() => expect(screen.queryAllByTestId("support-chat-waiting", HIDDEN)).toEqual([]));
-    await waitFor(() => expect(said()).toEqual([words]));
+      api.read = () => Promise.resolve(page);
+      await nextPoll();
+      // Both show it...
+      await waitFor(() =>
+        expect(screen.queryAllByTestId("support-chat-waiting", HIDDEN)).toEqual([]),
+      );
+      await waitFor(() => expect(said()).toEqual([words]));
 
-    // ...and the one under it says nothing when the pro comes back to it either.
-    await act(async () => router.back());
-    await nextPoll();
-    expect(said()).toEqual([words]);
-  });
+      // ...and the one under it says nothing when the pro comes back to it either.
+      await act(async () => router.back());
+      await nextPoll();
+      expect(said()).toEqual([words]);
+    },
+  );
 
   it("the team closes it on screen: the composer goes, and it is said", async () => {
     await openThread();
@@ -1173,6 +1181,76 @@ describe("privacy and the contract", () => {
     );
     expect(keys).toContain(ID);
     expect(keys).not.toMatch(/Payout|Private|Hello/);
+  });
+
+  it("the list's pages are asked for the session that wanted them", async () => {
+    const page = chatsPage([OPEN], "2");
+    jest
+      .mocked(apiGet)
+      .mockImplementation((() => Promise.resolve(page)) as unknown as typeof apiGet);
+    await client.infiniteQuery({ ...supportChatsQueryOptions(7), pages: 2 });
+    expect(jest.mocked(apiGet).mock.calls).toMatchObject([
+      ["/v1/support/chats", { auth: true, generation: 7, query: { cursor: undefined } }],
+      ["/v1/support/chats", { auth: true, generation: 7, query: { cursor: "2" } }],
+    ]);
+  });
+
+  it("a job with the same id keeps its own thread: neither chat reads or writes the other's", async () => {
+    const job = {
+      messages: [supportMessage(3, { body: "On my way to the job" })],
+      olderCursor: null,
+      newestCursor: "job",
+      unreadCount: 1,
+    };
+    client.setQueryData(chatQueryKey(ID, 1), job);
+    await open();
+    expect(await screen.findByText(HELLO.body)).toBeTruthy();
+    expect(screen.queryByText("On my way to the job")).toBeNull();
+    // Its first read: nothing was held for this conversation.
+    expect(reads()).toEqual([undefined]);
+
+    await see(HELLO);
+    await send("Private words");
+    await waitFor(() => expect(said()).toEqual(["Message sent"]));
+    expect(client.getQueryData(chatQueryKey(ID, 1))).toEqual(job);
+  });
+
+  it("nothing said in the conversation, sent or not, is written to the console", async () => {
+    const written: string[] = [];
+    const methods = ["log", "info", "debug", "warn", "error", "trace"] as const;
+    const spies = methods.map((method) =>
+      jest.spyOn(console, method).mockImplementation((...words: unknown[]) => {
+        written.push(inspect(words, { depth: 8 }));
+      }),
+    );
+    try {
+      console.log("the spy hears this");
+      const reply = supportMessage(6, { body: "Private reply" });
+      await openThread([HELLO], { next_cursor: "older" });
+      await reachTop();
+      await see(HELLO);
+      await send("Private words");
+      await waitFor(() => expect(said()).toEqual(["Message sent"]));
+      for (const failure of [
+        new NetworkError(false),
+        new ApiError(422, "message_too_long"),
+        new ApiError(429, "rate_limited"),
+        new ApiError(500, "server_error"),
+        new ApiError(409, "support_chat_closed"),
+      ]) {
+        api.send = () => Promise.reject(failure);
+        await send("Private words not sent");
+        await act(async () => jest.advanceTimersByTime(400));
+      }
+      await type("Private draft");
+      api.read = () => Promise.resolve(threadPage(CLOSED, [reply]));
+      await nextPoll();
+      expect(await screen.findByText(reply.body)).toBeTruthy();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    expect(written[0]).toContain("the spy hears this");
+    expect(written.join("\n")).not.toMatch(/Private|Hello|Payout/);
   });
 
   it("the composer's limit is this chat's own in the contract", () => {
