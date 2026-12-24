@@ -22,6 +22,7 @@ import {
   errorResponse,
   installFetchMock,
   jsonResponse,
+  ONBOARDING_MARKER_KEY,
   REFRESH_TOKEN_KEY,
   resetSecureStore,
   restoreSecureStore,
@@ -31,6 +32,7 @@ import {
   settle,
   snapshotSecureStore,
   storedRefreshToken,
+  storedRevocations,
   user,
   watchConsole,
   type FetchMock,
@@ -70,6 +72,7 @@ let consoleWatch: ReturnType<typeof watchConsole>;
 let stopTask: () => void = () => undefined;
 const setItem = secureStoreMock.setItemAsync.getMockImplementation();
 const getItem = secureStoreMock.getItemAsync.getMockImplementation();
+const deleteItem = secureStoreMock.deleteItemAsync.getMockImplementation();
 
 /**
  * Two accounts. Each login issues a new token of its account ("refresh-a1", "refresh-b2") and
@@ -210,6 +213,7 @@ afterEach(() => {
   stopTask = () => undefined;
   if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
   if (getItem) secureStoreMock.getItemAsync.mockImplementation(getItem);
+  if (deleteItem) secureStoreMock.deleteItemAsync.mockImplementation(deleteItem);
   consoleWatch.assertNoTokenLogged();
   consoleWatch.restore();
 });
@@ -425,6 +429,78 @@ describe("an account is not left on screen with nothing behind it (N2)", () => {
     expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
     expect(storedRefreshToken()).toBeNull();
     expect(server.liveSessions(user)).toBe(0);
+  });
+});
+
+describe("a refused refresh leaves one token to revoke: the one it was answered (#880)", () => {
+  /**
+   * A signed in, its refresh sent. `answered()` lets the server's answer arrive: it rotated A's
+   * token to "refresh-a1.<n>". No revoke is answered until `revokes.release()`.
+   */
+  async function refreshingA() {
+    const server = await signedInAsA();
+    const answer = server.hold(REFRESH);
+    const refreshing = refreshSession();
+    refreshing.catch(() => undefined);
+    await settle();
+    const revokes = server.hold(LOGOUT);
+    return {
+      revokes,
+      answered: async (): Promise<void> => {
+        answer.release();
+        await settle();
+      },
+      refused: async (): Promise<void> => expect(refreshing).rejects.toMatchObject(SUPERSEDED),
+    };
+  }
+
+  it("B replaced A while A's logout runs its tasks: when they are done, A's old token does not go back on the list, and the next start sends the new one once", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    const cleanup = deferred<void>();
+    stopTask = beforeSignOut(() => cleanup.promise, { timeoutMs: 3_000 });
+    const leavingA = logout();
+    await signIn(ACCOUNT_B);
+    expect(storedRevocations()).toEqual(["refresh-a1"]);
+    await answered();
+    expect(storedRevocations()).toEqual(["refresh-a1.3"]);
+
+    cleanup.resolve();
+    await leavingA;
+    await settle();
+
+    expect(storedRevocations()).toEqual(["refresh-a1.3"]);
+    const kept = snapshotSecureStore(); // the app ends here, no revoke answered
+    revokes.release();
+    await refused();
+    await settle();
+    restoreSecureStore(kept);
+    sessionStore.setState({ status: "restoring" });
+    fetchMock.mockClear();
+    await restoreSession();
+    await settle();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1.3" }]);
+  });
+
+  it("A's logout took A's token before the answer: its revoke does not put that token back on the list", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    // The logout's step after the take is slow: the answer lands before the logout's own revoke.
+    const marker = deferred<void>();
+    secureStoreMock.deleteItemAsync.mockImplementation(async (key: string) => {
+      if (key === ONBOARDING_MARKER_KEY) await marker.promise;
+      await deleteItem?.(key);
+    });
+    const leavingA = logout();
+    await settle();
+    expect(storedRevocations()).toEqual(["refresh-a1"]);
+    await answered();
+    marker.resolve();
+    await settle();
+
+    expect(storedRevocations()).toEqual(["refresh-a1.2"]);
+    revokes.release();
+    await refused();
+    await leavingA;
   });
 });
 
