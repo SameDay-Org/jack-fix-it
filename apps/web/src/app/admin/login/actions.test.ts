@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { auth, FakeCookieJar, RedirectSignal, routeFetch, TOKENS } from "@/lib/test-helpers";
+import { auth, FakeCookieJar, RedirectSignal, routeFetch, TOKENS, user } from "@/lib/test-helpers";
 
 const { jar, incoming } = vi.hoisted(() => ({
   jar: { current: null as unknown },
@@ -108,6 +108,50 @@ describe("login action", () => {
     expect(cookies.get(REFRESH_COOKIE)?.value).toBe(`${sid}.${TOKENS.refresh_token}`);
     const [, init] = fetchMock.mock.calls[0]!;
     expect(JSON.parse(String(init?.body))).toEqual({ email: EMAIL, password: PASSWORD });
+  });
+
+  it.each(["agent", "admin"] as const)(
+    "a temporary password goes straight to the change of it, whatever was asked for (#857) (%s)",
+    async (role) => {
+      const flagged = { ...auth(role), user: user(role, { password_change_required: true }) };
+      fetchMock.mockImplementation(routeFetch({ "/v1/auth/login": () => Response.json(flagged) }));
+
+      for (const next of [null, "/admin/queue?tab=urgent"]) {
+        const data = form();
+        if (next !== null) data.set("next", next);
+        expect((await submit(data)).redirectedTo, String(next)).toBe("/admin/change-password");
+      }
+      // Signed in: that page and its action go by this session.
+      expect(cookies.get(ACCESS_COOKIE)?.value).toMatch(new RegExp(`\\.${TOKENS.access_token}$`));
+    },
+  );
+
+  it("a password of one's own goes where it was asked to, else to the panel's home", async () => {
+    for (const said of [{}, { password_change_required: false }]) {
+      const answer = { ...auth("agent"), user: user("agent", said) };
+      fetchMock.mockImplementation(routeFetch({ "/v1/auth/login": () => Response.json(answer) }));
+
+      expect((await submit()).redirectedTo).toBe("/admin");
+      const data = form();
+      data.set("next", "/admin/queue?tab=urgent");
+      expect((await submit(data)).redirectedTo).toBe("/admin/queue?tab=urgent");
+    }
+  });
+
+  it("an account that is not staff is rejected, whatever its password (#857)", async () => {
+    const answer = {
+      ...auth("customer"),
+      user: user("customer", { password_change_required: true }),
+    };
+    fetchMock.mockImplementation(
+      routeFetch({
+        "/v1/auth/login": () => Response.json(answer),
+        "/v1/auth/logout": () => new Response(null, { status: 204 }),
+      }),
+    );
+
+    expect((await submit()).state).toEqual({ error: "not_staff", email: EMAIL });
+    expect(cookies.sets).toEqual([]);
   });
 
   it.each(["customer", "pro"] as const)(

@@ -20,6 +20,7 @@ const READING: Reading = {
   everyMs: EVERY,
   slowMs: SLOW,
   signInPath: "/admin/login",
+  changePath: "/admin/change-password",
   busyPath: "/admin/session/busy",
 };
 /** The busy page as a read is sent to it: with where to go back to. */
@@ -592,6 +593,17 @@ describe("the open board's reader (#778)", () => {
     await advance(SLOW - 1);
     expect(reads()).toBe(1);
     await advance(1);
+    expect(reads()).toBe(2);
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("a read sent to the change of a temporary password: the page is read again, once (#857)", async () => {
+    await open();
+    await advance(EVERY);
+    await answerWith(pageAt("/admin/change-password"));
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+    expect(shown()).toBe("v1");
+    await advance(SLOW);
     expect(reads()).toBe(2);
     expect(router.refresh).toHaveBeenCalledTimes(1);
   });

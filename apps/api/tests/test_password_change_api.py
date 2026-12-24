@@ -3,6 +3,7 @@ of an account whose password an admin typed, and POST /v1/auth/password/change. 
 account may reach meanwhile is in tests/test_password_change_gate.py."""
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -50,6 +51,9 @@ TEMPORARY: Final = "temporary phrase one 856"
 NEXT_TEMPORARY: Final = "temporary phrase two 856"
 OWN: Final = "the agent chose this 856"
 WRONG: Final = "not the password at all"
+# Valid in JSON text, with no UTF-8 form: the first half of an emoji's code. The tests of the
+# admin's two routes send a second half.
+LONE_SURROGATE: Final = chr(0xD800)
 MIN_LENGTH: Final = 12  # not the default (10): the rule is the setting's
 MAX_LENGTH: Final = 128
 PER_ACCOUNT: Final = 3  # not the default (5)
@@ -176,8 +180,9 @@ async def change(
     values = {"current_password": current, "new_password": new, **extra}
     return await client.post(
         CHANGE,
-        json={key: value for key, value in values.items() if value is not ...},
-        headers=headers,
+        # Serialized here: httpx refuses lone surrogates, a raw client does not.
+        content=json.dumps({key: value for key, value in values.items() if value is not ...}),
+        headers={**headers, "Content-Type": "application/json"},
     )
 
 
@@ -611,6 +616,11 @@ async def test_the_same_password_is_told_only_to_who_knows_it(
         (TEMPORARY, "n" * (MIN_LENGTH - 1), {"must_change_password": True}),
         (TEMPORARY, "n" * (MAX_LENGTH + 1), {"must_change_password": True}),
         ("c" * (MAX_LENGTH + 1), "n" * (MIN_LENGTH - 1), {}),
+        # So is text with no UTF-8 form, which the hasher cannot encode (#882).
+        (TEMPORARY + LONE_SURROGATE, OWN, {}),
+        (TEMPORARY, OWN + LONE_SURROGATE, {}),
+        (TEMPORARY, LONE_SURROGATE, {}),
+        (TEMPORARY, LONE_SURROGATE * (MAX_LENGTH + 1), {}),
     ],
     ids=[
         "no_new",
@@ -625,6 +635,10 @@ async def test_the_same_password_is_told_only_to_who_knows_it(
         "flag_and_short",
         "flag_and_long",
         "long_current_and_short",
+        "surrogate_in_current",
+        "surrogate",
+        "surrogate_and_short",
+        "surrogate_and_long",
     ],
 )
 async def test_an_invalid_body_changes_nothing(
@@ -707,6 +721,22 @@ async def test_the_minimum_it_tells_is_the_one_of_the_settings(
         }
     }
     assert enough.status_code == 200, enough.text
+
+
+async def test_an_emoji_in_a_new_password_is_text_like_any_other(
+    db_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    """Only half of its code is refused (#882). JSON sends the whole as two escapes, each of
+    them a surrogate."""
+    await make_account(db_session)
+    session = await signed_in(db_client)
+    chosen = f"{OWN} \N{GRINNING FACE} ñ"
+    assert "\\ud83d\\ude00" in json.dumps(chosen)
+
+    response = await change(db_client, bearer(session), new=chosen)
+
+    assert response.status_code == 200, response.text
+    await signed_in(db_client, password=chosen)
 
 
 async def test_registration_keeps_the_body_it_had(db_client: httpx.AsyncClient) -> None:

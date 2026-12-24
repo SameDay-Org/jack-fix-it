@@ -3,6 +3,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, BackgroundTasks, Depends, Response, status
 
 from app.errors import ErrorResponse
+from app.middleware import NoStoreRoute
 from app.modules.auth.dependencies import (
     AuthenticatedUser,
     CurrentUser,
@@ -38,7 +39,8 @@ from app.modules.auth.schemas import (
 from app.modules.auth.service import AuthService
 from app.modules.users.schemas import UserOut
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+# No HTTP cache keeps an answer of these routes: tokens, or the caller's own account (#882).
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=NoStoreRoute)
 
 
 def _error(description: str) -> dict[str, Any]:
