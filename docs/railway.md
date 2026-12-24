@@ -196,10 +196,11 @@ What to know when it runs:
   Nothing is ever sent back.
 - **Caps** (optional variables, with their defaults): answers stored per ticket per rolling day,
   `SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY` (20), and for all tickets per rolling hour,
-  `SUPPORT_INBOUND_HOURLY_CAP` (60). Mails read from Resend, stored or not,
-  `SUPPORT_INBOUND_FETCH_MAX_PER_TICKET_PER_DAY` (40) and `SUPPORT_INBOUND_FETCH_HOURLY_CAP` (120),
-  never below the first two. Over the hour's reads nothing is dropped: Resend gets a 503 and
-  delivers again (below). The other `SUPPORT_INBOUND_*` limits are in `apps/api/.env.example`.
+  `SUPPORT_INBOUND_HOURLY_CAP` (60). Read from Resend, stored or not: mails per ticket per rolling
+  day, `SUPPORT_INBOUND_FETCH_MAX_PER_TICKET_PER_DAY` (40; one that Resend delivers again counts
+  once), and reads for all tickets per hour, `SUPPORT_INBOUND_FETCH_HOURLY_CAP` (120), never below
+  the first two. Over the hour's reads nothing is dropped: Resend gets a 503 and delivers again
+  (below). The other `SUPPORT_INBOUND_*` limits are in `apps/api/.env.example`.
 - **An answer over the hourly cap** (`support_inbound_over_cap`, reason `global_cap`, ERROR) may be
   of a person who did nothing wrong. Resend was told 200 and does not send it again by itself: an
   hour later, replay that event from the webhook's page in Resend, and it is stored.

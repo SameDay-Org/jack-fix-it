@@ -17,6 +17,8 @@ from typing import Any, Final
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from redis.asyncio import Redis
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +40,7 @@ from app.modules.support.repository import (
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import ERASED_TEXT
+from app.rate_limit import RedisRateLimiter, get_rate_limiter
 from tests.conftest import (
     TEST_WEB_SERVICE_SETTINGS,
     Committed,
@@ -47,6 +50,7 @@ from tests.conftest import (
 )
 from tests.job_world import Party
 from tests.test_account_deletion import World, delete_account, world
+from tests.test_rate_limit import key_prefix, redis_client
 from tests.test_support_inbound_api import (
     ANSWER,
     EMAIL_FROM,
@@ -54,6 +58,7 @@ from tests.test_support_inbound_api import (
     REPLY_TO,
     SECRET,
     FakeReader,
+    content,
     deliver,
     event,
     limiter,
@@ -80,13 +85,24 @@ from tests.test_support_reply_lock_order import (
 )
 
 # Fixtures, used by name.
-__all__ = ["committed_world", "erasable", "limiter", "other_staff", "reader", "sender", "world"]
+__all__ = [
+    "committed_world",
+    "erasable",
+    "key_prefix",
+    "limiter",
+    "other_staff",
+    "reader",
+    "redis_client",
+    "sender",
+    "world",
+]
 
 COPIES: Final = 8
 PER_TICKET: Final = 3
 # Fewer than the connections the test's pool opens at first (5): the deliveries that count
 # together, were nothing to hold them, are then more than the cap.
 HOURLY: Final = 4
+READS_PER_TICKET: Final = 3  # in the tests of the read budget, which ask for `few_reads`
 
 
 @pytest.fixture
@@ -102,6 +118,7 @@ def settings() -> Settings:
         support_reply_daily_limit_per_staff=50,
         support_reply_daily_cap=100,
         account_deletion_settle_seconds=0,
+        rate_limit_timeout_seconds=10,  # a loaded machine is no outage of Redis
         support_inbound_enabled=True,
         support_inbound_webhook_secret=SECRET,
         support_inbound_api_key="re_test_inbound_key_not_real",
@@ -147,6 +164,23 @@ def counted_in_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(SupportInboundRepository, "count_for_ticket_since", of_ticket)
     monkeypatch.setattr(SupportInboundRepository, "count_all_since", of_all)
+
+
+@pytest.fixture(params=["redis", "in_memory"])
+def few_reads(
+    request: pytest.FixtureRequest,
+    app: FastAPI,
+    settings: Settings,
+    limiter: object,
+    redis_client: Redis,
+    key_prefix: str,
+) -> None:
+    """A ticket has READS_PER_TICKET reads, counted by the real Redis too: there, calls at once
+    really are."""
+    settings.support_inbound_fetch_max_per_ticket_per_day = READS_PER_TICKET
+    if request.param == "redis":
+        real = RedisRateLimiter(redis_client, prefix=key_prefix, clock=lambda: 1_000.0)
+        app.dependency_overrides[get_rate_limiter] = lambda: real
 
 
 async def _count(session: AsyncSession, ticket_id: uuid.UUID | None) -> int:
@@ -333,6 +367,94 @@ async def test_concurrent_events_that_name_one_email_for_many_tickets_store_it_o
     assert sorted(stored) == [0] * (len(tickets) - 1) + [1]
     assert len(audited) == 1
     assert audited[0][1] == tickets[stored.index(1)]
+
+
+# --- The ticket's reads under concurrency -----------------------------------------------------
+
+
+@pytest.mark.usefixtures("few_reads")
+@pytest.mark.parametrize("copies", [2, COPIES])
+async def test_copies_at_once_of_a_mail_its_ticket_has_no_read_for_are_all_dropped(
+    committed: Committed,
+    visitor: tuple[Party, uuid.UUID],
+    reader: FakeReader,
+    audited: Audited,
+    copies: int,
+) -> None:
+    """Whichever comes first is refused, and none of the others may take that for "let in"."""
+    _, ticket_id = visitor
+    address = await address_of_ticket(committed, ticket_id)
+    reader.answer = content(headers={"auto-submitted": "auto-replied"})
+    for _ in range(READS_PER_TICKET):
+        assert (await deliver(committed.client, event(address))).status_code == 200
+    assert len(reader.asked) == READS_PER_TICKET
+    reader.answer = content()
+    payload = event(address)
+
+    answers = await answers_of(
+        *[asyncio.create_task(deliver(committed.client, payload)) for _ in range(copies)]
+    )
+
+    assert [(a.status_code, a.json()) for a in answers] == [(200, RECEIVED)] * copies
+    assert len(reader.asked) == READS_PER_TICKET
+    assert await answers_on(committed, ticket_id) == []
+    assert audited == []
+
+
+@pytest.mark.usefixtures("few_reads")
+async def test_copies_at_once_share_the_last_read_of_their_ticket(
+    committed: Committed,
+    visitor: tuple[Party, uuid.UUID],
+    reader: FakeReader,
+    audited: Audited,
+) -> None:
+    """One place is left, and all the copies are of the mail that takes it: none is refused, one
+    is stored, and there is none left for another mail."""
+    _, ticket_id = visitor
+    address = await address_of_ticket(committed, ticket_id)
+    reader.answer = content(headers={"auto-submitted": "auto-replied"})
+    for _ in range(READS_PER_TICKET - 1):
+        assert (await deliver(committed.client, event(address))).status_code == 200
+    reader.answer = content()
+    payload = event(address)
+    together(reader, COPIES)
+
+    answers = await answers_of(
+        *[asyncio.create_task(deliver(committed.client, payload)) for _ in range(COPIES)]
+    )
+
+    assert [a.status_code for a in answers] == [200] * COPIES
+    assert reader.asked.count(payload["data"]["email_id"]) == COPIES
+    [message] = await answers_on(committed, ticket_id)
+    assert message.provider_email_id == payload["data"]["email_id"]
+    reader.on_read = None
+    another = event(address)
+    assert (await deliver(committed.client, another)).status_code == 200
+    assert another["data"]["email_id"] not in reader.asked
+    assert len(audited) == 1
+
+
+@pytest.mark.usefixtures("few_reads")
+async def test_mails_and_their_copies_at_once_never_pass_their_tickets_reads(
+    committed: Committed,
+    visitor: tuple[Party, uuid.UUID],
+    reader: FakeReader,
+    audited: Audited,
+) -> None:
+    _, ticket_id = visitor
+    address = await address_of_ticket(committed, ticket_id)
+    mails = [event(address) for _ in range(COPIES)]
+
+    answers = await answers_of(
+        *[asyncio.create_task(deliver(committed.client, mail)) for mail in mails * 3]
+    )
+
+    assert [a.status_code for a in answers] == [200] * COPIES * 3
+    assert len(set(reader.asked)) == READS_PER_TICKET
+    # Each mail that was let in is stored, once; the copies of the others brought none of them in.
+    kept = [message.provider_email_id for message in await answers_on(committed, ticket_id)]
+    assert sorted(kept) == sorted(set(reader.asked))
+    assert len(audited) == READS_PER_TICKET
 
 
 # --- One transaction --------------------------------------------------------------------------

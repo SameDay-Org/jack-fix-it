@@ -944,10 +944,11 @@ class Settings(BaseSettings):
     # exact, counted from the audit log. Past either the mail is acknowledged and not stored.
     support_inbound_max_per_ticket_per_day: int = Field(default=20, gt=0)
     support_inbound_hourly_cap: int = Field(default=60, gt=0)
-    # The most mails whose content is READ from the provider, per ticket per day and for all per
-    # hour (fixed windows): an automatic reply or an empty mail is only known once read and is
-    # never stored, so the caps above never see it, and every read spends the provider's rate
-    # limit, which sending shares. Never below the caps above (checked at startup).
+    # The most mails whose content is READ from the provider, per ticket per rolling day (one that
+    # is delivered again counts once), and the most reads for all per hour (a fixed window): an
+    # automatic reply or an empty mail is only known once read and is never stored, so the caps
+    # above never see it, and every read spends the provider's rate limit, which sending shares.
+    # Never below the caps above (checked at startup).
     support_inbound_fetch_max_per_ticket_per_day: int = Field(default=40, gt=0)
     support_inbound_fetch_hourly_cap: int = Field(default=120, gt=0)
     # Operations queue (#81). Minutes the BDC has to make the first contact with a new request:

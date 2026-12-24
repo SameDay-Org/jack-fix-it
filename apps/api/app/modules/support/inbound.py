@@ -13,8 +13,8 @@ receives the person's answer and tells the api with a signed `email.received` we
   2. what the event alone decides, with no call to the provider: a delivery-system sender, our
      own address as sender, no token or more than one, a token no ticket has, a ticket whose
      writer deleted their account, an email already stored, a ticket whose day is full;
-  3. the read budget (Redis): the provider's API is asked for at most so many mails of a ticket,
-     and at most so many times for all, whatever the mails turn out to be;
+  3. the read budget (Redis): the provider's API is asked for at most so many mails of a ticket a
+     day, and at most so many times an hour for all, whatever the mails turn out to be;
   4. the content, read from the provider with NO transaction and NO lock held;
   5. what only the content decides: an automatic mail, one with no text and no file. A mail with
      files where no text of the person's was found (a photo sent alone, above the quote of our
@@ -90,14 +90,18 @@ from app.modules.support.repository import (
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import UserStatus
-from app.rate_limit import RateLimiter, RateLimitUnavailableError, hit_closed
+from app.rate_limit import (
+    AdmittingRateLimiter,
+    RateLimitUnavailableError,
+    admit_closed,
+    hit_closed,
+)
 from app.svix_signature import InvalidSignatureError, signing_key, verify_signature
 
 logger = logging.getLogger(__name__)
 
 TICKET_WINDOW: Final = timedelta(days=1)
 GLOBAL_WINDOW: Final = timedelta(hours=1)
-FETCH_MAIL_SCOPE: Final = "support-inbound-read-mail"
 FETCH_TICKET_SCOPE: Final = "support-inbound-read-ticket"
 FETCH_GLOBAL_SCOPE: Final = "support-inbound-read"
 # The senders that are a delivery system, never a person answering (RFC 3834, RFC 2142).
@@ -204,7 +208,7 @@ class SupportInboundService:
         session: AsyncSession,
         config: InboundConfig,
         reader: ReceivedEmailReader,
-        limiter: RateLimiter,
+        limiter: AdmittingRateLimiter,
         *,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -333,40 +337,47 @@ class SupportInboundService:
         return _Matched(ticket_id=ticket.id, token=token, sender=sender)
 
     async def _take_read(self, event: ReceivedEvent, ticket_id: uuid.UUID) -> bool:
-        """Takes one read of the provider from the ticket's budget, then from everyone's: the
-        ticket's first, so a new mail of a ticket over its own never spends the others'. False
-        when the ticket's is spent. InboundUnavailableError (the provider delivers again, for
-        hours) when everyone's is: other mails may have spent it, or an outage of the provider's
-        own, whose failed reads count too. A mail counts ONCE against its ticket: delivered again
-        after a 503, it would otherwise spend the ticket's day before it could be read; against
-        everyone's it counts each time. Fails CLOSED: InboundUnavailableError too when a count
-        cannot be taken."""
+        """Takes one read of the provider from the ticket's budget, then from everyone's.
+
+        The ticket's is a number of MAILS in a rolling day, not of deliveries: a mail is let in or
+        refused in one step, and one let in keeps its place while the provider brings it again (it
+        goes on for about 28 hours after a 503, never 24 without a delivery). It would otherwise
+        spend its ticket's day before it could be read. A refused one, False, leaves no trace: its
+        copies, later or at the same time, are refused as it was for as long as the ticket is full,
+        and none touches everyone's budget.
+
+        Everyone's counts every read. When it is spent, InboundUnavailableError (the provider
+        delivers again): other mails may have spent it, or an outage of the provider's own, whose
+        failed reads count too. Fails CLOSED: InboundUnavailableError too when Redis cannot tell."""
         config = self._config
-        first = await self._hit(FETCH_MAIL_SCOPE, event.email_id, 1, TICKET_WINDOW)
-        if first and not await self._hit(
-            FETCH_TICKET_SCOPE, str(ticket_id), config.fetch_max_per_ticket_per_day, TICKET_WINDOW
-        ):
-            return False
-        if not await self._hit(FETCH_GLOBAL_SCOPE, "all", config.fetch_hourly_cap, GLOBAL_WINDOW):
+        try:
+            let_in = await admit_closed(
+                self._limiter,
+                FETCH_TICKET_SCOPE,
+                str(ticket_id),
+                event.email_id,
+                limit=config.fetch_max_per_ticket_per_day,
+                window_seconds=int(TICKET_WINDOW.total_seconds()),
+                timeout_seconds=config.rate_limit_timeout_seconds,
+            )
+            if not let_in:
+                return False
+            everyones = await hit_closed(
+                self._limiter,
+                FETCH_GLOBAL_SCOPE,
+                "all",
+                limit=config.fetch_hourly_cap,
+                window_seconds=int(GLOBAL_WINDOW.total_seconds()),
+                timeout_seconds=config.rate_limit_timeout_seconds,
+            )
+        except RateLimitUnavailableError:
+            raise InboundUnavailableError from None
+        if not everyones.allowed:
             logger.warning(
                 "support_inbound_reads_spent", extra={"provider_email_id": event.email_id}
             )
             raise InboundUnavailableError
         return True
-
-    async def _hit(self, scope: str, identifier: str, limit: int, window: timedelta) -> bool:
-        try:
-            result = await hit_closed(
-                self._limiter,
-                scope,
-                identifier,
-                limit=limit,
-                window_seconds=int(window.total_seconds()),
-                timeout_seconds=self._config.rate_limit_timeout_seconds,
-            )
-        except RateLimitUnavailableError:
-            raise InboundUnavailableError from None
-        return result.allowed
 
     async def _store(self, matched: _Matched, message: NewInboundMessage) -> Dropped | None:
         """The write, in one transaction; every refusal rolls it back and stores nothing."""

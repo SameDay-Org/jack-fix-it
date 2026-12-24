@@ -12,7 +12,13 @@ from app.modules.support.inbound import InboundConfig, SignatureHeaders, Support
 from app.modules.webhooks.schemas import WebhookReceived
 from app.modules.webhooks.service import StripeWebhookService, WebhookConfig
 from app.queue import JobQueue, get_job_queue
-from app.rate_limit import RateLimiter, client_ip, enforce_limit, get_rate_limiter
+from app.rate_limit import (
+    AdmittingRateLimiter,
+    RateLimiter,
+    client_ip,
+    enforce_limit,
+    get_rate_limiter,
+)
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -132,7 +138,7 @@ def get_support_inbound_service(
     session: Annotated[AsyncSession, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     reader: Annotated[ReceivedEmailReader, Depends(get_received_email_reader)],
-    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    limiter: Annotated[AdmittingRateLimiter, Depends(get_rate_limiter)],
 ) -> SupportInboundService:
     return SupportInboundService(session, InboundConfig.from_settings(settings), reader, limiter)
 

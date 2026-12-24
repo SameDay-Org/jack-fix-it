@@ -42,7 +42,7 @@ from app.modules.support.models import (
 )
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
-from app.rate_limit import get_rate_limiter
+from app.rate_limit import RateLimitResult, get_rate_limiter
 from app.svix_signature import sign, signing_key
 from tests.conftest import TEST_WEB_SERVICE_SETTINGS, InMemoryRateLimiter, make_settings
 from tests.job_world import JobWorld
@@ -77,6 +77,7 @@ HOURLY: Final = 5
 READS_PER_TICKET: Final = 4
 READS_HOURLY: Final = 8
 WEBHOOK_RATE: Final = 40
+DAY: Final = 86_400.0
 MAX_BODY: Final = 8_192
 PERSON: Final = "Person.zq878@Example.com"
 SUBJECT: Final = "Re: Your account zq878-subject-sentinel"
@@ -165,10 +166,13 @@ def clock_at(seconds: float) -> Callable[[], float]:
     return lambda: seconds
 
 
+STARTED: Final = 1_000.0  # the limiter's time until a test moves it
+
+
 @pytest.fixture(autouse=True)
 def limiter(app: FastAPI) -> InMemoryRateLimiter:
     """One window for the whole test: a count never starts again before the test moves the clock."""
-    fixed = InMemoryRateLimiter(clock=clock_at(1_000.0))
+    fixed = InMemoryRateLimiter(clock=clock_at(STARTED))
     app.dependency_overrides[get_rate_limiter] = lambda: fixed
     return fixed
 
@@ -1487,7 +1491,7 @@ async def test_mails_that_are_never_stored_cannot_spend_more_reads_than_the_tick
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Automatic mails are known only once read, and are not stored: they would cost a call to
-    the provider each, for ever. The ticket's read budget ends that, for the day."""
+    the provider each, for ever. The ticket's read budget ends that, for a day."""
     ticket_id, address = thread
     other = await visitor_ticket(db_session)
     other_address = await answered(db_client, world, sender, other.id)
@@ -1500,19 +1504,64 @@ async def test_mails_that_are_never_stored_cannot_spend_more_reads_than_the_tick
 
     assert "support_inbound_over_cap" in logged(caplog)
     assert len(reader.asked) == READS_PER_TICKET
-    # Even a person's real answer waits for tomorrow on this ticket; another ticket's is read,
+    # Even a person's real answer waits a day on this ticket; another ticket's is read,
     # however many mails of this one come: they take nothing from everyone's reads.
     reader.answer = content()
     for _ in range(READS_HOURLY):
         await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
     assert (await deliver(db_client, event(other_address))).status_code == 200
     assert len(reader.asked) == READS_PER_TICKET + 1
-    limiter.clock = clock_at(86_399.0)
+    limiter.clock = clock_at(STARTED + DAY - 1)
     await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
     assert await inbound_of(db_session, ticket_id) == []
-    limiter.clock = clock_at(86_400.0)
+    limiter.clock = clock_at(STARTED + DAY)
     assert (await deliver(db_client, event(address))).status_code == 200
     assert len(await inbound_of(db_session, ticket_id)) == 1
+
+
+async def test_every_copy_of_a_mail_its_ticket_has_no_read_for_is_dropped_unread(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+    reader: FakeReader,
+    limiter: InMemoryRateLimiter,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The provider may deliver one event more than once. A copy is refused as the first was: were
+    the first remembered as seen, the next would pass for a mail that was let in before, and be
+    read and stored over the ticket's budget."""
+    ticket_id, address = thread
+    other = await visitor_ticket(db_session)
+    other_address = await answered(db_client, world, sender, other.id)
+    automatic = content(headers={"auto-submitted": "auto-replied"})
+    reader.answer = automatic
+    for _ in range(READS_PER_TICKET):
+        await expect_dropped(db_client, caplog, event(address), Dropped.AUTOMATIC_MAIL)
+    reader.answer = content()
+    late = event(address)
+
+    for _ in range(READS_HOURLY):
+        await expect_dropped(db_client, caplog, late, Dropped.TICKET_READS)
+
+    assert late["data"]["email_id"] not in reader.asked
+    assert await inbound_of(db_session, ticket_id) == []
+    # No copy took one of everyone's reads: those left are all there for another ticket.
+    reader.answer = automatic
+    for _ in range(READS_HOURLY - READS_PER_TICKET):
+        await expect_dropped(db_client, caplog, event(other_address), Dropped.AUTOMATIC_MAIL)
+    assert len(reader.asked) == READS_HOURLY
+    # Refused as long as the ticket is full: a day from the first of its reads (all at one instant
+    # here), and not until midnight.
+    reader.answer = content()
+    limiter.clock = clock_at(STARTED + DAY - 1)
+    await expect_dropped(db_client, caplog, late, Dropped.TICKET_READS)
+    # Replayed by hand once there is room, the same event is read and stored.
+    limiter.clock = clock_at(STARTED + DAY)
+    assert (await deliver(db_client, late)).status_code == 200
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.provider_email_id == late["data"]["email_id"]
 
 
 async def test_a_mail_delivered_again_after_an_outage_counts_once_against_its_ticket(
@@ -1543,6 +1592,51 @@ async def test_a_mail_delivered_again_after_an_outage_counts_once_against_its_ti
     }
 
 
+async def test_a_mail_that_was_let_in_keeps_its_place_as_long_as_the_provider_brings_it_again(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    limiter: InMemoryRateLimiter,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The provider cannot give one mail for more than a day, over all the times it delivers it
+    again (https://resend.com/docs/webhooks/retries-and-replays), and other mails take every place
+    of the ticket that is free meanwhile. The mail was let in: once it can be read, it is stored."""
+    ticket_id, address = thread
+    waiting = event(address)
+    waiting_id = waiting["data"]["email_id"]
+    now = DAY - 60.0  # and midnight, where a day's count would start again, is a minute away
+
+    async def the_ticket_fills_up() -> int:
+        """Mails that are read and never stored, until the ticket takes no more."""
+        for taken in range(READS_PER_TICKET + 1):
+            asked = len(reader.asked)
+            assert (await deliver(db_client, event(address))).status_code == 200
+            if len(reader.asked) == asked:
+                return taken
+        raise AssertionError("the ticket has no limit")
+
+    taken = []
+    for wait in (0, 5, 5 * 60, 30 * 60, 2 * 3_600, 5 * 3_600, 10 * 3_600, 10 * 3_600):
+        now += wait
+        limiter.clock = clock_at(now)
+        reader.error = ReceivedEmailUnavailableError()
+        assert (await deliver(db_client, waiting)).status_code == 503
+        reader.error, reader.answer = None, content(headers={"precedence": "bulk"})
+        taken.append(await the_ticket_fills_up())
+    # The other three places were taken at once, and again when their day was over.
+    assert taken == [READS_PER_TICKET - 1, 0, 0, 0, 0, 0, 0, READS_PER_TICKET - 1]
+    assert reader.asked.count(waiting_id) == 8
+    reader.answer = content()
+    await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
+
+    assert (await deliver(db_client, waiting)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.provider_email_id == waiting_id
+
+
 @pytest.mark.parametrize("spent_by", ["automatic_mails", "an_outage_of_the_provider"])
 async def test_when_everyones_reads_are_spent_a_mail_is_503_and_a_later_delivery_stores_it(
     db_client: httpx.AsyncClient,
@@ -1556,7 +1650,8 @@ async def test_when_everyones_reads_are_spent_a_mail_is_503_and_a_later_delivery
     spent_by: str,
 ) -> None:
     """The provider is read at most READS_HOURLY times an hour, and who spent the hour is not
-    who comes next: that answer is not dropped, the provider brings it again."""
+    who comes next: that answer is not dropped, the provider brings it again. Its ticket let it
+    in already, and other mails cannot take its place meanwhile."""
     ticket_id, address = thread
     outage = spent_by == "an_outage_of_the_provider"
     reader.answer = content(headers={"precedence": "bulk"})
@@ -1581,39 +1676,68 @@ async def test_when_everyones_reads_are_spent_a_mail_is_503_and_a_later_delivery
     assert record.__dict__["provider_email_id"] == waiting["data"]["email_id"]
     await nothing_was_stored(db_session, ticket_id)
 
-    # The same event, delivered again: within the hour, and in the next one.
+    # The same event, delivered again: within the hour, and in the next one, after other mails
+    # took all the room its ticket had left.
     limiter.clock = clock_at(3_599.0)
     assert (await deliver(db_client, waiting)).status_code == 503
     limiter.clock = clock_at(3_600.0)
+    reader.answer = content(headers={"precedence": "bulk"})
+    for _ in range(READS_PER_TICKET - 1):
+        await expect_dropped(db_client, caplog, event(address), Dropped.AUTOMATIC_MAIL)
+    await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
+    reader.answer = content()
     assert (await deliver(db_client, waiting)).status_code == 200
     [message] = await inbound_of(db_session, ticket_id)
     assert message.provider_email_id == waiting["data"]["email_id"]
 
 
+@pytest.mark.parametrize("uncounted", ["the_tickets", "everyones"])
 async def test_a_read_budget_that_cannot_be_counted_is_503_and_reads_nothing(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     app: FastAPI,
     reader: FakeReader,
     thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    uncounted: str,
 ) -> None:
-    """Redis down: the budget fails closed (no call to the provider that was not counted), and
-    the provider delivers again later. The per-caller limit before it fails open, as everywhere:
-    the signature is the credential."""
+    """Redis down, before the ticket's budget or between the two: the budget fails closed (no call
+    to the provider that was not counted), and the provider delivers again later. The per-caller
+    limit before it fails open, as everywhere: the signature is the credential."""
     ticket_id, address = thread
 
-    class Down:
-        async def hit(self, *args: object, **kwargs: object) -> Any:
-            raise ConnectionError("redis is down")
+    class Failing(InMemoryRateLimiter):
+        down = True
 
-    app.dependency_overrides[get_rate_limiter] = Down
+        async def admit(self, *args: Any, **kwargs: Any) -> bool:
+            if self.down and uncounted == "the_tickets":
+                raise ConnectionError("redis is down")
+            return await super().admit(*args, **kwargs)
 
-    response = await deliver(db_client, event(address))
+        async def hit(self, *args: Any, **kwargs: Any) -> RateLimitResult:
+            if self.down:
+                raise ConnectionError("redis is down")
+            return await super().hit(*args, **kwargs)
 
-    assert response.status_code == 503, response.text
-    assert response.json()["error"]["code"] == "inbound_unavailable"
+    failing = Failing(clock=clock_at(STARTED))
+    app.dependency_overrides[get_rate_limiter] = lambda: failing
+    waiting = event(address)
+
+    for _ in range(READS_PER_TICKET + 1):
+        response = await deliver(db_client, waiting)
+        assert response.status_code == 503, response.text
+        assert response.json()["error"]["code"] == "inbound_unavailable"
     assert reader.asked == []
     await nothing_was_stored(db_session, ticket_id)
+
+    # Redis is back. Whatever was counted of it, the mail is one of its ticket's, no more, no less.
+    failing.down = False
+    assert (await deliver(db_client, waiting)).status_code == 200
+    assert len(await inbound_of(db_session, ticket_id)) == 1
+    reader.answer = content(headers={"precedence": "bulk"})
+    for _ in range(READS_PER_TICKET - 1):
+        await expect_dropped(db_client, caplog, event(address), Dropped.AUTOMATIC_MAIL)
+    await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
 
 
 # --- 7. The token in the Reply-To ------------------------------------------------------------

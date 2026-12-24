@@ -783,6 +783,10 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   nothing, and logs a reason and the provider's email id. Only what a later delivery can fix is a
   503 (the provider down, everyone's reads of the hour spent). Never send anything back to the
   sender.
+- **A ticket's reads are counted in mails, not in deliveries.** `RateLimiter.admit` lets a mail in
+  or refuses it in one step: one let in keeps its place while Resend delivers it again, and every
+  copy of one refused is refused. Never two counters, one per mail and one per ticket: between them
+  a copy passes for a mail that was let in.
 - **Not in `webhook_events`**, unlike Stripe's: an event names the person and holds the ticket's
   token, and most of them are mails that nothing is kept of. The unique `provider_email_id` makes
   a mail stored once.
