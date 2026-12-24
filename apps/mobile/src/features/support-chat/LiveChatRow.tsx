@@ -7,9 +7,7 @@ import { useRefetchOnReturn } from "@/features/quotes/useRequestQuotes";
 
 import { unreadTotal, useRefreshSupportChats, useSupportChats } from "./api";
 import { unreadText } from "./format";
-
-/** The conversations screen (`src/app/(app)/support/chats`). */
-export const SUPPORT_CHATS_HREF = "/support/chats";
+import { SUPPORT_CHATS_HREF } from "./links";
 
 /**
  * The Account menu's Live chat row, a pro's only (#740): it opens the conversations with the
