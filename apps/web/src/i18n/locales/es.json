@@ -532,6 +532,36 @@
       "body": "Sigues con la sesión iniciada; vuelve a intentarlo en un momento.",
       "retry": "Intentar de nuevo"
     },
+    "changePassword": {
+      "title": "Elige tu propia contraseña",
+      "lead": "Ingresaste con una contraseña temporal. Elige la tuya para continuar.",
+      "account": "Sesión iniciada como {{email}}",
+      "fields": {
+        "current": "Contraseña actual",
+        "new": "Nueva contraseña",
+        "repeat": "Repite la nueva contraseña"
+      },
+      "show": {
+        "current": "Mostrar la contraseña actual",
+        "new": "Mostrar la nueva contraseña",
+        "repeat": "Mostrar la contraseña repetida"
+      },
+      "submit": "Guardar y continuar",
+      "submitting": "Guardando…",
+      "errors": {
+        "current_missing": "Escribe la contraseña actual.",
+        "new_missing": "Escribe una contraseña nueva.",
+        "mismatch": "Las dos contraseñas nuevas no coinciden.",
+        "wrong_or_expired": "La contraseña actual es incorrecta o venció. Si venció, pide una nueva a un administrador.",
+        "same": "Elige una contraseña distinta de la actual.",
+        "too_short": "Usa al menos {{min}} caracteres.",
+        "too_long": "Usa hasta {{max}} caracteres.",
+        "not_accepted": "Una de estas contraseñas es demasiado corta o demasiado larga. Revísalas y vuelve a intentarlo.",
+        "rate_limited_in": "Demasiados intentos. Vuelve a intentarlo en {{minutes}}\u00a0min.",
+        "rate_limited": "Demasiados intentos. Vuelve a intentarlo más tarde.",
+        "unavailable": "No pudimos guardar tu contraseña. Vuelve a intentarlo en un momento."
+      }
+    },
     "nav": {
       "label": "Panel",
       "home": "Inicio",

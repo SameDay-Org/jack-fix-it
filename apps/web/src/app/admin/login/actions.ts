@@ -6,7 +6,9 @@ import { ApiError, apiPost } from "@/lib/api";
 import { RETURN_PARAM, safeReturnPath } from "@/lib/return-path";
 import {
   type AuthResponse,
+  CHANGE_PATH,
   isStaff,
+  mustChangePassword,
   PANEL_PATH,
   revoke,
   startSession,
@@ -34,9 +36,10 @@ function errorOf(failure: unknown): LoginError {
  * (its refresh token revoked) and gets no cookie. Never logs the email, the password or a
  * token. Next.js checks that a server action's Origin matches the host, so another site
  * cannot post this form. A signed-in staff member goes to the page they asked for (`next`,
- * validated here: only a panel path, else the panel's home; #464). The call carries the web
- * service's key and the visitor's address, so the API's per-address limit counts this visitor,
- * not every visitor of the panel together (#530).
+ * validated here: only a panel path, else the panel's home; #464); one whose password is the
+ * temporary one an admin typed goes to the change of it, whatever they asked for (#857). The call
+ * carries the web service's key and the visitor's address, so the API's per-address limit counts
+ * this visitor, not every visitor of the panel together (#530).
  */
 export async function login(_previous: LoginState, form: FormData): Promise<LoginState> {
   const email = String(form.get("email") ?? "").trim();
@@ -54,5 +57,6 @@ export async function login(_previous: LoginState, form: FormData): Promise<Logi
     return { error: "not_staff", email };
   }
   await startSession(tokens);
+  if (mustChangePassword(tokens.user)) redirect(CHANGE_PATH);
   redirect(safeReturnPath(form.get(RETURN_PARAM)) ?? PANEL_PATH);
 }

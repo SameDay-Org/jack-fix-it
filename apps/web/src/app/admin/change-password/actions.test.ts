@@ -1,0 +1,299 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  auth,
+  bound,
+  FakeCookieJar,
+  MARKER,
+  RedirectSignal,
+  routeFetch,
+  SID,
+  TOKENS,
+  user,
+} from "@/lib/test-helpers";
+
+const { jar, incoming } = vi.hoisted(() => ({
+  jar: { current: null as unknown },
+  incoming: { current: new Headers() },
+}));
+
+vi.mock("next/headers", () => ({
+  cookies: async () => jar.current,
+  headers: async () => incoming.current,
+}));
+vi.mock("next/navigation", async () => {
+  const { RedirectSignal: Signal } = await import("@/lib/test-helpers");
+  return {
+    redirect: (url: string) => {
+      throw new Signal(url);
+    },
+    // As Next's own: an error the framework threw to leave (here, the redirect) goes on its way.
+    unstable_rethrow: (error: unknown) => {
+      if (error instanceof Signal) throw error;
+    },
+  };
+});
+
+import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
+
+import { changePassword } from "./actions";
+import { type ChangeState, NOTHING_SAID, type PasswordField } from "./change";
+
+const CHANGE = "/v1/auth/password/change";
+/** What was typed: spaces and signs included, since a password is sent exactly as it is. */
+const CURRENT = " temporary probe-4821 ";
+const CHOSEN = "chosen+probe&7730 ñ ";
+const TYPED = [CURRENT, CHOSEN, CURRENT.trim(), CHOSEN.trim()];
+const SIGNED_IN = {
+  [SESSION_COOKIE]: MARKER,
+  [ACCESS_COOKIE]: bound("at-1"),
+  [REFRESH_COOKIE]: bound("rt-1"),
+};
+const fetchMock = vi.fn<typeof fetch>();
+let cookies: FakeCookieJar;
+
+beforeEach(() => {
+  cookies = new FakeCookieJar();
+  jar.current = cookies;
+  cookies.reset(SIGNED_IN);
+  incoming.current = new Headers();
+  vi.stubEnv("API_INTERNAL_URL", "http://api.test.invalid:8000");
+  vi.stubEnv("API_TIMEOUT_MS", "1000");
+  vi.stubEnv("REFRESH_TOKEN_TTL_SECONDS", "2592000");
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  fetchMock.mockReset();
+});
+
+const flagged = () => Response.json(user("agent", { password_change_required: true }));
+const refused =
+  (status: number, error: Record<string, unknown>, headers?: Record<string, string>) => () =>
+    Response.json({ error: { message: "the API's own words", ...error } }, { status, headers });
+
+/** The API: who is signed in, and what it answers to the change. */
+function api(
+  change: () => Response | Promise<Response> = () => Response.json(auth("agent")),
+  me: () => Response | Promise<Response> = flagged,
+): void {
+  fetchMock.mockImplementation(
+    routeFetch({
+      "/v1/auth/me": me,
+      [CHANGE]: change,
+      "/v1/auth/logout": () => new Response(null, { status: 204 }),
+    }),
+  );
+}
+
+function form(typed: Partial<Record<PasswordField, string>> = {}): FormData {
+  const data = new FormData();
+  const all = { current_password: CURRENT, new_password: CHOSEN, repeat_password: CHOSEN };
+  for (const [name, value] of Object.entries({ ...all, ...typed })) data.set(name, value);
+  return data;
+}
+
+async function submit(data: FormData = form()) {
+  try {
+    return { state: await changePassword(NOTHING_SAID, data), redirectedTo: null };
+  } catch (signal) {
+    if (signal instanceof RedirectSignal) return { state: null, redirectedTo: signal.url };
+    throw signal;
+  }
+}
+
+function calledPaths(): string[] {
+  return fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname);
+}
+
+describe("the change of a temporary password (#857)", () => {
+  it("sends the two passwords exactly as typed, with this session, and nothing else", async () => {
+    vi.stubEnv("WEB_SERVICE_KEY", "web-service-key-for-tests-0123456789abcdef");
+    vi.stubEnv("CLIENT_IP_HEADER", "x-forwarded-for");
+    incoming.current = new Headers({ "x-forwarded-for": "6.6.6.6, 203.0.113.9" });
+    api();
+
+    await submit();
+
+    expect(calledPaths()).toEqual(["/v1/auth/me", CHANGE]);
+    const [url, init] = fetchMock.mock.calls[1]!;
+    expect(new URL(String(url)).search).toBe("");
+    expect(init?.method).toBe("POST");
+    expect(init?.cache).toBe("no-store");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      current_password: CURRENT,
+      new_password: CHOSEN,
+    });
+    // The API counts the tries by the visitor's address: this visitor's, not the web server's.
+    const sent = new Headers(init?.headers);
+    expect(sent.get("authorization")).toBe("Bearer at-1");
+    expect(sent.get("x-jfi-client-ip")).toBe("203.0.113.9");
+    expect(sent.get("x-jfi-web-key")).toBe("web-service-key-for-tests-0123456789abcdef");
+  });
+
+  it("stores the API's new session under a new id, and opens the panel's home", async () => {
+    api();
+
+    expect((await submit()).redirectedTo).toBe("/admin");
+
+    const sid = cookies.get(SESSION_COOKIE)?.value.split(".")[0];
+    expect(sid).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sid).not.toBe(SID); // another tab's page of the old login is no longer this one's
+    expect(cookies.get(SESSION_COOKIE)?.value).toBe(`${sid}.${user("agent").id}`);
+    expect(cookies.get(ACCESS_COOKIE)?.value).toBe(`${sid}.${TOKENS.access_token}`);
+    expect(cookies.get(REFRESH_COOKIE)?.value).toBe(`${sid}.${TOKENS.refresh_token}`);
+    // The API ended the old session itself.
+    expect(calledPaths()).not.toContain("/v1/auth/logout");
+  });
+
+  it.each<[string, Partial<Record<PasswordField, string>>, ChangeState["error"]]>([
+    ["no current password", { current_password: "" }, "current_missing"],
+    ["no new password", { new_password: "", repeat_password: "" }, "new_missing"],
+    ["a new password not repeated", { repeat_password: "" }, "mismatch"],
+    ["two new passwords", { repeat_password: `${CHOSEN}x` }, "mismatch"],
+    ["a space more in the second one", { repeat_password: `${CHOSEN} ` }, "mismatch"],
+  ])("asks the API nothing with %s", async (_, typed, error) => {
+    api();
+
+    expect((await submit(form(typed))).state).toEqual({ error, amount: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(cookies.sets).toEqual([]);
+  });
+
+  it("asks the API nothing with a form that is not this one's", async () => {
+    const files = new FormData();
+    for (const name of ["current_password", "new_password", "repeat_password"]) {
+      files.set(name, new File(["x"], "x.txt"));
+    }
+    for (const data of [new FormData(), files]) {
+      expect((await submit(data)).state).toEqual({ error: "current_missing", amount: null });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, ChangeState]>([
+    [
+      "a wrong or expired current password",
+      refused(401, { code: "invalid_credentials" }),
+      { error: "wrong_or_expired", amount: null },
+    ],
+    [
+      "the same password again",
+      refused(422, { code: "same_password" }),
+      { error: "same", amount: null },
+    ],
+    [
+      "a short one, with the API's own limit",
+      refused(422, { code: "validation_error", min_length: 14 }),
+      { error: "too_short", amount: 14 },
+    ],
+    [
+      "a long one, with the API's own limit",
+      refused(422, { code: "validation_error", max_length: 128 }),
+      { error: "too_long", amount: 128 },
+    ],
+    [
+      "a refusal without a limit",
+      refused(422, { code: "validation_error" }),
+      { error: "not_accepted", amount: null },
+    ],
+    [
+      "too many tries, with the wait in minutes, rounded up",
+      refused(429, { code: "rate_limited" }, { "Retry-After": "61" }),
+      { error: "rate_limited_in", amount: 2 },
+    ],
+    [
+      "too many tries, with a wait under a minute",
+      refused(429, { code: "rate_limited" }, { "Retry-After": "7" }),
+      { error: "rate_limited_in", amount: 1 },
+    ],
+    [
+      "too many tries, without a wait",
+      refused(429, { code: "rate_limited" }),
+      { error: "rate_limited", amount: null },
+    ],
+    [
+      "an API that is not well",
+      refused(503, { code: "unavailable" }),
+      { error: "unavailable", amount: null },
+    ],
+    [
+      "an API that does not answer",
+      () => Promise.reject(new TypeError("fetch failed")),
+      { error: "unavailable", amount: null },
+    ],
+  ])("says %s, still signed in", async (_, answer, state) => {
+    api(answer);
+
+    // Exactly these two: what was typed never comes back.
+    expect(await submit()).toEqual({ state, redirectedTo: null });
+    expect(cookies.sets).toEqual([]);
+    expect(cookies.deletes).toEqual([]);
+  });
+
+  it("answers in the form when the API cannot say who is asking: nothing is sent", async () => {
+    for (const me of [refused(500, { code: "x" }), () => Promise.reject(new TypeError("down"))]) {
+      api(undefined, me);
+      expect((await submit()).state).toEqual({ error: "unavailable", amount: null });
+    }
+    expect(calledPaths()).toEqual(["/v1/auth/me", "/v1/auth/me"]);
+    expect(cookies.deletes).toEqual([]);
+  });
+
+  it("ends a session the API refuses at the change, at the sign-in", async () => {
+    api(refused(401, { code: "invalid_token" }));
+
+    expect((await submit()).redirectedTo).toBe("/admin/login");
+    expect([...cookies.values.keys()]).toEqual([]);
+    expect(calledPaths().at(-1)).toBe("/v1/auth/logout");
+  });
+
+  it("sends nothing for whoever is not to change it here", async () => {
+    // Signed out: the sign-in. A password of their own: the panel, and it stays theirs.
+    cookies.reset({});
+    api();
+    expect((await submit()).redirectedTo).toBe("/admin/login");
+
+    cookies.reset(SIGNED_IN);
+    api(undefined, () => Response.json(user("agent", { password_change_required: false })));
+    expect((await submit()).redirectedTo).toBe("/admin");
+    expect(calledPaths()).not.toContain(CHANGE);
+    expect(cookies.get(SESSION_COOKIE)?.value).toBe(MARKER);
+  });
+
+  it("lets nothing that was typed out: not in an answer, an address, a cookie or a log", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
+    const answers = [
+      undefined,
+      refused(401, { code: "invalid_credentials" }),
+      refused(401, { code: "invalid_token" }),
+      // An API that repeats what it was sent, as a validation error may.
+      refused(422, { code: "validation_error", message: CHOSEN, input: CURRENT }),
+      refused(429, { code: "rate_limited" }, { "Retry-After": "60" }),
+      refused(500, { code: CHOSEN, message: CURRENT }),
+      () => Promise.reject(new TypeError(`fetch failed ${CURRENT}`)),
+    ];
+    for (const answer of answers) {
+      cookies.reset(SIGNED_IN);
+      api(answer);
+      const { state, redirectedTo } = await submit();
+      const out = JSON.stringify([
+        state,
+        redirectedTo,
+        cookies.sets,
+        cookies.deletes,
+        fetchMock.mock.calls.map(([input]) => String(input)),
+        spies.flatMap((spy) => spy.mock.calls).map(String),
+      ]);
+      for (const typed of TYPED) {
+        expect(out).not.toContain(JSON.stringify(typed).slice(1, -1));
+        expect(out).not.toContain(encodeURIComponent(typed));
+      }
+    }
+  });
+});

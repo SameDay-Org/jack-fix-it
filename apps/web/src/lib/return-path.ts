@@ -3,8 +3,8 @@
  * `?next=` through the session routes and the sign-in form, so the sign-in ends where they
  * were going. Only a path of this site's panel is ever accepted. Anything else is ignored
  * (another host, a scheme, a backslash, an encoded slash or control character, a dot segment,
- * the sign-in and session routes themselves), so the parameter can never send anyone off the
- * site: no open redirect.
+ * the sign-in, session and change-password routes themselves), so the parameter can never send
+ * anyone off the site: no open redirect.
  */
 
 /** The query parameter that carries the return address. */
@@ -20,8 +20,11 @@ export const PATH_HEADER = "x-jfi-path";
 /** The panel's root (lib/session.ts PANEL_PATH; return-path.test.ts keeps them equal). */
 const PANEL = "/admin";
 
-/** Where a return address may never lead: back into the sign-in (a loop) or a session route. */
-const NOT_A_RETURN = ["/admin/login", "/admin/logout", "/admin/session"];
+/**
+ * Where a return address may never lead: back into the sign-in (a loop), a session route, or the
+ * change of a temporary password (#857), where the account's own state sends whoever must go.
+ */
+const NOT_A_RETURN = ["/admin/login", "/admin/logout", "/admin/session", "/admin/change-password"];
 
 const MAX_LENGTH = 512;
 
