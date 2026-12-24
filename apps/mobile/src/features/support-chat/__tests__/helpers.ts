@@ -1,6 +1,18 @@
 import type { apiGet } from "@/api";
 
 import type { SupportChat, SupportChatPage } from "../api";
+import { navigation, routerMock as baseRouterMock } from "../../opportunities/__tests__/helpers";
+
+// One object for the screen's life, as the real one is.
+const screenNavigation = {
+  setParams: (params: Record<string, unknown>) => {
+    navigation.setParams(params as Record<string, string>);
+  },
+  isFocused: jest.fn(() => true),
+};
+/** Whether the list is still the screen on top (`navigation.isFocused`). */
+export const isFocused = screenNavigation.isFocused;
+export const routerMock = { ...baseRouterMock, useNavigation: () => screenNavigation };
 
 export {
   freezeClock,
@@ -8,7 +20,6 @@ export {
   newQueryClient,
   NOW,
   renderWithQuery,
-  routerMock,
 } from "../../opportunities/__tests__/helpers";
 export { apiMock } from "../../pro-jobs/__tests__/helpers";
 export { signedIn } from "../../home/__tests__/helpers";

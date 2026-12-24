@@ -7,7 +7,7 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 
 import {
   ApiError,
@@ -107,6 +107,38 @@ export function flattenChats(data: SupportChatPages | undefined): SupportChat[] 
  */
 export const unreadTotal = (data: SupportChatPages | undefined): number | undefined =>
   data?.pages.at(-1)?.unread_total;
+
+/**
+ * The conversations as the cache holds them, without asking: for a conversation's own screen,
+ * which reads its subject and whether another one is going while the list is there.
+ */
+export function useHeldSupportChats(): SupportChat[] {
+  const { data } = useInfiniteQuery({
+    ...supportChatsQueryOptions(useSessionGeneration()),
+    enabled: false,
+  });
+  return useMemo(() => flattenChats(data), [data]);
+}
+
+/**
+ * Puts a conversation as its thread has it (`at`: when that answer came) in the list, and moves
+ * the unread total by what was read in it. The list's own answer stays when it is newer, or when
+ * it does not hold the conversation.
+ */
+export function keepInList(client: QueryClient, generation: number, chat: SupportChat, at: number) {
+  const queryKey = supportChatsQueryKey(generation);
+  const state = client.getQueryState<SupportChatPages>(queryKey);
+  const listed = flattenChats(state?.data).find(({ id }) => id === chat.id);
+  if (!state?.data || !listed || state.dataUpdatedAt > at) return;
+  if (listed.status === chat.status && listed.unread_count === chat.unread_count) return;
+  const read = listed.unread_count - chat.unread_count;
+  const pages = state.data.pages.map((page) => ({
+    ...page,
+    items: page.items.map((item) => (item.id === chat.id ? chat : item)),
+    unread_total: Math.max(0, page.unread_total - read),
+  }));
+  client.setQueryData(queryKey, { ...state.data, pages }, { updatedAt: at });
+}
 
 /** Waiting for the team or open: the one conversation the pro has going, if any. */
 export const isActive = (chat: SupportChat): boolean => chat.status !== "closed";

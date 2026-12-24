@@ -10,21 +10,27 @@ export type ChatRowProps = {
   chat: SupportChat;
   /** When the answer came in: the day reads "Today" or "Yesterday" against it. */
   now: number;
+  /** Opens the conversation. */
+  onPress: (chat: SupportChat) => void;
 };
 
 /**
  * One conversation with the team: its subject, where it stands (a chip whose words carry the
  * status), the day it started and what is unread. The one that is going (waiting or open) shows
- * how many of the team's messages are unread; a closed one keeps a dot. Read as one line by
- * assistive technology.
+ * how many of the team's messages are unread; a closed one keeps a dot. A button to assistive
+ * technology, read as one line; a tap opens the conversation.
  */
-export function ChatRow({ chat, now }: ChatRowProps) {
+export function ChatRow({ chat, now, onPress }: ChatRowProps) {
   const { t } = useTranslation();
   const active = isActive(chat);
   const testID = `support-chat-${chat.id}`;
   return (
-    <Card testID={testID}>
-      <View accessible accessibilityLabel={chatLabel(t, chat, now)} className="gap-2">
+    <Card
+      onPress={() => onPress(chat)}
+      accessibilityLabel={chatLabel(t, chat, now)}
+      testID={testID}
+    >
+      <View className="gap-2">
         <View className="flex-row items-start gap-3">
           <Text className="flex-1 text-headline text-navy-900" testID={`${testID}-subject`}>
             {chat.subject}
