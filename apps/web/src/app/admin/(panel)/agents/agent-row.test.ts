@@ -654,7 +654,7 @@ describe("two rows at once", () => {
 });
 
 describe("a request that got no answer", () => {
-  it("may have gone through, and the row says so until the API answers another", async () => {
+  it("may have gone through, and the row says so until another one does", async () => {
     await read(PERSON);
     await open("setPassword");
     const answers = async (answer: () => Promise<Awaited<ReturnType<Action>>>) => {
@@ -669,9 +669,46 @@ describe("a request that got no answer", () => {
     expect(await answers(async () => refusedWith("unavailable"))).toEqual([
       "errors.unconfirmed.password",
     ]);
+    // A refusal is about the password it was sent with, which may be another one (#887).
     expect(await answers(async () => refusedWith("too_short", 9))).toEqual(["errors.too_short 9"]);
-    expect(await answers(async () => refusedWith("unavailable"))).toEqual(["errors.unavailable"]);
+    expect(await answers(async () => refusedWith("unavailable"))).toEqual([
+      "errors.unconfirmed.password",
+    ]);
     expect(caught).not.toHaveBeenCalled();
+    // It is the row that is asked again, never what is typed: it can be set as many times as needed.
+    expect(password().readOnly).toBe(false);
+  });
+
+  it("has the list read again when the step is left, whatever another try was told (#887)", async () => {
+    await read(PERSON);
+    await open("setPassword");
+    await type(password(), TYPED);
+    actions.setPassword.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    actions.setPassword.mockResolvedValueOnce(refusedWith("too_short", 9));
+    await press(submit());
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("is settled by one that goes through: the list is read once, after the password is gone", async () => {
+    await read(PERSON);
+    await open("setPassword");
+    await type(password(), TYPED);
+    actions.setPassword.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    actions.setPassword.mockResolvedValueOnce(ok(true));
+    await press(submit());
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "handover.done"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // And what comes next in that step is no longer in doubt.
+    await open("setPassword");
+    await type(password(), TYPED);
+    actions.setPassword.mockResolvedValueOnce(refusedWith("unavailable"));
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.unavailable"]);
   });
 
   it("has the list read again when the step is left, which may be old, but never under it", async () => {

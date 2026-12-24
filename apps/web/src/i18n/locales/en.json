@@ -519,6 +519,7 @@
       "password": "Password",
       "submit": "Sign in",
       "submitting": "Signing in…",
+      "ended": "Your password was already changed, or your session ended. Use the new password first.",
       "errors": {
         "invalid_credentials": "Email or password is incorrect.",
         "account_suspended": "This account is suspended.",
@@ -1702,7 +1703,7 @@
         "already_active": "{{name}} was already active.",
         "unavailable": "We couldn't save it. Try again in a moment.",
         "unconfirmed": {
-          "create": "We couldn't confirm that the agent was created. Try again: if it was, you'll see that this email already has an account.",
+          "create": "We couldn't confirm that the agent was created. Try again: if it was, you'll see that this email already has an account. To change something, cancel first.",
           "password": "We couldn't confirm that the password was set. Set it again.",
           "status": "We couldn't confirm it. Try again: if it went through, you'll see it here."
         }

@@ -298,6 +298,7 @@ describe("sending it", () => {
       expect([language.disabled, document.activeElement]).toEqual([true, submit()]);
       await answer(refusedWith(error));
       expect(document.activeElement).toBe(submit());
+      expect(language.disabled).toBe(error === "unconfirmed");
     },
   );
 
@@ -415,30 +416,6 @@ describe("sending it", () => {
     expect(document.activeElement).toBe(generate);
   });
 
-  it("a request that never came back may have made the agent, until the API answers another", async () => {
-    await fill();
-    create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    await press(submit());
-    expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
-    create.mockResolvedValueOnce(refusedWith("unavailable"));
-    await press(submit());
-    expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
-    // The way to know: the API says that the address has an account.
-    create.mockResolvedValueOnce(refusedWith("email_taken"));
-    await press(submit());
-    expect(alerts(host)).toEqual(["errors.email_taken"]);
-    expect(caught).not.toHaveBeenCalled();
-  });
-
-  it("has the list read again when the form is left in doubt: the agent may be on it", async () => {
-    await fill();
-    create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    await press(submit());
-    expect(refresh).not.toHaveBeenCalled();
-    await press(buttonIn(host, "cancel"));
-    expect(refresh).toHaveBeenCalledTimes(1);
-  });
-
   it("follows an answer that is another page: no error is said on the way", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await fill();
@@ -458,6 +435,88 @@ describe("sending it", () => {
     create.mockRejectedValueOnce(unknown);
     await press(submit());
     expect(caught.mock.calls).toEqual([[unknown]]);
+  });
+});
+
+describe("a request that never came back may have made the agent (#887)", () => {
+  const everything = [...FIELDS.slice(0, 3), "locale", "temporary_password"];
+  const language = () => find<HTMLSelectElement>(host, "select");
+  const canChange = () => changeable(find(host, "form"));
+  /** What each try carried: the form it was sent with loses the password once it is answered. */
+  const tries: unknown[] = [];
+  const answers = (answer: () => ReturnType<typeof create>) =>
+    create.mockImplementationOnce((form) => {
+      tries.push(Object.fromEntries(form));
+      return answer();
+    });
+  const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+
+  /** Ana, with her mail in Spanish: sent, and never answered. */
+  beforeEach(async () => {
+    tries.length = 0;
+    await fill();
+    language().value = "es";
+    answers(lost);
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
+  });
+
+  it("until the API answers another try, what is on screen is what she was made with", async () => {
+    // Nothing can change it, and an API that is still down settles nothing.
+    for (const answer of [async () => refusedWith("unavailable"), lost]) {
+      expect(canChange()).toEqual([]);
+      await press(buttonIn(host, "password.generate"));
+      answers(answer);
+      await press(submit());
+      expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
+    }
+    // The way to know: the API says that the address has an account.
+    answers(async () => refusedWith("email_taken"));
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.email_taken"]);
+    const sentence = { ...NEW, locale: "es" };
+    expect(tries).toEqual([sentence, sentence, sentence, sentence]);
+    expect(FIELDS.map((name) => field(name).value)).toEqual(Object.values(NEW));
+    expect(language().value).toBe("es");
+    // And then another one can be made.
+    expect(canChange()).toEqual(everything);
+    expect(caught).not.toHaveBeenCalled();
+  });
+
+  it("meanwhile her password can be shown and copied", async () => {
+    const writeText = clipboard();
+    await press(buttonIn(host, "password.copy"));
+    expect(writeText.mock.calls).toEqual([[TYPED]]);
+    await press(buttonIn(host, "password.show"));
+    expect(field("temporary_password").type).toBe("text");
+    expect(canChange()).toEqual([]);
+  });
+
+  it.each(["email_taken", "too_short", "not_accepted", "forbidden", "unavailable"] as const)(
+    "the list is read again once the form is left, whatever another try is told (%s)",
+    async (error) => {
+      answers(async () => refusedWith(error, 14));
+      await press(submit());
+      expect(refresh).not.toHaveBeenCalled();
+      await press(buttonIn(host, "cancel"));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(opener());
+    },
+  );
+
+  it("it is read again when nothing else is tried, too: Cancel is never locked", async () => {
+    await press(buttonIn(host, "cancel"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("another try that makes her hands her password over, and the list is read once", async () => {
+    answers(async () => ok({ login: LOGIN }));
+    await press(submit());
+    expect(find(host, "code").textContent).toBe(TYPED);
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "handover.done"));
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
 

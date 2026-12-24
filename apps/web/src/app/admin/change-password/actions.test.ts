@@ -232,6 +232,20 @@ describe("the change of a temporary password (#857)", () => {
     ],
     // It may have saved it: never said as "not saved".
     ["an API that does not answer", silent(), { error: "unconfirmed", amount: null }],
+    ["a 200 with no body", () => new Response(null), { error: "unconfirmed", amount: null }],
+    ...[
+      ["nothing in it", null],
+      ["an empty object", {}],
+      ["tokens for nobody", TOKENS],
+      ["tokens for a person without an id", { ...TOKENS, user: {} }],
+      ["a person and no tokens", { user: user("agent") }],
+      ["no access token", { ...auth("agent"), access_token: undefined }],
+      ["no refresh token", { ...auth("agent"), refresh_token: "" }],
+    ].map(([what, body]): [string, Answer, Refusal] => [
+      `a 200 with ${what as string}`,
+      () => Response.json(body),
+      { error: "unconfirmed", amount: null },
+    ]),
     [
       "an API that is too late",
       silent(new DOMException("The operation timed out.", "TimeoutError")),
@@ -286,25 +300,70 @@ describe("the change of a temporary password (#857)", () => {
     expect(cookies.deletes).toEqual([]);
   });
 
-  it("ends a session the API refuses at the change, at the sign-in", async () => {
-    api(refused(401, { code: "invalid_token" }));
+  it.each(["invalid_credentials", "invalid_token"])(
+    "never says that the password was wrong when the session ended meanwhile (%s): the sign-in does the talking (#887)",
+    async (code) => {
+      // Another change was saved while this one was out. It ended every session, and the API may
+      // answer this one as it answers a wrong password.
+      let over = false;
+      const change = () => {
+        over = true;
+        return refused(401, { code })();
+      };
+      const me = () => (over ? refused(401, { code: "invalid_token" })() : flagged());
+      api(change, me);
 
-    expect((await submit()).redirectedTo).toBe("/admin/login");
-    expect([...cookies.values.keys()]).toEqual([]);
-    expect(calledPaths().at(-1)).toBe("/v1/auth/logout");
+      expect(await submit()).toEqual({ state: null, redirectedTo: "/admin/login?ended=1" });
+      expect([...cookies.values.keys()]).toEqual([]);
+      expect(calledPaths().filter((path) => path === CHANGE)).toHaveLength(1);
+    },
+  );
+
+  it("a token that expired on the way is renewed, and the press can be made again", async () => {
+    let expired = false;
+    const change = () => {
+      expired = true;
+      return refused(401, { code: "invalid_token" })();
+    };
+    const me = () => {
+      if (!expired) return flagged();
+      expired = false; // for the renewed one, asked for next
+      return refused(401, { code: "invalid_token" })();
+    };
+    api(change, me, () => Response.json(auth("agent")));
+
+    expect(await submit()).toEqual({
+      state: { error: "unavailable", amount: null },
+      redirectedTo: null,
+    });
+    expect(cookies.get(SESSION_COOKIE)?.value).toBe(MARKER);
+    expect(cookies.get(ACCESS_COOKIE)?.value).toBe(bound(TOKENS.access_token));
+  });
+
+  it("a wrong password is still one when the API cannot say who is asking any more", async () => {
+    let asked = 0;
+    api(refused(401, { code: "invalid_credentials" }), () =>
+      (asked += 1) === 1 ? flagged() : refused(503, { code: "unavailable" })(),
+    );
+
+    expect((await submit()).state).toEqual({ error: "wrong_or_expired", amount: null });
+    expect(asked).toBe(2);
+    expect(cookies.deletes).toEqual([]);
   });
 
   it("sends nothing for whoever is not to change it here", async () => {
-    // Signed out: the sign-in. A password of their own: the panel, and it stays theirs.
+    // Signed out: the sign-in. A password of their own, as the second of two tabs finds it once
+    // the first one's is saved: the panel, and the session stays theirs.
     cookies.reset({});
     api();
-    expect((await submit()).redirectedTo).toBe("/admin/login");
+    expect((await submit()).redirectedTo).toBe("/admin/login?ended=1");
 
     cookies.reset(SIGNED_IN);
     api(undefined, () => Response.json(user("agent", { password_change_required: false })));
     expect((await submit()).redirectedTo).toBe("/admin");
     expect(calledPaths()).not.toContain(CHANGE);
     expect(cookies.get(SESSION_COOKIE)?.value).toBe(MARKER);
+    expect(cookies.deletes).toEqual([]);
   });
 
   it("lets nothing that was typed out: not in an answer, an address, a cookie or a log", async () => {

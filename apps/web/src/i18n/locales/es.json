@@ -519,6 +519,7 @@
       "password": "Contraseña",
       "submit": "Ingresar",
       "submitting": "Ingresando…",
+      "ended": "Tu contraseña ya se cambió o tu sesión terminó. Usa primero la nueva contraseña.",
       "errors": {
         "invalid_credentials": "El correo o la contraseña son incorrectos.",
         "account_suspended": "Esta cuenta está suspendida.",
@@ -1702,7 +1703,7 @@
         "already_active": "La cuenta de {{name}} ya estaba activa.",
         "unavailable": "No pudimos guardarlo. Vuelve a intentarlo en un momento.",
         "unconfirmed": {
-          "create": "No pudimos confirmar que se creó el agente. Vuelve a intentarlo: si ya se creó, verás que este correo ya tiene una cuenta.",
+          "create": "No pudimos confirmar que se creó el agente. Vuelve a intentarlo: si ya se creó, verás que este correo ya tiene una cuenta. Para cambiar algo, cancela primero.",
           "password": "No pudimos confirmar que la contraseña se guardó. Vuelve a guardarla.",
           "status": "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí."
         }

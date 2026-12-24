@@ -5,8 +5,7 @@ import { redirect, unstable_rethrow } from "next/navigation";
 import { ApiError, apiPost } from "@/lib/api";
 import {
   type AuthResponse,
-  endSession,
-  LOGIN_PATH,
+  holdsSession,
   PANEL_PATH,
   passwordChangeAuth,
   startSession,
@@ -16,14 +15,14 @@ import { type ChangeError, problemWith, type Refusal, typedIn } from "./change";
 
 const say = (error: ChangeError, amount: number | null = null): Refusal => ({ error, amount });
 
-/** What the form says to a change that failed; null when the session is over. */
-function refusalOf(failure: unknown): Refusal | null {
+/** What the form says to a change that failed, with the session still alive. */
+function refusalOf(failure: unknown): Refusal {
   // Not an answer from the API (a timeout, a dropped connection): it may have saved it.
   if (!(failure instanceof ApiError)) return say("unconfirmed");
   switch (failure.status) {
     case 401:
       // The API never says which of the two: a wrong password, or a temporary one that expired.
-      return failure.code === "invalid_credentials" ? say("wrong_or_expired") : null;
+      return say(failure.code === "invalid_credentials" ? "wrong_or_expired" : "unavailable");
     case 422:
       if (failure.code === "same_password") return say("same");
       // The API names the limit that was broken (#856); it is never written here.
@@ -44,8 +43,8 @@ function refusalOf(failure: unknown): Refusal | null {
  * `passwordChangeAuth()`, which only an account with a temporary password passes, and only the
  * one the page was drawn for (`userId`, bound by the page). The API ends every session of the
  * account, this one included, and answers with a new one: it is stored as a login's is, under a
- * new session id, and the panel's home opens. A session that is over ends here, at the sign-in.
- * No password is ever logged, put in an address or sent back: only a refusal comes back.
+ * new session id, and the panel's home opens. A session that is over ends at the sign-in, which
+ * says why. No password is ever logged, put in an address or sent back: only a refusal comes back.
  */
 export async function changePassword(userId: string, form: FormData): Promise<Refusal> {
   const problem = problemWith(form);
@@ -73,11 +72,16 @@ export async function changePassword(userId: string, form: FormData): Promise<Re
       credentials,
     );
   } catch (failure) {
-    const refusal = refusalOf(failure);
-    if (refusal !== null) return refusal;
-    await endSession();
-    redirect(LOGIN_PATH);
+    // Another change that was saved while this one was out has ended the session, and the API may
+    // answer as it does to a wrong password (#887). The check leaves if so; when it can't tell,
+    // what the API said stands.
+    if (failure instanceof ApiError && failure.status === 401) {
+      await passwordChangeAuth(userId).catch(unstable_rethrow);
+    }
+    return refusalOf(failure);
   }
+  // Nothing to sign in with, and a password that may have been saved.
+  if (!holdsSession(tokens)) return say("unconfirmed");
   await startSession(tokens);
   redirect(PANEL_PATH);
 }

@@ -24,12 +24,13 @@ export type Send = <Done>(
  * A request that never came back may have gone through, and the page says so until the API answers
  * another try of the same `step`. Nothing is sent again from here. Pressing again is the way to
  * know, and what the page says to do: the API refuses a second creation and a second change of the
- * same kind, and a password can be set twice. A step that is left in doubt has the list read again,
- * which may be old, and not before: what was typed could go with the page.
+ * same kind, and a password can be set twice. A refusal is about the try it answers, so the doubt
+ * is there until one goes through: a step that is left before that has the list read again, which
+ * may be old, and not sooner: what was typed could go with the page.
  */
 export function useSend(step: string): { pending: boolean; send: Send } {
   const sending = useRef(false);
-  /** The steps with a request that may have gone through, and no answer from the API since. */
+  /** The steps with a request that may have gone through, and none that did since. */
   const unsure = useRef<readonly string[]>([]);
   // From the press to the answer. The transition lasts longer: until the page that an answer brings
   // is drawn, and until every other row's request has ended.
@@ -65,7 +66,8 @@ export function useSend(step: string): { pending: boolean; send: Send } {
       const before = unsure.current.includes(step);
       if (before && answer.problem?.error === "unavailable") answer = UNCONFIRMED;
       const others = unsure.current.filter((other) => other !== step);
-      unsure.current = answer.problem?.error === "unconfirmed" ? [...others, step] : others;
+      const still = answer.problem !== null && (before || answer.problem.error === "unconfirmed");
+      unsure.current = still ? [...others, step] : others;
       setPending(false);
       answered(answer);
     });

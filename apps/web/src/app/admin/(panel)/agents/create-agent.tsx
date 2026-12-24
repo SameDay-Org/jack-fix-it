@@ -108,6 +108,10 @@ function NewAgent({
   const [press, setPress] = useState(0); // the one `problems` answer
   const [made, setMade] = useState<{ login: string; password: string } | null>(null);
   const { pending, send } = useSend("create");
+  // The agent may have been made, and this is all there is of what they were made with (#887). It
+  // stays as it was sent until the API answers another try, which says if the address is taken.
+  const unsure = problems.some(({ error }) => error === "unconfirmed");
+  const locked = pending || unsure;
   const wrong = problems.map(({ error }) => FIELD_OF[error]);
   const first = wrong.find((field) => field !== undefined);
 
@@ -123,6 +127,9 @@ function NewAgent({
     if (pending) return;
     setPress((count) => count + 1);
     const typed = new FormData(event.currentTarget);
+    const language = event.currentTarget.elements.namedItem("locale");
+    // A list that is `disabled`, as it is while the fields are locked, is left out of the form.
+    if (language instanceof HTMLSelectElement) typed.set("locale", language.value);
     const agent = newAgentIn(typed);
     if (Array.isArray(agent)) {
       setProblems(agent.map((error) => ({ error, amount: null })));
@@ -131,7 +138,7 @@ function NewAgent({
     setProblems([]);
     // The language is about to be `disabled`, which takes the focus off it. On a Mac, Return sends
     // the form from there; the button is where it can be sent again from.
-    if (document.activeElement === event.currentTarget.elements.namedItem("locale")) {
+    if (document.activeElement === language) {
       event.currentTarget.querySelector<HTMLElement>('[type="submit"]')?.focus();
     }
     send(typed, create, ({ done, problem }) => {
@@ -185,14 +192,14 @@ function NewAgent({
           name="first_name"
           label={text.firstName}
           maxLength={NAME_MAX_LENGTH}
-          readOnly={pending}
+          readOnly={locked}
           {...about("first_name")}
         />
         <Field
           name="last_name"
           label={text.lastName}
           maxLength={NAME_MAX_LENGTH}
-          readOnly={pending}
+          readOnly={locked}
           {...about("last_name")}
         />
         <Field
@@ -203,7 +210,7 @@ function NewAgent({
           autoCapitalize="none"
           spellCheck={false}
           maxLength={EMAIL_MAX_LENGTH}
-          readOnly={pending}
+          readOnly={locked}
           help={text.emailHelp}
           {...about("email")}
         />
@@ -213,7 +220,7 @@ function NewAgent({
             id={`${id}-locale`}
             name="locale"
             defaultValue={text.languages[0]?.value}
-            disabled={pending} // it has no `readOnly`, and what shows is what was sent
+            disabled={locked} // it has no `readOnly`, and what shows is what was sent
             aria-describedby={`${id}-locale-help`}
           >
             {text.languages.map(({ value, name }) => (
@@ -227,7 +234,12 @@ function NewAgent({
           </p>
         </div>
       </div>
-      <PasswordField pending={pending} text={text.passwordField} {...about("temporary_password")} />
+      <PasswordField
+        pending={pending}
+        locked={unsure}
+        text={text.passwordField}
+        {...about("temporary_password")}
+      />
       {whole !== null ? <ErrorLine>{whole}</ErrorLine> : null}
       <FormButtons
         pending={pending}
