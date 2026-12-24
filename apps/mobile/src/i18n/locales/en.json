@@ -824,7 +824,7 @@
       },
       "sheetFailed": {
         "title": "We couldn't confirm your payment",
-        "body": "Try again, or use another card or payment method."
+        "body": "Please try again."
       },
       "sheetTimeout": {
         "title": "The payment took too long",

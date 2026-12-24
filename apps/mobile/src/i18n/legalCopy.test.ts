@@ -254,6 +254,8 @@ const UNKNOWN_OUTCOMES: Record<string, Record<"en" | "es", RegExp>> = {
     en: /didn't|failed|declined|refused|charg/iu,
     es: /no se (?:proces|complet|hizo)|fall[óo]|rechaz|cobr/iu,
   },
+  // Another card is what a payment not taken needs: the quote may be paid already.
+  "payment.failure.sheetFailed.body": { en: /another|other|charg/iu, es: /otr[ao]|cobr/iu },
   "quotes.acceptedNote": { en: /pa(?:y|id)/iu, es: /pag/iu },
   "account.delete.blocked.paymentInProgress": {
     en: /being|processing|minutes/iu,
@@ -278,6 +280,8 @@ describe("a sentence about money the app cannot check", () => {
     ["es", "tips.failed", "La propina no se procesó."],
     ["en", "payment.failure.sheetFailed.title", "Your payment didn't go through"],
     ["es", "payment.failure.sheetFailed.title", "Tu pago no se completó"],
+    ["en", "payment.failure.sheetFailed.body", "Try again, or use another card or payment method."],
+    ["es", "payment.failure.sheetFailed.body", "Inténtalo de nuevo o usa otra tarjeta."],
     ["en", "quotes.acceptedNote", "Quote accepted. Payment comes next."],
     ["es", "quotes.acceptedNote", "Presupuesto aceptado. Lo siguiente es el pago."],
     ["en", "account.delete.blocked.paymentInProgress", "A payment is still being made."],

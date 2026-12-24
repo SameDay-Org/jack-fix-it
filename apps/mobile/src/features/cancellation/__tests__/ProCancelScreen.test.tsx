@@ -169,7 +169,7 @@ afterEach(async () => {
 });
 
 describe("ProCancelScreen", () => {
-  it("lists the pro's four reasons as radios, and says the customer is never charged", async () => {
+  it("lists the pro's four reasons as radios, and says it costs the customer nothing", async () => {
     await renderScreen();
     expect(screen.getByText("Tell us why. We'll let Maria know.")).toBeTruthy();
     expect(screen.getAllByRole("radio").map((radio) => radio.props.accessibilityLabel)).toEqual([

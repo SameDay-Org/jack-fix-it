@@ -83,11 +83,8 @@ const NOTICES: Record<PayFailure, Record<Language, [title: string, body: string]
     es: ["No pudimos iniciar el pago", "Inténtalo de nuevo."],
   },
   sheetFailed: {
-    en: ["We couldn't confirm your payment", "Try again, or use another card or payment method."],
-    es: [
-      "No pudimos confirmar tu pago",
-      "Inténtalo de nuevo o usa otra tarjeta u otro método de pago.",
-    ],
+    en: ["We couldn't confirm your payment", "Please try again."],
+    es: ["No pudimos confirmar tu pago", "Inténtalo de nuevo."],
   },
   sheetTimeout: {
     en: ["The payment took too long", "Please try again."],

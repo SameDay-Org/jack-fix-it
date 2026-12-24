@@ -284,7 +284,7 @@ describe("paying an accepted quote", () => {
           error: { code: PaymentSheetError.Failed, message: "Your card 4000 0000 0000 9995 ..." },
         }),
       "We couldn't confirm your payment",
-      "Try again, or use another card or payment method.",
+      "Please try again.",
     ],
     [
       "the sheet's Timeout",
@@ -570,9 +570,7 @@ describe("paying an accepted quote", () => {
     await act(async () => fireEvent.press(pay()));
     const failure = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
     expect(within(failure).getByText("No pudimos confirmar tu pago")).toBeTruthy();
-    expect(
-      within(failure).getByText("Inténtalo de nuevo o usa otra tarjeta u otro método de pago."),
-    ).toBeTruthy();
+    expect(within(failure).getByText("Inténtalo de nuevo.")).toBeTruthy();
     expect(screen.queryByText(/insufficient/i)).toBeNull();
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
       expect.stringMatching(/^Total 180,50\sUS\$\. Abriendo el pago\.$/),
