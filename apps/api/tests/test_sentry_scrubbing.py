@@ -138,10 +138,19 @@ def test_before_send_strips_query_from_any_referer_form(
 
 
 @pytest.mark.parametrize(
-    "header_name", ["Stripe-Signature", "stripe-signature", "STRIPE-SIGNATURE"]
+    "header_name",
+    [
+        "Stripe-Signature",
+        "stripe-signature",
+        "STRIPE-SIGNATURE",
+        "svix-id",
+        "Svix-Timestamp",
+        "svix-signature",
+    ],
 )
 def test_before_send_drops_credential_headers(header_name: str) -> None:
-    # A Stripe-Signature HMAC authenticates a webhook body (#40): Sentry's own filter misses it.
+    # An HMAC that authenticates a webhook body, Stripe's (#40) or Resend's (#878, with the two
+    # headers it also covers): Sentry's own filter misses them.
     event: Any = {
         "request": {
             "url": "http://testserver/v1/webhooks/stripe",

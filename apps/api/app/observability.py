@@ -139,9 +139,18 @@ _SCHEME_CHARS: Final = _ASCII_LETTERS | frozenset(string.digits + "+.-")
 # Besides whitespace and the start of the text, a URL in free text may follow one of these.
 _URL_START_AFTER: Final = frozenset("\"'([<{=:,;")
 # Request headers holding credentials or personal data that send_default_pii=False does not
-# filter: Stripe's signature, the web service's key and the visitor's address it forwards
-# (#409). Lower case; matched whatever the header's casing.
-_CREDENTIAL_HEADERS: Final = frozenset({"stripe-signature", "x-jfi-web-key", "x-jfi-client-ip"})
+# filter: Stripe's signature, Resend's (three headers, #878), the web service's key and the
+# visitor's address it forwards (#409). Lower case; matched whatever the header's casing.
+_CREDENTIAL_HEADERS: Final = frozenset(
+    {
+        "stripe-signature",
+        "svix-id",
+        "svix-timestamp",
+        "svix-signature",
+        "x-jfi-web-key",
+        "x-jfi-client-ip",
+    }
+)
 # A Stripe object's id: a connected account's (a pro's, #39), a customer's or a PaymentIntent's
 # (a customer's payment, #58; its client secret starts with the id), an ephemeral key's
 # secret, a CustomerSession's client secret (cuss_, #253c), and a saved card's PaymentMethod

@@ -11,11 +11,17 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.job_world import build_world
-from tests.test_schema_support_tickets import VERSIONS, migration, schema, step
+from tests.test_schema_support_tickets import (
+    INBOUND_MIGRATION,
+    VERSIONS,
+    migration,
+    schema,
+    step,
+)
 
 MIGRATION = VERSIONS / "20261217_ef346a743863_support_tickets_public_form.py"
-# A later one (#775) adds a table that points at the tickets and a column after the contact's:
-# off first, on last.
+# Later ones (#775, then #878) add tables that point at the tickets and columns after the
+# contact's: off first, the last one before the other, and on again in order.
 REPLIES_MIGRATION = VERSIONS / "20261220_5b2e9c71a4d8_support_ticket_replies.py"
 TABLE = "support_tickets"
 INSERT = text(
@@ -102,6 +108,7 @@ async def test_downgrade_restores_the_previous_table_and_upgrade_this_one(
     await db_session.execute(INSERT_AS_BEFORE, {"user_id": world.customer.id})
     connection = await db_session.connection()
     at_head = await connection.run_sync(schema)
+    await step(db_session, "downgrade", INBOUND_MIGRATION)
     await step(db_session, "downgrade", REPLIES_MIGRATION)
 
     def shape(connection: Connection) -> tuple[bool, bool, str]:
@@ -119,6 +126,7 @@ async def test_downgrade_restores_the_previous_table_and_upgrade_this_one(
         # The previous API's tickets stay, on both sides.
         assert await count(db_session) == 1
     await step(db_session, "upgrade", REPLIES_MIGRATION)
+    await step(db_session, "upgrade", INBOUND_MIGRATION)
     assert await connection.run_sync(schema) == at_head
 
 

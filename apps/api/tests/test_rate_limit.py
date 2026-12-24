@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import logging
+import random
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -24,10 +25,13 @@ from app.modules.users.service import UserService
 from app.observability import JsonFormatter
 from app.rate_limit import (
     DEVELOPMENT_HMAC_KEY,
+    AdmittingRateLimiter,
     IdentifierHasher,
     RateLimiter,
     RateLimitResult,
+    RateLimitUnavailableError,
     RedisRateLimiter,
+    admit_closed,
     get_rate_limiter,
     hashed_identifier,
     window_position,
@@ -211,6 +215,160 @@ async def test_redis_limiter_is_atomic_under_concurrency(
     assert await redis_client.get(key) == str(limit + 5).encode()
     # EXPIRE was set once, on the first hit, to the window length.
     assert 0 < await redis_client.ttl(key) <= WINDOW_SECONDS
+
+
+# Admission (#878): what comes again is not one more
+
+
+@pytest.fixture
+def now() -> list[float]:
+    """The time the admitting limiter reads; a test moves it."""
+    return [NOW]
+
+
+@pytest.fixture(params=["redis", "in_memory"])
+def admitting(
+    request: pytest.FixtureRequest, redis_client: Redis, key_prefix: str, now: list[float]
+) -> AdmittingRateLimiter:
+    """The limiter of the app, and the one the other tests stand on: they follow one rule."""
+
+    def clock() -> float:
+        return now[0]
+
+    if request.param == "redis":
+        return RedisRateLimiter(redis_client, prefix=key_prefix, clock=clock)
+    return InMemoryRateLimiter(clock=clock)
+
+
+async def asks(limiter: AdmittingRateLimiter, *members: str, limit: int = 2) -> list[bool]:
+    return [
+        await limiter.admit("scope", "id", who, limit=limit, window_seconds=WINDOW_SECONDS)
+        for who in members
+    ]
+
+
+async def test_a_member_takes_one_place_however_often_it_asks(
+    admitting: AdmittingRateLimiter,
+) -> None:
+    assert await asks(admitting, "a", "a", "a", "b") == [True] * 4
+
+    # Full: a new one is refused each time it asks, and those admitted keep their places.
+    assert await asks(admitting, "c", "c", "a", "b", "c", "d") == [
+        *(False, False),
+        *(True, True),
+        *(False, False),
+    ]
+    # Another identifier, and another scope, have places of their own.
+    for scope, identifier in (("scope", "other"), ("other", "id")):
+        assert await admitting.admit(scope, identifier, "c", limit=2, window_seconds=WINDOW_SECONDS)
+
+
+async def test_one_that_was_refused_gets_the_first_place_that_ends(
+    admitting: AdmittingRateLimiter, now: list[float]
+) -> None:
+    assert await asks(admitting, "a", limit=1) == [True]
+    now[0] = NOW + WINDOW_SECONDS - 0.001
+    assert await asks(admitting, "b", limit=1) == [False]
+
+    now[0] = NOW + WINDOW_SECONDS
+
+    assert await asks(admitting, "b", "a", limit=1) == [True, False]
+
+
+async def test_a_place_ends_a_window_after_its_member_last_asked(
+    admitting: AdmittingRateLimiter, now: list[float]
+) -> None:
+    """Not where a fixed window ends: what is tried again across one keeps its place."""
+    assert await asks(admitting, "a", limit=1) == [True]
+    for later in (50.0, 100.0):  # a window ends at 20 s and at 80 s
+        now[0] = NOW + later
+        assert await asks(admitting, "b", "a", limit=1) == [False, True]
+
+    now[0] = NOW + 100.0 + WINDOW_SECONDS - 0.001
+    assert await asks(admitting, "b", limit=1) == [False]
+    now[0] = NOW + 100.0 + WINDOW_SECONDS
+    assert await asks(admitting, "b", limit=1) == [True]
+
+
+async def test_fewer_places_than_were_given_take_nobodys_away(
+    admitting: AdmittingRateLimiter,
+) -> None:
+    assert await asks(admitting, "a", "b", "c", limit=3) == [True] * 3
+
+    assert await asks(admitting, "a", "d", "c", limit=1) == [True, False, True]
+
+
+async def test_both_limiters_answer_alike_at_every_instant(
+    redis_client: Redis, key_prefix: str
+) -> None:
+    """The other tests stand on the one in memory. A real clock stops at no whole second, and not
+    even at a whole millisecond, which is where a place ends."""
+    chosen = random.Random(878)  # noqa: S311 - reproducible test data, not secrets
+    now = [NOW]
+    ours = RedisRateLimiter(redis_client, prefix=key_prefix, clock=lambda: now[0])
+    in_memory = InMemoryRateLimiter(clock=lambda: now[0])
+    steps = (0.0, 0.0005, 0.001, WINDOW_SECONDS - 0.001, WINDOW_SECONDS - 0.0005, WINDOW_SECONDS)
+    answers: list[list[bool]] = []
+    for _ in range(400):
+        now[0] += chosen.choice(steps)
+        who, limit = chosen.choice("abcd"), chosen.randint(1, 3)
+        answers.append(await asks(ours, who, limit=limit))
+        assert await asks(in_memory, who, limit=limit) == answers[-1]
+    assert {answer for [answer] in answers} == {True, False}
+
+
+async def test_no_place_is_given_twice_to_many_who_ask_at_once(
+    redis_client: Redis, key_prefix: str
+) -> None:
+    """Four ask for the same twelve, each from another one on, so no two are at the same member."""
+    limiter = RedisRateLimiter(redis_client, prefix=key_prefix, clock=lambda: NOW)
+    members = [f"member-{number}" for number in range(12)]
+
+    async def one_who_starts_at(first: int) -> set[str]:
+        order = members[first:] + members[:first]
+        answers = await asks(limiter, *order, limit=5)
+        return {who for who, is_in in zip(order, answers, strict=True) if is_in}
+
+    admitted, *others = await asyncio.gather(*(one_who_starts_at(at) for at in (0, 3, 6, 9)))
+
+    assert len(admitted) == 5
+    assert others == [admitted] * 3
+    # The refused are nowhere, and nothing outlives the window.
+    key = f"{key_prefix}:scope:id"
+    assert set(await redis_client.zrange(key, 0, -1)) == {who.encode() for who in admitted}
+    assert 0 < await redis_client.pttl(key) <= WINDOW_SECONDS * 1000
+
+
+async def test_an_admission_that_redis_cannot_tell_fails_closed(
+    silent_redis_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Refusing(InMemoryRateLimiter):
+        async def admit(self, *args: object, **kwargs: object) -> bool:
+            raise RedisConnectionError("Error connecting to redis:6379")
+
+    silent = Redis.from_url(silent_redis_url)
+    try:
+        for limiter in (Refusing(), RedisRateLimiter(silent)):
+            caplog.clear()
+            # Without a timeout of its own the call would wait for ever; fail instead.
+            async with asyncio.timeout(10):
+                with pytest.raises(RateLimitUnavailableError):
+                    await admit_closed(
+                        limiter,
+                        "scope",
+                        "an-identifier",
+                        "a-member",
+                        limit=1,
+                        window_seconds=WINDOW_SECONDS,
+                        timeout_seconds=TIMEOUT_SECONDS,
+                    )
+            [record] = [r for r in caplog.records if r.message == "rate_limit_unavailable"]
+            assert record.levelno == logging.ERROR
+            assert (record.__dict__["scope"], record.__dict__["fail"]) == ("scope", "closed")
+            assert "an-identifier" not in str(record.__dict__)
+            assert "a-member" not in str(record.__dict__)
+    finally:
+        await silent.aclose()
 
 
 # Enforcement on the routes

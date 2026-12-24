@@ -5,14 +5,16 @@ from datetime import datetime, timedelta
 from typing import Final
 
 from sqlalchemy import Select, Subquery, delete, func, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.board import Board, board_statement, read_board
 from app.modules.audit.service import AuditService
-from app.modules.audit.types import AuditAction
+from app.modules.audit.types import AuditAction, AuditEntity, AuditEntityType
 from app.modules.support.models import (
     ReplyEmailStatus,
     SupportTicket,
+    SupportTicketInboundMessage,
     SupportTicketReply,
     TicketStatus,
     TicketTopic,
@@ -24,6 +26,10 @@ EMAIL_ATTEMPT_ACTIONS: Final = (
     AuditAction.SUPPORT_TICKET_REPLY,
     AuditAction.SUPPORT_TICKET_REPLY_RESEND,
 )
+
+# The audit rows that each stand for one email answer stored on a ticket (#878): its caps count
+# them, so an erased answer gives no slot back.
+INBOUND_MESSAGE_ACTIONS: Final = (AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE,)
 
 # Where a page starts: strictly before this (created_at, id).
 Before = tuple[datetime, uuid.UUID]
@@ -163,6 +169,28 @@ class SupportTicketRepository:
     async def get(self, ticket_id: uuid.UUID) -> SupportTicket | None:
         return await self._session.get(SupportTicket, ticket_id)
 
+    async def by_reply_token(self, token: str) -> SupportTicket | None:
+        """The ticket a reply token names (#878), as last committed; None for a token no
+        ticket has (never issued, or cleared when its writer's account was deleted)."""
+        statement = (
+            select(SupportTicket)
+            .where(SupportTicket.reply_token == token)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def set_reply_token(self, ticket_id: uuid.UUID, token: str) -> str:
+        """Gives the ticket its reply token unless it has one (#878); the token it has now.
+        The caller holds the row's lock (get_for_update)."""
+        statement = (
+            update(SupportTicket)
+            .where(SupportTicket.id == ticket_id)
+            .values(reply_token=func.coalesce(SupportTicket.reply_token, token))
+            .returning(SupportTicket.reply_token)
+            .execution_options(synchronize_session=False)
+        )
+        return str((await self._session.scalars(statement)).one())
+
     async def get_for_update(self, ticket_id: uuid.UUID) -> SupportTicket | None:
         """The ticket as last committed, its row locked until the caller's transaction ends:
         two staff changing one ticket run one after the other."""
@@ -200,6 +228,131 @@ class SupportTicketRepository:
             )
         statement = statement.order_by(SupportTicket.created_at.desc(), SupportTicket.id.desc())
         return list((await self._session.scalars(statement.limit(limit))).all())
+
+
+@dataclass(frozen=True)
+class InboundStats:
+    """A ticket's stored email answers: how many, and when the newest was stored."""
+
+    count: int
+    latest_at: datetime
+
+
+@dataclass(frozen=True)
+class NewInboundMessage:
+    """One email answer to store: PII, never logged."""
+
+    ticket_id: uuid.UUID
+    provider_email_id: str
+    sender_email: str
+    body: str | None  # None: files, and no text of the person's was found
+    truncated: bool
+    attachment_count: int
+    received_at: datetime | None  # None: the provider gave no usable time, the database's is used
+
+
+class SupportInboundRepository:
+    """Queries only: support_ticket_inbound_messages (#878)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def exists(self, provider_email_id: str) -> bool:
+        """Whether the received email is stored already, as last committed."""
+        statement = select(SupportTicketInboundMessage.id).where(
+            SupportTicketInboundMessage.provider_email_id == provider_email_id
+        )
+        return (await self._session.scalar(statement)) is not None
+
+    async def add(self, message: NewInboundMessage) -> uuid.UUID | None:
+        """Inserts the answer unless its received email is stored already (the unique index
+        decides, whatever ticket the earlier one is on); its id, None when it was."""
+        statement = (
+            insert(SupportTicketInboundMessage)
+            .values(
+                ticket_id=message.ticket_id,
+                provider_email_id=message.provider_email_id,
+                sender_email=message.sender_email,
+                body=message.body,
+                truncated=message.truncated,
+                attachment_count=message.attachment_count,
+                # Never ahead of the database's clock, whatever the provider's says.
+                received_at=func.least(func.coalesce(message.received_at, func.now()), func.now()),
+            )
+            .on_conflict_do_nothing(index_elements=[SupportTicketInboundMessage.provider_email_id])
+            .returning(SupportTicketInboundMessage.id)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def count_for_ticket_since(self, ticket_id: uuid.UUID, window: timedelta) -> int:
+        """The answers stored on the ticket within the last `window`, by the database's clock:
+        one per audit row, written with each (the log is append-only, so an erased answer still
+        counts)."""
+        statement = AuditService.count_for_entity_since(
+            AuditEntity(AuditEntityType.SUPPORT_TICKET, ticket_id),
+            func.now() - window,
+            INBOUND_MESSAGE_ACTIONS,
+        )
+        return int(await self._session.scalar(statement) or 0)
+
+    async def count_all_since(self, window: timedelta) -> int:
+        """The answers stored on ANY ticket within the last `window`, counted the same way."""
+        statement = AuditService.count_all_since(func.now() - window, INBOUND_MESSAGE_ACTIONS)
+        return int(await self._session.scalar(statement) or 0)
+
+    async def lock_cap(self) -> None:
+        """Serializes the hourly cap's check and insert across ALL tickets: a transaction-scoped
+        advisory lock, released at commit or rollback. Taken LAST by the one writer of answers
+        (after its ticket's row), which takes no other lock; nothing else takes this one."""
+        await self._session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended("support_inbound_cap", 0)))
+        )
+
+    async def newest_for_ticket(
+        self, ticket_id: uuid.UUID, limit: int
+    ) -> list[SupportTicketInboundMessage]:
+        """The ticket's latest `limit` answers, oldest first."""
+        statement = (
+            select(SupportTicketInboundMessage)
+            .where(SupportTicketInboundMessage.ticket_id == ticket_id)
+            .order_by(
+                SupportTicketInboundMessage.created_at.desc(), SupportTicketInboundMessage.id.desc()
+            )
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return list(reversed((await self._session.scalars(statement)).all()))
+
+    async def stats_for_tickets(
+        self, ticket_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, InboundStats]:
+        """Each ticket's answers, counted, with the time the newest was stored, in one
+        statement; a ticket with none is not in it."""
+        if not ticket_ids:
+            return {}
+        statement = (
+            select(
+                SupportTicketInboundMessage.ticket_id,
+                func.count(),
+                func.max(SupportTicketInboundMessage.created_at),
+            )
+            .where(SupportTicketInboundMessage.ticket_id.in_(ticket_ids))
+            .group_by(SupportTicketInboundMessage.ticket_id)
+        )
+        return {
+            row[0]: InboundStats(count=int(row[1]), latest_at=row[2])
+            for row in await self._session.execute(statement)
+        }
+
+    async def delete_of_writer(self, user_id: uuid.UUID) -> int:
+        """Deletes the answers on every ticket of the user (account deletion, #97); how many."""
+        tickets = select(SupportTicket.id).where(SupportTicket.user_id == user_id)
+        result = await self._session.execute(
+            delete(SupportTicketInboundMessage)
+            .where(SupportTicketInboundMessage.ticket_id.in_(tickets))
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of a write
 
 
 class SupportReplyRepository:
@@ -275,6 +428,24 @@ class SupportReplyRepository:
             .group_by(SupportTicketReply.ticket_id)
         )
         return {row[0]: int(row[1]) for row in await self._session.execute(statement)}
+
+    async def latest_for_tickets(
+        self, ticket_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, datetime]:
+        """When each ticket's newest reply was written, in one statement; a ticket with none is
+        not in it (#878: whether the person wrote last). A reply whose email the provider refused
+        does not count: it reached nobody."""
+        if not ticket_ids:
+            return {}
+        statement = (
+            select(SupportTicketReply.ticket_id, func.max(SupportTicketReply.created_at))
+            .where(
+                SupportTicketReply.ticket_id.in_(ticket_ids),
+                SupportTicketReply.email_status != ReplyEmailStatus.FAILED,
+            )
+            .group_by(SupportTicketReply.ticket_id)
+        )
+        return {row[0]: row[1] for row in await self._session.execute(statement)}
 
     async def newest_for_ticket(self, ticket_id: uuid.UUID, limit: int) -> list[SupportTicketReply]:
         """The ticket's latest `limit` replies, oldest first."""
