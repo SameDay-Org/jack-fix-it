@@ -46,11 +46,12 @@ apply.
 - An account whose password is the temporary one an admin typed (`/me` says
   `password_change_required`, #856) opens only `/admin/change-password` (#857). The sign-in goes
   straight there, and `requireStaff()`, `staffAuth()` and `staffActionAuth()` send it there, so a
-  panel page, route handler or action checks nothing by itself
-  (`(panel)/temporary-password.test.ts` opens every one of them). That page and its action use
-  `requirePasswordChange()` and `passwordChangeAuth()`, which send every other account to the
-  panel. What is typed there stays in the inputs: no action state, prop, address or log carries
-  a password.
+  panel page, route handler or action that takes its session from them needs no check of its own.
+  `(panel)/temporary-password.test.ts` opens every page and route handler to prove it; no test
+  opens the actions, whose `staffActionAuth()` is held by `src/lib/session.test.ts`. The change
+  page and its action use `requirePasswordChange()` and `passwordChangeAuth()`, which send every
+  other account to the panel. What is typed there stays in the inputs: no action state, prop,
+  address or log carries a password.
 - The panel's home board (`src/app/admin/(panel)/(home)/`, #778) is drawn on the server, then
   kept current in the browser by one reader (`use-live-home.ts`, on `queue/poller.ts`: one
   request at a time, never a second timer; slow while the tab is hidden, after a read that

@@ -33,7 +33,7 @@ export async function GET(request: Request): Promise<Response> {
     const auth = await staffAuth();
     return Response.json(await apiGet("/v1/admin/home", auth), { headers: HEADERS });
   } catch (failure) {
-    // The session's redirect (to the refresh, or to the end of the session) must leave.
+    // The session's redirect (to one of the three places above) must leave.
     unstable_rethrow(failure);
     return fail(502);
   }
