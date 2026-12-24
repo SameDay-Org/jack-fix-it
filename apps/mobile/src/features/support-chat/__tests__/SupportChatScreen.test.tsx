@@ -686,6 +686,30 @@ describe("a read that fails after the 404 (#886 round 2)", () => {
     expect(screen.queryByTestId("support-chat-gone")).toBeNull();
   });
 
+  it("a send answered while it is reopened leaves that read to say whether it is back", async () => {
+    const sent = deferred<SupportMessage>();
+    api.send = () => sent.promise;
+    await open(LIST);
+    api.read = () => Promise.resolve(threadPage(OPEN, [HELLO]));
+    await act(async () => router.push(URL as Href));
+    await screen.findByTestId("chat-list");
+    await send("On its way");
+    api.read = () => Promise.reject(new ApiError(404, "not_found"));
+    await nextPoll();
+    await fireEvent.press(await screen.findByTestId("support-chat-gone-action"));
+    await screen.findByText("conversations -");
+
+    const reopened = deferred<ThreadAnswer>();
+    api.read = () => reopened.promise;
+    await act(async () => router.push(URL as Href));
+    await stillGone();
+    await act(async () => sent.resolve(supportMessage(0, { sender: "me", body: "On its way" })));
+    await act(async () => reopened.resolve(threadPage(OPEN)));
+
+    expect(await screen.findByTestId("chat-composer")).toBeTruthy();
+    expect(screen.queryByTestId("support-chat-gone")).toBeNull();
+  });
+
   it("a push for it, tapped with no connection, does not bring it back", async () => {
     await openThread();
     api.read = () => Promise.reject(new ApiError(404, "not_found"));

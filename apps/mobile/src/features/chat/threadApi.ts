@@ -38,7 +38,8 @@ export const isThreadGone = (client: QueryClient, queryKey: QueryKey): boolean =
  * A thread's read that leaves a gone chat gone. The query keeps its last error only, and the
  * messages it held: a read after the 404 that fails for another reason (offline, a 5xx) would put
  * its error in the 404's place and bring them back. It fails with the 404 again; only an answer
- * from the API opens the chat again.
+ * from the API opens the chat again. A chat gone on its first answer held nothing to bring back:
+ * asked again, it fails with its own error.
  */
 export async function readUnlessGone<T>(
   client: QueryClient,
@@ -206,7 +207,8 @@ export async function keepSent<M extends ThreadMessage>(
   generation: number,
   message: M,
 ): Promise<void> {
-  if (!isCurrentGeneration(generation)) return;
+  // A gone chat being opened again keeps its read: that answer says whether it is back.
+  if (!isCurrentGeneration(generation) || isThreadGone(client, queryKey)) return;
   await client.cancelQueries({ queryKey });
   changeThread<Thread<M>>(client, queryKey, generation, (thread) => addSent(thread, message));
 }
