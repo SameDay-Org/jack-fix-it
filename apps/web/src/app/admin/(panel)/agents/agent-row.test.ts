@@ -467,6 +467,17 @@ describe("a new temporary password", () => {
     },
   );
 
+  it("what is wrong with it finds someone who waits on the row's own button", async () => {
+    await read(PERSON);
+    await open("setPassword");
+    await type(password(), TYPED);
+    const answer = held(actions.setPassword);
+    await press(submit());
+    manage().focus(); // in the row, and not in the form
+    await answer(refusedWith("too_short", 14));
+    expect(document.activeElement).toBe(password());
+  });
+
   it("someone who is no longer an agent: the step is over, and the row says why", async () => {
     await read(PERSON);
     await open("setPassword");
