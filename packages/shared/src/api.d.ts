@@ -8250,7 +8250,7 @@ export interface components {
             inbound_count: number;
             /**
              * Needs Reply
-             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored after the latest staff reply (#878).
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878).
              */
             needs_reply: boolean;
         };
@@ -8312,7 +8312,7 @@ export interface components {
             inbound_count: number;
             /**
              * Needs Reply
-             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored after the latest staff reply (#878).
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878).
              */
             needs_reply: boolean;
             /**
@@ -8737,9 +8737,9 @@ export interface components {
             id: string;
             /**
              * Body
-             * @description The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted history and the signature are taken off where they could be told.
+             * @description The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted mail and the signature are taken off where they can be told; a ticket's reply address in it has lost its token. Null when the person sent files and no text (a photo alone): say so in the reader's language, with `attachment_count`, which is then above 0.
              */
-            body: string;
+            body: string | null;
             /**
              * Truncated
              * @description True when the mail's text was longer than what is kept: the whole mail is in the support mailbox.

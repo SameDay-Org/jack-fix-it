@@ -24352,7 +24352,7 @@
           "needs_reply": {
             "type": "boolean",
             "title": "Needs Reply",
-            "description": "True while the person wrote last: the ticket is not closed and an email answer of theirs was stored after the latest staff reply (#878)."
+            "description": "True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878)."
           }
         },
         "additionalProperties": false,
@@ -24477,7 +24477,7 @@
           "needs_reply": {
             "type": "boolean",
             "title": "Needs Reply",
-            "description": "True while the person wrote last: the ticket is not closed and an email answer of theirs was stored after the latest staff reply (#878)."
+            "description": "True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878)."
           },
           "message": {
             "type": "string",
@@ -25339,9 +25339,16 @@
             "title": "Id"
           },
           "body": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Body",
-            "description": "The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted history and the signature are taken off where they could be told."
+            "description": "The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted mail and the signature are taken off where they can be told; a ticket's reply address in it has lost its token. Null when the person sent files and no text (a photo alone): say so in the reader's language, with `attachment_count`, which is then above 0."
           },
           "truncated": {
             "type": "boolean",
