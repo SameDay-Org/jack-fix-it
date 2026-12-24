@@ -83,8 +83,11 @@ const NOTICES: Record<PayFailure, Record<Language, [title: string, body: string]
     es: ["No pudimos iniciar el pago", "Inténtalo de nuevo."],
   },
   sheetFailed: {
-    en: ["Your payment didn't go through", "Try again, or use another card or payment method."],
-    es: ["Tu pago no se completó", "Inténtalo de nuevo o usa otra tarjeta u otro método de pago."],
+    en: ["We couldn't confirm your payment", "Try again, or use another card or payment method."],
+    es: [
+      "No pudimos confirmar tu pago",
+      "Inténtalo de nuevo o usa otra tarjeta u otro método de pago.",
+    ],
   },
   sheetTimeout: {
     en: ["The payment took too long", "Please try again."],
@@ -131,9 +134,6 @@ const CLAIM: Record<Language, RegExp> = {
   en: /charg|debit|\bbill(ed|ing)?\b|\bmoney\b|\bpaid\b|refund|deduct|withdr|\btaken\b|\bfree\b|\bnothing\b|comes next|didn't go through|\bcosts?\b/iu,
   es: /carg(?:o|os|ó|amos|aron|ado)(?!\p{L})|cobr|debit|dinero|pagad[oa]|pagaste|reembols|descont|gratis|\bnada\b|lo siguiente es el pago|no se complet|cuesta/iu,
 };
-/** Sentences about money on this screen that #903 still has to prove or change. */
-const OPEN_CLAIMS =
-  /Payment comes next|Lo siguiente es el pago|payment didn't go through|pago no se completó/;
 
 const payWith = (cards: Wallet) => {
   api.wallet = () => Promise.resolve(cards);
@@ -261,8 +261,7 @@ describe("a payment that did not start, on the quote's screen (#908)", () => {
         toast()?.message ?? "",
         ...alert.mock.calls.flat(),
       ];
-      const claims = unique(around.map(String)).filter((text) => CLAIM[lang].test(text));
-      expect(claims.filter((text) => !OPEN_CLAIMS.test(text))).toEqual([]);
+      expect(unique(around.map(String)).filter((text) => CLAIM[lang].test(text))).toEqual([]);
     },
   );
 
@@ -271,8 +270,11 @@ describe("a payment that did not start, on the quote's screen (#908)", () => {
     ["en", "You weren't charged."],
     ["es", "No se cargó nada a tu tarjeta."],
     ["es", "No se cobró nada."],
+    ["en", "Payment comes next."],
+    ["es", "Lo siguiente es el pago."],
+    ["en", "Your payment didn't go through"],
+    ["es", "Tu pago no se completó"],
   ] as const)("%s knows %s for a word of a charge", (language, text) => {
     expect(text).toMatch(CLAIM[language]);
-    expect(text).not.toMatch(OPEN_CLAIMS);
   });
 });

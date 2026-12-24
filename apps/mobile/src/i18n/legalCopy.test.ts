@@ -238,3 +238,55 @@ describe("a payment that did not start", () => {
     expect(chargeClaims("es", { payment: { failure: { walletUnknown: { title } } } })).toEqual([]);
   });
 });
+
+/**
+ * Sentences that once said what happened to the money and could be false (#903). The app does not
+ * know it there: Stripe may have a payment whose answer was lost or is not booked yet, another
+ * phone may have paid, and an open payment may be one nobody is making. Each names what it must
+ * never claim again.
+ */
+const UNKNOWN_OUTCOMES: Record<string, Record<"en" | "es", RegExp>> = {
+  "tips.failed": {
+    en: /didn't|failed|declined|refused|charg/iu,
+    es: /no se (?:proces|complet|hizo)|fall[óo]|rechaz|cobr/iu,
+  },
+  "payment.failure.sheetFailed.title": {
+    en: /didn't|failed|declined|refused|charg/iu,
+    es: /no se (?:proces|complet|hizo)|fall[óo]|rechaz|cobr/iu,
+  },
+  "quotes.acceptedNote": { en: /pa(?:y|id)/iu, es: /pag/iu },
+  "account.delete.blocked.paymentInProgress": {
+    en: /being|processing|minutes/iu,
+    es: /haciendo|procesando|en curso|minutos/iu,
+  },
+  "cancellation.request.body": { en: /charg|nothing|paid/iu, es: /cobr|cargo|nada|pagad/iu },
+  "cancellation.pro.byYou.body": { en: /charg|refund|back/iu, es: /cobr|devol|vuelve|nada/iu },
+};
+
+describe("a sentence about money the app cannot check", () => {
+  const cases = (["en", "es"] as const).flatMap((language) =>
+    Object.keys(UNKNOWN_OUTCOMES).map((key) => [language, key] as const),
+  );
+  it.each(cases)("%s %s claims no outcome", (language, key) => {
+    const text = flatten(CATALOGS[language])[key];
+    expect(text).toBeTruthy();
+    expect(text).not.toMatch(UNKNOWN_OUTCOMES[key][language]);
+  });
+
+  it.each([
+    ["en", "tips.failed", "The tip didn't go through."],
+    ["es", "tips.failed", "La propina no se procesó."],
+    ["en", "payment.failure.sheetFailed.title", "Your payment didn't go through"],
+    ["es", "payment.failure.sheetFailed.title", "Tu pago no se completó"],
+    ["en", "quotes.acceptedNote", "Quote accepted. Payment comes next."],
+    ["es", "quotes.acceptedNote", "Presupuesto aceptado. Lo siguiente es el pago."],
+    ["en", "account.delete.blocked.paymentInProgress", "A payment is still being made."],
+    ["es", "account.delete.blocked.paymentInProgress", "Un pago aún se está haciendo."],
+    ["en", "cancellation.request.body", "It's free: nothing was charged."],
+    ["es", "cancellation.request.body", "Es gratis: no se cobró nada."],
+    ["en", "cancellation.pro.byYou.body", "They won't be charged for it."],
+    ["es", "cancellation.pro.byYou.body", "No se le cobrará nada."],
+  ] as const)("%s %s catches what it said: %s", (language, key, text) => {
+    expect(text).toMatch(UNKNOWN_OUTCOMES[key][language]);
+  });
+});

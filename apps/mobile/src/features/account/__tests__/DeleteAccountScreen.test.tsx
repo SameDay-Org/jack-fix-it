@@ -149,7 +149,7 @@ describe("DeleteAccountScreen", () => {
     ],
     ["open_dispute", "A dispute is still open. Once it is settled, you can delete your account."],
     ["refund_pending", "A payment back to your card hasn't arrived yet. Try again once it has."],
-    ["payment_in_progress", "A payment is still being made. Try again in a few minutes."],
+    ["payment_in_progress", "One of your payments hasn't closed yet. Try again later."],
     ["payout_pending", "A payout is still on its way. Try again once it has arrived."],
     [
       "active_quote",
@@ -376,7 +376,7 @@ describe("DeleteAccountScreen in Spanish", () => {
     ],
     ["open_dispute", "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta."],
     ["refund_pending", "Un abono a tu tarjeta aún no ha llegado. Inténtalo cuando llegue."],
-    ["payment_in_progress", "Un pago aún se está haciendo. Inténtalo en unos minutos."],
+    ["payment_in_progress", "Uno de tus pagos aún no se ha cerrado. Inténtalo más tarde."],
     ["payout_pending", "Un pago a ti aún va en camino. Inténtalo cuando llegue."],
     ["active_quote", "Tienes un presupuesto abierto o en cobro. Inténtalo cuando se cierre."],
   ])(

@@ -213,18 +213,14 @@ describe("paying an accepted quote", () => {
     const view = await renderWithQuery(<App />);
     // While the job is first looked up, a pill-shaped placeholder holds Pay's place.
     await screen.findByTestId(`${payTestId(ACCEPTED)}-pay-placeholder`);
-    // A paid quote could be behind it: nothing says payment comes next yet.
-    expect(
-      screen.queryByText("Quote accepted. Payment comes next.", { includeHiddenElements: true }),
-    ).toBeNull();
+    // A paid quote could be behind it: neither the note nor Pay yet.
+    expect(screen.queryByText("Quote accepted.", { includeHiddenElements: true })).toBeNull();
     expect(screen.queryByRole("button", { name: PAY_NAME })).toBeNull();
     await act(async () => job.reject(notFound()));
     await screen.findByRole("button", { name: PAY_NAME });
     expect(card(ACCEPTED).getByText("Pay $180.50")).toBeTruthy();
     expect(
-      card(ACCEPTED).getByText("Quote accepted. Payment comes next.", {
-        includeHiddenElements: true,
-      }),
+      card(ACCEPTED).getByText("Quote accepted.", { includeHiddenElements: true }),
     ).toBeTruthy();
     // Opening the screen never opens the sheet: only an accept or Pay does.
     expect(apiPost).not.toHaveBeenCalled();
@@ -287,7 +283,7 @@ describe("paying an accepted quote", () => {
         jest.mocked(presentPaymentSheet).mockResolvedValue({
           error: { code: PaymentSheetError.Failed, message: "Your card 4000 0000 0000 9995 ..." },
         }),
-      "Your payment didn't go through",
+      "We couldn't confirm your payment",
       "Try again, or use another card or payment method.",
     ],
     [
@@ -573,7 +569,7 @@ describe("paying an accepted quote", () => {
     // A card Stripe could not take: the app's own notice, in Spanish, never Stripe's words.
     await act(async () => fireEvent.press(pay()));
     const failure = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
-    expect(within(failure).getByText("Tu pago no se completó")).toBeTruthy();
+    expect(within(failure).getByText("No pudimos confirmar tu pago")).toBeTruthy();
     expect(
       within(failure).getByText("Inténtalo de nuevo o usa otra tarjeta u otro método de pago."),
     ).toBeTruthy();

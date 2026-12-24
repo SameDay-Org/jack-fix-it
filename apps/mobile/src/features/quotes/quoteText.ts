@@ -20,17 +20,16 @@ import type { CustomerQuote } from "./useRequestQuotes";
 export type QuoteState = "accepted" | "expired" | "open" | "closed";
 
 /**
- * What an accepted quote's summary says of its payment (#373): that it comes next (Pay is what
- * the card offers), that it is paid (the job is booked), or nothing: while the job is first
- * looked up or the payment confirmed (the card says so itself), and once the job was cancelled or
- * refunded (where the money stands is not the card's to say).
+ * What an accepted quote's summary says of its payment (#373): that it is paid (the job is
+ * booked), or nothing. Without a job the app cannot tell whether the quote was paid (#903: Stripe
+ * may have the payment already, not booked yet), and once the job was cancelled or refunded, where
+ * the money stands is not the card's to say.
  */
-export type PaymentLine = "next" | "paid" | "none";
+export type PaymentLine = "paid" | "none";
 
 const ACCEPTED_KEYS = {
-  next: "quotes.acceptedNote",
   paid: "quotes.acceptedPaid",
-  none: "quotes.acceptedOnly",
+  none: "quotes.acceptedNote",
 } as const satisfies Record<PaymentLine, string>;
 
 export function quoteStateOf(quote: CustomerQuote, now: number, anyAccepted: boolean): QuoteState {
@@ -84,7 +83,7 @@ export function quoteText(
   state: QuoteState,
   now: number,
   locale: string = formatLocale(),
-  paymentLine: PaymentLine = "next",
+  paymentLine: PaymentLine = "none",
 ): QuoteText {
   const { pro } = quote;
   const name = proName(t, quote);

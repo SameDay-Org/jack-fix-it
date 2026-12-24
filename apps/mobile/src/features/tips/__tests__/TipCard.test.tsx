@@ -1,5 +1,3 @@
-import "@/i18n";
-
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   act,
@@ -18,6 +16,7 @@ import { customerJobQueryOptions } from "@/features/jobs/api";
 import type { CustomerJob } from "@/features/jobs/phase";
 import { paymentConfig } from "@/features/payments/config";
 import { openPaymentSheet } from "@/features/payments/paymentSheet";
+import i18n from "@/i18n";
 
 import { confirmedJob } from "../../jobs/__tests__/helpers";
 import type { TipOut, TipStatus } from "../api";
@@ -144,7 +143,10 @@ beforeEach(() => {
   jest.mocked(Haptics.notificationAsync).mockClear();
 });
 
-afterEach(() => jest.useRealTimers());
+afterEach(async () => {
+  jest.useRealTimers();
+  await act(() => i18n.changeLanguage("en"));
+});
 
 describe("TipCard (#273)", () => {
   it("asks without pressure: the server's amounts, nothing chosen, no button until a choice", async () => {
@@ -218,11 +220,35 @@ describe("TipCard (#273)", () => {
     await act(async () => fireEvent.press(payButton()));
 
     expect(screen.getByTestId("tip-failed")).toHaveTextContent(
-      "The tip didn't go through. Your job is still confirmed.",
+      "We couldn't confirm your tip. Your job is still confirmed.",
     );
     expect(payButton().props.accessibilityState).toMatchObject({ disabled: false });
     // Only the tip was asked for: nothing about the job's confirmation moved.
     expect(jest.mocked(apiPost).mock.calls.every(([path]) => path === TIP_PATH)).toBe(true);
+  });
+
+  // Stripe may have taken the tip and its answer been lost (#903): neither a failure nor a success.
+  it.each([
+    ["en", "failed", "We couldn't confirm your tip. Your job is still confirmed."],
+    ["en", "timeout", "We couldn't confirm your tip. Your job is still confirmed."],
+    ["en", "unavailable", "We couldn't confirm your tip. Your job is still confirmed."],
+    ["es", "failed", "No pudimos confirmar tu propina. Tu trabajo sigue confirmado."],
+    ["es", "timeout", "No pudimos confirmar tu propina. Tu trabajo sigue confirmado."],
+    ["es", "unavailable", "No pudimos confirmar tu propina. Tu trabajo sigue confirmado."],
+  ] as const)("%s, a sheet that ended %s: the tip is not confirmed, no more", async (...row) => {
+    const [language, reason, text] = row;
+    await act(() => i18n.changeLanguage(language));
+    await renderCard();
+    jest.mocked(apiPost).mockResolvedValue({
+      tip: tipOut({ status: "requires_payment" }),
+      sheet: SHEET,
+    } as never);
+    jest.mocked(openPaymentSheet).mockResolvedValue({ kind: "failed", reason });
+
+    await act(async () => fireEvent.press(screen.getByTestId("tip-percent-5")));
+    await act(async () => fireEvent.press(payButton()));
+
+    expect(screen.getByTestId("tip-failed")).toHaveTextContent(text);
   });
 
   it("the API reporting the tip failed after the sheet says so the same calm way", async () => {
@@ -242,7 +268,7 @@ describe("TipCard (#273)", () => {
 
     await tick();
     expect(screen.getByTestId("tip-failed")).toHaveTextContent(
-      "The tip didn't go through. Your job is still confirmed.",
+      "We couldn't confirm your tip. Your job is still confirmed.",
     );
     expect(screen.queryByTestId("tip-done")).toBeNull();
   });
