@@ -94,8 +94,8 @@ const CALM_FAILURES: ReadonlySet<PayFailure> = new Set([
  * sheet as soon as the request screen is back in front (`requestAutoPay`). The total shows above
  * Pay once the API has priced the sheet; a failure says what happened in a notice, and Pay stays.
  * Saved cards that could not be loaded also get a Try again in the notice (#874): Pay's own flow
- * from the start, which reads them again. That notice never says whether a charge was made: the app
- * cannot always know it (the quote may be paid already, and not booked yet).
+ * from the start, which reads them again. No failure says whether a charge was made (#890): the app
+ * cannot know it (the quote may be paid at Stripe already, and not booked yet).
  */
 export function PaymentPanel({ requestId, quoteId, amountCents, pro, testID }: PaymentPanelProps) {
   const { t } = useTranslation();

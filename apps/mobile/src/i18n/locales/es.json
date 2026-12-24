@@ -809,7 +809,7 @@
       },
       "notConfigured": {
         "title": "Los pagos aún no están disponibles",
-        "body": "No se hizo ningún cargo. Inténtalo más tarde."
+        "body": "Inténtalo más tarde."
       },
       "needsReview": {
         "title": "Estamos revisando tu pago",
@@ -817,11 +817,11 @@
       },
       "proNotHireable": {
         "title": "Este profesional no puede recibir pagos ahora",
-        "body": "No se hizo ningún cargo. Inténtalo más tarde."
+        "body": "Inténtalo más tarde."
       },
       "generic": {
         "title": "No pudimos iniciar el pago",
-        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
+        "body": "Inténtalo de nuevo."
       },
       "sheetFailed": {
         "title": "Tu pago no se completó",
@@ -842,15 +842,15 @@
       },
       "cardUnavailable": {
         "title": "No pudimos abrir el formulario de la tarjeta",
-        "body": "No se hizo ningún cargo. Inténtalo de nuevo en un momento."
+        "body": "Inténtalo de nuevo en un momento."
       },
       "cardFailed": {
         "title": "Tu tarjeta no se guardó",
-        "body": "No se hizo ningún cargo. Inténtalo de nuevo o usa otra tarjeta."
+        "body": "Inténtalo de nuevo o usa otra tarjeta."
       },
       "cardTimeout": {
         "title": "Guardar tu tarjeta tardó demasiado",
-        "body": "No se hizo ningún cargo. Inténtalo de nuevo."
+        "body": "Inténtalo de nuevo."
       }
     }
   },
