@@ -7,9 +7,11 @@ import type {
   NativeSyntheticEvent,
 } from "react-native";
 
-import type { ChatMessage, Row } from "./thread";
+import type { Row, ThreadMessage } from "./thread";
 
-export type VisibilityPairs = NonNullable<FlatListProps<Row>["viewabilityConfigCallbackPairs"]>;
+export type VisibilityPairs = NonNullable<
+  FlatListProps<Row<ThreadMessage>>["viewabilityConfigCallbackPairs"]
+>;
 export type ScrollHandler = (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
 export type LayoutHandler = (event: LayoutChangeEvent) => void;
 
@@ -26,15 +28,15 @@ const PERCENT = 100;
 // (the bottom, the list being upside down).
 const AT_NEWEST_WITHIN = 1;
 
-type Seen = { generation: number; byRule: readonly ChatMessage[][] };
+type Seen = { generation: number; byRule: readonly ThreadMessage[][] };
 type AtNewest = { generation: number; at: boolean };
 /** Heights in dp: the list's viewport, and each row by key, as they last laid out. */
 type Geometry = { viewport: number | undefined; rows: Readonly<Record<string, number>> };
 
-const storedMessages = (tokens: ListViewToken[]): ChatMessage[] =>
+const storedMessages = (tokens: ListViewToken[]): ThreadMessage[] =>
   tokens.flatMap(({ item, isViewable }) => {
     // The list's items are its rows (the token types them loosely).
-    const row: Row = item;
+    const row: Row<ThreadMessage> = item;
     // Only the other side's messages count unread: one of mine on screen certifies nothing above
     // it (#74 round 2).
     return isViewable && row.kind === "message" && row.message && row.message.sender !== "me"
@@ -43,7 +45,7 @@ const storedMessages = (tokens: ListViewToken[]): ChatMessage[] =>
   });
 
 /** The newer of two stored messages, in the API's order: time, then id. */
-const newer = (a: ChatMessage, b: ChatMessage): ChatMessage => {
+const newer = (a: ThreadMessage, b: ThreadMessage): ThreadMessage => {
   const at = Date.parse(a.created_at) - Date.parse(b.created_at);
   if (at !== 0) return at > 0 ? a : b;
   return a.id > b.id ? a : b;
@@ -60,7 +62,7 @@ const newer = (a: ChatMessage, b: ChatMessage): ChatMessage => {
  */
 function shownAtBottom(
   geometry: Geometry,
-  below: readonly Row[],
+  below: readonly Row<ThreadMessage>[],
   newestKey: string,
   inset: number,
 ): boolean {
@@ -109,7 +111,7 @@ function shownAtBottom(
  */
 export function useNewestVisible(
   generation: number,
-  rows: readonly Row[],
+  rows: readonly Row<ThreadMessage>[],
   /** The list's padding under its first row, in dp. */
   inset = 0,
 ): {
@@ -136,7 +138,7 @@ export function useNewestVisible(
           const base =
             previous.generation === current.current
               ? previous.byRule
-              : SEEN_RULES.map((): ChatMessage[] => []);
+              : SEEN_RULES.map((): ThreadMessage[] => []);
           return {
             generation: current.current,
             byRule: base.map((messages, index) => (index === rule ? shown : messages)),
@@ -180,7 +182,7 @@ export function useNewestVisible(
     seen.generation === generation
       ? seen.byRule
           .flat()
-          .reduce<ChatMessage | undefined>(
+          .reduce<ThreadMessage | undefined>(
             (found, message) => (found ? newer(found, message) : message),
             undefined,
           )?.id
