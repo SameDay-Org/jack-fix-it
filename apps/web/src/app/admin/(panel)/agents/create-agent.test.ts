@@ -416,6 +416,15 @@ describe("sending it", () => {
     expect(document.activeElement).toBe(generate);
   });
 
+  it("a refusal alone is no reason to have the list read again (#887)", async () => {
+    await fill();
+    create.mockResolvedValueOnce(refusedWith("too_short", 14));
+    await press(submit());
+    await press(buttonIn(host, "cancel"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("follows an answer that is another page: no error is said on the way", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await fill();
