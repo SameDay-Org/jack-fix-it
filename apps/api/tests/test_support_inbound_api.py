@@ -9,9 +9,10 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Final
 
 import httpx
@@ -160,10 +161,14 @@ def reader(app: FastAPI) -> Iterator[FakeReader]:
     app.dependency_overrides.pop(get_received_email_reader, None)
 
 
+def clock_at(seconds: float) -> Callable[[], float]:
+    return lambda: seconds
+
+
 @pytest.fixture(autouse=True)
 def limiter(app: FastAPI) -> InMemoryRateLimiter:
-    """One window for the whole test: a count never starts again in the middle of it."""
-    fixed = InMemoryRateLimiter(clock=lambda: 1_000.0)
+    """One window for the whole test: a count never starts again before the test moves the clock."""
+    fixed = InMemoryRateLimiter(clock=clock_at(1_000.0))
     app.dependency_overrides[get_rate_limiter] = lambda: fixed
     return fixed
 
@@ -476,6 +481,35 @@ async def test_several_answers_show_oldest_first_between_the_replies(
     assert len(await inbound_audits(db_session, ticket_id)) == 3
 
 
+async def test_the_detail_keeps_the_newest_hundred_answers(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    ticket = await visitor_ticket(db_session)
+    ticket_id = ticket.id
+    start = datetime.now(UTC) - timedelta(days=3)
+    db_session.add_all(
+        SupportTicketInboundMessage(
+            ticket_id=ticket_id,
+            provider_email_id=f"email-{number:03d}",
+            sender_email=PERSON,
+            body=f"answer {number:03d}",
+            truncated=False,
+            attachment_count=0,
+            received_at=start,
+            created_at=start + timedelta(minutes=number),
+        )
+        for number in range(105)
+    )
+    await db_session.commit()
+
+    shown = await detail(db_client, world, ticket_id)
+
+    assert [message["body"] for message in shown["inbound_messages"]] == [
+        f"answer {number:03d}" for number in range(5, 105)
+    ]
+    assert shown["inbound_count"] == 105
+
+
 @pytest.mark.parametrize("before", [TicketStatus.CLOSED, TicketStatus.OPEN])
 async def test_an_answer_reopens_a_closed_ticket_and_leaves_an_open_one_open(
     db_client: httpx.AsyncClient,
@@ -762,8 +796,10 @@ async def test_oversized_body_is_413_before_anything_is_read_of_it(
     db_session: AsyncSession,
     reader: FakeReader,
     thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
     declared: bool,
 ) -> None:
+    caplog.set_level(logging.DEBUG)
     ticket_id, address = thread
     payload = event(address, subject="s" * MAX_BODY)
     body = json.dumps(payload).encode()
@@ -781,6 +817,9 @@ async def test_oversized_body_is_413_before_anything_is_read_of_it(
     assert response.json()["error"]["code"] == "payload_too_large"
     assert reader.asked == []
     await nothing_was_stored(db_session, ticket_id)
+    logs = logged(caplog)
+    for leak in (*PERSONAL, "sss", token_of(address)):
+        assert leak not in logs
 
 
 async def test_a_body_at_the_cap_is_taken(
@@ -1246,6 +1285,9 @@ async def test_a_provider_that_cannot_be_read_now_is_503_and_the_next_delivery_s
     assert failed.status_code == 503, failed.text
     assert failed.json()["error"]["code"] == "inbound_unavailable"
     await nothing_was_stored(db_session, ticket_id)
+    [record] = [r for r in caplog.records if r.msg == "support_inbound_content_unavailable"]
+    assert record.levelno == logging.ERROR  # docs/railway.md: what to look for
+    assert record.__dict__["provider_email_id"] == payload["data"]["email_id"]
     for leak in (*PERSONAL, token_of(address)):
         assert leak not in logged(caplog)
 
@@ -1422,11 +1464,12 @@ async def test_mails_that_are_never_stored_cannot_spend_more_reads_than_the_tick
     world: JobWorld,
     sender: FakeSender,
     reader: FakeReader,
+    limiter: InMemoryRateLimiter,
     thread: tuple[uuid.UUID, str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Automatic mails are known only once read, and are not stored: they would cost a call to
-    the provider each, for ever. The ticket's read budget ends that."""
+    the provider each, for ever. The ticket's read budget ends that, for the day."""
     ticket_id, address = thread
     other = await visitor_ticket(db_session)
     other_address = await answered(db_client, world, sender, other.id)
@@ -1444,14 +1487,46 @@ async def test_mails_that_are_never_stored_cannot_spend_more_reads_than_the_tick
     await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
     assert (await deliver(db_client, event(other_address))).status_code == 200
     assert len(reader.asked) == READS_PER_TICKET + 1
+    limiter.clock = clock_at(86_399.0)
+    await expect_dropped(db_client, caplog, event(address), Dropped.TICKET_READS)
     assert await inbound_of(db_session, ticket_id) == []
+    limiter.clock = clock_at(86_400.0)
+    assert (await deliver(db_client, event(address))).status_code == 200
+    assert len(await inbound_of(db_session, ticket_id)) == 1
+
+
+async def test_a_mail_delivered_again_after_an_outage_counts_once_against_its_ticket(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    limiter: InMemoryRateLimiter,
+    thread: tuple[uuid.UUID, str],
+) -> None:
+    """The provider brings a mail again after every 503. Counted each time, two mails would spend
+    their ticket's day during an outage, and be dropped once they can be read."""
+    ticket_id, address = thread
+    mails = [event(address), event(address)]
+    reader.error = ReceivedEmailUnavailableError()
+    for hour in (0, 2, 5):
+        limiter.clock = clock_at(3_600.0 * hour)
+        for mail in mails:
+            assert (await deliver(db_client, mail)).status_code == 503
+    assert len(reader.asked) == 6 > READS_PER_TICKET
+    reader.error = None
+
+    for mail in mails:
+        assert (await deliver(db_client, mail)).status_code == 200
+
+    assert {message.provider_email_id for message in await inbound_of(db_session, ticket_id)} == {
+        mail["data"]["email_id"] for mail in mails
+    }
 
 
 @pytest.mark.parametrize("spent_by", ["automatic_mails", "an_outage_of_the_provider"])
 async def test_when_everyones_reads_are_spent_a_mail_is_503_and_a_later_delivery_stores_it(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
-    app: FastAPI,
+    limiter: InMemoryRateLimiter,
     world: JobWorld,
     sender: FakeSender,
     reader: FakeReader,
@@ -1485,9 +1560,10 @@ async def test_when_everyones_reads_are_spent_a_mail_is_503_and_a_later_delivery
     assert record.__dict__["provider_email_id"] == waiting["data"]["email_id"]
     await nothing_was_stored(db_session, ticket_id)
 
-    # The next hour: the same event, delivered again.
-    next_hour = InMemoryRateLimiter(clock=lambda: 1_000.0)
-    app.dependency_overrides[get_rate_limiter] = lambda: next_hour
+    # The same event, delivered again: within the hour, and in the next one.
+    limiter.clock = clock_at(3_599.0)
+    assert (await deliver(db_client, waiting)).status_code == 503
+    limiter.clock = clock_at(3_600.0)
     assert (await deliver(db_client, waiting)).status_code == 200
     [message] = await inbound_of(db_session, ticket_id)
     assert message.provider_email_id == waiting["data"]["email_id"]
@@ -1527,7 +1603,15 @@ async def test_outbound_reply_carries_the_tickets_token_in_its_reply_to(
     db_session: AsyncSession,
     world: JobWorld,
     sender: FakeSender,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    made: list[int] = []
+
+    def token_hex(size: int) -> str:
+        made.append(size)
+        return f"{len(made):x}" * size * 2
+
+    monkeypatch.setattr("app.modules.support.replies.secrets", SimpleNamespace(token_hex=token_hex))
     first = await visitor_ticket(db_session)
     second = await visitor_ticket(db_session)
     first_id, second_id = first.id, second.id
@@ -1538,13 +1622,12 @@ async def test_outbound_reply_carries_the_tickets_token_in_its_reply_to(
 
     token = token_of(address)
     assert again == address  # one token per ticket, made once
-    assert token_of(other) != token
+    # 128 bits each, as the system's generator gave them: nothing of the ticket is in it.
+    assert (made, token, token_of(other)) == ([16, 16], "1" * 32, "2" * 32)
     stored_token = await db_session.scalar(
         select(SupportTicket.reply_token).where(SupportTicket.id == first_id)
     )
     assert stored_token == token
-    # 128 bits from the system's generator, and nothing of the ticket in it.
-    assert token not in (first_id.hex, second_id.hex)
     assert len(address.partition("@")[0]) <= 64
     # In the header alone: never in what the person reads.
     for message in sender.sent:
@@ -1617,16 +1700,19 @@ async def test_the_token_is_in_no_answer_no_audit_row_and_no_log(
     address = sender.sent[-1].reply_to
     assert address is not None
     token = token_of(address)
-    # The person's own last mail, quoted by Outlook over the answer: its "To:" is the address.
+    # The person's own last mail, quoted by Outlook over the answer: its "To:" is the address,
+    # with the part before the @ as the name. Then the token as a mail app may break it.
+    name = address.partition("@")[0]
     reader.answer = content(
-        text=f"From: Ana <{PERSON}>\nSent: Tuesday, December 1, 2026\nTo: John Got It <{address}>\n"
-        f"Subject: {SUBJECT}\n\n{ANSWER}"
+        text=f"From: Ana <{PERSON}>\nSent: Tuesday, December 1, 2026\nTo: {name} <{address}>\n"
+        f"Subject: {SUBJECT}\n\n{ANSWER}\n> {token[:20]}=\n> {token[20:]}"
     )
     delivered = await deliver(db_client, event(address))
     shown = await db_client.get(f"{STAFF}/{ticket_id}", headers=world.agent.headers)
     listed = await db_client.get(STAFF, headers=world.agent.headers)
     [message] = shown.json()["inbound_messages"]
-    assert f"To: John Got It <{REPLY_TO}>" in message["body"]  # kept, without the token
+    assert f"To: help-878 <{REPLY_TO}>\n" in message["body"]  # kept, without the token
+    assert token not in re.sub(r"[^0-9a-f]", "", message["body"])
 
     assert delivered.status_code == 200
     for response in (sent, delivered, shown, listed):

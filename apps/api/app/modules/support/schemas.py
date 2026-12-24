@@ -270,8 +270,10 @@ class SupportInboundMessageOut(_Out):
     body: str | None = Field(
         description="The mail's text alone, plain: never HTML, at most 10,000 characters. The "
         "quoted mail and the signature are taken off where they can be told; a ticket's reply "
-        "address in it has lost its token. Null when the person sent files and no text (a photo "
-        "alone): say so in the reader's language, with `attachment_count`, which is then above 0."
+        "address in it has lost its token. Null when the mail came with files and no text was "
+        "found besides the quoted mail (a photo sent alone): say so in the reader's language, with "
+        "`attachment_count`, which is then above 0, and that the whole mail is in the support "
+        "mailbox. Never say that the person wrote nothing: they may have typed inside the quote."
     )
     truncated: bool = Field(
         description="True when the mail's text was longer than what is kept: the whole mail is "

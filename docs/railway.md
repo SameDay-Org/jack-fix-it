@@ -139,7 +139,12 @@ A person who answers a staff reply's email writes to `SUPPORT_REPLY_TO`. With
 api, and the api reads the text from Resend and stores it. Off (the default), nothing changes: the
 `Reply-To` is the plain mailbox and the webhook's path is a 404.
 
-In Resend, for each environment:
+Do all of this for one environment in one sitting, once that environment has the api with this
+route and the panel that shows the answers (#878, part 2): in production, after the release. A
+webhook made earlier only gets 404s, and Resend turns off one whose deliveries all fail for days:
+the switch would then go on, the answers would stay in the mailbox, and nothing would say so.
+
+In Resend:
 
 1. **Receiving domain.** The domain of `SUPPORT_REPLY_TO` must be one Resend receives mail for
    (Domains > the domain > Receiving; its MX record points to Resend). Receiving is a catch-all:
@@ -165,12 +170,11 @@ part before the @ is longer than 31 characters (the token is added to it, and an
 64), or when a read cap is below its stored cap (below). The worker checks the same, so never set
 the switch there or as a shared variable: without the secrets the worker would stop too.
 
-Turn the switch on once the panel shows the answers (#878, part 2). Until then a ticket would open
-again with nothing to see in it, and only `GET /v1/admin/support/tickets/{ticket_id}` has the
-text. Then check it on staging: reply to a ticket from the panel, answer that email, and the
-answer shows in the ticket, which is open again. To turn it off, set
-`SUPPORT_INBOUND_ENABLED=false` and disable the webhook in Resend: answers to emails already sent
-still reach the mailbox, and only the mailbox.
+Then check it in that environment, production too: the webhook shows as enabled in Resend; reply
+to a ticket from the panel, answer that email, and the answer shows in the ticket, which is open
+again. To turn it off, set `SUPPORT_INBOUND_ENABLED=false` and disable the webhook in Resend:
+answers to emails already sent still reach the mailbox, and only the mailbox. To turn it on again,
+enable the webhook too, and check again.
 
 What to know when it runs:
 
@@ -193,7 +197,8 @@ What to know when it runs:
   of a person who did nothing wrong. Resend was told 200 and does not send it again by itself: an
   hour later, replay that event from the webhook's page in Resend, and it is stored.
 - **A 503 to Resend** means the mail could not be read now: `support_inbound_content_unavailable`
-  (ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong or sending-only),
+  (ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong, sending-only or of another
+  Resend account),
   `support_inbound_reads_spent` (WARNING: the hour's reads are used up), or Redis is down. Resend
   delivers again for about a day, and turns off a webhook that keeps failing: after a long outage,
   look at the webhook's state there and replay what it missed.

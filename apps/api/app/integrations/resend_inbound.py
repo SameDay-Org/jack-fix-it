@@ -22,7 +22,7 @@ import re
 import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Final, Protocol
 
 import httpx
@@ -97,14 +97,18 @@ def parse_event(body: bytes) -> ReceivedEvent | None:
 
 
 def _instant(value: object) -> datetime | None:
-    """An ISO 8601 instant with its offset; None for anything else."""
+    """An ISO 8601 instant with its offset, in UTC; None for anything else, for one that UTC
+    takes out of the calendar, and for the year 1 (a program's "no time")."""
     if not isinstance(value, str) or len(value) > 40:
         return None
     try:
         instant = datetime.fromisoformat(value)
-    except ValueError:
+        if instant.tzinfo is None:
+            return None
+        instant = instant.astimezone(UTC)
+    except (ValueError, OverflowError):
         return None
-    return instant if instant.tzinfo is not None else None
+    return instant if instant.year > 1 else None
 
 
 def _count(attachments: object) -> int:
@@ -125,12 +129,14 @@ class ReceivedContent:
 
 class ReceivedEmailUnavailableError(Exception):
     """The content could not be read NOW: the provider was not reached, timed out, failed (5xx),
-    limited the rate (429) or refused the API key (401, 403). A later try may read it."""
+    limited the rate (429), refused the API key (401, 403) or does not know the email that its
+    own event announced (404: not there yet, or the key is of another account). A later try may
+    read it."""
 
 
 class ReceivedEmailGoneError(Exception):
-    """The provider will never give this content: it does not know the id (404), or the email
-    arrived above the plan's quota (403 `email_above_quota`)."""
+    """The provider will never give this content: the email arrived above the plan's quota (403
+    `email_above_quota`)."""
 
 
 class ReceivedEmailUnreadableError(Exception):
@@ -206,15 +212,10 @@ class ResendReceivedEmailReader:
                 logger.error("received_email_too_large", extra={"max_bytes": self._max_bytes})
                 raise ReceivedEmailUnreadableError
             return _content(raw)
-        above_quota = status == httpx.codes.FORBIDDEN and name == "email_above_quota"
-        if above_quota or status == httpx.codes.NOT_FOUND:
-            # Above the quota is an ERROR: a person's answer is lost to the panel for as long as
-            # the plan stays too small, and nothing else says so.
-            logger.log(
-                logging.ERROR if above_quota else logging.WARNING,
-                "received_email_gone",
-                extra={"status_code": status, "error_name": name},
-            )
+        if status == httpx.codes.FORBIDDEN and name == "email_above_quota":
+            # An ERROR: people's answers are lost to the panel for as long as the plan stays too
+            # small, and nothing else says so.
+            logger.error("received_email_gone", extra={"status_code": status, "error_name": name})
             raise ReceivedEmailGoneError
         logger.error("received_email_refused", extra={"status_code": status, "error_name": name})
         raise ReceivedEmailUnavailableError
@@ -233,7 +234,10 @@ def _error_name(response: httpx.Response, raw: bytes | None) -> str | None:
     """The documented error name of an error answer (never an unlisted one, never its text)."""
     if response.is_success or raw is None:
         return None
-    return provider_error_name(httpx.Response(response.status_code, content=raw))
+    try:
+        return provider_error_name(httpx.Response(response.status_code, content=raw))
+    except RecursionError:  # JSON nested too deep to be read
+        return None
 
 
 def _content(raw: bytes) -> ReceivedContent:

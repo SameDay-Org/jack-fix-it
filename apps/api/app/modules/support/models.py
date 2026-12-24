@@ -260,8 +260,8 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
     `body` its text alone (never HTML; the quoted history and the signature taken off as far as
     that can be told, cut to INBOUND_BODY_MAX_LENGTH, `truncated` when it was longer),
     `attachment_count` how many files came with it (none is stored: they stay in the support
-    mailbox). `body` is NULL for a mail of files and no text of the person's own, a photo sent
-    alone: the panel says so in its own words, and never shows a file's name.
+    mailbox). `body` is NULL for a mail of files where no text of the person's was found, a photo
+    sent alone: the panel says so in its own words, and never shows a file's name.
     PII: `body` and `sender_email` are never logged and never in an audit row.
     `provider_email_id` is the provider's id of the received email: one message per id, so a
     delivery sent again stores nothing. `received_at` is when the provider received the mail;

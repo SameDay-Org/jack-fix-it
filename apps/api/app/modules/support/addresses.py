@@ -22,6 +22,11 @@ UNSAFE_CHARACTERS: Final = re.compile(
 # The longest string looked at for an address: one is 254 characters at most (RFC 5321), a
 # display name comes on top.
 _ADDRESS_MAX: Final = 320
+# A plus as it is written in an address, or in a link to one.
+_PLUS: Final = r"(?:\+|%2b)"
+# What may stand between two characters of an address that a mail app broke: a line break with the
+# marks of a quote, a soft break of quoted-printable, a hyphen or a space that does not show.
+_BROKEN: Final = "[\\s>=\u00ad\u200b-\u200d\u2060]*"
 
 
 def reply_address(reply_to: str, token: str) -> str:
@@ -57,17 +62,19 @@ def address_of(value: str) -> str | None:
     return address if "@" in address and " " not in address else None
 
 
-def without_tokens(text: str, reply_to: str) -> str:
-    """`text` with the token taken out of every reply address in it (a quoted mail's "To:" line
-    may hold one, any ticket's), which leaves SUPPORT_REPLY_TO's own. Letter case is ignored."""
-    local, _, domain = reply_to.rpartition("@")
-    return re.sub(
-        rf"({re.escape(local)})(?:\+|%2b)[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}"
-        rf"(?=(?:@|%40){re.escape(domain)})",
+def without_tokens(text: str, reply_to: str, token: str) -> str:
+    """`text` without the reply tokens a mail app copies into it (a quoted mail's "To:" line):
+    of any ticket, after SUPPORT_REPLY_TO's local part, which stays, whatever comes next (some
+    apps show that part alone, as the name); and `token`, the ticket's own, wherever it is and
+    however it is broken. Letter case is ignored."""
+    local = _PLUS.join(re.escape(part) for part in reply_to.rpartition("@")[0].split("+"))
+    text = re.sub(
+        rf"({local}){_PLUS}[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}(?![0-9a-f])",
         r"\1",
         text,
         flags=re.IGNORECASE,
     )
+    return re.sub(_BROKEN.join(token), "", text, flags=re.IGNORECASE)
 
 
 def clean_line(value: str, *, max_chars: int) -> str:

@@ -13,8 +13,8 @@ receives the person's answer and tells the api with a signed `email.received` we
   2. what the event alone decides, with no call to the provider: a delivery-system sender, our
      own address as sender, no token or more than one, a token no ticket has, a ticket whose
      writer deleted their account, an email already stored, a ticket whose day is full;
-  3. the read budget (Redis): the provider's API is asked at most so many times per ticket and
-     for all, whatever the mails turn out to be;
+  3. the read budget (Redis): the provider's API is asked for at most so many mails of a ticket,
+     and at most so many times for all, whatever the mails turn out to be;
   4. the content, read from the provider with NO transaction and NO lock held;
   5. what only the content decides: an automatic mail, one with no text and no file. A mail with
      files and no text of the person's own (a photo sent alone, above the quote of our mail) is
@@ -97,6 +97,7 @@ logger = logging.getLogger(__name__)
 
 TICKET_WINDOW: Final = timedelta(days=1)
 GLOBAL_WINDOW: Final = timedelta(hours=1)
+FETCH_MAIL_SCOPE: Final = "support-inbound-read-mail"
 FETCH_TICKET_SCOPE: Final = "support-inbound-read-ticket"
 FETCH_GLOBAL_SCOPE: Final = "support-inbound-read"
 # The senders that are a delivery system, never a person answering (RFC 3834, RFC 2142).
@@ -274,9 +275,11 @@ class SupportInboundService:
         if is_automatic(content.headers):
             return Dropped.AUTOMATIC_MAIL
         thread = Thread(
-            addresses=self._config.own_addresses | {matched.sender.lower()},
+            ours=self._config.own_addresses,
             name=self._config.own_name,
+            person=matched.sender.lower(),
             reply_to=self._config.reply_to,
+            token=matched.token,
         )
         text = message_text(
             content.text, content.html, thread=thread, max_chars=INBOUND_BODY_MAX_LENGTH
@@ -334,9 +337,12 @@ class SupportInboundService:
         ticket's first, so a ticket over its own never spends the others'. False when the
         ticket's is spent. InboundUnavailableError (the provider delivers again, for hours) when
         everyone's is: other mails may have spent it, or an outage of the provider's own, whose
-        failed reads count too. And when the count cannot be taken: fails CLOSED."""
+        failed reads count too. A mail counts ONCE against its ticket: delivered again after a
+        503, it would otherwise spend the ticket's day before it could be read. Fails CLOSED:
+        InboundUnavailableError too when a count cannot be taken."""
         config = self._config
-        if not await self._hit(
+        first = await self._hit(FETCH_MAIL_SCOPE, event.email_id, 1, TICKET_WINDOW)
+        if first and not await self._hit(
             FETCH_TICKET_SCOPE, str(ticket_id), config.fetch_max_per_ticket_per_day, TICKET_WINDOW
         ):
             return False

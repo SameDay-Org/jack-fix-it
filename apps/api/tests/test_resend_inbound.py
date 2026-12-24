@@ -173,7 +173,20 @@ def test_the_recipients_and_the_attachments_are_counted_up_to_a_bound() -> None:
     assert received.attachment_count == ATTACHMENTS_MAX
 
 
-@pytest.mark.parametrize("when", ["2026-12-23T23:41:11", "tomorrow", "", 1766533271, "9" * 60])
+@pytest.mark.parametrize(
+    "when",
+    [
+        "2026-12-23T23:41:11",
+        "tomorrow",
+        "",
+        1766533271,
+        "9" * 60,
+        # In UTC, before the first day and after the last one that a date can be.
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
+        "0001-01-01T00:00:00Z",  # a program's "no time"
+    ],
+)
 def test_a_time_without_an_offset_or_that_is_no_time_is_none(when: object) -> None:
     received = parse_event(event(created_at=when))
     assert received is not None
@@ -235,22 +248,16 @@ async def test_an_html_only_email_has_no_text_and_an_email_without_lists_no_coun
     assert content.attachment_count is None
 
 
-@pytest.mark.parametrize(
-    ("status", "name", "level"),
-    [
-        (404, "not_found", "WARNING"),
-        # Answers are lost until the plan is raised: an ERROR, so somebody is told.
-        (403, "email_above_quota", "ERROR"),
-    ],
-)
-async def test_an_email_the_provider_will_never_give_is_gone(
-    caplog: pytest.LogCaptureFixture, status: int, name: str, level: str
+async def test_an_email_above_the_quota_is_gone_and_somebody_is_told(
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    body = {"statusCode": status, "name": name, "message": "not given"}
+    """The one answer that says the content will never be given. An ERROR: people's answers are
+    lost to the panel until the plan is raised."""
+    body = {"statusCode": 403, "name": "email_above_quota", "message": "above quota"}
     with caplog.at_level(logging.INFO), pytest.raises(ReceivedEmailGoneError):
-        await reader(answers(status, body)).read(EMAIL_ID)
+        await reader(answers(403, body)).read(EMAIL_ID)
     [record] = [r for r in caplog.records if r.name == "app.integrations.resend_inbound"]
-    assert (record.levelname, record.getMessage()) == (level, "received_email_gone")
+    assert (record.levelname, record.getMessage()) == ("ERROR", "received_email_gone")
 
 
 @pytest.mark.parametrize(
@@ -261,9 +268,12 @@ async def test_an_email_the_provider_will_never_give_is_gone(
         (403, {"name": "invalid_permission"}),
         (403, {"name": "restricted_api_key"}),
         (403, b"<html>forbidden</html>"),
+        # Its own event announced the email: not there yet, or the key is of another account.
+        (404, {"statusCode": 404, "name": "not_found", "message": "Email not found"}),
         (429, {"name": "rate_limit_exceeded"}),
         (500, {"name": "internal_server_error"}),
         (503, b""),
+        pytest.param(500, b'{"name":' * 60_000, id="nested_too_deep_to_be_read"),
         (204, b""),
         (302, b""),
     ],
@@ -343,7 +353,13 @@ async def test_nothing_of_an_answer_or_the_key_is_logged(caplog: pytest.LogCaptu
     caplog.set_level(logging.DEBUG)
     echo = {"name": "validation_error", "message": f"bad {SENTINEL} ana.lima@example.com"}
     raised: list[Exception] = []
-    for status, body in ((200, EMAIL), (422, echo), (404, echo), (200, b"not json " + b"zq878")):
+    for status, body in (
+        (200, EMAIL),
+        (422, echo),
+        (404, echo),
+        (403, echo | {"name": "email_above_quota"}),
+        (200, b"not json zq878"),
+    ):
         try:
             await reader(answers(status, body)).read(EMAIL_ID)
         except (
@@ -353,6 +369,7 @@ async def test_nothing_of_an_answer_or_the_key_is_logged(caplog: pytest.LogCaptu
         ) as error:
             raised.append(error)
     assert [type(error) for error in raised] == [
+        ReceivedEmailUnavailableError,
         ReceivedEmailUnavailableError,
         ReceivedEmailGoneError,
         ReceivedEmailUnreadableError,

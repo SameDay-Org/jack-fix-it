@@ -764,13 +764,14 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
 - **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
   (`tests/test_support_inbound_races.py`). The caps count audit rows, as the replies' do.
 - **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
-  linear in its input: no HTML parser, no unbounded backtracking. The panel shows it as text. A
-  quote is taken off only when its opening line names us or the mail's sender and nothing is
-  written in it: a quote left in is noise, a sentence taken out is an answer nobody reads. A new
-  mail app's form goes into `tests/test_support_inbound_text.py` first.
-- **No text is null.** A mail of files and no text of the person's own (a photo sent alone) is
-  stored with `body` null and `attachment_count`: the panel words it in EN and ES. A file's name is
-  never stored, served or logged.
+  linear in its input: no HTML parser, no unbounded backtracking. The panel shows it as text. The
+  first mail quoted decides: it is taken off only when it is of this thread (ours, or the
+  sender's to us, by its address) and nothing is written in it. A mail passed on stays whole. A
+  quote left in is noise, a sentence taken out is an answer nobody reads. A new mail app's form
+  goes into `tests/test_support_inbound_text.py` first.
+- **No text is null.** A mail of files where no text was found besides the quote (a photo sent
+  alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
+  never says that the person wrote nothing. A file's name is never stored, served or logged.
 
 ## Tests
 
