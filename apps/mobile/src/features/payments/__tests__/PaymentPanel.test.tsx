@@ -93,6 +93,7 @@ const payButton = () => screen.getByRole("button", { name: PAY_NAME });
 /** Pay's state under any label (busy, it reads differently). */
 const payState = () => screen.getByTestId(`${payTestId(ACCEPTED)}-pay`).props.accessibilityState;
 const CONFIRMING = "Confirming your payment…";
+const OFFLINE_BODY = "Check your internet and try again.";
 const LOG_METHODS = ["log", "info", "warn", "error", "debug"] as const;
 
 beforeEach(() => {
@@ -368,6 +369,7 @@ describe("paying an accepted quote", () => {
       "409 pro_not_hireable",
       new ApiError(409, "pro_not_hireable"),
       "This pro can't take payments right now",
+      "Please try again later.",
       true,
       true,
     ],
@@ -375,6 +377,7 @@ describe("paying an accepted quote", () => {
       "409 payment_needs_review",
       new ApiError(409, "payment_needs_review"),
       "We're checking your payment",
+      "Try again in a few minutes.",
       false,
       true,
     ],
@@ -382,6 +385,7 @@ describe("paying an accepted quote", () => {
       "503 not_configured",
       new ApiError(503, "not_configured"),
       "Payments aren't available yet",
+      "Please try again later.",
       false,
       true,
     ],
@@ -389,6 +393,7 @@ describe("paying an accepted quote", () => {
       "503 payments_unavailable",
       new ApiError(503, "payments_unavailable"),
       "We couldn't start the payment",
+      "Please try again.",
       false,
       false,
     ],
@@ -396,30 +401,35 @@ describe("paying an accepted quote", () => {
       "502 payments_error",
       new ApiError(502, "payments_error"),
       "We couldn't start the payment",
+      "Please try again.",
       false,
       false,
     ],
-    ["no connection", new NetworkError(false), "No connection", false, false],
-    ["a timeout", new NetworkError(true), "No connection", false, false],
-  ])("%s opens no sheet and says so in the card", async (_, error, title, refetches, calm) => {
-    api.payment = () => Promise.reject(error);
-    await openUnpaid();
-    const quoteFetches = callsTo(apiGet, "/v1/requests/{request_id}/quotes").length;
-    await act(async () => fireEvent.press(payButton()));
+    ["no connection", new NetworkError(false), "No connection", OFFLINE_BODY, false, false],
+    ["a timeout", new NetworkError(true), "No connection", OFFLINE_BODY, false, false],
+  ])(
+    "%s opens no sheet and says so in the card",
+    async (_, error, title, body, refetches, calm) => {
+      api.payment = () => Promise.reject(error);
+      await openUnpaid();
+      const quoteFetches = callsTo(apiGet, "/v1/requests/{request_id}/quotes").length;
+      await act(async () => fireEvent.press(payButton()));
 
-    const failure = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
-    expect(within(failure).getByText(title)).toBeTruthy();
-    // Nothing for the customer to fix reads calm (info); a failure to connect is the danger tint.
-    expect(failure.props.className).toContain(calm ? "bg-navy-900/5" : "bg-danger/10");
-    expect(initStripe).not.toHaveBeenCalled();
-    expect(initPaymentSheet).not.toHaveBeenCalled();
-    expect(presentPaymentSheet).not.toHaveBeenCalled();
-    expect(toastStore.getState().current).toBeNull();
-    expect(payButton()).toBeTruthy();
-    const quoteCalls = () => callsTo(apiGet, "/v1/requests/{request_id}/quotes").length;
-    if (refetches) await waitFor(() => expect(quoteCalls()).toBeGreaterThan(quoteFetches));
-    else expect(quoteCalls()).toBe(quoteFetches);
-  });
+      const failure = await screen.findByTestId(`${payTestId(ACCEPTED)}-failure`);
+      expect(within(failure).getByText(title)).toBeTruthy();
+      expect(within(failure).getByText(body)).toBeTruthy();
+      // Nothing for the customer to fix reads calm (info); a failure to connect is the danger tint.
+      expect(failure.props.className).toContain(calm ? "bg-navy-900/5" : "bg-danger/10");
+      expect(initStripe).not.toHaveBeenCalled();
+      expect(initPaymentSheet).not.toHaveBeenCalled();
+      expect(presentPaymentSheet).not.toHaveBeenCalled();
+      expect(toastStore.getState().current).toBeNull();
+      expect(payButton()).toBeTruthy();
+      const quoteCalls = () => callsTo(apiGet, "/v1/requests/{request_id}/quotes").length;
+      if (refetches) await waitFor(() => expect(quoteCalls()).toBeGreaterThan(quoteFetches));
+      else expect(quoteCalls()).toBe(quoteFetches);
+    },
+  );
 
   it.each([
     ["409 payment_not_available", new ApiError(409, "payment_not_available")],
