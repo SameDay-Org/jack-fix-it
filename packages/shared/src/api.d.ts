@@ -2157,6 +2157,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/agents/{user_id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What one staff member did
+         * @description The audit log's rows this agent or admin wrote, newest first, whatever their status now: a
+         *     deactivated agent's stay. `kind` keeps one kind of work; a row in none of the six is listed
+         *     only without it. What was done TO a staff member (an invite, a deactivation) is the acting
+         *     admin's row: find it in GET /v1/admin/audit with `entity_type=user` and their id. This read
+         *     is not audited.
+         */
+        get: operations["staff_activity_v1_admin_agents__user_id__activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{user_id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What one staff member did, in numbers
+         * @description How many rows of each kind they wrote on those days (all of them by default), each count
+         *     being what GET /v1/admin/agents/{user_id}/activity lists for that kind, and the money of the
+         *     disputes they resolved on those days. This read is not audited.
+         */
+        get: operations["staff_summary_v1_admin_agents__user_id__summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the audit log
+         * @description Everyone's rows, newest first: the staff's, and those a customer or a pro wrote (a job
+         *     cancelled, an account deleted, a password changed). The filters add up. This read is not
+         *     audited.
+         */
+        get: operations["search_audit_log_v1_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/me": {
         parameters: {
             query?: never;
@@ -3148,6 +3216,201 @@ export interface components {
             password: string;
         };
         /**
+         * ActivityAccount
+         * @description An account a row names: who acted, or who was acted on.
+         */
+        ActivityAccount: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Name
+             * @description First name and last initial ("Ana P."), or the first name alone when there is no last name; null when there is neither, when it shows a contact detail, and for a deleted account.
+             */
+            name: string | null;
+            role: components["schemas"]["UserRole"];
+            /**
+             * Deleted
+             * @description True when the account was deleted (#97).
+             */
+            deleted: boolean;
+        };
+        /**
+         * ActivityCounts
+         * @description How many rows of each kind.
+         */
+        ActivityCounts: {
+            /** Pros */
+            pros: number;
+            /** Disputes */
+            disputes: number;
+            /** Requests */
+            requests: number;
+            /**
+             * Support
+             * @description Without the live chat messages (`chat_messages`).
+             */
+            support: number;
+            /** Staff */
+            staff: number;
+            /** Reads */
+            reads: number;
+        };
+        /**
+         * ActivityDispute
+         * @description The dispute as it stands NOW, which a later action may have changed since the row.
+         */
+        ActivityDispute: {
+            status: components["schemas"]["DisputeStatus"];
+            resolution: components["schemas"]["DisputeResolution"] | null;
+            /**
+             * Customer Refund Cents
+             * @description What the decision gives back to the customer; null while it is open.
+             */
+            customer_refund_cents: number | null;
+            /**
+             * Pro Release Cents
+             * @description What the decision releases to the pro; null while it is open.
+             */
+            pro_release_cents: number | null;
+        };
+        /**
+         * ActivityItem
+         * @description One row of the audit log.
+         */
+        ActivityItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Action
+             * @description An AuditAction, or the name of a row an admin recorded by hand (docs/stripe-money.md).
+             * @example pro_profile.set_verification
+             */
+            action: string;
+            /** @description Null for a row in none of the six: a money override run from a script, a cancel, an account deletion or a change of one's own password. */
+            kind: components["schemas"]["ActivityKind"] | null;
+            /**
+             * Status
+             * @description The status the row recorded for the thing it is about: `approved` or `rejected` for a review, the new status of a ticket, a chat, a request or an account. Null when it recorded none.
+             * @example approved
+             */
+            status: string | null;
+            /**
+             * Entity Type
+             * @description An AuditEntityType.
+             * @example pro_profile
+             */
+            entity_type: string;
+            /**
+             * Entity Id
+             * Format: uuid
+             */
+            entity_id: string;
+            /**
+             * Reason
+             * @description Why, as a staff member typed it: plain text, never markup.
+             */
+            reason: string | null;
+            subject: components["schemas"]["ActivitySubject"];
+        };
+        /**
+         * ActivityKind
+         * @enum {string}
+         */
+        ActivityKind: "pros" | "disputes" | "requests" | "support" | "staff" | "reads";
+        /** ActivityPage */
+        ActivityPage: {
+            /**
+             * Items
+             * @description Newest first.
+             */
+            items: components["schemas"]["ActivityItem"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor`, with the same filters, for the next page; null on the last.
+             */
+            next_cursor: string | null;
+        };
+        /** ActivityPro */
+        ActivityPro: {
+            /**
+             * Id
+             * Format: uuid
+             * @description The pro's profile, as in /v1/admin/pros/{pro_id}.
+             */
+            id: string;
+            /**
+             * Name
+             * @description First name and last initial ("María P."); null when one is missing or it shows a contact detail, and for a deleted account.
+             */
+            name: string | null;
+            /**
+             * Deleted
+             * @description True when the pro's account was deleted (#97).
+             */
+            deleted: boolean;
+        };
+        /** ActivityRequest */
+        ActivityRequest: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Code
+             * @description The public code.
+             * @example JF-000124
+             */
+            code: string;
+        };
+        /**
+         * ActivitySubject
+         * @description What a row is about, by facts only: never a contact or text someone typed. Each row fills
+         *     the ones that apply; the rest are null, and so is a fact whose row is gone.
+         */
+        ActivitySubject: {
+            /** @description The pro whose profile or document it was, or whom a request was given to. */
+            pro: components["schemas"]["ActivityPro"] | null;
+            /** @description The request, or the one behind the job, the dispute or the ticket's job. */
+            request: components["schemas"]["ActivityRequest"] | null;
+            /** @description Of a row about a dispute. */
+            dispute: components["schemas"]["ActivityDispute"] | null;
+            /** @description Of a row about a support ticket. */
+            ticket_topic: components["schemas"]["TicketTopic"] | null;
+            /** @description The staff member who was managed, the account that changed itself, or the pro of a support chat. */
+            account: components["schemas"]["ActivityAccount"] | null;
+        };
+        /** ActivitySummaryOut */
+        ActivitySummaryOut: {
+            counts: components["schemas"]["ActivityCounts"];
+            /**
+             * Chat Messages
+             * @description Messages sent in the live support chat, which the activity leaves out until asked (`include_chat_messages`).
+             */
+            chat_messages: number;
+            /**
+             * Refunded Cents
+             * @description What this person's decisions on disputes gave back to customers: as decided, whatever Stripe has paid since.
+             */
+            refunded_cents: number;
+            /**
+             * Released Cents
+             * @description What this person's decisions on disputes released to pros: as decided, whatever Stripe has paid since.
+             */
+            released_cents: number;
+        };
+        /**
          * AddressIn
          * @description A US service address as the customer types it. Geocoding (lat/lng) comes later.
          */
@@ -3326,6 +3589,75 @@ export interface components {
          * @enum {string}
          */
         AssignedFilter: "me" | "unassigned" | "any";
+        /**
+         * AuditAction
+         * @enum {string}
+         */
+        AuditAction: "payment.adopt_intent" | "payment.allow_new_intent" | "tip.allow_new_intent" | "pro_profile.adopt_payout_account" | "pro_profile.allow_new_payout_account" | "job.read_chat_originals" | "support_ticket.set_status" | "support_ticket.reply" | "support_ticket.reply_resend" | "support_chat.accept" | "support_chat.message_sent" | "support_chat.close" | "support_chat.reassign" | "pro_profile.read_for_review" | "pro_document.review" | "pro_profile.set_verification" | "job.read_transfer" | "service_request.read_card" | "service_request.claim" | "service_request.release" | "service_request.add_note" | "service_request.mark_contacted" | "service_request.classify" | "service_request.schedule_followup" | "service_request.followup_done" | "service_request.ask_info" | "service_request.resume" | "service_request.change_status" | "service_request.assign_pro" | "dispute.read" | "dispute.resolve" | "dispute.refund_request" | "dispute.refund_outcome" | "dispute.refund_abandon" | "dispute.refund_abandon_refused" | "job.cancel" | "user.delete" | "staff.invite" | "staff.invite_resend" | "staff.invite_accept" | "staff.deactivate" | "staff.reactivate" | "staff.set_permission" | "staff.create_with_temporary_password" | "staff.set_temporary_password" | "user.change_password";
+        /**
+         * AuditEntityType
+         * @enum {string}
+         */
+        AuditEntityType: "payment" | "tip" | "pro_profile" | "pro_document" | "job" | "support_ticket" | "support_chat" | "service_request" | "dispute" | "user";
+        /** AuditSearchItem */
+        AuditSearchItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Action
+             * @description An AuditAction, or the name of a row an admin recorded by hand (docs/stripe-money.md).
+             * @example pro_profile.set_verification
+             */
+            action: string;
+            /** @description Null for a row in none of the six: a money override run from a script, a cancel, an account deletion or a change of one's own password. */
+            kind: components["schemas"]["ActivityKind"] | null;
+            /**
+             * Status
+             * @description The status the row recorded for the thing it is about: `approved` or `rejected` for a review, the new status of a ticket, a chat, a request or an account. Null when it recorded none.
+             * @example approved
+             */
+            status: string | null;
+            /**
+             * Entity Type
+             * @description An AuditEntityType.
+             * @example pro_profile
+             */
+            entity_type: string;
+            /**
+             * Entity Id
+             * Format: uuid
+             */
+            entity_id: string;
+            /**
+             * Reason
+             * @description Why, as a staff member typed it: plain text, never markup.
+             */
+            reason: string | null;
+            subject: components["schemas"]["ActivitySubject"];
+            /** @description Who did it: staff, or the customer or pro who cancelled a job, deleted their account or changed their password. Null for a row no account wrote. */
+            actor: components["schemas"]["ActivityAccount"] | null;
+        };
+        /** AuditSearchPage */
+        AuditSearchPage: {
+            /**
+             * Items
+             * @description Newest first.
+             */
+            items: components["schemas"]["AuditSearchItem"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor`, with the same filters, for the next page; null on the last.
+             */
+            next_cursor: string | null;
+        };
         /** AuthResponse */
         AuthResponse: {
             user: components["schemas"]["UserOut"];
@@ -16162,6 +16494,204 @@ export interface operations {
                 };
             };
             /** @description validation_error: a permission that does not exist, a body without `granted`, or any other field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_activity_v1_admin_agents__user_id__activity_get: {
+        parameters: {
+            query?: {
+                /** @description Default: every row. */
+                kind?: components["schemas"]["ActivityKind"] | null;
+                /** @description Also the live support chat's messages (`support_chat.message_sent`), one row each: left out by default. */
+                include_chat_messages?: boolean;
+                /** @description The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit). */
+                from?: string | null;
+                /** @description The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit). */
+                to?: string | null;
+                /** @description Page size; capped. */
+                limit?: number | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPage"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent or admin has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a filter, limit or cursor that is not valid. invalid_range: `from` after `to`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_summary_v1_admin_agents__user_id__summary_get: {
+        parameters: {
+            query?: {
+                /** @description The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit). */
+                from?: string | null;
+                /** @description The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit). */
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySummaryOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: no agent or admin has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a date that is not YYYY-MM-DD. invalid_range: `from` after `to`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    search_audit_log_v1_admin_audit_get: {
+        parameters: {
+            query?: {
+                /** @description One action; `support_chat.message_sent` lists the chat's messages. */
+                action?: components["schemas"]["AuditAction"] | null;
+                /** @description Who did it. */
+                actor_id?: string | null;
+                /** @description What it was about. */
+                entity_type?: components["schemas"]["AuditEntityType"] | null;
+                /** @description Which one it was about. */
+                entity_id?: string | null;
+                /** @description Also the live support chat's messages (`support_chat.message_sent`), one row each: left out by default. */
+                include_chat_messages?: boolean;
+                /** @description The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit). */
+                from?: string | null;
+                /** @description The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit). */
+                to?: string | null;
+                /** @description Page size; capped. */
+                limit?: number | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditSearchPage"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description validation_error: a filter, limit or cursor that is not valid. invalid_range: `from` after `to`. */
             422: {
                 headers: {
                     [name: string]: unknown;

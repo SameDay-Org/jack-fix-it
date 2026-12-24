@@ -116,6 +116,16 @@ class UserCredentials:
 
 
 @dataclass(frozen=True)
+class NamedAccount:
+    """An account as an admin who reads the audit log sees it (UserService.named_accounts,
+    #727): who acted, or who was acted on. A deleted account (#97) has no name."""
+
+    name: str | None
+    role: UserRole
+    deleted: bool
+
+
+@dataclass(frozen=True)
 class PartyNames:
     """Names as another party sees them, from one read (UserService.public_names,
     first_names). A deleted account (#97) has none: `get` answers None and its id is in

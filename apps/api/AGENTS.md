@@ -82,7 +82,9 @@ rules apply.
   the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed),
   written in the change's transaction the same way. The staff read of a pro for
   review (`GET /v1/admin/pros/{id}`: the legal name and the documents' URLs) writes its row
-  through `record_read` and commits it before answering.
+  through `record_read` and commits it before answering. Admins read the log itself through
+  `app/modules/activity` (#727, below); those reads write no row. A new `AuditAction` also goes
+  in `activity/kinds.py`.
 
 ## Operations queue (#81)
 
@@ -527,6 +529,27 @@ them idempotent: they can run twice.
     (`PasswordLengthError`, whose `detail()` answers a subclass of `ErrorDetail`; a member that
     is None is left out). Registration, the emailed reset and the invite keep the plain
     `PasswordTooShortError`: their bodies are what the apps in use read.
+- **Staff activity and audit search (#727).** `app/modules/activity`, for admins (`AdminUser`,
+  `NoStoreRoute`), reads only: `GET /v1/admin/agents/{id}/activity` (the `audit_log` rows one
+  agent or admin wrote, any status; 404 for anyone else), `GET /v1/admin/agents/{id}/summary`
+  (how many of each kind, and the cents of the disputes whose `resolved_by` they are, as
+  decided) and `GET /v1/admin/audit` (everyone's rows, filtered). No other module imports it: it
+  composes theirs, as the home board does.
+  - **Not audited.** A row per look would bury what was done under who looked at it. Each read
+    logs `audit_log_read` instead: the admin, the read and its ids.
+  - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND`
+    (script overrides, and what an account's own holder did); `tests/test_activity_kinds.py`
+    fails for a new action until it is in one.
+  - **Chat messages.** `support_chat.message_sent` is one row a message: both lists leave it out
+    until `include_chat_messages` (or, in the search, until that action is asked for), and the
+    summary counts it apart, so a count is what its list shows.
+  - **What a row shows.** Never `before` or `after`, which hold Stripe ids and idempotency keys:
+    the status the action led to, the reason as typed (plain text), and a subject built from the
+    owning modules' by-id reads (`subjects.py`, at most eight statements a page). A row whose
+    thing is gone, or that was recorded by hand (docs/stripe-money.md), still lists.
+  - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive. The lists run on
+    `ix_audit_log_actor_user_id_created_at` and `ix_audit_log_created_at`, which also bound the
+    counts of a day (`count_since`, #795).
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the

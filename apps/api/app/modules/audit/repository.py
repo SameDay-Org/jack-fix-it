@@ -2,11 +2,14 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
-from app.modules.audit.types import AuditAction, AuditMatch, AuditState
+from app.modules.audit.types import AuditAction, AuditEntry, AuditMatch, AuditRows, AuditState
+
+# Where a page starts: strictly before this (created_at, id).
+Before = tuple[datetime, uuid.UUID]
 
 
 class AuditRepository:
@@ -77,6 +80,53 @@ class AuditRepository:
             )
         )
 
+    async def entries(
+        self, rows: AuditRows, *, limit: int, before: Before | None
+    ) -> list[AuditEntry]:
+        """Up to `limit` of the rows `rows` takes, newest first by (created_at, id), strictly
+        before the cursor's position. One statement."""
+        after = AuditLog.after.op("->>")
+        statement = (
+            select(
+                AuditLog.id,
+                AuditLog.created_at,
+                AuditLog.actor_user_id,
+                AuditLog.action,
+                AuditLog.entity_type,
+                AuditLog.entity_id,
+                AuditLog.reason,
+                func.coalesce(after("status"), after("verification_status")),
+                after("pro_id"),
+            )
+            .where(*_taken_by(rows))
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+            .limit(limit)
+        )
+        if before is not None:
+            statement = statement.where(tuple_(AuditLog.created_at, AuditLog.id) < tuple_(*before))
+        return [
+            AuditEntry(
+                id=row[0],
+                created_at=row[1],
+                actor_user_id=row[2],
+                action=row[3],
+                entity_type=row[4],
+                entity_id=row[5],
+                reason=row[6],
+                status=row[7],
+                pro_id=_uuid_or_none(row[8]),
+            )
+            for row in (await self._session.execute(statement)).all()
+        ]
+
+    async def counts_by_action(self, rows: AuditRows) -> dict[str, int]:
+        """How many of the rows `rows` takes hold each action; an action with none is absent.
+        One statement."""
+        statement = (
+            select(AuditLog.action, func.count()).where(*_taken_by(rows)).group_by(AuditLog.action)
+        )
+        return {action: count for action, count in await self._session.execute(statement)}
+
     async def add(
         self,
         *,
@@ -101,3 +151,32 @@ class AuditRepository:
             )
         )
         await self._session.flush()
+
+
+def _taken_by(rows: AuditRows) -> list[ColumnElement[bool]]:
+    """The conditions of a read of the log: one per field that is set."""
+    taken: list[ColumnElement[bool]] = []
+    if rows.actor_user_id is not None:
+        taken.append(AuditLog.actor_user_id == rows.actor_user_id)
+    if rows.actions is not None:
+        taken.append(AuditLog.action.in_(rows.actions))
+    if rows.without_actions:
+        taken.append(AuditLog.action.not_in(rows.without_actions))
+    if rows.entity_type is not None:
+        taken.append(AuditLog.entity_type == rows.entity_type.value)
+    if rows.entity_id is not None:
+        taken.append(AuditLog.entity_id == rows.entity_id)
+    if rows.start is not None:
+        taken.append(AuditLog.created_at >= rows.start)
+    if rows.end is not None:
+        taken.append(AuditLog.created_at < rows.end)
+    return taken
+
+
+def _uuid_or_none(value: str | None) -> uuid.UUID | None:
+    """An id out of `after`, whose shape nothing enforces: a row recorded by hand can hold
+    anything there and can never be corrected, so it must not fail every page it is on."""
+    try:
+        return None if value is None else uuid.UUID(value)
+    except ValueError:
+        return None

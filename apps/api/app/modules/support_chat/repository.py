@@ -261,6 +261,17 @@ class SupportChatRepository:
             )
         return (await self._session.scalars(statement)).one_or_none()
 
+    async def pros_of(self, chat_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+        """The pro (a user id) of each chat among `chat_ids`, in one statement."""
+        if not chat_ids:
+            return {}
+        statement = select(SupportChat.id, SupportChat.pro_user_id).where(
+            SupportChat.id.in_(chat_ids)
+        )
+        return {
+            chat_id: pro_user_id for chat_id, pro_user_id in await self._session.execute(statement)
+        }
+
     async def page_of_status(
         self, status: SupportChatStatus, *, limit: int, after: Before | None
     ) -> list[SupportChat]:

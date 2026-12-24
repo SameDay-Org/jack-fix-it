@@ -65,6 +65,15 @@ class OpenTicket:
     topic: TicketTopic
 
 
+@dataclass(frozen=True)
+class TicketSubject:
+    """What a ticket is about, as the audit log's readers name it (#727): its topic and its
+    job. Never its message, its writer or a visitor's contact."""
+
+    topic: TicketTopic
+    job_id: uuid.UUID | None
+
+
 class SupportTicketRepository:
     """Queries only: support_tickets."""
 
@@ -87,6 +96,18 @@ class SupportTicketRepository:
         return await read_board(
             self._session, statement, lambda row: OpenTicket(row[0], row[1], row[2])
         )
+
+    async def subjects(self, ticket_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, TicketSubject]:
+        """What each ticket among `ticket_ids` is about, in one statement."""
+        if not ticket_ids:
+            return {}
+        statement = select(SupportTicket.id, SupportTicket.topic, SupportTicket.job_id).where(
+            SupportTicket.id.in_(ticket_ids)
+        )
+        return {
+            ticket_id: TicketSubject(topic, job_id)
+            for ticket_id, topic, job_id in await self._session.execute(statement)
+        }
 
     @staticmethod
     def open_job_ids() -> Select[uuid.UUID | None]:

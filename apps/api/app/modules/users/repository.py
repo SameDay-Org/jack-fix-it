@@ -123,6 +123,12 @@ class UserRepository:
             )
         )
 
+    async def get_many(self, user_ids: Collection[uuid.UUID]) -> list[User]:
+        """The accounts among `user_ids`, any role and status, in one statement."""
+        if not user_ids:
+            return []
+        return list(await self._session.scalars(select(User).where(User.id.in_(user_ids))))
+
     async def names(
         self, user_ids: Collection[uuid.UUID]
     ) -> list[tuple[uuid.UUID, str | None, str | None, str, str | None, UserStatus]]:

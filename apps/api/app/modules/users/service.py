@@ -34,6 +34,7 @@ from app.modules.users.types import (
     ContactPoints,
     Keep,
     Locale,
+    NamedAccount,
     PartyNames,
     UserAccount,
     UserCredentials,
@@ -198,6 +199,28 @@ class UserService:
                 user_id for user_id, *_, status in rows if status is UserStatus.DELETED
             ),
         )
+
+    async def named_accounts(
+        self, user_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, NamedAccount]:
+        """Each account among `user_ids`, for the admins' reads of the audit log (#727), in one
+        query: its public name ("María P."), else its first name alone (a staff account may have
+        no last name), None when neither can be shown (as public_names and first_names withhold
+        them) or the account was deleted (#97); its role; whether it was deleted. Never a
+        contact or a last name."""
+        accounts = {}
+        for user in await self._users.get_many(user_ids):
+            known = KnownValues(emails=(user.email,), phones=(user.phone,) if user.phone else ())
+            deleted = user.status is UserStatus.DELETED
+            accounts[user.id] = NamedAccount(
+                name=None
+                if deleted
+                else safe_public_name(user.first_name, user.last_name, known)
+                or safe_first_name(user.first_name, known),
+                role=user.role,
+                deleted=deleted,
+            )
+        return accounts
 
     @staticmethod
     def customer_photos(

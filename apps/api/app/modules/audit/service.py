@@ -25,6 +25,11 @@ the actor must be an active agent or admin as this transaction reads the account
 that never checked a role is refused here), and the row is flushed in the caller's
 transaction, as for `record`.
 
+Admins read the log itself (#727: a staff member's activity, the search of the whole log):
+`entries` and `counts_by_action`, for the activity module, whose routes take an admin only. Those
+reads are NOT audited: a row per look would bury what was done under who looked at it, in the
+very log being read. The activity module logs each one with ids only instead.
+
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
 (names, emails, phones, addresses) or secrets.
 """
@@ -36,12 +41,14 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.audit.repository import AuditRepository
+from app.modules.audit.repository import AuditRepository, Before
 from app.modules.audit.types import (
     ActorNotStaffError,
     AuditAction,
     AuditEntity,
+    AuditEntry,
     AuditMatch,
+    AuditRows,
     AuditState,
     Operator,
     OperatorNotAdminError,
@@ -103,6 +110,19 @@ class AuditService:
         another module's query (#829: one member's share of the support replies' daily emails).
         A count only: no row, value or reason leaves the log."""
         return AuditRepository.count_by_actor_since(actor_user_id, since, actions)
+
+    async def entries(
+        self, rows: AuditRows, *, limit: int, before: Before | None
+    ) -> list[AuditEntry]:
+        """Up to `limit` rows of the log, newest first, strictly before the cursor's position,
+        for an admin (#727): anyone's rows, so the caller checks the reader's role. Not
+        audited (the module's docstring says why)."""
+        return await self._audit.entries(rows, limit=limit, before=before)
+
+    async def counts_by_action(self, rows: AuditRows) -> dict[str, int]:
+        """How many rows of the log hold each action, for an admin (#727), as `entries` reads
+        them: the caller checks the reader's role."""
+        return await self._audit.counts_by_action(rows)
 
     async def admin_operator(self, email: str) -> uuid.UUID | None:
         """The user id of the active admin account with this email; None for anyone else
