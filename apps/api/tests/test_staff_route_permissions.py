@@ -1055,14 +1055,14 @@ PRO_NOT_FOUND: Final = {"error": {"code": "pro_not_found", "message": "Pro not f
 async def test_nobody_assigns_a_request_to_their_own_pro_profile(
     db_client: httpx.AsyncClient, db_session: AsyncSession, outside: Outside, role: UserRole
 ) -> None:
-    """The profile takes a request while its owner is a pro. Once they are staff they cannot
-    give it one, and they give that same request to another eligible pro. An agent holds
-    manage_requests and nothing else here."""
+    """The profile takes a request while its owner is a pro. Once they are staff nobody gives
+    it one, the owner or a colleague, and the owner gives that same request to another
+    eligible pro. An agent holds manage_requests and nothing else here."""
     scene = await seed(db_session)
     own, other = scene.world.pro, scene.world.other_pro
     await cover_with(db_session, scene.world, other)
     await db_session.commit()
-    assign = next(route for route in ROUTES if route.path == f"{REQUEST}/assign")
+    assign = BY_KEY["POST", f"{PREFIX}{REQUEST}/assign"]
     while_a_pro = await assign.call(db_client, scene, scene.world.admin.headers)
     assert while_a_pro.status_code == 200, while_a_pro.text
     await db_session.execute(update(User).where(User.id == own.id).values(role=role))
@@ -1081,7 +1081,12 @@ async def test_nobody_assigns_a_request_to_their_own_pro_profile(
     # 403 own_pro_profile_not_allowed of the routes above.
     assert (refused.status_code, refused.json()) == (404, PRO_NOT_FOUND)
     assert changed(rows, await fingerprint(db_session)) == set()
-    assert changed(others, outside.seen()) == {LIMIT}  # the slot any call takes, and no job
+    # A slot of the limit, as for anybody the permission lets in, and no job.
+    assert changed(others, outside.seen()) == {LIMIT}
+
+    # The account is what is refused, not who asks: a colleague gets the same answer.
+    by_a_colleague = await to_their_own.call(db_client, scene, scene.world.admin.headers)
+    assert (by_a_colleague.status_code, by_a_colleague.json()) == (404, PRO_NOT_FOUND)
 
     assigned = await to_another.call(db_client, scene, headers)
 
