@@ -101,22 +101,20 @@ _ATTRIBUTION_AND_QUOTE: Final = re.compile(
     r" (?:wrote|escribió|escreveu|a écrit ?):)[^\S\n]{2,}(?=\S)",
     re.IGNORECASE | re.MULTILINE,
 )
-_TIME: Final = re.compile(r"\d ?[:h] ?\d\d")
-# Its author's address at the end, alone in brackets: "<a@b.c>", "(<a@b.c>)" (Gmail in Spanish),
-# "<a@b.c<mailto:a@b.c>>" (a link that Exchange writes as text) or "<mailto:a@b.c>". The last one
-# is lost when the line is broken before it: it is then taken for a quote's mark. An address that
-# a person typed, "a@b.c<mailto:a@b.c>", is not in brackets.
+# Its author's address at the end, as only mail apps write it (people type "(a@b.c)"): "<a@b.c>",
+# "(<a@b.c>)" (Gmail in Spanish), "<a@b.c<mailto:a@b.c>>" (a link that Exchange writes as text) or
+# "<mailto:a@b.c>". The last bracket is lost when the line is broken before it: it is then taken
+# for a quote's mark. In "a@b.c<mailto:a@b.c>" an app made a link of what a person typed.
 _IN_BRACKETS: Final = re.compile(
-    r"(?:[<(] ?(?!mailto:)|(?<![^ (])<mailto:)[^\s<>()@]+@[^\s<>()@]+"
-    r"(?: ?<mailto:[^\s<>()]+>)?[ >)]*$"
+    r"(?:< ?(?!mailto:)|(?<![^ (])<mailto:)[^\s<>()@]+@[^\s<>()@]+(?: ?<mailto:[^\s<>()]+>)?[ >)]*$"
 )
-# How its date ends, right before a name or an address: "2026,", "10:00", "10:00 ,", "10:00 a. m.",
-# "10:00:00 AM EST,", "10:00:00 GMT-5,", "-0500 (EST)".
-_DATE: Final = (
-    r"(?:\d|(?<![a-zà-ÿ])[ap]\.? ?m\.?)(?: \(?(?:[a-z]{1,4}t|utc)(?:[+-][\d:]+)?\)?)?(?: ?,)?"
-)
+# How its date ends: "2026", "10:00", "10:00 a. m.", "10:00:00 AM EST", "10:00:00 GMT-5",
+# "-0500 (EST)", "10 h 00 min 00 s HNE" (Eastern time in Quebec); and with a short name after it.
+_DATE: Final = r"(?:\d|(?<![a-zà-ÿ])[ap]\.? ?m\.?)(?: \(?[a-z]{1,4}t\)?| min \d\d s h[an][acepr])?"
 _DATE_END: Final = re.compile(rf"{_DATE}$")
-_DATE_AND_NAME_END: Final = re.compile(rf"{_DATE}(?: [^\s\d]+){{0,4}}$")
+_DATE_AND_NAME_END: Final = re.compile(rf"{_DATE},?(?: [^\s\d]+){{1,4}}$")
+# What may stand around our name: quotation marks of any kind, and the comma after the date.
+_AROUND_OUR_NAME: Final = "\"'“”«» ,"
 _ORIGINAL_MESSAGE: Final = ("original message", "mensaje original", "mensagem original")
 # The header of a quoted mail: "From: ..." then "Sent: ..." and "To: ..." or "Subject: ...".
 _HEADER_FROM: Final = ("from:", "de:", "de :")
@@ -238,15 +236,17 @@ class Thread:
                 return authors <= self.ours or (
                     authors == {self.person} and self.token in opening.to
                 )
-            return opening.author.strip("\"' ") == self.name and opening.to != ""
+            return opening.author.strip(_AROUND_OUR_NAME) == self.name and opening.to != ""
         said, named = _before_address(opening.author)
+        if not opening.sure:
+            return False
         if authors == {self.person}:  # it does not say to whom: with no mark, it is not taken off
-            return opening.sure and opening.marked and said != opening.author
-        if not opening.sure or not authors <= self.ours:
+            return opening.marked and said != opening.author
+        if not authors <= self.ours:
             return False
         # A sentence shows our address too: of ours, nothing but our name stands after the date.
-        said = said.rstrip("\"', ")
-        date = said.removesuffix(self.name or "").rstrip("\"' ")
+        said = said.rstrip(_AROUND_OUR_NAME)
+        date = said.removesuffix(self.name or "").rstrip(_AROUND_OUR_NAME)
         if _DATE_END.search(date) is not None:
             return bool(authors) or date != said
         # The name may be another one: what the person's contacts have.
@@ -394,9 +394,9 @@ def _opening(lines: list[str], index: int) -> _Opening | None:
 
 def _attribution(lines: list[str], index: int) -> _Opening | None:
     """ "On <date>, <author> wrote:", which a mail app breaks over a few lines when it is long. A
-    person writes sentences like it. This one is surely a mail app's when a marked line comes next,
-    or when it says the time; with the author's address in brackets right before the verb, which it
-    may lack only above a marked line and on two lines at most. Any other must show an address."""
+    person writes sentences like it. This one is surely a mail app's when it has the author's
+    address in "<...>" right before the verb, or when a marked line comes next and it is on two
+    lines at most. Any other counts only when it shows an address: it may be a third person's."""
     said, length = _mark(lines[index]), 1
     if not _starts_attribution(said):
         return None
@@ -409,9 +409,7 @@ def _attribution(lines: list[str], index: int) -> _Opening | None:
     author = author.rstrip(", ")
     in_brackets = _IN_BRACKETS.search(author) is not None
     marked = _quoted_next(lines, index + length)
-    sure = (marked and (in_brackets or length <= 2)) or (
-        in_brackets and _TIME.search(author) is not None
-    )
+    sure = in_brackets or (marked and length <= 2)
     if not sure and not _addresses(author):
         return None
     return _Opening(length, author, to=None, marked=marked, sure=sure)
@@ -457,14 +455,13 @@ def _field(fields: list[str], names: tuple[str, ...]) -> str | None:
 
 def _before_address(author: str) -> tuple[str, bool]:
     """What `author` says before the address that it ends with; and whether that is "Name <a@b.c>",
-    as mail apps write it and people do not: they type "(a@b.c)", or the address alone, which an
-    app may make a link, "a@b.c <mailto:a@b.c>"."""
+    as mail apps write it. An address alone may be one that a person typed, though it is a link:
+    "a@b.c <mailto:a@b.c>"."""
     found = _IN_BRACKETS.search(author)
     words = author[: found.start() if found else None].rstrip(" (").split(" ")
-    named = found is not None and found[0].startswith("<") and "@" not in words[-1]
-    while words and "@" in words[-1]:
-        words.pop()
-    return " ".join(words), named
+    if "@" in words[-1]:
+        return " ".join(words[:-1]), False
+    return " ".join(words), found is not None
 
 
 def _addresses(said: str) -> set[str]:

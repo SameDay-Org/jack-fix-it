@@ -313,6 +313,11 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "Un Pixel.",
             id="our_address_with_a_long_name_after_a_zone",
         ),
+        pytest.param(  # Gmail's app says no time
+            f"A Pixel.\n\nOn Tuesday, December 23, 2026, {US} wrote:\n\n{OURS}",
+            "A Pixel.",
+            id="no_time_and_no_marks",
+        ),
         # Our address, however it stands after the date.
         pytest.param(
             f"A Pixel.\n\nOn Dec 23, 2026, at 10:00 AM, no-reply@mail.example.com wrote:\n> {OURS}",
@@ -370,6 +375,18 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "A Pixel.",
             id="no_time_above_a_marked_quote",
         ),
+        pytest.param(  # the same on three lines: the address in brackets says so too
+            "A Pixel.\n\nOn Dec 23, 2026, John Got It\n<no-reply@mail.example.com>\nwrote:\n"
+            f"> {OURS}",
+            "A Pixel.",
+            id="no_time_on_three_lines_above_a_marked_quote",
+        ),
+        pytest.param(  # her last answer, with a sentence in it that is no mail
+            "Also this.\n\nOn Tue, Dec 23, 2026 at 11:00 AM Ana Lima <ana@example.com> wrote:\n"
+            "> " + SAD.replace("\n", "\n> "),
+            "Also this.",
+            id="their_own_mail_with_a_sentence_like_an_opening",
+        ),
         pytest.param(  # the header ends at the first blank line: what is under it is our mail
             "A Pixel.\n\n-------- Original message --------\nDate: 12/23/26 10:00 AM\n"
             f"To: Ana Lima\nFrom: John Got It\n\n{OURS}",
@@ -388,10 +405,38 @@ SHE_PAID = "I paid you $500 and the leak is still there."
             "Also this.",
             id="outlook_broken_to",
         ),
+        pytest.param(  # our name, without our address, on a line broken in two
+            "A Pixel.\n\nOn Tuesday, December 23, 2026 at 10:00:00 AM EST, John Got It\nwrote:\n"
+            f"> {OURS}",
+            "A Pixel.",
+            id="our_name_on_a_broken_line",
+        ),
         pytest.param(  # our name alone, right after the date, however that ends
             f'A Pixel.\n\nOn 12/23/2026 9:00 AM, "John Got It" wrote:\n> {OURS}',
             "A Pixel.",
             id="our_name_in_quotes",
+        ),
+        pytest.param(
+            f"A Pixel.\n\nOn 12/23/2026 9:00 AM, “John Got It” wrote:\n> {OURS}",
+            "A Pixel.",
+            id="our_name_in_curly_quotes",
+        ),
+        pytest.param(
+            "A Pixel.\n\nFrom: 'John Got It'\nSent: Tuesday, December 23, 2026 10:00 AM\n"
+            f"To: Ana Lima\nSubject: Re: Your question\n\n{OURS}",
+            "A Pixel.",
+            id="our_name_in_single_quotes",
+        ),
+        pytest.param(  # Outlook for Mac in French
+            f"Un Pixel.\n\nLe 23/12/2026 10:00, « {US.replace(' <', ' » <')} a écrit :\n\n{OURS}",
+            "Un Pixel.",
+            id="our_name_in_french_quotes",
+        ),
+        pytest.param(  # Yahoo Mail in Quebec
+            f"Un Pixel.\n\nLe mardi 23 décembre 2026 à 10 h 00 min 00 s HNE, {US} a écrit :\n"
+            f"\n{OURS}",
+            "Un Pixel.",
+            id="the_time_zone_of_quebec",
         ),
         pytest.param(
             f"A Pixel.\n\nOn 23 Dec 2026 at 10:00 John Got It wrote:\n> {OURS}",
@@ -555,6 +600,21 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "> On Mon, Dec 22, 2026 at 9:00 AM Luis <luis@plumbing.example\n> >\n> wrote:\n"
             ">> I can do it for $500.",
             id="a_conversation_with_a_third_person_broken_bracket",
+        ),
+        pytest.param(  # nobody is named: "El lunes ... escribió" is "On Monday ... he wrote"
+            "Hola.\nEl lunes 21 a las 10:00 escribió:\n> No voy a ir.", id="nobody_wrote_it"
+        ),
+        # Ours is inside his mail, which shows no address, or ours as his name.
+        pytest.param(
+            "See what he says.\n\nOn 12/22/2026 9:00 AM, Luis Perez wrote:\n> I will not come back."
+            f"\n> \n> On 12/21/2026 9:00 AM, {US} wrote:\n>> {OURS}",
+            id="a_third_persons_mail_with_no_address",
+        ),
+        pytest.param(
+            "See what he says.\n\nOn Dec 22, 2026 at 9:00 AM help@support.example.com "
+            "<luis@plumbing.example> wrote:\n> I will not come back.\n> \n"
+            f"> On Dec 21, 2026 at 9:00 AM {US} wrote:\n>> {OURS}",
+            id="a_third_persons_mail_with_our_address_as_his_name",
         ),
         # Exchanges with no mark: his address is a link, or stands alone.
         pytest.param(
@@ -809,6 +869,11 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             id="a_heart_before_our_address",
         ),
         pytest.param(
+            "Hi,\nOn Friday 18 at 9:30 Luis came <3 and help@support.example.com wrote:\n"
+            "he does not work with us any more\nWhy?",
+            id="a_heart_and_few_words_before_our_address",
+        ),
+        pytest.param(
             "Hi,\nOn Monday 21 at 10:00 nobody came :(\nI sent you a mail from ana@example.com and "
             "somebody of your team wrote:\nhe is on the way\nI want my $120 back.",
             id="a_sad_face_before_her_address",
@@ -832,6 +897,11 @@ def test_the_persons_own_mail_is_known_by_their_whole_address(address: str) -> N
             "Hi.\nOn Monday 21 at 10:00 nobody came.\nThen help@support.example.com "
             "<mailto:help@support.example.com> wrote:\nhe is on the way\nHe never came.",
             id="our_address_as_a_link_after_a_space",
+        ),
+        pytest.param(  # the same words above a line that she marked
+            "Nobody came.\nOn Monday 21 at 10:00 your team (help@support.example.com) wrote:\n"
+            "> he is on the way",
+            id="our_address_after_other_words_above_a_marked_line",
         ),
         pytest.param(  # with a marked line under it too
             "Hi.\nOn Monday 21 at 10:00 nobody came :( I wrote to help@support.example.com and you "
@@ -938,6 +1008,17 @@ def test_what_a_mail_app_writes_for_a_picture_is_not_text(picture: str) -> None:
     alone = kept_of(f"{picture}\n\n{GMAIL}\n> {OURS}")
     assert alone is not None
     assert (alone.own, alone.body) == (False, f"{GMAIL}\n> {OURS}")
+
+
+@pytest.mark.parametrize(
+    "author", ["ana@example.com <luis@plumbing.example>", "Susana <susana@example.com>"]
+)
+def test_somebody_elses_mail_to_the_tickets_address_stays(author: str) -> None:
+    mail = (
+        f"See this.\n\nFrom: {author}\nSent: Tuesday\n"
+        f"To: John Got It <help+{TOKEN}@support.example.com>\nSubject: Re: x\n\n{SHE_PAID}"
+    )
+    assert body_of(mail) == mail.replace(f"+{TOKEN}", "")
 
 
 def test_a_quote_that_starts_on_its_opening_line_is_known() -> None:
