@@ -1,15 +1,14 @@
 import type { Metadata } from "next";
 
-import { Button } from "@/components/ui/button";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { requirePasswordChange } from "@/lib/session";
 
-import { logout } from "../logout/actions";
 import { changePassword } from "./actions";
 import { AMOUNT } from "./change";
 import { ChangeForm } from "./change-form";
+import { LogoutForm } from "./logout-form";
 
 /** The tab's title is the page's heading: a reader sent here is told where they are. */
 export async function generateMetadata(): Promise<Metadata> {
@@ -83,11 +82,7 @@ export default async function ChangePasswordPage() {
             }}
           />
         </Card>
-        <form action={logout} className="flex justify-center">
-          <Button type="submit" variant="ghostOnNavy">
-            {t("admin.logout")}
-          </Button>
-        </form>
+        <LogoutForm label={t("admin.logout")} />
       </div>
     </main>
   );

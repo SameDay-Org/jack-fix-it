@@ -85,12 +85,24 @@ describe("the page where a temporary password is changed (#857)", () => {
       expect(html).toContain(`>${label}</label>`);
     }
     expect(html).toContain("Save and continue");
-    // Two forms: the change, and the sign-out. Neither is ever a GET.
-    expect(html.match(/<form/g)).toHaveLength(2);
     expect(html).toMatch(/<form(?:(?!<form).)*Log out/);
-    expect(html).not.toMatch(/method="get"/i);
     // None of the panel, which is closed to this account: no link to anywhere.
     expect(html).not.toContain("<a ");
+  });
+
+  it("has no form that is a GET, and no press that does not wait for the script (#750)", async () => {
+    signedIn();
+    const html = renderToStaticMarkup(await ChangePasswordPage());
+
+    // The change, whose method is its own, and the sign-out, whose action gives it a POST.
+    const forms = html.match(/<form[^>]*>/g) ?? [];
+    expect(forms).toHaveLength(2);
+    expect(forms[0]).toContain('method="post"');
+    expect(html).not.toMatch(/method="get"/i);
+    // Save, Log out and the three that show a password.
+    const buttons = html.match(/<button[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(5);
+    for (const button of buttons) expect(button).toContain('disabled=""');
   });
 
   it("speaks the account's language", async () => {

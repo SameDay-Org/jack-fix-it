@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { redirect } from "next/navigation";
 import { act, Component, createElement, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   AMOUNT,
   type ChangeError,
-  type ChangeState,
   PASSWORD_FIELDS,
   type PasswordField,
+  type Refusal,
 } from "./change";
 import { ChangeForm, type ChangeFormText } from "./change-form";
 
@@ -51,7 +51,7 @@ const NONE: Record<PasswordField, string> = {
   repeat_password: "",
 };
 
-type Action = (previous: ChangeState, form: FormData) => Promise<ChangeState>;
+type Action = (form: FormData) => Promise<Refusal>;
 const action = vi.fn<Action>();
 /** What the page's error screen or Next's router was handed. */
 const caught = vi.fn<(error: unknown) => void>();
@@ -115,10 +115,10 @@ const type = (typed: Partial<Record<PasswordField, string>>) =>
 const press = (button: HTMLButtonElement) => act(async () => button.click());
 
 /** The action, held until the test answers it. */
-function holding(): { answer: (state: ChangeState) => Promise<void> } {
-  let settle: (state: ChangeState) => void = () => undefined;
+function holding(): { answer: (refusal: Refusal) => Promise<void> } {
+  let settle: (refusal: Refusal) => void = () => undefined;
   action.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
-  return { answer: (state) => act(async () => settle(state)) };
+  return { answer: (refusal) => act(async () => settle(refusal)) };
 }
 
 /** Types all three, sends them, and has the server answer. */
@@ -214,13 +214,25 @@ describe("before anything is sent", () => {
     expect(values()).toEqual({ ...NONE, ...typed });
   });
 
-  it("the browser's own check steps aside once the script runs, and is there until then", () => {
-    expect(host.querySelector("form")?.noValidate).toBe(true);
-    const sent = renderToString(tree());
-    expect(sent).not.toMatch(/novalidate/i);
-    expect(sent.match(/required=""/g)).toHaveLength(3);
-    // Nor a button that would do nothing yet.
-    expect(sent).not.toContain("aria-pressed");
+  it("in the server's HTML every press waits for the script, and what is typed meanwhile stays", async () => {
+    const early = document.createElement("div");
+    early.innerHTML = renderToString(tree());
+    document.body.append(early);
+    const buttons = [...early.querySelectorAll("button")];
+    expect(buttons).toHaveLength(4);
+    // Its only submit is out of use, so Enter in a field sends nothing either.
+    expect(buttons.every((button) => button.disabled)).toBe(true);
+    expect(early.querySelector("form")?.getAttribute("method")).toBe("post");
+
+    const input = early.querySelector<HTMLInputElement>("#new_password")!;
+    input.value = TYPED.new_password;
+    const warned = vi.spyOn(console, "error");
+    const page = await act(async () => hydrateRoot(early, tree()));
+    expect(buttons.some((button) => button.disabled)).toBe(false);
+    expect(input.isConnected && input.value).toBe(TYPED.new_password);
+    expect(warned).not.toHaveBeenCalled();
+    await act(async () => page.unmount());
+    early.remove();
   });
 });
 
@@ -238,7 +250,7 @@ describe("sending", () => {
     await press(save());
     await press(save());
     expect(action).toHaveBeenCalledTimes(1);
-    expect(Object.fromEntries(action.mock.calls[0]![1])).toEqual(TYPED);
+    expect(Object.fromEntries(action.mock.calls[0]![0])).toEqual(TYPED);
 
     await held.answer({ error: "unavailable", amount: null });
     expect(save().textContent).toBe("Save");
@@ -247,7 +259,7 @@ describe("sending", () => {
     // And it can be sent again, with what is still there.
     action.mockResolvedValueOnce({ error: "unavailable", amount: null });
     await press(save());
-    expect(Object.fromEntries(action.mock.calls[1]![1])).toEqual(TYPED);
+    expect(Object.fromEntries(action.mock.calls[1]![0])).toEqual(TYPED);
   });
 
   it("follows an answer that is another page: no error is said on the way", async () => {

@@ -12,12 +12,12 @@ import {
   startSession,
 } from "@/lib/session";
 
-import { type ChangeError, type ChangeState, problemWith, typedIn } from "./change";
+import { type ChangeError, problemWith, type Refusal, typedIn } from "./change";
 
-const say = (error: ChangeError, amount: number | null = null): ChangeState => ({ error, amount });
+const say = (error: ChangeError, amount: number | null = null): Refusal => ({ error, amount });
 
 /** What the form says to a call that failed; null when the session is over. */
-function refusalOf(failure: unknown): ChangeState | null {
+function refusalOf(failure: unknown): Refusal | null {
   if (!(failure instanceof ApiError)) return say("unavailable"); // network or configuration
   switch (failure.status) {
     case 401:
@@ -43,9 +43,10 @@ function refusalOf(failure: unknown): ChangeState | null {
  * `passwordChangeAuth()`, which only an account with a temporary password passes. The API ends
  * every session of the account, this one included, and answers with a new one: it is stored as
  * a login's is, under a new session id, and the panel's home opens. A session that is over ends
- * here, at the sign-in. No password is ever logged, put in an address or sent back.
+ * here, at the sign-in. No password is ever logged, put in an address or sent back: only a
+ * refusal comes back.
  */
-export async function changePassword(_previous: ChangeState, form: FormData): Promise<ChangeState> {
+export async function changePassword(form: FormData): Promise<Refusal> {
   const problem = problemWith(form);
   if (problem !== null) return say(problem);
 

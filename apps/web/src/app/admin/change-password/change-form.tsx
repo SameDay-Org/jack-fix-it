@@ -2,15 +2,7 @@
 
 import { Eye, EyeOff } from "lucide-react";
 import { unstable_rethrow } from "next/navigation";
-import {
-  type FormEvent,
-  type Ref,
-  useActionState,
-  useEffect,
-  useRef,
-  useState,
-  useTransition,
-} from "react";
+import { type FormEvent, type Ref, useEffect, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -19,13 +11,12 @@ import { useRunning } from "@/lib/public-form/running";
 import {
   AMOUNT,
   type ChangeError,
-  type ChangeState,
   emptiedBy,
   FIELD_OF,
-  NOTHING_SAID,
   PASSWORD_FIELDS,
   type PasswordField,
   problemWith,
+  type Refusal,
 } from "./change";
 
 export type ChangeFormText = {
@@ -52,22 +43,21 @@ const AUTOCOMPLETE: Record<PasswordField, string> = {
  * does a request that never came back: trying again is safe, since a change that did go through
  * ended this session, and the next try ends at the sign-in.
  *
- * It works without JavaScript: then the browser posts it, never as a GET, and the page comes
- * back with the sentence and empty fields.
+ * It posts, never a GET, and its presses wait for the script (#750). A form the browser posts by
+ * itself would get nowhere: the panel's pages send no Referer, so it has no origin to show, and
+ * Next refuses it.
  */
 export function ChangeForm({
   action,
   email,
   text,
 }: {
-  action: (previous: ChangeState, form: FormData) => Promise<ChangeState>;
+  action: (form: FormData) => Promise<Refusal>;
   /** Whose password it is, for the browser's password manager. */
   email: string;
   text: ChangeFormText;
 }) {
-  // What the server answered a post made without the script, written into this page.
-  const [posted, post] = useActionState(action, NOTHING_SAID);
-  const [said, setSaid] = useState(posted);
+  const [said, setSaid] = useState<Refusal | null>(null);
   const [visible, setVisible] = useState<readonly PasswordField[]>([]);
   const [pending, startTransition] = useTransition();
   const running = useRunning();
@@ -75,47 +65,43 @@ export function ChangeForm({
 
   // Once the sentence is on screen, so the field is read out with it.
   useEffect(() => {
-    const field = said.error === null ? null : FIELD_OF[said.error];
+    const field = said === null ? null : FIELD_OF[said.error];
     if (field !== null) inputs.current[field]?.focus();
   }, [said]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
-    // Sent from here and not by React, which empties a form it sent after every answer.
+    // Sent from here and not as the form's `action`: React empties such a form after each answer.
     event.preventDefault();
     if (pending) return;
     const form = new FormData(event.currentTarget);
     const problem = problemWith(form);
-    if (problem !== null) {
-      setSaid({ error: problem, amount: null });
-      return;
-    }
-    setSaid(NOTHING_SAID);
+    setSaid(problem === null ? null : { error: problem, amount: null });
+    if (problem !== null) return;
     // Hidden again before it leaves: a browser may keep what a readable field held as a
     // suggestion for the next person.
     setVisible([]);
     startTransition(async () => {
-      let answer: ChangeState;
+      let refusal: Refusal;
       try {
-        answer = await action(NOTHING_SAID, form);
+        refusal = await action(form);
       } catch (failure) {
         unstable_rethrow(failure); // the answer is another page: the panel, or the sign-in
-        answer = { error: "unavailable", amount: null };
+        refusal = { error: "unavailable", amount: null };
       }
-      for (const name of answer.error === null ? [] : emptiedBy(answer.error)) {
+      for (const name of emptiedBy(refusal.error)) {
         const input = inputs.current[name];
         if (input) input.value = "";
       }
-      setSaid(answer);
+      setSaid(refusal);
     });
   };
 
   const sentence =
-    said.error === null ? null : text.errors[said.error].replace(AMOUNT, String(said.amount));
-  const about = said.error === null ? null : FIELD_OF[said.error];
+    said === null ? null : text.errors[said.error].replace(AMOUNT, String(said.amount));
+  const about = said === null ? null : FIELD_OF[said.error];
 
   return (
-    // Until the script runs the browser itself asks for an empty field (`required`).
-    <form action={post} onSubmit={submit} noValidate={running} className="flex flex-col gap-4">
+    <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-4">
       {/* No name: for the password manager only, never sent. */}
       <input type="text" autoComplete="username" defaultValue={email} readOnly hidden />
       {PASSWORD_FIELDS.map((name) => (
@@ -127,6 +113,7 @@ export function ChangeForm({
           name={name}
           label={text.fields[name].label}
           showLabel={text.fields[name].show}
+          running={running}
           visible={visible.includes(name)}
           onToggle={() =>
             setVisible((now) =>
@@ -139,6 +126,7 @@ export function ChangeForm({
       {sentence !== null && about === null ? <ErrorLine>{sentence}</ErrorLine> : null}
       <Button
         type="submit"
+        disabled={!running}
         aria-disabled={pending ? true : undefined}
         className={pending ? "mt-2 w-full cursor-default opacity-60" : "mt-2 w-full"}
       >
@@ -162,15 +150,15 @@ function ErrorLine({ id, children }: { id?: string; children: string }) {
 
 /**
  * One password, hidden until its button shows it. The button keeps one name and says pressed or
- * not (`aria-pressed`); it is drawn once the script runs, in room the field always leaves, so
- * nothing moves and there is never a dead button. The field stays out of the spell checker
- * (some send what they check away) and of Edge's own eye, which would be a second one.
+ * not (`aria-pressed`). The field stays out of the spell checker (some send what they check
+ * away) and of Edge's own eye, which would be a second one.
  */
 function PasswordInput({
   ref,
   name,
   label,
   showLabel,
+  running,
   visible,
   onToggle,
   error,
@@ -179,11 +167,11 @@ function PasswordInput({
   name: PasswordField;
   label: string;
   showLabel: string;
+  running: boolean;
   visible: boolean;
   onToggle: () => void;
   error: string | null;
 }) {
-  const running = useRunning();
   const Icon = visible ? EyeOff : Eye;
   return (
     <div className="flex flex-col gap-2">
@@ -203,18 +191,17 @@ function PasswordInput({
           aria-describedby={error !== null ? `${name}-error` : undefined}
           className="pr-12 [&::-ms-reveal]:hidden"
         />
-        {running ? (
-          <button
-            type="button"
-            aria-label={showLabel}
-            aria-pressed={visible}
-            aria-controls={name}
-            onClick={onToggle}
-            className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-pill text-gray-500 outline-none hover:text-navy-900 focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-inset"
-          >
-            <Icon aria-hidden className="size-5" />
-          </button>
-        ) : null}
+        <button
+          type="button"
+          disabled={!running}
+          aria-label={showLabel}
+          aria-pressed={visible}
+          aria-controls={name}
+          onClick={onToggle}
+          className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-pill text-gray-500 outline-none hover:text-navy-900 focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-inset"
+        >
+          <Icon aria-hidden className="size-5" />
+        </button>
       </div>
       {error !== null ? <ErrorLine id={`${name}-error`}>{error}</ErrorLine> : null}
     </div>

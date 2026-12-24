@@ -25,13 +25,10 @@ export type ChangeError =
   | "unavailable";
 
 /**
- * What the form has to say. `amount` is the number in the error's sentence, when it has one: the
- * characters the API asks for, or the minutes to wait. Never what was typed: this travels from
- * the server to the browser, and without JavaScript it is written into the page.
+ * What a refusal says. `amount` is the number in its sentence, when it has one: the characters
+ * the API asks for, or the minutes to wait. Never what was typed: this is all the server answers.
  */
-export type ChangeState = { error: ChangeError | null; amount: number | null };
-
-export const NOTHING_SAID: ChangeState = { error: null, amount: null };
+export type Refusal = { error: ChangeError; amount: number | null };
 
 /** Where a sentence the page hands to the form leaves room for `amount`. */
 export const AMOUNT = "{{amount}}";

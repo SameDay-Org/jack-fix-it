@@ -37,7 +37,7 @@ vi.mock("next/navigation", async () => {
 import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 
 import { changePassword } from "./actions";
-import { type ChangeState, NOTHING_SAID, type PasswordField } from "./change";
+import type { PasswordField, Refusal } from "./change";
 
 const CHANGE = "/v1/auth/password/change";
 /** What was typed: spaces and signs included, since a password is sent exactly as it is. */
@@ -98,7 +98,7 @@ function form(typed: Partial<Record<PasswordField, string>> = {}): FormData {
 
 async function submit(data: FormData = form()) {
   try {
-    return { state: await changePassword(NOTHING_SAID, data), redirectedTo: null };
+    return { state: await changePassword(data), redirectedTo: null };
   } catch (signal) {
     if (signal instanceof RedirectSignal) return { state: null, redirectedTo: signal.url };
     throw signal;
@@ -149,7 +149,7 @@ describe("the change of a temporary password (#857)", () => {
     expect(calledPaths()).not.toContain("/v1/auth/logout");
   });
 
-  it.each<[string, Partial<Record<PasswordField, string>>, ChangeState["error"]]>([
+  it.each<[string, Partial<Record<PasswordField, string>>, Refusal["error"]]>([
     ["no current password", { current_password: "" }, "current_missing"],
     ["no new password", { new_password: "", repeat_password: "" }, "new_missing"],
     ["a new password not repeated", { repeat_password: "" }, "mismatch"],
@@ -174,7 +174,7 @@ describe("the change of a temporary password (#857)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each<[string, () => Response | Promise<Response>, ChangeState]>([
+  it.each<[string, () => Response | Promise<Response>, Refusal]>([
     [
       "a wrong or expired current password",
       refused(401, { code: "invalid_credentials" }),
