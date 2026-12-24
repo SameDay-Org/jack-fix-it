@@ -208,6 +208,13 @@ async function currentRevocations(): Promise<string[] | null> {
   return (await isCommittedHere()) ? merged(known ?? []) : null;
 }
 
+/** Takes `token` off the device if it is the stored one, on the revoke list before it goes (#804). */
+async function discardStored(token: string): Promise<void> {
+  if ((await SecureStore.getItemAsync(REFRESH_TOKEN_KEY)) !== token) return;
+  await keepToRevoke(token);
+  await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+}
+
 /** What `take` removed: the token for a best-effort server revoke, and whether the delete worked. */
 export type TakenToken = { token: string | null; deleted: boolean };
 
@@ -280,11 +287,25 @@ export const refreshTokenStorage = {
    * the token to the server's revoke.
    */
   discard: (token: string): Promise<void> =>
+    serialized(() => discardStored(token)).catch(() => undefined),
+
+  /**
+   * Lets go of a session whose refresh was answered too late to be kept (#880): the server rotated
+   * `spent` to `successor`. The old token goes off the device first, as in `discard`, if a sign-in
+   * that failed left it there. Then the new one takes its place on the revoke list in one write:
+   * either one's revoke ends their session, so no kill leaves both to be sent. An old token that
+   * could not be taken off stays on the list too: the server still honours it for a while, and no
+   * start may sign in from it. Never throws.
+   */
+  retire: (spent: string, successor: string): Promise<void> =>
     serialized(async () => {
-      if ((await SecureStore.getItemAsync(REFRESH_TOKEN_KEY)) === token) {
-        await keepToRevoke(token);
-        await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
-      }
+      const gone = await discardStored(spent).then(
+        () => true,
+        () => false,
+      );
+      if (gone) holdDrop(spent);
+      holdAdd(successor);
+      await settleRevocations();
     }).catch(() => undefined),
 
   /**
@@ -319,16 +340,6 @@ export const revocationStorage = {
     }).catch(() => undefined),
   remove: (token: string): Promise<void> =>
     serialized(() => dropFromRevocations(token)).catch(() => undefined),
-  /**
-   * Puts `to` on the list in the place of `from`, the token the server rotated it from, in one
-   * write (#880): either one's revoke ends their session, so no kill leaves both to be sent.
-   */
-  swap: (from: string, to: string): Promise<void> =>
-    serialized(() => {
-      holdDrop(from);
-      holdAdd(to);
-      return settleRevocations();
-    }).catch(() => undefined),
 };
 
 /** What a start finds of a logout asked for earlier (#768). */

@@ -700,9 +700,8 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
   }
 
   if (!(await applyAuth(auth, startedIn))) {
-    // The successor's revoke ends the session, so it takes the place of the token it rotated on
-    // the revoke list (#804, #880).
-    void revocationStorage.swap(refreshToken, auth.refresh_token);
+    // The successor's revoke ends the session: it goes on the revoke list for both (#804, #880).
+    void refreshTokenStorage.retire(refreshToken, auth.refresh_token);
     await sendRevoke(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }

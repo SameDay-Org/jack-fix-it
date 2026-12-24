@@ -638,6 +638,21 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
     },
   );
 
+  it("an old token the device cannot delete stays on the list with the new one: no start signs in from it (#880)", async () => {
+    await signedInAsA();
+    secureStoreMock.deleteItemAsync.mockRejectedValueOnce(new Error("keychain busy"));
+    await refreshTokenStorage.retire("refresh-a1", "refresh-a1.2");
+    expect(storedRefreshToken()).toBe("refresh-a1");
+    expect(storedRevocations()).toEqual(["refresh-a1", "refresh-a1.2"]);
+
+    const next = freshProcess();
+    await next.restoreSession();
+
+    expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+    expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+    expect(device().storedRefreshToken()).toBeNull();
+  });
+
   it("the list keeps the newest 20 tokens: the oldest goes, said in the log without a token", async () => {
     for (let n = 1; n <= 20; n += 1) await revocationStorage.add(`refresh-old-${n}`);
     expect(console.warn).not.toHaveBeenCalled();
