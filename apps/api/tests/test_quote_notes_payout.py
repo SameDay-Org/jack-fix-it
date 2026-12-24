@@ -68,7 +68,7 @@ from tests.test_requests_api import ENQUEUE_TIMEOUT, FakeStorage, RecordingQueue
 
 TAKE_RATE = "platform_take_rate_bps"
 # What only the pro sees: never in a customer-facing schema, route or response.
-SPLIT_FIELDS = {"pro_payout_cents", "platform_fee_cents", "take_rate_bps"}
+SPLIT_FIELDS = {"pro_payout_cents", "platform_fee_cents", "take_rate_bps", "fee_rate_bps"}
 NOT_CONFIGURED = {
     "error": {"code": "not_configured", "message": "This feature is not configured yet."}
 }
@@ -621,6 +621,7 @@ def test_customer_quote_has_no_payout_fields(app: FastAPI) -> None:
         ("post", "/v1/pros/me/opportunities/{dispatch_id}/quote"): {
             "pro_payout_cents",
             "platform_fee_cents",
+            "fee_rate_bps",  # the 409 of a quote priced at another rate (#884)
         },
         ("get", "/v1/pros/me/opportunities/{dispatch_id}"): {"take_rate_bps"},
         # Staff only (agents and admins): a dispute's money, to resolve it (#76).

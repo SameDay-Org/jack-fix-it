@@ -375,5 +375,7 @@ async def staff_set_fee_override(
     range, and an agent changes or clears only an override inside theirs. Nobody changes
     the fee of their own pro profile. The same value again changes nothing. Each change is
     recorded in the audit log with the staff member, the old and the new rate and the
-    reason. The pro is not told."""
+    reason. Nobody is notified, and no answer to the pro says that staff changed their fee: a
+    quote sent with the rate they were shown before is refused with the new one (409
+    `fee_rate_changed`)."""
     return await overrides.set(user, pro_id, data)

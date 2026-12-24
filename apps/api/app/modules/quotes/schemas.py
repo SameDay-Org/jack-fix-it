@@ -3,15 +3,19 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any, Final
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.modules.addresses.schemas import NO_NUL
 from app.modules.categories.schemas import CategorySummary
 from app.modules.quotes.models import QuoteStatus
 from app.modules.settings.service import INT4_MAX
 from app.modules.users.schemas import deleted_party
+from app.money import BPS_DENOMINATOR
 
 SCOPE_MAX_LENGTH: Final = 2000  # what's included; the request description has the same bound
 APPROACH_MAX_LENGTH: Final = 2000  # "How I'll do the job" (#246), as long as the scope
+# Strict: a string, a float or a boolean is never read as a rate.
+FeeRateBps = Annotated[int, Field(strict=True, ge=0, le=BPS_DENOMINATOR)]
 
 
 class QuoteCreate(BaseModel):
@@ -52,6 +56,16 @@ class QuoteCreate(BaseModel):
         gt=0, le=INT4_MAX, strict=True, description="Estimated duration of the work."
     )
     proposed_start_at: AwareDatetime = Field(description="When the pro proposes to start.")
+    # The published schema says a number or no field, never null (_rate_is_not_null).
+    fee_rate_bps: FeeRateBps | SkipJsonSchema[None] = Field(
+        default=None,
+        examples=[1500],
+        description="The platform's rate the app showed the pro with this price, in basis points "
+        "(1500 = 15%): the opportunity's `take_rate_bps`, as the app read it. It only confirms the "
+        "rate, and nothing is computed from it: when it is not the pro's rate now, nothing is "
+        "stored (409 `fee_rate_changed`, with the rate now). Without it the quote is fixed at the "
+        "rate now, unchecked: for apps built before #884.",
+    )
 
     @field_validator("approach", mode="before")
     @classmethod
@@ -60,6 +74,15 @@ class QuoteCreate(BaseModel):
         # strip keeps: a note of only those becomes null too, never a 1-character note.
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("fee_rate_bps", mode="before")
+    @classmethod
+    def _rate_is_not_null(cls, value: object) -> object:
+        # Runs only when the field was sent. An app that sends it and has no rate has a bug:
+        # taken as "no field", its quote would go unchecked.
+        if value is None:
+            raise ValueError("must be a rate, or left out")
         return value
 
     @field_validator("proposed_start_at")
