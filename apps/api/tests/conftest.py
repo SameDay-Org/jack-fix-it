@@ -121,11 +121,13 @@ def make_settings(**overrides: object) -> Settings:
 
 
 class InMemoryRateLimiter:
-    """Test-only RateLimiter: the same fixed windows as RedisRateLimiter, kept in a Counter."""
+    """Test-only RateLimiter: the same fixed windows as RedisRateLimiter, kept in a Counter, and
+    the same places, each with when it ends. tests/test_rate_limit.py runs both alike."""
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.clock = clock
         self.counts: Counter[str] = Counter()
+        self.places: dict[str, dict[str, int]] = {}
 
     async def hit(
         self, scope: str, identifier: str, *, limit: int, window_seconds: int
@@ -134,6 +136,18 @@ class InMemoryRateLimiter:
         key = f"{scope}:{identifier}:{index}"
         self.counts[key] += 1
         return RateLimitResult(allowed=self.counts[key] <= limit, retry_after_seconds=retry_after)
+
+    async def admit(
+        self, scope: str, identifier: str, member: str, *, limit: int, window_seconds: int
+    ) -> bool:
+        now = int(self.clock() * 1000)  # in whole milliseconds, as Redis is asked
+        places = self.places.setdefault(f"{scope}:{identifier}", {})
+        for taken in [taken for taken, end in places.items() if end <= now]:
+            del places[taken]
+        if member not in places and len(places) >= limit:
+            return False
+        places[member] = now + window_seconds * 1000
+        return True
 
 
 class InMemoryChatPresence:

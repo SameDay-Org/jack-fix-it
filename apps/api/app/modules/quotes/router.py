@@ -8,6 +8,7 @@ from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
 from app.modules.auth.permissions import CustomerUser, ProUser
+from app.modules.quotes.errors import QuoteConflictResponse
 from app.modules.quotes.schemas import (
     CustomerQuote,
     CustomerQuoteList,
@@ -17,6 +18,7 @@ from app.modules.quotes.schemas import (
 )
 from app.modules.quotes.service import QuoteService
 from app.modules.reviews.service import ReviewConfig
+from app.money import BPS_DENOMINATOR
 from app.queue import JobQueue, get_job_queue
 
 router = APIRouter(prefix="/pros/me/opportunities", tags=["pros"])
@@ -50,15 +52,22 @@ def get_quote_service(
         status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
         status.HTTP_403_FORBIDDEN: _error("forbidden: only pros send quotes."),
         status.HTTP_404_NOT_FOUND: _error("not_found: no opportunity of the caller with this id."),
-        status.HTTP_409_CONFLICT: _error(
-            "quote_exists: the caller already quoted this request; not_quotable: the "
-            "opportunity was declined or expired, or the request is no longer open for quotes."
-        ),
+        status.HTTP_409_CONFLICT: {
+            "model": QuoteConflictResponse,
+            "description": (
+                "quote_exists: the caller already quoted this request; not_quotable: the "
+                "opportunity was declined or expired, or the request is no longer open for quotes; "
+                "fee_rate_changed: `fee_rate_bps` was sent and is not the caller's rate now, which "
+                "this error alone carries. Nothing was stored: show the pro the new rate, and let "
+                "them review the quote and send it again."
+            ),
+        },
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
             "validation_error: amount or duration not a positive integer or above the "
             "platform's cap, scope empty or too long, approach too long or with a NUL "
-            "character, proposed_start_at not a future time with a time zone, or a field the "
-            "server sets (status, expires_at, pro or request)."
+            "character, proposed_start_at not a future time with a time zone, fee_rate_bps not a "
+            f"whole number from 0 to {BPS_DENOMINATOR} (null included), or a field the server sets "
+            "(status, expires_at, pro or request)."
         ),
         status.HTTP_503_SERVICE_UNAVAILABLE: _error(
             "not_configured: quoting is not configured yet (the quote lifetime is not set, "
@@ -75,7 +84,9 @@ async def submit_quote(
     """A fixed-price quote: the price in cents, what it includes, optionally how the pro will
     do the job, the estimated duration and a proposed start. It expires after the platform's
     quote lifetime. The first quote on a request makes it Quote Ready for the customer. The
-    response shows the pro what they will receive: the price minus the platform's fee."""
+    response shows the pro what they will receive: the price minus the platform's fee. Send the
+    rate the form showed them (`fee_rate_bps`), so a fee that changed meanwhile is theirs to
+    review before the quote is stored."""
     return await quotes.submit(user, dispatch_id, data)
 
 

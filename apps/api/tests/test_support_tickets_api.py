@@ -59,10 +59,13 @@ ITEM_KEYS = {
     "status",
     "created_at",
     "reply_count",
+    "inbound_count",
+    "needs_reply",
 }
 DETAIL_KEYS = ITEM_KEYS | {
     "replies",
     "last_reply_at",
+    "inbound_messages",
     "message",
     "closed_at",
     "app_version",
@@ -422,6 +425,8 @@ async def test_staff_list_every_ticket_newest_first_without_the_message(
         "status": "open",
         "created_at": oldest["created_at"],
         "reply_count": 0,
+        "inbound_count": 0,
+        "needs_reply": False,
     }
     assert (middle["role"], middle["status"], middle["user_first_name"]) == (
         "pro",
