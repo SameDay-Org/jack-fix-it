@@ -30,6 +30,19 @@ export type ChangeFormText = {
 
 const UNCONFIRMED: Refusal = { error: "unconfirmed", amount: null };
 
+/**
+ * One press at a time in the whole browser, in the order they came (#887). Its tabs share one
+ * session, which a change ends, and its answer brings the new one. A press that left meanwhile
+ * would still carry the old one: told that the password is wrong, or signing the browser out. One
+ * that waits carries the new one, for an account with nothing left to change, and goes to the panel.
+ *
+ * Every browser that Next supports has these locks on a page that came by HTTPS, or from this
+ * machine. Any other page has none, and sends at once.
+ */
+function inTurn<Answer>(send: () => Promise<Answer>): Promise<Answer> {
+  return navigator.locks ? navigator.locks.request("jfi-change-password", send) : send();
+}
+
 const AUTOCOMPLETE: Record<PasswordField, string> = {
   current_password: "current-password",
   new_password: "new-password",
@@ -45,7 +58,7 @@ const AUTOCOMPLETE: Record<PasswordField, string> = {
  *
  * So does a request that never came back. Its change may have gone through, and the form says so
  * until the API answers another try. Trying again is safe: a change that went through ended this
- * session, so that try ends at the sign-in.
+ * session, so that try ends at the sign-in, which says so.
  *
  * It posts, never a GET, and its presses wait for the script (#750). A form the browser posts by
  * itself would get nowhere: Next would only draw the page again, with what was typed gone.
@@ -92,7 +105,7 @@ export function ChangeForm({
     startTransition(async () => {
       let refusal: Refusal;
       try {
-        refusal = await action(form);
+        refusal = await inTurn(() => action(form));
       } catch (failure) {
         unstable_rethrow(failure); // the answer is another page: the panel, or the sign-in
         // The page is older than the deploy that answers, which does not know its action: no try

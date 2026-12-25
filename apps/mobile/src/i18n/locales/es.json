@@ -227,7 +227,7 @@
         "activeJob": "Tienes un trabajo en curso, esperando confirmación o su pago. Termínalo e inténtalo de nuevo.",
         "openDispute": "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta.",
         "refundPending": "Un abono a tu tarjeta aún no ha llegado. Inténtalo cuando llegue.",
-        "paymentInProgress": "Un pago aún se está haciendo. Inténtalo en unos minutos.",
+        "paymentInProgress": "Uno de tus pagos aún no se ha cerrado. Inténtalo más tarde.",
         "payoutPending": "Un pago a ti aún va en camino. Inténtalo cuando llegue.",
         "activeQuote": "Tienes un presupuesto abierto o en cobro. Inténtalo cuando se cierre."
       }
@@ -686,9 +686,8 @@
     "expiresOn": "Vence el {{date}}",
     "expired": "Vencido",
     "accepted": "Aceptado",
-    "acceptedNote": "Presupuesto aceptado. Lo siguiente es el pago.",
+    "acceptedNote": "Presupuesto aceptado.",
     "acceptedPaid": "Presupuesto aceptado y pagado.",
-    "acceptedOnly": "Presupuesto aceptado.",
     "proFallback": "Profesional de John",
     "verified": "Verificado por John Got It",
     "nameVerified": "{{name}}, verificado",
@@ -824,8 +823,8 @@
         "body": "Inténtalo de nuevo."
       },
       "sheetFailed": {
-        "title": "Tu pago no se completó",
-        "body": "Inténtalo de nuevo o usa otra tarjeta u otro método de pago."
+        "title": "No pudimos confirmar tu pago",
+        "body": "Inténtalo de nuevo."
       },
       "sheetTimeout": {
         "title": "El pago tardó demasiado",
@@ -1326,7 +1325,7 @@
       },
       "cancel": {
         "question": "¿Puedo cancelar después de reservar?",
-        "answer": "Los planes cambian. Escríbenos desde Habla con John, al final de esta página. Por ahora, el equipo de John Got It revisa cada cancelación de forma individual, y lo que pasa con tu pago se decide caso por caso."
+        "answer": "Sí, hasta que empiece el trabajo. En la página de tu trabajo, toca Cancelar trabajo. Es gratis hasta que tu profesional esté en camino. Después, puede aplicarse un cargo: ves el costo exacto antes de confirmar. Si no puedes cancelar ahí, escríbenos desde Habla con John, al final de esta página."
       },
       "whenPay": {
         "question": "¿Cuándo pago?",
@@ -2265,7 +2264,7 @@
       "cost": "Cancelar no le cuesta nada a {{name}}: todo su pago vuelve a su método de pago. No recibirás pago por este trabajo.",
       "byYou": {
         "title": "Cancelaste este trabajo",
-        "body": "Le avisamos a {{name}}. No se le cobrará nada."
+        "body": "Le avisamos a {{name}}. No pagará ningún cargo por cancelación."
       },
       "byCustomer": {
         "title": "Este trabajo se canceló",
@@ -2276,7 +2275,7 @@
     "request": {
       "entry": "Cancelar solicitud",
       "title": "¿Cancelar esta solicitud?",
-      "body": "Es gratis: no se cobró nada. Los profesionales ya no podrán enviarte presupuestos para ella.",
+      "body": "Cancelar una solicitud es gratis. Los profesionales ya no podrán enviarte presupuestos para ella.",
       "keep": "No cancelar",
       "confirm": "Cancelar solicitud",
       "done": "Tu solicitud fue cancelada.",
@@ -2470,7 +2469,7 @@
     "payNoAmount": "Dar propina",
     "done": "Le diste {{amount}} de propina a {{name}}. ¡Gracias!",
     "skipped": "Sin propina",
-    "failed": "La propina no se procesó. Tu trabajo sigue confirmado.",
+    "failed": "No pudimos confirmar tu propina. Tu trabajo sigue confirmado.",
     "offline": "Estás sin conexión. Tu trabajo sigue confirmado; intenta la propina de nuevo cuando vuelvas.",
     "generic": "Algo salió mal con la propina. Tu trabajo sigue confirmado.",
     "delayed": "Seguimos confirmando tu propina. Aparecerá aquí pronto.",

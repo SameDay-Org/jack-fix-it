@@ -43,8 +43,8 @@ describe("the FAQ", () => {
     expect(Object.keys(help.sections).sort()).toEqual([...FAQ_SECTIONS].sort());
   });
 
-  // The cancellation and refund rule (#3), the take rate (#2) and the problem window (#4) are
-  // open or live in settings: copy that names an amount or a length of time would state them.
+  // The cancellation fee (#3) and the take rate (#2) live in settings and the problem window (#4)
+  // is open: copy that names an amount or a length of time would state them.
   it.each(CATALOGS)("%s answers state no number, price, percentage or deadline", (_, help) => {
     const stated =
       /[\d$%]|\b(hours?|horas?|percent|por ciento|fifteen|twenty|forty|quince|veinte|cuarenta)\b/i;
@@ -66,6 +66,67 @@ describe("the FAQ", () => {
       /garant|asegur|\bseguros?\b|reembols|devolvemos|fideicomiso|protegid|licenc/i,
     );
   });
+
+  // The rule Cesar decided (#3), as the API applies it: free while the job is scheduled, a fee at
+  // the API's rate once the pro is on the way (that rate can be zero, so a fee only "may" apply), no
+  // cancel once the work has started (#903). Written out whole: a sentence about money that is
+  // turned around, dropped or added to must fail here. The two buttons are named by their labels.
+  it.each([
+    [
+      "en",
+      en,
+      (cancel: string, talk: string) =>
+        `Yes, until the work starts. On your job page, tap ${cancel}. It's free until your pro is on the way. After that, a fee may apply: you see the exact cost before you confirm. If you can't cancel there, write to us from ${talk}, at the end of this page.`,
+    ],
+    [
+      "es",
+      es,
+      (cancel: string, talk: string) =>
+        `Sí, hasta que empiece el trabajo. En la página de tu trabajo, toca ${cancel}. Es gratis hasta que tu profesional esté en camino. Después, puede aplicarse un cargo: ves el costo exacto antes de confirmar. Si no puedes cancelar ahí, escríbenos desde ${talk}, al final de esta página.`,
+    ],
+  ] as const)("%s says what cancelling costs, as Cancel job does", (_, catalog, answer) => {
+    expect(catalog.help.faq.cancel.answer).toBe(
+      answer(catalog.cancellation.entry, catalog.help.contact.action),
+    );
+  });
+
+  // The other texts of Help where a word about money could slip in (the Vault's review of #912):
+  // the cancel question, the page's intro and what to do when a payment does not go through.
+  it.each([
+    [
+      "en",
+      en.help,
+      {
+        intro: "Answers to common questions about requests, payments and jobs.",
+        cancel: "Can I cancel after I've booked?",
+        payFailed: {
+          question: "What if my payment doesn't go through?",
+          answer:
+            "Your job isn't booked until the payment succeeds. Try again from the same quote, with the same card or another payment method, while the quote is still open.",
+        },
+      },
+    ],
+    [
+      "es",
+      es.help,
+      {
+        intro: "Respuestas a preguntas frecuentes sobre solicitudes, pagos y trabajos.",
+        cancel: "¿Puedo cancelar después de reservar?",
+        payFailed: {
+          question: "¿Qué pasa si mi pago no se completa?",
+          answer:
+            "Tu trabajo no queda reservado hasta que el pago se complete. Inténtalo de nuevo desde el mismo presupuesto, con la misma tarjeta u otro método de pago, mientras el presupuesto siga abierto.",
+        },
+      },
+    ],
+  ] as const)(
+    "%s adds no word to its intro, the cancel question or a failed payment",
+    (_, help, said) => {
+      expect(help.intro).toBe(said.intro);
+      expect(help.faq.cancel.question).toBe(said.cancel);
+      expect(help.faq.payFailed).toEqual(said.payFailed);
+    },
+  );
 
   // The language is chosen in Account > Settings > Language and saved to the account (#218): the
   // answer names that path by the labels on screen, and no longer says the phone decides.

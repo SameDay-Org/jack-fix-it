@@ -44,7 +44,7 @@ function useScreenFocused(): boolean {
 /**
  * "Cancel request" on the request's screen (`/requests/[id]`), a quiet text action shown only while
  * the API's request status says it may be cancelled (sent, no quote accepted yet: #652). It asks
- * first, then cancels for free (nothing was paid) and goes back to where the customer came from.
+ * first, then cancels for free (it has no fee) and goes back to where the customer came from.
  * Once a quote is accepted the job's own cancel takes over, with its fee rule.
  *
  * The status is read on every visit, again whenever the screen comes back into focus or the app to

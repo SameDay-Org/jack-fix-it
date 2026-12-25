@@ -9,6 +9,7 @@ import { useReadAgain } from "./parts";
 const UNCONFIRMED: Answer<never> = {
   done: null,
   problem: { error: "unconfirmed", amount: null },
+  at: 0,
 };
 
 /** Sends what a form holds to a server action, and hands its answer on. */
@@ -24,23 +25,35 @@ export type Send = <Done>(
  * A request that never came back may have gone through, and the page says so until the API answers
  * another try of the same `step`. Nothing is sent again from here. Pressing again is the way to
  * know, and what the page says to do: the API refuses a second creation and a second change of the
- * same kind, and a password can be set twice. A step that is left in doubt has the list read again,
- * which may be old, and not before: what was typed could go with the page.
+ * same kind, and a password can be set twice.
+ *
+ * After one, the list may be old, and it is read again once nothing is open any more: before that,
+ * what was typed could go with the page, and the next step may be a password. Whatever another try
+ * was told, since a refusal is about that try alone (#887); unless it went through, and then the
+ * list is read for that.
+ *
+ * `step` names what is open; it is empty when nothing is.
  */
 export function useSend(step: string): { pending: boolean; send: Send } {
   const sending = useRef(false);
   /** The steps with a request that may have gone through, and no answer from the API since. */
   const unsure = useRef<readonly string[]>([]);
+  /** A request never came back and none went through since: the list is to be read again. */
+  const lost = useRef(false);
   // From the press to the answer. The transition lasts longer: until the page that an answer brings
   // is drawn, and until every other row's request has ended.
   const [pending, setPending] = useState(false);
   const [, startTransition] = useTransition();
   const readAgain = useReadAgain();
+  const open = step !== "";
   useEffect(
     () => () => {
-      if (unsure.current.includes(step)) readAgain();
+      // With no network it would not be read: that is left for the next thing that is closed.
+      if (!open || !lost.current || !navigator.onLine) return;
+      lost.current = false;
+      readAgain();
     },
-    [step, readAgain],
+    [open, readAgain],
   );
 
   const send: Send = (typed, action, answered) => {
@@ -65,7 +78,9 @@ export function useSend(step: string): { pending: boolean; send: Send } {
       const before = unsure.current.includes(step);
       if (before && answer.problem?.error === "unavailable") answer = UNCONFIRMED;
       const others = unsure.current.filter((other) => other !== step);
-      unsure.current = answer.problem?.error === "unconfirmed" ? [...others, step] : others;
+      const unconfirmed = answer.problem?.error === "unconfirmed";
+      unsure.current = unconfirmed ? [...others, step] : others;
+      lost.current = answer.problem !== null && (lost.current || unconfirmed);
       setPending(false);
       answered(answer);
     });

@@ -20,6 +20,9 @@ import type { AgentField } from "./agents";
 /** Text about someone: an account with no name goes by its address, one word that has to break. */
 export const WORDS = "text-sm wrap-anywhere text-panel-ink";
 
+/** A field that is not to be changed now, and must not look as if it could be. */
+export const LOCKED = "cursor-default bg-panel-sunken text-panel-muted";
+
 /** Where the focus is, on text that takes it. */
 const FOCUSED =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-panel-brand-ink";
@@ -85,8 +88,9 @@ export function OpenedTitle({
       >
         {children}
       </h2>
+      {/* As it opened. A title that changes is no news of its own: the sentences below it are. */}
       <p role="status" className="sr-only">
-        {told}
+        {told === children ? told : ""}
       </p>
     </>
   );
