@@ -105,8 +105,9 @@ class AuditAction(StrEnum):
     # revoked) or reactivated them (status active, no session restored) (#722).
     STAFF_DEACTIVATE = "staff.deactivate"
     STAFF_REACTIVATE = "staff.reactivate"
-    # An admin turned one of a BDC agent's permissions on or off (#723): the agent's sorted
-    # permission set before and after.
+    # An admin turned one of a BDC agent's permissions on or off (#723), or gave the defaults to
+    # one with none stored (scripts/agent_permissions.py, #724): the agent's sorted permission
+    # set before and after.
     STAFF_SET_PERMISSION = "staff.set_permission"
     # An admin made a BDC agent's account with a temporary password, or set a new temporary
     # password for an agent (every session ended, the unaccepted invites removed) (#856). The

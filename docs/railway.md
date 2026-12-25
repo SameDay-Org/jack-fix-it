@@ -750,8 +750,48 @@ page carries none of them.
 - Enable **Wait for CI** on every service in both environments. Railway then waits for the
   GitHub Actions `CI` workflow on the pushed commit and skips the deploy when it fails, so a red
   commit never reaches an environment. CI runs on pushes to `develop` and `main` for this.
+- Before the merge that takes #724 (the panel's routes ask for the agents' permissions) to an
+  environment's branch, list that environment's agents with no permission stored: the merge
+  deploys by itself once CI is green, and from that deploy on the API refuses them nearly the
+  whole panel (403 `permission_required`). An agent made while #723's release was going out
+  can be one. This only reads, and can run in any SQL console of the environment's Postgres:
+
+  ```sql
+  SELECT u.id, u.status, u.created_at::date AS made,
+         EXISTS (SELECT 1 FROM audit_log a
+                 WHERE a.entity_type = 'user' AND a.entity_id = u.id
+                   AND a.action = 'staff.set_permission') AS turned_off_by_an_admin
+  FROM users u
+  WHERE u.role = 'agent' AND u.status IN ('active', 'suspended')
+    AND NOT EXISTS (SELECT 1 FROM staff_permissions p WHERE p.user_id = u.id)
+  ORDER BY u.created_at;
+  ```
+
+  No row: merge. A row with `turned_off_by_an_admin` true is on purpose: leave it. For each
+  other row, an admin gives that agent the permissions a new one starts with:
+  `python -m scripts.agent_permissions grant --agent <user id> --operator <admin email>`
+  asks to confirm, is audited and changes nothing the second time.
+  `python -m scripts.agent_permissions check` lists the same agents and only reads.
+
+  The script ships with that deploy, so the running image does not have it. Before the
+  merge, run it from a checkout of the branch to merge (`apps/api`, with `uv run`), in a
+  terminal with the api service's variables and a `DATABASE_URL` that reaches that
+  environment's Postgres from outside Railway; the first line of `check` is the database it
+  read. Or right after the deploy, from a shell in the service (`railway ssh --service api`):
+  until then those agents are refused; admins never are.
+
+  Where the query fails because `staff_permissions` does not exist, no build with #723 has
+  run yet: that same deploy creates the table and gives the permissions to the agents of that
+  moment. Run `check` right after it.
+
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
+- Rolling the api back to a build with #723 and without #724 is safe for the permissions (one
+  older than #877 has the next point to look at): that build does not ask for them, so every
+  agent may again call every route their role allows, as before. The stored permissions stay,
+  and are in force again once a build with #724 serves. A build older than #723 stores none
+  for the agents made while it serves: after one, run `check` before a build with #724 serves
+  again.
 - Do not roll the api back to a build older than PR #877 while any agent has a temporary
   password: `SELECT id, status FROM users WHERE must_change_password` lists them. The older build
   ignores the flag and the expiry, so that password, even an expired one, signs in with no forced

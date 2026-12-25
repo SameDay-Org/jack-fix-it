@@ -300,7 +300,7 @@ async def test_each_group_comes_in_its_own_order_across_pages(
         assert whole.json()["next_cursor"] is None
         for limit in (1, 3, 4):
             assert await walk(db_client, team.lucia, group, limit) == order, (group, limit)
-        # Every staff member sees the same inbox.
+        # Everyone with support_chat sees the same inbox.
         assert page_ids(await inbox(db_client, team.rosa, group)) == order
 
 
@@ -618,7 +618,7 @@ async def test_the_thread_shows_the_pros_messages_and_the_teams_with_the_writers
     added = await write(db_session, chat, team.rosa, 3, team=True, body="Sent today.")
     nameless = await write(db_session, chat, world.agent, 4, team=True, body="Anything else?")
 
-    # Every staff member reads it: the assignee, another agent, an admin.
+    # Everyone with support_chat reads it: the assignee, another agent, an admin.
     for reader in (team.lucia, team.tomas, team.rosa, world.admin):
         response = await thread(db_client, reader, chat.id)
         assert response.status_code == 200, response.text

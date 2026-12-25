@@ -1,4 +1,12 @@
-from app.errors import AppError, BadRequestError, ConflictError
+from app.errors import AppError, BadRequestError, ConflictError, ForbiddenError
+
+
+class PermissionRequiredError(ForbiddenError):
+    """An agent who does not hold a permission the panel route asks for (#724). The body
+    does not say which one."""
+
+    code = "permission_required"
+    message = "You do not have the permission this needs."
 
 
 class InvalidInviteError(BadRequestError):

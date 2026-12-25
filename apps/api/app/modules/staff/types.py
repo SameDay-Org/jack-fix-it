@@ -44,3 +44,9 @@ class RemovedInvites:
 def sorted_permissions(permissions: frozenset[Permission]) -> list[Permission]:
     """The one order every answer and audit row uses: by name."""
     return sorted(permissions, key=lambda permission: permission.value)
+
+
+def audited_permissions(permissions: frozenset[Permission]) -> str:
+    """The sorted set as the audit log keeps it: names only, joined by commas (a value of the
+    log is a scalar)."""
+    return ",".join(permission.value for permission in sorted_permissions(permissions))

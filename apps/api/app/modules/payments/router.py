@@ -9,16 +9,18 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.stripe_payments import StripePayments, get_stripe_payments
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import CustomerUser, PanelUser
+from app.modules.auth.permissions import CustomerUser
 from app.modules.payments.schemas import JobTransferOut, PaymentCreate, PaymentSheetOut
 from app.modules.payments.service import PaymentsConfig, PaymentService
 from app.modules.payments.transfer_reader import TransferReader
+from app.modules.staff.permissions import MoneyStaff
 from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 
 # A customer's checkout (#61). Its answer carries a live CustomerSession credential (#253):
 # no HTTP cache may keep it, nor any error of the route.
 router = APIRouter(prefix="/requests", tags=["payments"], route_class=NoStoreRoute)
-# The BDC and admins: a job's transfer to its pro, read-only (#68). Never stored by a cache.
+# Admins and the agents with financial_actions (#724): a job's transfer to its pro, read-only
+# (#68). Never stored by a cache.
 staff_router = APIRouter(
     prefix="/admin/jobs/{job_id}/transfer", tags=["payments"], route_class=NoStoreRoute
 )
@@ -125,19 +127,23 @@ def get_transfer_reader(session: Annotated[AsyncSession, Depends(get_session)]) 
     summary="Read a job's transfer to its pro (staff)",
     responses={
         status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
-        status.HTTP_403_FORBIDDEN: _error("forbidden: only agents and admins."),
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only agents and admins. permission_required: an agent without "
+            "financial_actions."
+        ),
         status.HTTP_404_NOT_FOUND: _error("not_found: no job with this id."),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error("validation_error: a malformed id."),
     },
 )
 async def read_job_transfer(
     job_id: uuid.UUID,
-    user: PanelUser,
+    user: MoneyStaff,
     transfers: Annotated[TransferReader, Depends(get_transfer_reader)],
 ) -> JobTransferOut:
-    """Any job's transfer to its pro, for the BDC and admins: the amount (the pro's payout
-    frozen at payment), the status, Stripe's transfer id once it is made, the attempts so far
-    and the last error code. `transfer` is null until the job's first release, which follows
-    its confirmation. Read-only: nothing here releases, retries or reverses a transfer. Every
-    read is recorded in the audit log."""
+    """Any job's transfer to its pro, for admins and the agents with financial_actions: the
+    amount (the pro's payout frozen at payment), the status, Stripe's transfer id once it is
+    made, the attempts so far and the last error code. `transfer` is null until the job's
+    first release, which follows its confirmation. A disputed job's is also in the dispute's
+    detail, for any staff member. Read-only: nothing here releases, retries or reverses a
+    transfer. Every read is recorded in the audit log."""
     return await transfers.staff_transfer(user, job_id)
