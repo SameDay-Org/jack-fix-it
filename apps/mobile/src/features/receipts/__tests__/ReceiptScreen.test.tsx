@@ -214,6 +214,25 @@ describe("ReceiptScreen (#62)", () => {
     expect(screen.getByLabelText("Total paid, $47.06")).toBeTruthy();
   });
 
+  it.each([
+    ["en", "returned", "Sent back"],
+    ["en", "partly_returned", "Partly sent back"],
+    ["es", "returned", "Enviado de vuelta"],
+    ["es", "partly_returned", "Enviado en parte"],
+  ] as const)(
+    "%s: a %s receipt's badge says we sent it, not that it arrived",
+    async (language, status, said) => {
+      await act(() => i18n.changeLanguage(language));
+      try {
+        await renderScreen(async () => receipt({ status }));
+        await screen.findByTestId("receipt-paper");
+        expect(paper().getByTestId("receipt-status")).toHaveTextContent(said, { exact: true });
+      } finally {
+        await act(() => i18n.changeLanguage("en"));
+      }
+    },
+  );
+
   it("without a category or card details: the plain service line and 'Paid by card'", async () => {
     await renderScreen(async () =>
       receipt({ category: null, payment_method: null, status: "under_review" }),
