@@ -15,10 +15,13 @@ import {
   callHeader,
   callPath,
   callsTo,
+  configMock,
   deferred,
   errorResponse,
   installFetchMock,
   jsonResponse,
+  neverAnswers,
+  ONBOARDING_MARKER_KEY,
   REFRESH_TOKEN_KEY,
   REVOCATIONS_KEY,
   resetSecureStore,
@@ -1132,6 +1135,366 @@ describe("once a revoke is answered 429, this launch sends no more of the list (
     expect(revoked()).toEqual(bodies(["refresh-x1"]));
     expect(device().storedRevocations()).toEqual(["refresh-x1"]);
   });
+});
+
+// Every restore goes over the list on its own. One that comes while another is still sending it
+// ("Try again" on the offline screen) finds the same entries there.
+describe("a restore does not send again a revoke in flight or answered for good (#906)", () => {
+  const list = ["refresh-x1", "refresh-x2", "refresh-x3"];
+
+  /** How many revokes were sent of each of `tokens`. */
+  const sends = (tokens = list): number[] =>
+    tokens.map((token) => {
+      const [body] = bodies([token]);
+      return revoked().filter((sent) => JSON.stringify(sent) === JSON.stringify(body)).length;
+    });
+
+  const failed = (): Response => errorResponse(503, "unavailable");
+
+  /** The next revokes of `token` get `answers`, one each, unless the request gives up first. */
+  function answersFor(token: string, ...answers: (Response | Promise<Response>)[]): void {
+    const serveNow = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      const own = new URL(url).pathname === LOGOUT && String(init?.body).includes(`"${token}"`);
+      const answer = own ? answers.shift() : undefined;
+      if (answer) return Promise.race([answer, neverAnswers(url, init)]);
+      if (!serveNow) throw new Error("no server");
+      return serveNow(url, init);
+    });
+  }
+
+  /**
+   * A start that finds the server failing (503) and so lands on the offline screen, while it sends
+   * the list: the revoke of `out` waits for the answer a test gives it. The server works again
+   * once this returns.
+   */
+  async function offlineStart(out: string) {
+    const server = await signedInAsA();
+    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(list));
+    server.logoutStatus = 503;
+    const answer = deferred<Response>();
+    answersFor(out, answer.promise);
+    const serveNow = fetchMock.getMockImplementation();
+    let failing = true;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (failing && new URL(url).pathname === REFRESH) return failed();
+      if (!serveNow) throw new Error("no server");
+      return serveNow(url, init);
+    });
+    const session = freshProcess();
+    await session.restoreSession();
+    await settle();
+    expect(session.sessionStore.getState()).toMatchObject({ restoreFailure: "offline" });
+    failing = false;
+    server.logoutStatus = null;
+    return { session, answer };
+  }
+
+  it.each<[string, (answer: ReturnType<typeof deferred<Response>>) => void, number, string[]]>([
+    ["204", (answer) => answer.resolve(jsonResponse(204)), 1, []],
+    ["400", (answer) => answer.resolve(errorResponse(400, "bad_request")), 1, []],
+    ["422", (answer) => answer.resolve(errorResponse(422, "invalid")), 1, []],
+    // Not ended by that answer: "Try again" tries it once more, as it does any other left there.
+    ["404", (answer) => answer.resolve(errorResponse(404, "not_found")), 2, []],
+    ["503", (answer) => answer.resolve(failed()), 2, []],
+    ["nothing", (answer) => answer.reject(new TypeError("Network request failed")), 2, []],
+    ["429", (answer) => answer.resolve(errorResponse(429, "rate_limited")), 1, ["refresh-x1"]],
+  ])(
+    "'Try again' on the offline screen with a revoke of the start in flight: the others go at once, once in all; that one then gets %s",
+    async (_answer, answerWith, times, left) => {
+      const { session, answer } = await offlineStart("refresh-x1");
+      expect(sends()).toEqual([1, 0, 0]);
+
+      await session.restoreSession();
+      await settle();
+      expect(session.sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+      expect(sends()).toEqual([1, 1, 1]);
+      expect(device().storedRevocations()).toEqual(["refresh-x1"]);
+      answerWith(answer);
+      await settle();
+
+      expect(sends()).toEqual([times, 1, 1]);
+      expect(device().storedRevocations()).toEqual(left);
+    },
+  );
+
+  it("an entry that got no final answer before 'Try again' goes again at once", async () => {
+    const { session, answer } = await offlineStart("refresh-x2");
+    expect(sends()).toEqual([1, 1, 0]);
+
+    await session.restoreSession();
+    await settle();
+    expect(sends()).toEqual([2, 1, 1]);
+    answer.resolve(jsonResponse(204));
+    await settle();
+
+    expect(sends()).toEqual([2, 1, 1]);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
+  it("what fails for one of two restores while both go over the list, the other tries again", async () => {
+    const { session, answer } = await offlineStart("refresh-x1");
+    const second = deferred<Response>();
+    answersFor("refresh-x2", second.promise);
+    answersFor("refresh-x3", failed());
+    await session.restoreSession();
+    await settle();
+    expect(sends()).toEqual([1, 1, 0]);
+
+    answer.resolve(jsonResponse(204)); // the start goes on, to the third
+    await settle();
+    expect(sends()).toEqual([1, 1, 1]);
+    expect(device().storedRevocations()).toEqual(["refresh-x2", "refresh-x3"]);
+    second.resolve(failed());
+    await settle();
+
+    // The second again by the start, the third by "Try again".
+    expect(sends()).toEqual([1, 2, 2]);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
+  it.each([
+    ["once", 1, 2, []],
+    ["twice", 2, 3, []],
+    ["every time", 9, 4, ["refresh-x1"]],
+  ])(
+    "three restores wait for a revoke of the start, and it fails %s: one at a time tries it again, each at most once",
+    async (_when, failures, times, left) => {
+      const { session, answer } = await offlineStart("refresh-x1");
+      answersFor("refresh-x1", ...Array.from({ length: failures - 1 }, failed));
+      for (let taps = 0; taps < 3; taps += 1) await session.restoreSession();
+      await settle();
+      expect(sends()).toEqual([1, 1, 1]);
+      answer.resolve(failed());
+      await settle();
+
+      expect(sends()).toEqual([times, 1, 1]);
+      expect(device().storedRevocations()).toEqual(left);
+    },
+  );
+
+  it("with every revoke answered 503, two restores send each entry twice, not more: one that waited does not start over", async () => {
+    const { session, answer } = await offlineStart("refresh-x1");
+    for (const token of list) answersFor(token, failed(), failed());
+    await session.restoreSession();
+    await settle();
+    expect(sends()).toEqual([1, 1, 1]);
+    answer.resolve(failed());
+    await settle();
+
+    expect(sends()).toEqual([2, 2, 2]);
+    expect(device().storedRevocations()).toEqual(list);
+  });
+
+  it("a revoke with no answer holds back its own token only, and goes again once its request times out", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      const { session } = await offlineStart("refresh-x1");
+      const second = deferred<Response>();
+      answersFor("refresh-x2", second.promise);
+      await session.restoreSession();
+      await settle();
+      await session.restoreSession();
+      await settle();
+      expect(sends()).toEqual([1, 1, 1]);
+      second.resolve(failed());
+      await settle();
+      expect(sends()).toEqual([1, 2, 1]);
+      expect(device().storedRevocations()).toEqual(["refresh-x1"]);
+
+      await jest.advanceTimersByTimeAsync(configMock.apiConfig.timeoutMs);
+
+      expect(sends()).toEqual([2, 2, 1]);
+      expect(device().storedRevocations()).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a 429 while two restores each have a revoke in flight: the rest stays on the list", async () => {
+    const { session, answer } = await offlineStart("refresh-x1");
+    const second = deferred<Response>();
+    answersFor("refresh-x2", second.promise);
+    await session.restoreSession();
+    await settle();
+    answer.resolve(errorResponse(429, "rate_limited"));
+    await settle();
+    second.resolve(jsonResponse(204));
+    await settle();
+
+    expect(sends()).toEqual([1, 1, 0]);
+    expect(device().storedRevocations()).toEqual(["refresh-x1", "refresh-x3"]);
+  });
+
+  it("two restores at once (Android builds the screens again as the app starts): each entry goes once", async () => {
+    await signedInAsA();
+    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(list));
+    const session = freshProcess();
+
+    await Promise.all([session.restoreSession(), session.restoreSession()]);
+    await settle();
+
+    expect(session.sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+    expect(sends()).toEqual([1, 1, 1]);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
+  it("its read of the list comes back once the start has sent it all: it names every entry still, and none goes again", async () => {
+    const { session, answer } = await offlineStart("refresh-x1");
+    const store = device().secureStoreMock;
+    const read = store.getItemAsync.getMockImplementation();
+    const slow = deferred<void>();
+    // Its own read, after the two its restore makes.
+    let reads = 0;
+    store.getItemAsync.mockImplementation(async (key: string) => {
+      const value = (await read?.(key)) ?? null;
+      if (key === REVOCATIONS_KEY && (reads += 1) === 3) await slow.promise;
+      return value;
+    });
+    await session.restoreSession();
+    await settle();
+    expect(reads).toBe(3);
+    answer.resolve(jsonResponse(204));
+    await settle();
+    expect(sends()).toEqual([1, 1, 1]);
+
+    slow.resolve();
+    await settle();
+
+    expect(sends()).toEqual([1, 1, 1]);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
+  it("the start's revoke in flight and a logout's own both fail: the second restore tries each again", async () => {
+    const server = await signedInAsA();
+    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(list));
+    const [first, own] = [deferred<Response>(), deferred<Response>()];
+    answersFor("refresh-x1", first.promise);
+    answersFor("refresh-a1.2", own.promise);
+    const session = freshProcess();
+    await session.restoreSession();
+    await settle();
+    const leaving = session.logout();
+    await settle();
+    // refresh-a1.2 was not on the list when the start read it.
+    const all = [...list, "refresh-a1.2"];
+    expect(sends(all)).toEqual([1, 0, 0, 1]);
+
+    await session.restoreSession();
+    await settle();
+    expect(sends(all)).toEqual([1, 1, 1, 1]);
+    first.resolve(failed());
+    await settle();
+    expect(sends(all)).toEqual([2, 1, 1, 1]);
+    own.resolve(failed());
+    await leaving;
+    await settle();
+
+    expect(sends(all)).toEqual([2, 1, 1, 2]);
+    expect(server.live(user)).toBe(0);
+    expect(device().storedRevocations()).toEqual([]);
+  });
+
+  // The other senders of a revoke, none of which waits for one in flight.
+  type Session = ReturnType<typeof freshProcess>;
+  const senders: [string, (session: Session) => Promise<unknown>, string][] = [
+    ["a logout", (session) => session.logout(), "refresh-a1.2"],
+    ["a sign-in over a session", (session) => signInOn(session, ACCOUNT_B), "refresh-a1.2"],
+    [
+      "a sign-in the device could not store",
+      async (session) => {
+        failWrites(REFRESH_TOKEN_KEY, 1);
+        await expect(signInOn(session, ACCOUNT_B)).rejects.toThrow("keychain busy");
+      },
+      "refresh-b3",
+    ],
+    [
+      "a refresh answered after the next sign-in",
+      async (session) => {
+        const answered = holdAnswer(REFRESH, "refresh-a1.2");
+        const refreshing = session.refreshSession().catch(() => undefined);
+        await settle();
+        await signInOn(session, ACCOUNT_B);
+        await settle();
+        fetchMock.mockClear(); // the replaced token's own revoke
+        answered();
+        await refreshing;
+      },
+      "refresh-a1.2.3",
+    ],
+  ];
+  it.each(
+    senders.flatMap(([sender, act, token]) => [
+      [sender, "204", "it goes once", act, token, 1] as const,
+      [sender, "503", "the restore tries it again", act, token, 2] as const,
+    ]),
+  )(
+    "a restore while a revoke of %s is in flight, which then gets a %s: %s",
+    async (_sender, status, _then, act, token, times) => {
+      await signedInAsA();
+      const session = freshProcess();
+      await session.restoreSession();
+      await settle();
+      const own = deferred<Response>();
+      answersFor(token, own.promise);
+      const acting = act(session);
+      for (let turns = 0; turns < 3; turns += 1) await settle();
+      expect(revoked()).toEqual(bodies([token]));
+      expect(device().storedRevocations()).toEqual([token]);
+
+      await session.restoreSession();
+      await settle();
+      expect(revoked()).toEqual(bodies([token]));
+      own.resolve(status === "204" ? jsonResponse(204) : failed());
+      await acting;
+      await settle();
+
+      expect(sends([token])).toEqual([times]);
+      expect(device().storedRevocations()).toEqual([]);
+    },
+  );
+
+  // A logout sends its own at once, as ever, so the list's and its own can both be in flight.
+  it.each(["the list's", "the logout's own"])(
+    "two revokes of a logout's token in flight, and %s gets a 503: the next restore waits for the other",
+    async (first) => {
+      await signedInAsA();
+      const session = freshProcess();
+      await session.restoreSession();
+      await settle();
+      // A slow step of the logout, after its token is listed: the restore's revoke of it leaves first.
+      const store = device().secureStoreMock;
+      const remove = store.deleteItemAsync.getMockImplementation();
+      const marker = deferred<void>();
+      store.deleteItemAsync.mockImplementation(async (key: string) => {
+        if (key === ONBOARDING_MARKER_KEY) await marker.promise;
+        await remove?.(key);
+      });
+      const [ofTheList, ofTheLogout] = [deferred<Response>(), deferred<Response>()];
+      answersFor("refresh-a1.2", ofTheList.promise, ofTheLogout.promise);
+      const leaving = session.logout();
+      await settle();
+      await session.restoreSession();
+      await settle();
+      marker.resolve();
+      await settle();
+      expect(revoked()).toEqual(bodies(["refresh-a1.2", "refresh-a1.2"]));
+
+      const [one, other] =
+        first === "the list's" ? [ofTheList, ofTheLogout] : [ofTheLogout, ofTheList];
+      one.resolve(failed());
+      await settle();
+      await session.restoreSession();
+      await settle();
+      expect(revoked()).toHaveLength(2);
+      other.resolve(jsonResponse(204));
+      await leaving;
+      await settle();
+
+      expect(revoked()).toHaveLength(2);
+      expect(device().storedRevocations()).toEqual([]);
+    },
+  );
 });
 
 describe("this process's own sign-in and an intent the store cannot read (#798 r2 N1)", () => {
