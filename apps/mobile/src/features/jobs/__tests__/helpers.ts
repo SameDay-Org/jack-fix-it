@@ -110,3 +110,24 @@ export function fakeLiveActivities({ enabled = true, running = [] as RunningActi
     emitToken: (event: PushTokenEvent) => listeners.forEach((listener) => listener(event)),
   };
 }
+
+/**
+ * Everything a tree draws or only a screen reader says, in order: texts, labels, hints, values and
+ * actions, each once. Compared whole, so a sentence added beside the right one fails (#919).
+ */
+export const said = (tree: unknown): string[] => [
+  // Badges end in a space of their own, so Android never clips them.
+  ...new Set(spokenIn(tree).map((text) => text.trim())),
+];
+
+function spokenIn(node: unknown): string[] {
+  if (typeof node === "string") return [node];
+  if (Array.isArray(node)) return node.flatMap(spokenIn);
+  if (!node) return [];
+  const { props, children } = node as { props: Record<string, never>; children: unknown };
+  const { accessibilityLabel, accessibilityHint, accessibilityValue, accessibilityActions } = props;
+  const actions = (accessibilityActions ?? []) as { label?: string }[];
+  const value = (accessibilityValue as { text?: string } | undefined)?.text;
+  const spoken = [accessibilityLabel, accessibilityHint, value, ...actions.map((a) => a.label)];
+  return [...spoken.filter((text) => typeof text === "string"), ...spokenIn(children)] as string[];
+}

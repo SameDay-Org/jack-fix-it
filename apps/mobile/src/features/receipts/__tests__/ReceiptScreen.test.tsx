@@ -13,6 +13,7 @@ import type { ReceiptOut } from "../api";
 import { paymentMethodText, proFirstName } from "../format";
 import { ReceiptScreen } from "../ReceiptScreen";
 import { deferred } from "../../../api/__tests__/helpers";
+import { said as saidIn } from "../../jobs/__tests__/helpers";
 
 jest.mock("@/api", () => ({
   ...jest.requireActual("../../../api/errors"),
@@ -208,11 +209,36 @@ describe("ReceiptScreen (#62)", () => {
     await screen.findByTestId("receipt-paper");
 
     expect(
-      screen.getByLabelText("Returned to your payment method, Nov 20, 2026, -$47.94"),
+      screen.getByLabelText("Sent back to your payment method, Nov 20, 2026, -$47.94"),
     ).toBeTruthy();
-    expect(paper().getByTestId("receipt-status")).toHaveTextContent("Partly returned");
+    expect(paper().getByTestId("receipt-status")).toHaveTextContent("Partly sent back");
     expect(screen.getByLabelText("Total paid, $47.06")).toBeTruthy();
   });
+
+  it.each([
+    ["en", "returned", "Sent back"],
+    ["en", "partly_returned", "Partly sent back"],
+    ["es", "returned", "Enviado de vuelta"],
+    ["es", "partly_returned", "Enviado en parte"],
+  ] as const)(
+    "%s: a %s receipt's badge says we sent it, not that it arrived",
+    async (language, status, said) => {
+      await act(() => i18n.changeLanguage(language));
+      try {
+        await renderScreen(async () => receipt({ status }));
+        await screen.findByTestId("receipt-paper");
+        expect(paper().getByTestId("receipt-status")).toHaveTextContent(said, { exact: true });
+        // The badge is all that tells it from a paid receipt, for a screen reader too.
+        const words = saidIn(screen.getByTestId("receipt-paper").toJSON());
+        await screen.unmount();
+        await renderScreen(async () => receipt());
+        const paid = saidIn((await screen.findByTestId("receipt-paper")).toJSON());
+        expect(words.filter((text) => !paid.includes(text))).toEqual([said]);
+      } finally {
+        await act(() => i18n.changeLanguage("en"));
+      }
+    },
+  );
 
   it("without a category or card details: the plain service line and 'Paid by card'", async () => {
     await renderScreen(async () =>
@@ -295,12 +321,12 @@ describe("ReceiptScreen (#62)", () => {
     expect(screen.queryByRole("button", { name: "Add a tip" })).toBeNull();
   });
 
-  it("before the payment went through, it says the receipt comes then", async () => {
+  it("before the payment is confirmed, it says the receipt comes then", async () => {
     await renderScreen(async () => {
       throw new ApiError(404, "receipt_not_available");
     });
     expect(await screen.findByTestId("receipt-not-yet")).toHaveTextContent(
-      "Your receipt shows here once the payment goes through.",
+      "Your receipt shows here once your payment is confirmed.",
     );
   });
 

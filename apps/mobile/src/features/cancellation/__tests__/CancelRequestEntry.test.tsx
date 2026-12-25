@@ -219,6 +219,7 @@ describe("Cancel request on the request's screen (item 1, #652)", () => {
 
   it("asks first, says it is free, and cancels once on confirm", async () => {
     await renderEntry();
+    expect(screen.getByTestId("request-cancel").props.accessibilityHint).toBeUndefined();
     await tapAndAnswer("Cancel request");
     await answerCancel(jsonResponse(200, CANCELLED));
     expect(alert.mock.calls[0][0]).toBe("Cancel this request?");
