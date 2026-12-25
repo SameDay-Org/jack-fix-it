@@ -1,4 +1,4 @@
-import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { createElement, type ReactNode } from "react";
 
@@ -342,6 +342,38 @@ describe("a send that may have stored the quote (#884)", () => {
     expect(unsure()).toEqual({ first: false, again: true, other: false });
     await slow.fail(feeChanged({ fee_rate_bps: 2500 }));
     expect(unsure()).toEqual(NOBODY);
+  });
+});
+
+describe("a lost send in the app's own cache (#941)", () => {
+  // The other clients here keep everything (`gcTime`); this one forgets as the app's does.
+  const HALF_AN_HOUR = 30 * 60_000;
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("is still known half an hour after its form closed", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["read-and-left"], "anything");
+    jest.mocked(apiGet).mockRejectedValue(new NetworkError(false));
+    jest.mocked(apiPost).mockRejectedValueOnce(new NetworkError(true));
+
+    const form = await renderSend(client);
+    await act(async () =>
+      form.result.current.send(BODY, { onSent: jest.fn(), onFailed: jest.fn() }),
+    );
+    await act(async () => jest.advanceTimersByTimeAsync(1000));
+    expect(form.result.current.unconfirmed).toBe(true);
+    await form.unmount();
+    await act(async () => jest.advanceTimersByTimeAsync(HALF_AN_HOUR));
+    // The wait is long enough to count: this cache forgot what nothing asks to keep.
+    expect(client.getQueryData(["read-and-left"])).toBeUndefined();
+
+    const again = await renderSend(client);
+    await act(async () => jest.advanceTimersByTimeAsync(10));
+    expect(again.result.current.unconfirmed).toBe(true);
+    await again.unmount();
+    client.clear();
   });
 });
 

@@ -456,10 +456,10 @@ describe("QuoteFormScreen: review and send", () => {
     [
       "409 not_quotable",
       new ApiError(409, "not_quotable"),
-      "quote-closed-gone",
+      "quote-closed-notSent",
       "This request is no longer available",
     ],
-    ["404", new ApiError(404, "not_found"), "quote-closed-gone", "nothing was sent"],
+    ["404", new ApiError(404, "not_found"), "quote-closed-notSent", "nothing was sent"],
     [
       "409 quote_exists",
       new ApiError(409, "quote_exists"),
@@ -1183,8 +1183,8 @@ describe("QuoteFormScreen: denied while the quote is out", () => {
   it.each<[string, unknown, string]>([
     ["network", new NetworkError(false), "quote-closed-unconfirmed"],
     ["503", new ApiError(503, "unavailable"), "quote-closed-unconfirmed"],
-    ["404", new ApiError(404, "not_found"), "quote-closed-gone"],
-    ["409 not quotable", new ApiError(409, "not_quotable"), "quote-closed-gone"],
+    ["404", new ApiError(404, "not_found"), "quote-closed-notSent"],
+    ["409 not quotable", new ApiError(409, "not_quotable"), "quote-closed-notSent"],
     ["409 quote exists", new ApiError(409, "quote_exists"), "quote-closed-alreadyQuoted"],
     ["422", new ApiError(422, "validation_error"), "quote-closed-gone"],
   ])(
