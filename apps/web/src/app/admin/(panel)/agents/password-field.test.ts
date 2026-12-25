@@ -166,6 +166,29 @@ describe("the temporary password's field (#857)", () => {
     expect([input().type, input().readOnly]).toEqual([was, false]);
   });
 
+  it("locked but not under way, it can be shown and copied, and nothing writes in it (#887)", async () => {
+    await type(input(), TYPED);
+    await render({ locked: true });
+    expect(input().readOnly).toBe(true);
+    const generate = buttonIn(host, "password.generate");
+    expect(generate.getAttribute("aria-disabled")).toBe("true");
+    await press(generate);
+    expect([input().type, input().value, said()]).toEqual(["password", TYPED, ""]);
+    for (const shown of ["text", "password"]) {
+      expect(eye().hasAttribute("aria-disabled")).toBe(false);
+      await press(eye());
+      expect(input().type).toBe(shown);
+    }
+    // A browser that won't copy it gets it shown and selected, as ever.
+    clipboard().mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    await press(copy());
+    expect([input().type, said()]).toEqual(["text", "password.copyFailed"]);
+    expect([input().selectionStart, input().selectionEnd]).toEqual([0, TYPED.length]);
+    await render();
+    expect(input().readOnly).toBe(false);
+    expect(generate.hasAttribute("aria-disabled")).toBe(false);
+  });
+
   it("what Generate writes is not what was refused, until it is refused too", async () => {
     await type(input(), "short");
     await render({ error: "too short", press: 1 });

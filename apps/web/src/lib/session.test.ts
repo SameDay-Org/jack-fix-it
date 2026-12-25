@@ -37,6 +37,7 @@ import {
   busyPath,
   CHANGE_PATH,
   END_PATH,
+  ENDED_PARAM,
   endSession,
   LOGIN_PATH,
   mustChangePassword,
@@ -466,12 +467,15 @@ describe("an account with a temporary password (#857)", () => {
     expect(cookies.deletes).toEqual([]);
   });
 
-  it("the change ends a session that is over", async () => {
+  it("the change ends a session that is over at a sign-in that says why, the panel at the plain one", async () => {
     fetchMock.mockImplementation(
       routeFetch({ "/v1/auth/me": unauthorized, "/v1/auth/refresh": unauthorized }),
     );
-    expect(await redirectOf(changeAuth)).toBe(LOGIN_PATH);
+    expect(await redirectOf(changeAuth)).toBe(`${LOGIN_PATH}?${ENDED_PARAM}=1`);
     expect([...cookies.values.keys()]).toEqual([]);
+
+    cookies.reset(SIGNED_IN);
+    expect(await redirectOf(staffActionAuth)).toBe(LOGIN_PATH);
   });
 
   it("a busy API at the refresh is the change's own to say: no busy page, still signed in", async () => {

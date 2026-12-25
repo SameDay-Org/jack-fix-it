@@ -359,10 +359,10 @@ async function applyAuth(
 
 /**
  * Asks the server to revoke a token family. Best effort: the device forgets it either way. Durable
- * (#804): the token is on the revoke list until the server answers, so a revoke that fails or is
- * cut off by a kill is sent again by the next start. A token the device let go of is on the list
- * already (taken, discarded or overwritten in the same step); one it never stored is put there in
- * the store's queue, while the request goes out at once: a revoke never waits for storage work
+ * (#804): the token is on the revoke list until the server answers for good, so a revoke that fails
+ * or is cut off by a kill is sent again by the next start. A token the device let go of is on the
+ * list already (taken, discarded or overwritten in the same step); one it never stored is put there
+ * in the store's queue, while the request goes out at once: a revoke never waits for storage work
  * ahead of it, and its removal is queued after its add.
  */
 async function revokeRemote(refreshToken: string): Promise<void> {
@@ -370,23 +370,34 @@ async function revokeRemote(refreshToken: string): Promise<void> {
   await sendRevoke(refreshToken);
 }
 
+// The server refused a revoke for its rate limit (#880): this process sends no more of the revoke
+// list, whichever revoke got that answer. The rest would be refused too, or would use up the next
+// window, which the person's own logout may need. Never lowered: the list goes on in the app's next
+// process, not at a second restore in this one.
+let revokesLimited = false;
+
 /**
- * One revoke. Its token leaves the list once the server answered for good, in the store's queue:
- * the answer is not held behind storage work either. Never rejects.
+ * One revoke, of a token already put on the revoke list. If the list could not take it then, it is
+ * tried again as the request leaves, and again when no final answer came (#880): listing the token
+ * again could undo its removal. It leaves the list once the server answered for good, in the
+ * store's queue: the answer is not held behind storage work either. Never rejects.
  */
 async function sendRevoke(refreshToken: string): Promise<void> {
+  void revocationStorage.settle();
   try {
     await sendRequest<undefined>("POST", "/v1/auth/logout", {
       body: { refresh_token: refreshToken },
     });
   } catch (error) {
-    // No answer, a rate limit or a server failure: kept for the next start. Any other answer is
-    // final (the API answers 204 whatever the token's state).
-    const final =
-      error instanceof ApiError &&
-      error.status < SERVER_ERROR_MIN_STATUS &&
-      error.status !== TOO_MANY_REQUESTS;
-    if (!final) return;
+    // The API answers 204 whatever the token's state, or refuses the body for good. Any other
+    // answer, or none, does not say the session is over (a 401, 403 or 404 comes from something in
+    // front of the API): the token stays for the next start (#880).
+    const status = error instanceof ApiError ? error.status : null;
+    if (status === TOO_MANY_REQUESTS) revokesLimited = true;
+    if (status === null || !REVOKE_REFUSED.has(status)) {
+      void revocationStorage.settle();
+      return;
+    }
   }
   void revocationStorage.remove(refreshToken);
 }
@@ -395,18 +406,27 @@ async function sendRevoke(refreshToken: string): Promise<void> {
  * Revokes the session of `startedIn` whose token a sign-in's write replaced (#804). One that is
  * leaving is revoked once its logout's tasks have run: they go out under it (the push token's
  * removal), and the server refuses a revoked session's bearer (#161). Its token is on the revoke
- * list from the overwrite on, so a kill before then leaves it to the next start. Never rejects.
+ * list from the overwrite on, so a kill before then leaves it to the next start. It is not listed
+ * again here: a refused refresh may have put its successor there meanwhile (#880). Never rejects.
  */
 async function revokeReplaced(token: string, startedIn: number): Promise<void> {
   if (isLeaving(startedIn) && tasksInFlight?.generation === startedIn) {
     await tasksInFlight.promise;
   }
-  await revokeRemote(token);
+  await sendRevoke(token);
 }
 
-/** Sends, one at a time, the revokes a previous process left on the list (#804). Never rejects. */
+/**
+ * Sends what the revoke list holds, one at a time: what a previous process left there (#804), and
+ * what this start let go of without a final answer. Stops once the server refuses a revoke of this
+ * process for its rate limit, one of these or any other (`revokesLimited`, #880): what is on the
+ * list then stays there for the next process. Never rejects.
+ */
 async function revokeLeftBehind(): Promise<void> {
-  for (const token of (await revocationStorage.read()) ?? []) await sendRevoke(token);
+  for (const token of (await revocationStorage.read()) ?? []) {
+    if (revokesLimited) return;
+    await sendRevoke(token);
+  }
 }
 
 async function signIn<P extends SignInPath>(
@@ -594,7 +614,8 @@ async function endSession(): Promise<void> {
   const { startedIn, unforgotten } = beginSignOut();
   try {
     const { token, deleted } = await forgetStoredToken(startedIn);
-    if (token) await revokeRemote(token);
+    // Put on the revoke list as it was taken: not listed again, as in `revokeReplaced` (#880).
+    if (token) await sendRevoke(token);
     if (!deleted && isCurrent(startedIn)) throw new LocalCleanupError();
   } finally {
     endSignOut(startedIn);
@@ -661,8 +682,10 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
   // A logout of the stored session is still to finish (#768): only that logout refreshes it. A
   // start that has not checked the intent yet, or a background one (a location fix), gets nothing.
   // An intent that cannot be read counts as one, as it does for the restore. So does a revoke
-  // list that cannot be read: the token may be on it (#876).
-  if ((intent !== "none" || revoking === null) && !isLeaving(startedIn)) {
+  // list that cannot be read: the token may be on it (#876). One that is on it is being let go of:
+  // it is the start's to end (#880).
+  const lettingGo = revoking === null || (refreshToken !== null && revoking.includes(refreshToken));
+  if ((intent !== "none" || lettingGo) && !isLeaving(startedIn)) {
     throw new SessionExpiredError("superseded");
   }
   if (!refreshToken) {
@@ -690,13 +713,14 @@ async function rotateRefreshToken(startedIn: number): Promise<string> {
   }
 
   if (!(await applyAuth(auth, startedIn))) {
-    // The successor's revoke ends the session, so the token it rotated leaves the revoke list
-    // (#804): queued after the successor's add, which `revokeRemote` queues as it is called.
-    const revoking = revokeRemote(auth.refresh_token);
-    void revocationStorage.remove(refreshToken);
-    await revoking;
+    // The successor's revoke ends the session: it goes on the revoke list for both (#804, #880).
+    void refreshTokenStorage.retire(refreshToken, auth.refresh_token);
+    await sendRevoke(auth.refresh_token);
     throw new SessionExpiredError("superseded");
   }
+  // The list names the token this one replaced, or may, and a logout is ending the session: the new
+  // token takes its place there before that logout takes it off the device (#804, #880).
+  if (lettingGo) void refreshTokenStorage.retire(refreshToken, auth.refresh_token);
   return auth.access_token;
 }
 
@@ -740,19 +764,14 @@ async function retryCleanup(startedIn: number): Promise<void> {
  * them (the push token's removal), and the session ends as a logout ends it: token deleted,
  * revoked with what is stored, intent cleared. Without credentials (offline, or the server ended
  * the session) the tasks are skipped and the device still forgets the session, as a logout does.
- * `stored`: the token the start found. A refresh rotates it, so it leaves the revoke list (#804):
- * the logout takes and revokes the token that replaced it, which ends the same session, and a kill
- * before then leaves that token and the intent for the next start.
+ * `stored`: the token the start found; with none there is nothing to refresh. The token its refresh
+ * stores takes its place on the revoke list too, if it is there or may be (#804): the logout takes
+ * and revokes the new one, which ends the same session, and a kill before then leaves it and the
+ * intent for the next start.
  */
 async function finishLostLogout(startedIn: number, stored: string | null): Promise<void> {
   leavingIn = startedIn;
-  if (stored !== null) {
-    const rotated = await refreshSession().then(
-      () => true,
-      () => false,
-    );
-    if (rotated) await revocationStorage.remove(stored);
-  }
+  if (stored !== null) await refreshSession().catch(() => undefined);
   // The server rejected the session: that sign-out already took the token and the intent.
   if (!isCurrent(startedIn)) return;
   // A failed delete is already recorded (`cleanupPending`); the intent stays for the next start.
@@ -840,6 +859,8 @@ async function restore(): Promise<void> {
 
 const SERVER_ERROR_MIN_STATUS = 500;
 const TOO_MANY_REQUESTS = 429;
+/** How the API refuses a revoke's body: sent again, it gets the same answer. */
+const REVOKE_REFUSED: ReadonlySet<number> = new Set([400, 422]);
 
 /** No answer, a timeout or a server failure: the session may well be valid, the device just cannot tell. */
 function isServerUnreachable(error: unknown): boolean {

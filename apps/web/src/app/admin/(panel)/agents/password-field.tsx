@@ -1,13 +1,14 @@
 "use client";
 
 import { Eye, EyeOff } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { Button } from "@/components/panel/button";
 import { Input, Label } from "@/components/panel/field";
+import { cn } from "@/lib/utils";
 
-import { ErrorLine, SaidLine, useCopy } from "./parts";
+import { ErrorLine, LOCKED, SaidLine, useCopy } from "./parts";
 import { generatePassword } from "./password";
 import type { PasswordFieldText } from "./text";
 
@@ -23,12 +24,15 @@ import type { PasswordFieldText } from "./text";
  */
 export function PasswordField({
   pending,
+  locked = false,
   error: refused,
   press,
   quiet = false,
   text,
 }: {
   pending: boolean;
+  /** It stays as it is, though it is not under way: it can be shown and copied, and no more. */
+  locked?: boolean;
   /** What the form's last press found wrong with it, and which press that was. */
   error: string | null;
   press: number;
@@ -40,9 +44,14 @@ export function PasswordField({
   const input = useRef<HTMLInputElement>(null);
   const [visible, setVisible] = useState(false);
   const [empty, setEmpty] = useState(true);
+  const fixed = pending || locked;
+  const sending = useRef(pending); // for a clipboard that answers later than it was asked
+  useEffect(() => {
+    sending.current = pending;
+  }, [pending]);
   const { said, replaced, copy } = useCopy(text, () => {
     const field = input.current;
-    if (!field || field.readOnly) return; // it stays hidden while it is being sent
+    if (!field || sending.current) return; // it stays hidden while it is being sent
     flushSync(() => setVisible(true)); // shown first: nothing can be copied from a hidden field
     field.focus(); // not every browser does it with the selection
     field.select();
@@ -54,7 +63,7 @@ export function PasswordField({
   const error = generatedAt === press ? null : refused;
 
   const generate = () => {
-    if (pending || !input.current) return;
+    if (fixed || !input.current) return;
     input.current.value = generatePassword();
     setVisible(true);
     setEmpty(false);
@@ -78,14 +87,17 @@ export function PasswordField({
               autoCorrect="off"
               spellCheck={false}
               required
-              readOnly={pending}
+              readOnly={fixed}
               onInput={(event) => {
                 setEmpty(event.currentTarget.value === "");
                 replaced("");
               }}
               aria-invalid={error !== null ? true : undefined}
               aria-describedby={error !== null ? `${id}-error` : undefined}
-              className="pr-12 font-mono aria-invalid:border-panel-danger [&::-ms-reveal]:hidden"
+              className={cn(
+                "pr-12 font-mono aria-invalid:border-panel-danger [&::-ms-reveal]:hidden",
+                locked && LOCKED,
+              )}
             />
             <button
               type="button"
@@ -108,7 +120,12 @@ export function PasswordField({
           ) : null}
         </div>
         <div className="flex flex-wrap items-start gap-2">
-          <Button type="button" aria-disabled={pending ? true : undefined} onClick={generate}>
+          <Button
+            type="button"
+            aria-disabled={fixed ? true : undefined}
+            onClick={generate}
+            className={fixed ? "cursor-default opacity-60" : undefined}
+          >
             {text.generate}
           </Button>
           <Button
