@@ -23,7 +23,7 @@ import {
 } from "../../../api/__tests__/helpers";
 import { attachQueryClient, sessionGeneration, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
-import { customerJob } from "../../jobs/__tests__/helpers";
+import { customerJob, said } from "../../jobs/__tests__/helpers";
 import type { CancelPreview, Cancellation } from "../api";
 import { CancelJobScreen } from "../CancelJobScreen";
 
@@ -302,10 +302,14 @@ describe("CancelJobScreen", () => {
     await answer(0, jsonResponse(200, cancellation()));
     expect(await screen.findByTestId("cancel-sent")).toBeTruthy();
     expect(screen.getByText("Your job was cancelled")).toBeTruthy();
-    expect(screen.getByText("Cancelling cost $12.34.")).toBeTruthy();
-    expect(
-      screen.getByText("$99.99 still has to go back to your payment method. We're working on it."),
-    ).toBeTruthy();
+    expect(said(screen.toJSON())).toEqual([
+      "Back",
+      "Your job was cancelled",
+      "Your pro was told.",
+      "Cancelling cost $12.34.",
+      "$99.99 still has to go back to your payment method. We're working on it.",
+      "Back to the job",
+    ]);
     await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
     await fireEvent.press(screen.getByTestId("cancel-back"));
     expect(router.back).toHaveBeenCalled();
@@ -435,7 +439,13 @@ describe("CancelJobScreen", () => {
       await renderScreen();
       expect(await screen.findByTestId("cancel-sent")).toBeTruthy();
       expect(screen.getByText("This job was cancelled")).toBeTruthy();
-      for (const line of lines) expect(screen.getByText(line)).toBeTruthy();
+      // These lines and nothing beside them, not even for a screen reader.
+      expect(said(screen.toJSON())).toEqual([
+        "Back",
+        "This job was cancelled",
+        ...lines,
+        "Back to the job",
+      ]);
       expect(previewReads()).toBe(0);
     },
   );

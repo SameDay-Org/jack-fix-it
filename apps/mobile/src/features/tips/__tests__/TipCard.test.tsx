@@ -19,7 +19,7 @@ import { paymentConfig } from "@/features/payments/config";
 import { openPaymentSheet } from "@/features/payments/paymentSheet";
 import i18n from "@/i18n";
 
-import { confirmedJob } from "../../jobs/__tests__/helpers";
+import { confirmedJob, said } from "../../jobs/__tests__/helpers";
 import type { TipOut, TipStatus } from "../api";
 import { TipCard } from "../TipCard";
 import { useTip } from "../useTip";
@@ -124,6 +124,12 @@ const tick = () =>
   act(async () => {
     await jest.advanceTimersByTimeAsync(1);
   });
+/** Every announcement so far, through either call. */
+const announced = () =>
+  [
+    ...jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls,
+    ...jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls,
+  ].map(([text]) => text);
 const chip = (name: string) => screen.getByRole("radio", { name });
 const payButton = () => screen.getByTestId("tip-pay");
 const tipCalls = () => jest.mocked(apiPost).mock.calls.filter(([path]) => path === TIP_PATH);
@@ -142,6 +148,8 @@ beforeEach(() => {
   jest.mocked(apiPost).mockReset();
   jest.mocked(openPaymentSheet).mockReset();
   jest.mocked(Haptics.notificationAsync).mockClear();
+  jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+  jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
 });
 
 afterEach(async () => {
@@ -247,9 +255,13 @@ describe("TipCard (#273)", () => {
     jest.mocked(openPaymentSheet).mockResolvedValue({ kind: "failed", reason });
 
     await act(async () => fireEvent.press(screen.getByTestId("tip-percent-5")));
+    const before = new Set(said(screen.toJSON()));
     await act(async () => fireEvent.press(payButton()));
 
     expect(screen.getByTestId("tip-failed")).toHaveTextContent(text);
+    // The failure adds that one sentence, drawn and announced once: nothing else, not even spoken.
+    expect(said(screen.toJSON()).filter((shown) => !before.has(shown))).toEqual([text]);
+    expect(announced()).toEqual([text]);
   });
 
   it("the API reporting the tip failed after the sheet says so the same calm way", async () => {
