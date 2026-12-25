@@ -11,7 +11,7 @@ import {
 } from "../../pro-home/useOpportunities";
 import type { QuoteCreate } from "../quoteDraft";
 import { opportunityQueryKey, opportunityQueryOptions } from "../useOpportunity";
-import { sendFailureOf, useSendQuote, type SentQuote } from "../useSendQuote";
+import { sendFailureOf, useQuoteUnconfirmed, useSendQuote, type SentQuote } from "../useSendQuote";
 import { detail, DISPATCH_ID, newQueryClient, NOW, page, summary } from "./helpers";
 
 jest.mock("@/api", () => ({
@@ -192,6 +192,45 @@ describe("useSendQuote", () => {
     await act(async () => result.current.send(BODY, { onSent: jest.fn(), onFailed }));
     await waitFor(() => expect(onFailed).toHaveBeenCalledWith("feeChanged"));
     expect(client.getQueryState(opportunityQueryKey(DISPATCH_ID))).toBeUndefined();
+  });
+});
+
+describe("useQuoteUnconfirmed", () => {
+  it("knows each request's send apart, until that request's fee is refused", async () => {
+    const client = seededClient();
+    const other = summary(2).dispatch_id;
+    const { result } = await renderHook(
+      () => ({
+        first: useSendQuote(DISPATCH_ID),
+        second: useSendQuote(other),
+        unsure: [useQuoteUnconfirmed(DISPATCH_ID), useQuoteUnconfirmed(other)],
+      }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client }, children),
+      },
+    );
+    const fails = async (which: "first" | "second", error: unknown) => {
+      jest.mocked(apiPost).mockRejectedValueOnce(error);
+      const onFailed = jest.fn();
+      await act(async () => result.current[which].send(BODY, { onSent: jest.fn(), onFailed }));
+      await waitFor(() => expect(onFailed).toHaveBeenCalled());
+      // The cache tells its readers on a timer: past it, "no change" is an answer, not a stale look.
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    };
+    expect(result.current.unsure).toEqual([false, false]);
+
+    await fails("first", new NetworkError(true));
+    expect(result.current.unsure).toEqual([true, false]);
+    await fails("first", new NetworkError(true));
+    await fails("second", new NetworkError(false));
+    expect(result.current.unsure).toEqual([true, true]);
+
+    // A field the API refuses is checked before it looks for a quote: no proof.
+    await fails("first", new ApiError(422, "validation_error"));
+    expect(result.current.unsure).toEqual([true, true]);
+    await fails("first", feeChanged({ fee_rate_bps: 2500 }));
+    expect(result.current.unsure).toEqual([false, true]);
   });
 });
 

@@ -23,7 +23,7 @@ export type SentQuote = ApiSchema<"QuoteOut">;
  * not the one they were shown; nothing was stored and the opportunity is still open), `signedOut`
  * (the session ended; its own screens take over), `unconfirmed` (offline, timeout, 503 or any
  * other answer: the quote may be stored, since the API's yes can get lost on its way; safe to send
- * again, because the API takes one quote per request).
+ * again, because the API takes one quote per pro on each request).
  */
 export type SendFailure =
   "gone" | "alreadyQuoted" | "feeChanged" | "invalid" | "signedOut" | "unconfirmed";
