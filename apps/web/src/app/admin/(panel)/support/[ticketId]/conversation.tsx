@@ -41,6 +41,16 @@ const BODY = "overflow-hidden rounded-md p-4 whitespace-pre-wrap wrap-anywhere x
 const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
 
 /**
+ * A time of the API as text that sorts as the instants do: it is in UTC, with six digits after
+ * the point or none when all are zero. Not through a Date, which keeps three: a reply sent in the
+ * same millisecond as an email would stand before it, while the API says that it is answered.
+ */
+function instant(time: string): string {
+  const [second = "", fraction = ""] = time.replace("Z", "").split(".");
+  return `${second}.${fraction.padEnd(6, "0")}`;
+}
+
+/**
  * The ticket's conversation (#776): the person's message as they typed it, then each reply the
  * team sent and each answer that came by email (#878), oldest first, as a list a screen reader
  * can walk (each entry is named by who wrote it, or as an email, and when). Every text here is
@@ -66,9 +76,10 @@ export function Conversation({
 }) {
   // By the time each reached the ticket. At the same instant the email stays last, as for the API
   // when it says that a ticket needs a reply.
-  const thread = [...ticket.replies, ...ticket.inbound_messages].sort(
-    (one, other) => Date.parse(one.created_at) - Date.parse(other.created_at),
-  );
+  const thread = [...ticket.replies, ...ticket.inbound_messages].sort((one, other) => {
+    const [first, second] = [instant(one.created_at), instant(other.created_at)];
+    return first < second ? -1 : first > second ? 1 : 0;
+  });
 
   return (
     <Card className="flex flex-col gap-4">
@@ -76,7 +87,7 @@ export function Conversation({
       <ol aria-labelledby="ticket-conversation" className="flex flex-col gap-4">
         <li aria-labelledby="ticket-message" className="flex flex-col gap-2">
           <p id="ticket-message" className={WHO}>
-            <span className="min-w-0 font-semibold wrap-anywhere">{writer}</span>
+            <span className="min-w-0 overflow-hidden font-semibold wrap-anywhere">{writer}</span>
             <span className="text-gray-500">
               <LocalTime iso={ticket.created_at} locale={locale} />
             </span>
@@ -179,10 +190,10 @@ function EmailAnswer({
             <LocalTime iso={email.received_at} locale={locale} />
           </span>
         </p>
-        <p className={WHO}>
-          <span className="min-w-0 overflow-hidden wrap-anywhere text-gray-500">
-            {text.from} <bdi>{email.sender_email}</bdi>
-          </span>
+        <p className={`${WHO} text-gray-500`}>
+          {text.from}
+          {/* In a box of its own, as the body is: its accents would cross the words that shared it. */}
+          <bdi className="min-w-0 overflow-hidden wrap-anywhere">{email.sender_email}</bdi>
           <Badge variant="muted" className="shrink-0">
             {text.unverified}
           </Badge>

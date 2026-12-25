@@ -545,6 +545,7 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
   it("lists them among the team's replies, by the time each reached the ticket", async () => {
     const second = "1b2c3d4e-1111-4222-8333-944455556666";
+    const third = "3a4b5c6d-1111-4222-8333-944455556666";
     api(() =>
       Response.json(
         ticket({
@@ -557,6 +558,8 @@ describe("support ticket page: the answers that came by email (#878)", () => {
             inbound({ created_at: "2026-11-07T15:00:00.500000Z" }),
             // At the very instant of a reply: who was last is not known, and the ticket needs one.
             inbound({ id: LATER, body: "And the refund?", created_at: "2026-11-07T17:00:00Z" }),
+            // Nor between these two: they keep the order that the API gave them.
+            inbound({ id: third, body: "Hello?", created_at: "2026-11-07T17:00:00Z" }),
           ],
         }),
       ),
@@ -570,7 +573,36 @@ describe("support ticket page: the answers that came by email (#878)", () => {
       `inbound-${INBOUND_ID}`,
       `reply-${second}`,
       `inbound-${LATER}`,
+      `inbound-${third}`,
     ]);
+  });
+
+  // The seconds are as the API writes them: with six digits after the point, or none when all are
+  // zero. The last entry is whoever its `needs_reply` goes by, and it compares every digit (#921).
+  it.each([
+    ["the reply, within a millisecond", "02.345100Z", "02.345900Z", "reply"],
+    ["the email, within a millisecond", "02.345900Z", "02.345100Z", "email"],
+    ["the reply, by one microsecond", "02.345678Z", "02.345679Z", "reply"],
+    ["the email, by one microsecond", "02.345679Z", "02.345678Z", "email"],
+    ["the reply, one microsecond past a whole second", "02Z", "02.000001Z", "reply"],
+    ["the email, one microsecond past a whole second", "02.000001Z", "02Z", "email"],
+    ["the reply, over the edge of a millisecond", "02.345999Z", "02.346000Z", "reply"],
+    ["the email, when both came at the same instant", "02.345500Z", "02.345500Z", "email"],
+  ] as const)("puts last who wrote last: %s", async (_, emailed, replied, last) => {
+    const at = (seconds: string) => `2026-11-07T16:10:${seconds}`;
+    api(() =>
+      Response.json(
+        ticket({
+          replies: [reply(), reply({ id: LATER, created_at: at(replied) })],
+          inbound_messages: [inbound({ created_at: at(emailed) })],
+        }),
+      ),
+    );
+
+    const order = entries(await markup()).map((entry) => entry.split(":")[0]);
+
+    const [email, answer] = [`inbound-${INBOUND_ID}`, `reply-${LATER}`];
+    expect(order.slice(2)).toEqual(last === "reply" ? [email, answer] : [answer, email]);
   });
 
   it.each([
@@ -599,7 +631,7 @@ describe("support ticket page: the answers that came by email (#878)", () => {
       expect(answer).not.toContain("Ana");
       expect(html.split(`id="inbound-${INBOUND_ID}"`)).toHaveLength(2);
       // The address stands apart from the words around it, whatever way its letters run.
-      expect(html).toContain("<bdi>ana@example.com</bdi>");
+      expect(html).toMatch(/<bdi [^>]*>ana@example\.com<\/bdi>/);
     },
   );
 
@@ -627,21 +659,31 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
   it("keeps a stranger's accents off everything around them", async () => {
     // Stacked on one letter, they are drawn far above and below its line: over the label that says
-    // that nobody verified the address, and over the team's reply. The box and the address cut them.
-    const accents = "\u0315\u0322".repeat(40);
+    // that nobody verified the address, and over the team's reply. Each text has a box of its own
+    // that cuts them: in one shared with a word of the panel's, they would cross that word (#921).
+    const accents = "\u0315\u0322".repeat(35);
+    const cut = '[^"]*\\boverflow-hidden\\b[^"]*';
     const answer = inbound({ body: `N${accents}o`, sender_email: `a${accents}na@example.com` });
-    api(() => Response.json(ticket({ inbound_messages: [answer] })));
+    const visitor = { role: "visitor", user_id: null, contact_email: "rosa@example.com" } as const;
+    api(() =>
+      Response.json(
+        ticket({ ...visitor, contact_name: `R${accents}osa`, inbound_messages: [answer] }),
+      ),
+    );
 
     const html = await markup();
 
+    expect(html).toMatch(new RegExp(`<blockquote [^>]*class="${cut}">N${accents}o</blockquote>`));
     expect(html).toMatch(
-      new RegExp(`<blockquote [^>]*\\boverflow-hidden\\b[^>]*>N${accents}o</blockquote>`),
+      new RegExp(
+        `>From \\(as the email says\\):<bdi class="${cut}">a${accents}na@example\\.com</bdi><span [^>]*>Not verified</span></p>`,
+      ),
     );
+    // The name and the message that opened the ticket are a stranger's too.
     expect(html).toMatch(
-      new RegExp(`<span class="[^"]*\\boverflow-hidden\\b[^"]*">[^<]*<bdi>a${accents}na@`),
+      new RegExp(`<p id="ticket-message"[^>]*><span class="${cut}">R${accents}osa</span>`),
     );
-    // The message that opened the ticket is a stranger's too.
-    expect(html).toMatch(/<p class="[^"]*\boverflow-hidden\b[^"]*">The app froze/);
+    expect(html).toMatch(new RegExp(`<p class="${cut}">The app froze`));
   });
 
   it("draws the edge of what a stranger wrote, and says that it is quoted", async () => {
@@ -718,9 +760,7 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
     expect(html).toMatch(/<blockquote [^>]*\bwrap-anywhere\b[^>]*>x{10000}<\/blockquote>/);
     expect(html).toMatch(
-      new RegExp(
-        `<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">[^<]*<bdi>${email}</bdi>`,
-      ),
+      new RegExp(`<bdi class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">${email}</bdi>`),
     );
   });
 });
