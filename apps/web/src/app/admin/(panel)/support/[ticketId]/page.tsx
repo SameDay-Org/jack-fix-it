@@ -68,8 +68,9 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         : ticket.user_deleted
           ? t("admin.deletedUser")
           : (ticket.user_first_name ?? t("admin.support.noName"));
-  // An account's reply goes to its own email, which the panel never prints; a visitor's goes
-  // to the address they typed. With neither there is nobody to answer.
+  // An account's reply goes to its own email, which the ticket does not give (an answer by email
+  // claims an address, and nobody verified it); a visitor's goes to the address they typed. With
+  // neither there is nobody to answer.
   const noReply =
     ticket === "error"
       ? null

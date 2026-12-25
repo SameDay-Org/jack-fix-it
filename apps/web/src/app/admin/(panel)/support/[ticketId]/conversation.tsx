@@ -25,6 +25,7 @@ type EmailText = {
   from: string;
   /** Beside the address, always. */
   unverified: string;
+  /** There may be some in the mail it quotes, where the person can have typed. */
   noText: string;
   cut: string;
   files: (count: number) => string;
@@ -32,8 +33,11 @@ type EmailText = {
   note: string;
 };
 
-/** A message as it was typed: plain text, its line breaks kept, a long word wrapped anywhere. */
-const BODY = "rounded-md p-4 whitespace-pre-wrap wrap-anywhere xl:max-w-prose";
+/**
+ * A message as it was typed: plain text, its line breaks kept, a long word wrapped anywhere, and
+ * nothing drawn outside its box (accents stacked on a letter would cover what is around it).
+ */
+const BODY = "overflow-hidden rounded-md p-4 whitespace-pre-wrap wrap-anywhere xl:max-w-prose";
 const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
 
 /**
@@ -153,8 +157,9 @@ function TeamReply({
 /**
  * An answer that came by email (#878), on the person's side of the thread. It names no author:
  * it reached the ticket through the address it was sent to, which says nothing about who wrote
- * it, so the address it claims is said to be a claim. The box holds the stranger's words and
- * nothing else; what the panel says of the email is always outside it.
+ * it, so the address it claims is said to be a claim. What the panel says of the email is always
+ * outside the box: that holds the email's own text and nothing else, now and then with a quote of
+ * ours that could not be told apart.
  */
 function EmailAnswer({
   email,
@@ -175,7 +180,7 @@ function EmailAnswer({
           </span>
         </p>
         <p className={WHO}>
-          <span className="min-w-0 wrap-anywhere text-gray-500">
+          <span className="min-w-0 overflow-hidden wrap-anywhere text-gray-500">
             {text.from} <bdi>{email.sender_email}</bdi>
           </span>
           <Badge variant="muted" className="shrink-0">
@@ -183,7 +188,11 @@ function EmailAnswer({
           </Badge>
         </p>
       </div>
-      {email.body === null ? null : <p className={`${BODY} bg-gray-50`}>{email.body}</p>}
+      {email.body === null ? null : (
+        <blockquote dir="auto" className={`${BODY} border border-gray-500/30 bg-gray-50`}>
+          {email.body}
+        </blockquote>
+      )}
       <div className="flex flex-col gap-1 text-sm xl:max-w-prose">
         {email.body === null ? <p>{text.noText}</p> : null}
         {email.truncated ? <p>{text.cut}</p> : null}

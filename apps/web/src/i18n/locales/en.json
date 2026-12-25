@@ -817,12 +817,12 @@
           "received": "Email received",
           "from": "From (as the email says):",
           "unverified": "Not verified",
-          "noText": "No text found in this email.",
+          "noText": "No new text found in this email.",
           "cut": "The text was cut: the email was longer.",
           "files_one": "{{count}} file came with this email. It isn't shown here.",
           "files_other": "{{count}} files came with this email. They aren't shown here.",
           "files_many": "{{count}} files came with this email. They aren't shown here.",
-          "note": "Quoted text and what follows a signature are left out. The support mailbox keeps the whole email for {{days}} days."
+          "note": "Quoted text and signatures are left out when they can be recognized. The support mailbox keeps the whole email for {{days}} days."
         },
         "failed": "Not delivered",
         "retry": "Try again",

@@ -249,19 +249,21 @@ describe("support list page", () => {
       // Twice in the markup of its row, once on any screen, as the other marker.
       expect(rows.map((row) => row.split(needsReply).length - 1)).toEqual([2, 0, 0]);
       expect(rows.map((row) => row.split(answered).length - 1)).toEqual([0, 2, 0]);
-      const marks = [
-        ...(rows[0] ?? "").matchAll(/<span class="([^"]*)"><svg[^>]*aria-hidden="true"/g),
-      ];
-      expect(marks).toHaveLength(2);
-      const [beside, below] = marks.map(([, classes]) => (classes ?? "").split(" "));
+      const [marks, others] = rows.map((row) =>
+        [...row.matchAll(/<span class="([^"]*)"><svg[^>]*aria-hidden="true"/g)].map(([, classes]) =>
+          (classes ?? "").split(" "),
+        ),
+      );
+      const [beside, below] = marks ?? [];
       expect(beside).toContain("max-md:hidden");
       expect(below).toContain("md:hidden");
       // It waits on the team, so it is drawn in ink, not in the grey of the other.
       for (const classes of [beside, below]) expect(classes).toContain("text-navy-900");
+      expect(others).toHaveLength(2);
+      for (const classes of others ?? []) expect(classes).toContain("text-gray-500");
       // Its words are never out of sight, as the other's are on the narrowest phone.
       expect(below).not.toContain("overflow-hidden");
       expect(below).not.toContain("h-[1lh]");
-      expect(rows[1]).not.toContain("text-xs font-semibold text-navy-900");
     },
   );
 

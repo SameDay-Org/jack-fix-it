@@ -539,8 +539,8 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
 describe("support ticket page: the answers that came by email (#878)", () => {
   const LATER = "5e6f7a8b-1111-4222-8333-944455556666";
   const NOTE = {
-    en: "Quoted text and what follows a signature are left out. The support mailbox keeps the whole email for 30 days.",
-    es: "El texto citado y lo que va después de la firma se omiten. El buzón de soporte guarda el correo completo durante 30 días.",
+    en: "Quoted text and signatures are left out when they can be recognized. The support mailbox keeps the whole email for 30 days.",
+    es: "El texto citado y las firmas se omiten cuando se pueden reconocer. El buzón de soporte guarda el correo completo durante 30 días.",
   };
 
   it("lists them among the team's replies, by the time each reached the ticket", async () => {
@@ -617,12 +617,41 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     const html = await markup();
 
     expect(html).not.toMatch(/<img|<b>/);
-    expect(decoded(html)).toContain(`>${body}</p>`);
+    expect(decoded(html)).toContain(`>${body}</blockquote>`);
     expect(html).toContain("&lt;b&gt;me&lt;/b&gt;@evil.example");
     // Its line breaks are kept by the style, and every link of the page is a page of the panel.
-    expect(html).toMatch(/<p class="[^"]*\bwhitespace-pre-wrap\b[^"]*">&lt;img/);
+    expect(html).toMatch(/<blockquote [^>]*\bwhitespace-pre-wrap\b[^>]*>&lt;img/);
     for (const [, href] of html.matchAll(/<a [^>]*href="([^"]*)"/g))
       expect(href).toMatch(/^\/admin/);
+  });
+
+  it("keeps a stranger's accents off everything around them", async () => {
+    // Stacked on one letter, they are drawn far above and below its line: over the label that says
+    // that nobody verified the address, and over the team's reply. The box and the address cut them.
+    const accents = "\u0315\u0322".repeat(40);
+    const answer = inbound({ body: `N${accents}o`, sender_email: `a${accents}na@example.com` });
+    api(() => Response.json(ticket({ inbound_messages: [answer] })));
+
+    const html = await markup();
+
+    expect(html).toMatch(
+      new RegExp(`<blockquote [^>]*\\boverflow-hidden\\b[^>]*>N${accents}o</blockquote>`),
+    );
+    expect(html).toMatch(
+      new RegExp(`<span class="[^"]*\\boverflow-hidden\\b[^"]*">[^<]*<bdi>a${accents}na@`),
+    );
+    // The message that opened the ticket is a stranger's too.
+    expect(html).toMatch(/<p class="[^"]*\boverflow-hidden\b[^"]*">The app froze/);
+  });
+
+  it("draws the edge of what a stranger wrote, and says that it is quoted", async () => {
+    api(() => Response.json(ticket({ inbound_messages: [inbound()] })));
+
+    // Its fill is faint, and gone in a contrast theme: the border stays. A paragraph would be read
+    // out as one more of the panel's own. Its first letters say which way it runs.
+    expect(await markup()).toMatch(
+      /<blockquote dir="auto" class="[^"]*\bborder border-gray-500\/30\b[^"]*">It works now/,
+    );
   });
 
   /** The answer's entry after its address and the label by it: its text, and what the panel says. */
@@ -631,7 +660,13 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     const html = await markup();
     const entry = entries(html)[1] ?? "";
     const label = locale === "en" ? "Not verified " : "Sin verificar ";
-    return { html, said: entry.slice(entry.indexOf(label) + label.length) };
+    const quoted = [...html.matchAll(/<blockquote [^>]*>([^<]*)<\/blockquote>/g)];
+    return {
+      html,
+      said: entry.slice(entry.indexOf(label) + label.length),
+      /** What is in the boxes of the answers: a stranger's words, and never the panel's. */
+      quoted: quoted.map(([, words]) => words),
+    };
   }
 
   it.each([
@@ -640,25 +675,29 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     ["es", 1, "It works now. Thank you! Este correo llegó con 1 archivo. No se muestra aquí."],
     ["es", 12, "It works now. Thank you! Este correo llegó con 12 archivos. No se muestran aquí."],
   ] as const)("says how many files came with one (%s, %i)", async (locale, count, said) => {
-    expect((await told({ attachment_count: count }, locale)).said.replaceAll("&#x27;", "'")).toBe(
-      `${said} ${NOTE[locale]}`,
-    );
+    const answer = await told({ attachment_count: count }, locale);
+    expect(answer.said.replaceAll("&#x27;", "'")).toBe(`${said} ${NOTE[locale]}`);
+    expect(answer.quoted).toEqual(["It works now.\nThank you!"]);
   });
 
   it.each([
-    ["en", "No text found in this email. 2 files came with this email. They aren't shown here."],
+    [
+      "en",
+      "No new text found in this email. 2 files came with this email. They aren't shown here.",
+    ],
     [
       "es",
-      "No se encontró texto en este correo. Este correo llegó con 2 archivos. No se muestran aquí.",
+      "No se encontró texto nuevo en este correo. Este correo llegó con 2 archivos. No se muestran aquí.",
     ],
   ] as const)(
-    "says that no text was found in one that came with files alone, and never draws it as theirs (%s)",
+    "says that no new text was found in one that came with files alone, and never draws it as theirs (%s)",
     async (locale, words) => {
-      const { html, said } = await told({ body: null, attachment_count: 2 }, locale);
+      const { html, said, quoted } = await told({ body: null, attachment_count: 2 }, locale);
 
       expect(said.replaceAll("&#x27;", "'")).toBe(`${words} ${NOTE[locale]}`);
       // The box holds what the person wrote and nothing else: here there is none but the message's.
-      expect(html.match(/<p class="[^"]*\bwhitespace-pre-wrap\b/g)).toHaveLength(1);
+      expect(quoted).toEqual([]);
+      expect(html.match(/\bwhitespace-pre-wrap\b/g)).toHaveLength(1);
     },
   );
 
@@ -666,9 +705,9 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     ["en", "The text was cut: the email was longer."],
     ["es", "El texto se cortó: el correo era más largo."],
   ] as const)("says that a text was cut, under it (%s)", async (locale, cut) => {
-    expect((await told({ truncated: true }, locale)).said).toBe(
-      `It works now. Thank you! ${cut} ${NOTE[locale]}`,
-    );
+    const { said, quoted } = await told({ truncated: true }, locale);
+    expect(said).toBe(`It works now. Thank you! ${cut} ${NOTE[locale]}`);
+    expect(quoted).toEqual(["It works now.\nThank you!"]);
   });
 
   it("lets a longest address and a 10,000-character text with no space wrap", async () => {
@@ -677,7 +716,7 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
     const { html } = await told({ sender_email: email, body: "x".repeat(10_000) });
 
-    expect(html).toMatch(/<p class="[^"]*\bwrap-anywhere\b[^"]*">x{10000}<\/p>/);
+    expect(html).toMatch(/<blockquote [^>]*\bwrap-anywhere\b[^>]*>x{10000}<\/blockquote>/);
     expect(html).toMatch(
       new RegExp(
         `<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">[^<]*<bdi>${email}</bdi>`,
