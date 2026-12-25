@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, Reply } from "lucide-react";
 import Link from "next/link";
 
 import { PageHeader } from "@/components/panel/page-header";
@@ -47,6 +47,48 @@ async function loadTickets(
   } catch {
     return null;
   }
+}
+
+/**
+ * Whose turn it is: the person wrote last and waits for the team (#878), or the team wrote back at
+ * least once (#776). Nothing before that: the status says that a new ticket is open.
+ */
+function Turn({
+  ticket,
+  t,
+  phone = false,
+}: {
+  ticket: TicketItem;
+  t: Awaited<ReturnType<typeof getT>>;
+  phone?: boolean;
+}) {
+  if (!ticket.needs_reply && ticket.reply_count === 0) return null;
+  const Icon = ticket.needs_reply ? Reply : Check;
+  const word = t(ticket.needs_reply ? "admin.support.needsReply" : "admin.support.answered");
+  const ink = ticket.needs_reply ? "text-navy-900" : "text-gray-500";
+  if (!phone) {
+    return (
+      <span
+        className={cn("inline-flex items-center gap-1 text-xs font-semibold max-md:hidden", ink)}
+      >
+        <Icon aria-hidden className="size-3.5 shrink-0" />
+        {word}
+      </span>
+    );
+  }
+  // One line high whatever the width: where the date leaves no room for the word (320 px), the
+  // word wraps out of sight and the icon stays; a screen reader still reads it.
+  return (
+    <span
+      className={cn(
+        "flex h-[1lh] min-w-0 flex-wrap content-start justify-end gap-x-1 overflow-hidden text-xs font-semibold md:hidden",
+        ink,
+      )}
+    >
+      <Icon aria-hidden className="h-[1lh] w-3.5 shrink-0" />
+      <span>{word}</span>
+    </span>
+  );
 }
 
 /**
@@ -142,13 +184,7 @@ export default async function SupportPage({
                       <StatusBadge status={ticket.status}>
                         {t(`admin.support.status.${ticket.status}`)}
                       </StatusBadge>
-                      {/* The team wrote back at least once (#776): beside the status. */}
-                      {ticket.reply_count > 0 ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-gray-500 max-md:hidden">
-                          <Check aria-hidden className="size-3.5 shrink-0" />
-                          {t("admin.support.answered")}
-                        </span>
-                      ) : null}
+                      <Turn ticket={ticket} t={t} />
                     </span>
                   </span>
                   <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
@@ -166,15 +202,8 @@ export default async function SupportPage({
                       <LocalTime iso={ticket.created_at} locale={locale} />
                     </span>
                     {/* On a phone the marker is here, at the line's end: beside the status it
-                        took the name's room. One line high whatever the width: where the date
-                        leaves no room for the word (320 px), the word wraps out of sight and
-                        the check stays; a screen reader still reads it. */}
-                    {ticket.reply_count > 0 ? (
-                      <span className="flex h-[1lh] min-w-0 flex-wrap content-start justify-end gap-x-1 overflow-hidden text-xs font-semibold md:hidden">
-                        <Check aria-hidden className="h-[1lh] w-3.5 shrink-0" />
-                        <span>{t("admin.support.answered")}</span>
-                      </span>
-                    ) : null}
+                        took the name's room. */}
+                    <Turn ticket={ticket} t={t} phone />
                   </span>
                 </Link>
               </li>

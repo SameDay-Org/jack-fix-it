@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 
 import { LocalTime } from "../../local-time";
-import type { ReplyEmailStatus, Ticket } from "../tickets";
+import type { InboundMessage, Reply, ReplyEmailStatus, Ticket } from "../tickets";
 import { Resend, type ResendText } from "./resend";
 
 export type ConversationText = {
@@ -16,6 +16,20 @@ export type ConversationText = {
   staff: string;
   status: Record<Exclude<ReplyEmailStatus, "failed">, string>;
   resend: ResendText;
+  email: EmailText;
+};
+
+type EmailText = {
+  received: string;
+  /** Before the address: it is what the email says. */
+  from: string;
+  /** Beside the address, always. */
+  unverified: string;
+  noText: string;
+  cut: string;
+  files: (count: number) => string;
+  /** On every email: what is left out of it, and where the whole of it is, and until when. */
+  note: string;
 };
 
 /** A message as it was typed: plain text, its line breaks kept, a long word wrapped anywhere. */
@@ -24,10 +38,9 @@ const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
 
 /**
  * The ticket's conversation (#776): the person's message as they typed it, then each reply the
- * team sent, oldest first, as a list a screen reader can walk (each entry is named by who wrote
- * it and when). A reply says what became of its email; one that was not delivered carries the
- * button that tries again, unless nobody can be answered any more (`answerable`): a try that
- * cannot work is not offered. Every text here is the writer's own, drawn as text: never as HTML.
+ * team sent and each answer that came by email (#878), oldest first, as a list a screen reader
+ * can walk (each entry is named by who wrote it, or as an email, and when). Every text here is
+ * the writer's own, drawn as text: never as HTML, and with no link made of it.
  */
 export function Conversation({
   ticket,
@@ -47,6 +60,12 @@ export function Conversation({
   /** Under the thread: the form that answers, or why there is none. */
   children: ReactNode;
 }) {
+  // By the time each reached the ticket. At the same instant the email stays last, as for the API
+  // when it says that a ticket needs a reply.
+  const thread = [...ticket.replies, ...ticket.inbound_messages].sort(
+    (one, other) => Date.parse(one.created_at) - Date.parse(other.created_at),
+  );
+
   return (
     <Card className="flex flex-col gap-4">
       <CardTitle id="ticket-conversation">{text.title}</CardTitle>
@@ -60,43 +79,117 @@ export function Conversation({
           </p>
           <p className={`${BODY} bg-gray-50`}>{ticket.message}</p>
         </li>
-        {ticket.replies.map((reply) => (
-          <li
-            key={reply.id}
-            aria-labelledby={`reply-${reply.id}`}
-            className="flex flex-col gap-2 pl-4 md:pl-10"
-          >
-            <p id={`reply-${reply.id}`} className={WHO}>
-              <span className="min-w-0 font-semibold wrap-anywhere">
-                {reply.staff_first_name ?? text.staff}
-              </span>
-              <Badge variant="muted" className="shrink-0">
-                {text.team}
-              </Badge>
-              <span className="text-gray-500">
-                <LocalTime iso={reply.created_at} locale={locale} />
-              </span>
-            </p>
-            <p className={`${BODY} border border-gray-500/30 bg-white`}>{reply.body}</p>
-            {reply.email_status !== "failed" ? (
-              <p className="flex items-start gap-1 text-sm text-gray-500">
-                {reply.email_status === "sent" ? (
-                  <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-green-700" />
-                ) : null}
-                {text.status[reply.email_status]}
-              </p>
-            ) : answerable ? (
-              <Resend ticketId={ticket.id} replyId={reply.id} text={text.resend} />
-            ) : (
-              <p className="flex items-center gap-1 text-sm font-semibold text-danger">
-                <TriangleAlert aria-hidden className="size-4 shrink-0" />
-                {text.resend.failed}
-              </p>
-            )}
-          </li>
-        ))}
+        {thread.map((entry) =>
+          "sender_email" in entry ? (
+            <EmailAnswer key={entry.id} email={entry} locale={locale} text={text.email} />
+          ) : (
+            <TeamReply
+              key={entry.id}
+              ticketId={ticket.id}
+              reply={entry}
+              answerable={answerable}
+              locale={locale}
+              text={text}
+            />
+          ),
+        )}
       </ol>
       <div className="border-t border-gray-500/20 pt-4">{children}</div>
     </Card>
+  );
+}
+
+/**
+ * A reply the team sent. It says what became of its email; one that was not delivered carries the
+ * button that tries again, unless nobody can be answered any more (`answerable`): a try that
+ * cannot work is not offered.
+ */
+function TeamReply({
+  ticketId,
+  reply,
+  answerable,
+  locale,
+  text,
+}: {
+  ticketId: string;
+  reply: Reply;
+  answerable: boolean;
+  locale: string;
+  text: ConversationText;
+}) {
+  return (
+    <li aria-labelledby={`reply-${reply.id}`} className="flex flex-col gap-2 pl-4 md:pl-10">
+      <p id={`reply-${reply.id}`} className={WHO}>
+        <span className="min-w-0 font-semibold wrap-anywhere">
+          {reply.staff_first_name ?? text.staff}
+        </span>
+        <Badge variant="muted" className="shrink-0">
+          {text.team}
+        </Badge>
+        <span className="text-gray-500">
+          <LocalTime iso={reply.created_at} locale={locale} />
+        </span>
+      </p>
+      <p className={`${BODY} border border-gray-500/30 bg-white`}>{reply.body}</p>
+      {reply.email_status !== "failed" ? (
+        <p className="flex items-start gap-1 text-sm text-gray-500">
+          {reply.email_status === "sent" ? (
+            <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-green-700" />
+          ) : null}
+          {text.status[reply.email_status]}
+        </p>
+      ) : answerable ? (
+        <Resend ticketId={ticketId} replyId={reply.id} text={text.resend} />
+      ) : (
+        <p className="flex items-center gap-1 text-sm font-semibold text-danger">
+          <TriangleAlert aria-hidden className="size-4 shrink-0" />
+          {text.resend.failed}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/**
+ * An answer that came by email (#878), on the person's side of the thread. It names no author:
+ * it reached the ticket through the address it was sent to, which says nothing about who wrote
+ * it, so the address it claims is said to be a claim. The box holds the stranger's words and
+ * nothing else; what the panel says of the email is always outside it.
+ */
+function EmailAnswer({
+  email,
+  locale,
+  text,
+}: {
+  email: InboundMessage;
+  locale: string;
+  text: EmailText;
+}) {
+  return (
+    <li aria-labelledby={`inbound-${email.id}`} className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1">
+        <p id={`inbound-${email.id}`} className={WHO}>
+          <span className="font-semibold">{text.received}</span>
+          <span className="text-gray-500">
+            <LocalTime iso={email.received_at} locale={locale} />
+          </span>
+        </p>
+        <p className={WHO}>
+          <span className="min-w-0 wrap-anywhere text-gray-500">
+            {text.from} <bdi>{email.sender_email}</bdi>
+          </span>
+          <Badge variant="muted" className="shrink-0">
+            {text.unverified}
+          </Badge>
+        </p>
+      </div>
+      {email.body === null ? null : <p className={`${BODY} bg-gray-50`}>{email.body}</p>}
+      <div className="flex flex-col gap-1 text-sm xl:max-w-prose">
+        {email.body === null ? <p>{text.noText}</p> : null}
+        {email.truncated ? <p>{text.cut}</p> : null}
+        {email.attachment_count > 0 ? <p>{text.files(email.attachment_count)}</p> : null}
+        <p className="text-xs text-gray-500">{text.note}</p>
+      </div>
+    </li>
   );
 }

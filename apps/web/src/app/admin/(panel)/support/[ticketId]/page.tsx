@@ -15,7 +15,7 @@ import { requireStaff, staffAuth } from "@/lib/session";
 import { LocalTime } from "../../local-time";
 import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
-import { isUuid, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
+import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
 import { Conversation } from "./conversation";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
@@ -42,8 +42,8 @@ async function loadTicket(
 
 /**
  * One support ticket: who wrote it and about what, the conversation (their message, then the
- * replies the team sent by email, #776) with the form that answers them, and the status
- * control. A visitor's ticket (the public form, #643) has no account: it names the contact the
+ * replies the team sent by email, #776, and the answers that came back by email, #878) with the
+ * form that answers them, and the status control. A visitor's ticket (the public form, #643) has no account: it names the contact the
  * visitor gave, with an email link to answer at (no phone: the form asks for none), and says
  * that nobody verified that address. An id that is not a UUID never reaches the API.
  */
@@ -199,6 +199,15 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                   forbidden: t("admin.support.conversation.errors.forbidden"),
                   unavailable: t("admin.support.conversation.errors.unavailable"),
                 },
+              },
+              email: {
+                received: t("admin.support.conversation.email.received"),
+                from: t("admin.support.conversation.email.from"),
+                unverified: t("admin.support.conversation.email.unverified"),
+                noText: t("admin.support.conversation.email.noText"),
+                cut: t("admin.support.conversation.email.cut"),
+                files: (count) => t("admin.support.conversation.email.files", { count }),
+                note: t("admin.support.conversation.email.note", { days: MAILBOX_DAYS }),
               },
             }}
           >

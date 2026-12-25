@@ -221,6 +221,47 @@ describe("support list page", () => {
     expect(classes).toEqual(expect.arrayContaining(["h-[1lh]", "flex-wrap", "overflow-hidden"]));
   });
 
+  it.each([
+    ["en", "Needs a reply", "Answered"],
+    ["es", "Por responder", "Respondido"],
+  ] as const)(
+    "marks a ticket whose person wrote last, in place of the team's marker (%s, #878)",
+    async (locale, needsReply, answered) => {
+      api(
+        () =>
+          Response.json({
+            items: [
+              // They answered the team's reply. A reply that was refused since changes nothing.
+              item({ reply_count: 2, inbound_count: 1, needs_reply: true }),
+              // The team wrote back since.
+              item({ id: OTHER_ID, reply_count: 2, inbound_count: 1, status: "in_progress" }),
+              // Nobody wrote anything after the message.
+              item({ id: "9a9a9a9a-1111-4222-8333-944455556666" }),
+            ],
+            next_cursor: null,
+          }),
+        locale,
+      );
+
+      const rows = (await render()).split("<li>").slice(1);
+
+      expect(rows).toHaveLength(3);
+      // Twice in the markup of its row, once on any screen, as the other marker.
+      expect(rows.map((row) => row.split(needsReply).length - 1)).toEqual([2, 0, 0]);
+      expect(rows.map((row) => row.split(answered).length - 1)).toEqual([0, 2, 0]);
+      const marks = [
+        ...(rows[0] ?? "").matchAll(/<span class="([^"]*)"><svg[^>]*aria-hidden="true"/g),
+      ];
+      expect(marks).toHaveLength(2);
+      const [beside, below] = marks.map(([, classes]) => (classes ?? "").split(" "));
+      expect(beside).toContain("max-md:hidden");
+      expect(below).toContain("md:hidden");
+      // It waits on the team, so it is drawn in ink, not in the grey of the other.
+      for (const classes of [beside, below]) expect(classes).toContain("text-navy-900");
+      expect(rows[1]).not.toContain("text-xs font-semibold text-navy-900");
+    },
+  );
+
   it("keeps a visitor's contact and message off the list (#710)", async () => {
     // As if the API sent more than the list's schema: the list still shows none of it.
     const visitor = {

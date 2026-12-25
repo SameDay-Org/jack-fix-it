@@ -26,6 +26,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import {
   ACCESS_TOKEN,
   decoded,
+  inbound,
+  INBOUND_ID,
   JOB_ID,
   me,
   reply,
@@ -531,5 +533,155 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
       ),
     ).toHaveLength(2);
     expect(html).toMatch(new RegExp(`<span class="[^"]*\\bwrap-anywhere\\b[^"]*">S{60}</span>`));
+  });
+});
+
+describe("support ticket page: the answers that came by email (#878)", () => {
+  const LATER = "5e6f7a8b-1111-4222-8333-944455556666";
+  const NOTE = {
+    en: "Quoted text and what follows a signature are left out. The whole email is in the support mailbox for 30 days.",
+    es: "El texto citado y lo que va después de la firma se omiten. El correo completo está en el buzón de soporte durante 30 días.",
+  };
+
+  it("lists them among the team's replies, by the time each reached the ticket", async () => {
+    const second = "1b2c3d4e-1111-4222-8333-944455556666";
+    api(() =>
+      Response.json(
+        ticket({
+          replies: [
+            reply({ created_at: "2026-11-07T15:00:00Z" }),
+            reply({ id: second, body: "Any news?", created_at: "2026-11-07T17:00:00Z" }),
+          ],
+          inbound_messages: [
+            // Half a second after a reply: as text, this time sorts before that one.
+            inbound({ created_at: "2026-11-07T15:00:00.500000Z" }),
+            // At the very instant of a reply: who was last is not known, and the ticket needs one.
+            inbound({ id: LATER, body: "And the refund?", created_at: "2026-11-07T17:00:00Z" }),
+          ],
+        }),
+      ),
+    );
+
+    const order = entries(await markup()).map((entry) => entry.split(":")[0]);
+
+    expect(order).toEqual([
+      "ticket-message",
+      "reply-9a8b7c6d-1111-4222-8333-944455556666",
+      `inbound-${INBOUND_ID}`,
+      `reply-${second}`,
+      `inbound-${LATER}`,
+    ]);
+  });
+
+  it.each([
+    [
+      "en",
+      "Email received Nov 7, 2026, 4:10 PM UTC From (as the email says): ana@example.com Not verified It works now. Thank you!",
+    ],
+    [
+      "es",
+      "Correo recibido 7 nov 2026, 16:10 UTC De (según el correo): ana@example.com Sin verificar It works now. Thank you!",
+    ],
+  ] as const)(
+    "says when each came and from what address, which nobody verified, and names no author (%s)",
+    async (locale, said) => {
+      // Stored the next day: what shows is when it was written, not when the panel got it.
+      const late = inbound({ created_at: "2026-11-08T09:00:00Z" });
+      api(() => Response.json(ticket({ inbound_messages: [late] })), locale);
+
+      const html = await markup();
+      const [, answer, ...more] = entries(html);
+
+      expect(more).toEqual([]);
+      expect(answer?.replaceAll(/[\u00a0\u202f]/g, " ")).toBe(
+        `inbound-${INBOUND_ID}: ${said} ${NOTE[locale]}`,
+      );
+      expect(answer).not.toContain("Ana");
+      expect(html.split(`id="inbound-${INBOUND_ID}"`)).toHaveLength(2);
+      // The address stands apart from the words around it, whatever way its letters run.
+      expect(html).toContain("<bdi>ana@example.com</bdi>");
+    },
+  );
+
+  it("draws what a stranger wrote as text, with no markup and no link", async () => {
+    const body =
+      '<img src=x onerror="alert(1)"> **now** [here](https://evil.example/a)\nhttps://evil.example/b me@evil.example 305-555-0142';
+    api(() =>
+      Response.json(
+        ticket({
+          inbound_messages: [inbound({ body, sender_email: "<b>me</b>@evil.example" })],
+        }),
+      ),
+    );
+
+    const html = await markup();
+
+    expect(html).not.toMatch(/<img|<b>/);
+    expect(decoded(html)).toContain(`>${body}</p>`);
+    expect(html).toContain("&lt;b&gt;me&lt;/b&gt;@evil.example");
+    // Its line breaks are kept by the style, and every link of the page is a page of the panel.
+    expect(html).toMatch(/<p class="[^"]*\bwhitespace-pre-wrap\b[^"]*">&lt;img/);
+    for (const [, href] of html.matchAll(/<a [^>]*href="([^"]*)"/g))
+      expect(href).toMatch(/^\/admin/);
+  });
+
+  /** The answer's entry after its address and the label by it: its text, and what the panel says. */
+  async function told(extra: Parameters<typeof inbound>[0], locale: "en" | "es" = "en") {
+    api(() => Response.json(ticket({ inbound_messages: [inbound(extra)] })), locale);
+    const html = await markup();
+    const entry = entries(html)[1] ?? "";
+    const label = locale === "en" ? "Not verified " : "Sin verificar ";
+    return { html, said: entry.slice(entry.indexOf(label) + label.length) };
+  }
+
+  it.each([
+    ["en", 1, "It works now. Thank you! 1 file came with this email. It isn't shown here."],
+    ["en", 12, "It works now. Thank you! 12 files came with this email. They aren't shown here."],
+    ["es", 1, "It works now. Thank you! Este correo llegó con 1 archivo. No se muestra aquí."],
+    ["es", 12, "It works now. Thank you! Este correo llegó con 12 archivos. No se muestran aquí."],
+  ] as const)("says how many files came with one (%s, %i)", async (locale, count, said) => {
+    expect((await told({ attachment_count: count }, locale)).said.replaceAll("&#x27;", "'")).toBe(
+      `${said} ${NOTE[locale]}`,
+    );
+  });
+
+  it.each([
+    ["en", "No text found in this email. 2 files came with this email. They aren't shown here."],
+    [
+      "es",
+      "No se encontró texto en este correo. Este correo llegó con 2 archivos. No se muestran aquí.",
+    ],
+  ] as const)(
+    "says that no text was found in one that came with files alone, and never draws it as theirs (%s)",
+    async (locale, words) => {
+      const { html, said } = await told({ body: null, attachment_count: 2 }, locale);
+
+      expect(said.replaceAll("&#x27;", "'")).toBe(`${words} ${NOTE[locale]}`);
+      // The box holds what the person wrote and nothing else: here there is none but the message's.
+      expect(html.match(/<p class="[^"]*\bwhitespace-pre-wrap\b/g)).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["en", "The text was cut: the email was longer."],
+    ["es", "El texto se cortó: el correo era más largo."],
+  ] as const)("says that a text was cut, under it (%s)", async (locale, cut) => {
+    expect((await told({ truncated: true }, locale)).said).toBe(
+      `It works now. Thank you! ${cut} ${NOTE[locale]}`,
+    );
+  });
+
+  it("lets a longest address and a 10,000-character text with no space wrap", async () => {
+    const email = `${"a".repeat(64)}@${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(57)}.com`;
+    expect(email).toHaveLength(254);
+
+    const { html } = await told({ sender_email: email, body: "x".repeat(10_000) });
+
+    expect(html).toMatch(/<p class="[^"]*\bwrap-anywhere\b[^"]*">x{10000}<\/p>/);
+    expect(html).toMatch(
+      new RegExp(
+        `<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">[^<]*<bdi>${email}</bdi>`,
+      ),
+    );
   });
 });
