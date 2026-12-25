@@ -27,8 +27,9 @@ import { rememberTip, sendTip, TIP_ERRORS, tipOf, type TipCreate, type TipOut } 
 export type TipSelection = { kind: "percent"; percent: number } | { kind: "custom" };
 
 /**
- * Why a tip did not go through, said calmly with "Try again" and "No tip": `declined` (the sheet
- * or the card refused it, or the API reported it failed), `offline` (no answer), `rateLimited`
+ * Why a tip is not confirmed, said calmly with "Try again" and "No tip": `declined` (the sheet
+ * ended without a payment it could confirm, or the API reported it failed: Stripe may still have
+ * taken it, #903, so the card says neither), `offline` (no answer), `rateLimited`
  * (too many choices in a short time), `inProgress` (its payment, or another change of it, is under
  * way), `generic` (any other failure). `needsReview`: support has to look at the tip first, so the
  * card offers no choice. A failed tip never touches the job: it stays confirmed.

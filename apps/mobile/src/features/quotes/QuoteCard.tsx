@@ -18,7 +18,7 @@ type QuoteCardProps = {
   onViewProfile: (quote: CustomerQuote) => void;
   /** What an accepted quote's footer shows instead of the plain note: its payment (#59). */
   payment?: ReactNode;
-  /** What an accepted quote's summary says of that payment (#373); "next" by default. */
+  /** What an accepted quote's summary says of that payment (#373); nothing by default. */
   paymentLine?: PaymentLine;
 };
 
