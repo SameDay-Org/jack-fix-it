@@ -1213,7 +1213,11 @@
       "send": "Enviar cotización",
       "edit": "Editar",
       "failed": "No pudimos enviar tu cotización. Revisa tu conexión e inténtalo de nuevo.",
-      "retry": "Intentar de nuevo"
+      "retry": "Intentar de nuevo",
+      "feeChanged": {
+        "title": "La comisión de John ahora es {{rate}}",
+        "body": "Tu cotización no se ha enviado. Con esta comisión recibirás {{payout}}. Revísala antes de enviarla."
+      }
     },
     "sent": {
       "title": "Cotización enviada",

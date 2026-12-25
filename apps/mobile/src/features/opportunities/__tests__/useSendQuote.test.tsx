@@ -2,16 +2,17 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { createElement, type ReactNode } from "react";
 
-import { ApiError, apiPost, NetworkError, SessionExpiredError } from "@/api";
+import { ApiError, apiGet, apiPost, NetworkError, SessionExpiredError } from "@/api";
 
 import { flattenOpportunities, OPPORTUNITIES_QUERY_KEY } from "../../pro-home/useOpportunities";
 import type { QuoteCreate } from "../quoteDraft";
-import { opportunityQueryKey } from "../useOpportunity";
+import { opportunityQueryKey, opportunityQueryOptions } from "../useOpportunity";
 import { sendFailureOf, useSendQuote, type SentQuote } from "../useSendQuote";
-import { detail, DISPATCH_ID, newQueryClient, page, summary } from "./helpers";
+import { detail, DISPATCH_ID, newQueryClient, NOW, page, summary } from "./helpers";
 
 jest.mock("@/api", () => ({
   ...jest.requireActual("../../../api/errors"),
+  apiGet: jest.fn(),
   apiPost: jest.fn(),
   sessionGeneration: () => 1,
 }));
@@ -21,7 +22,11 @@ const BODY: QuoteCreate = {
   scope: "Paint the hallway.",
   duration_minutes: 60,
   proposed_start_at: "2026-10-30T13:00:00.000Z",
+  fee_rate_bps: 1500,
 };
+
+const feeChanged = (numbers?: Record<string, number>) =>
+  new ApiError(409, "fee_rate_changed", undefined, numbers);
 
 function seededClient(): QueryClient {
   const client = newQueryClient();
@@ -100,6 +105,48 @@ describe("useSendQuote", () => {
     await waitFor(() => expect(onFailed).toHaveBeenCalledWith("invalid"));
     expect(listed(client)).toContain(DISPATCH_ID);
   });
+
+  it("refused for the fee (#884), sends nothing more and leaves the opportunity with the fee now", async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged({ fee_rate_bps: 2500 }));
+    const client = seededClient();
+    const key = opportunityQueryKey(DISPATCH_ID);
+    client.setQueryData(key, detail(), { updatedAt: NOW });
+    // A read already out, asked before the fee changed, answers with the old one after the refusal.
+    let answerOld: (value: unknown) => void = () => undefined;
+    jest.mocked(apiGet).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerOld = resolve as (value: unknown) => void;
+        }),
+    );
+    const oldRead = client.fetchQuery(opportunityQueryOptions(DISPATCH_ID)).catch(() => undefined);
+    const onFailed = jest.fn();
+    const { result } = await renderSend(client);
+
+    await act(async () => result.current.send(BODY, { onSent: jest.fn(), onFailed }));
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith("feeChanged"));
+    await act(async () => {
+      answerOld(detail());
+      await oldRead;
+    });
+
+    expect(client.getQueryData(key)).toEqual(detail({ take_rate_bps: 2500 }));
+    // Read again as soon as a screen shows it, and its media as old as they were.
+    expect(client.getQueryState(key)).toMatchObject({ isInvalidated: true, dataUpdatedAt: NOW });
+    expect(listed(client)).toContain(DISPATCH_ID);
+    expect(apiPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("refused for the fee after the opportunity left the cache, does not bring it back", async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged({ fee_rate_bps: 2500 }));
+    const client = newQueryClient();
+    const onFailed = jest.fn();
+    const { result } = await renderSend(client);
+
+    await act(async () => result.current.send(BODY, { onSent: jest.fn(), onFailed }));
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith("feeChanged"));
+    expect(client.getQueryState(opportunityQueryKey(DISPATCH_ID))).toBeUndefined();
+  });
 });
 
 describe("sendFailureOf", () => {
@@ -107,6 +154,12 @@ describe("sendFailureOf", () => {
     ["404", new ApiError(404, "not_found"), "gone"],
     ["409 not_quotable", new ApiError(409, "not_quotable"), "gone"],
     ["409 quote_exists", new ApiError(409, "quote_exists"), "alreadyQuoted"],
+    ["409 fee_rate_changed", feeChanged({ fee_rate_bps: 2500 }), "feeChanged"],
+    ["409 fee_rate_changed to no fee at all", feeChanged({ fee_rate_bps: 0 }), "feeChanged"],
+    ["409 fee_rate_changed without the fee now", feeChanged(), "failed"],
+    ["409 fee_rate_changed with a fee under 0%", feeChanged({ fee_rate_bps: -1 }), "failed"],
+    ["409 fee_rate_changed with a fee over 100%", feeChanged({ fee_rate_bps: 10_001 }), "failed"],
+    ["422 with that code", new ApiError(422, "fee_rate_changed"), "invalid"],
     ["422", new ApiError(422, "validation_error"), "invalid"],
     ["503", new ApiError(503, "not_configured"), "failed"],
     ["500", new ApiError(500, undefined), "failed"],

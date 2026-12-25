@@ -1,16 +1,27 @@
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
 
-import { Button, Card } from "@/components/ui";
+import { Button, Card, Notice } from "@/components/ui";
 import { BackButton } from "@/features/auth/components/BackButton";
-import { formatDateTime, formatMinutes, formatMoneyExact } from "@/features/quotes/format";
+import {
+  formatDateTime,
+  formatMinutes,
+  formatMoneyExact,
+  formatRate,
+} from "@/features/quotes/format";
 
 import { split } from "./money";
 import type { QuoteCreate } from "./quoteDraft";
 
+/** A tap on Send this soon after the fee changed was meant for the old one, such as a double tap. */
+export const FEE_READ_MS = 1000;
+
 type QuoteReviewStepProps = {
+  /** What Send sends, its fee included: the amounts here are of this fee and no other. */
   body: QuoteCreate;
-  takeRateBps: number;
+  /** The fee is not the one the pro last went on with (#884): Send says yes to the new one. */
+  feeChanged: boolean;
   sending: boolean;
   /** The last send got no answer or a 503: the same quote can go again. */
   failed: boolean;
@@ -21,18 +32,37 @@ type QuoteReviewStepProps = {
 /**
  * The quote as it will go out, with one sentence on top ("Send quote for $100.00 · you'll
  * receive $85.00"), then Send and Edit under the scrolling quote, always in view. Sending disables
- * both; a failed send keeps everything and says so, and Send becomes Try again.
+ * both; a failed send keeps everything and says so, and Send becomes Try again. A fee that changed
+ * says so above Send, with what the pro will receive now, and waits for them to send.
  */
 export function QuoteReviewStep({
   body,
-  takeRateBps,
+  feeChanged,
   sending,
   failed,
   onSend,
   onEdit,
 }: QuoteReviewStepProps) {
   const { t } = useTranslation();
-  const { proPayoutCents } = split(body.amount_cents, takeRateBps);
+  // The one preview of what the pro receives: the summary and the notice both show it.
+  const payout = formatMoneyExact(split(body.amount_cents, body.fee_rate_bps).proPayoutCents);
+
+  const feeJustChanged = useRef(false);
+  useEffect(() => {
+    if (!feeChanged) return undefined;
+    feeJustChanged.current = true;
+    const settle = () => {
+      feeJustChanged.current = false;
+    };
+    const timer = setTimeout(settle, FEE_READ_MS);
+    return () => {
+      clearTimeout(timer);
+      settle();
+    };
+  }, [feeChanged, body.fee_rate_bps]);
+  const send = () => {
+    if (!feeJustChanged.current) onSend();
+  };
 
   return (
     <>
@@ -49,7 +79,7 @@ export function QuoteReviewStep({
           <Text className="text-title-2 text-white">
             {t("quoteForm.review.summary", {
               price: formatMoneyExact(body.amount_cents),
-              payout: formatMoneyExact(proPayoutCents),
+              payout,
             })}
           </Text>
         </View>
@@ -77,7 +107,14 @@ export function QuoteReviewStep({
       </ScrollView>
 
       <View className="gap-3 px-4 pb-4 pt-3">
-        {failed ? (
+        {feeChanged ? (
+          <Notice
+            tone="info"
+            title={t("quoteForm.review.feeChanged.title", { rate: formatRate(body.fee_rate_bps) })}
+            body={t("quoteForm.review.feeChanged.body", { payout })}
+            testID="quote-fee-changed"
+          />
+        ) : failed ? (
           <Text
             accessibilityRole="alert"
             accessibilityLiveRegion="polite"
@@ -88,9 +125,9 @@ export function QuoteReviewStep({
           </Text>
         ) : null}
         <Button
-          label={failed ? t("quoteForm.review.retry") : t("quoteForm.review.send")}
+          label={failed && !feeChanged ? t("quoteForm.review.retry") : t("quoteForm.review.send")}
           size="lg"
-          onPress={onSend}
+          onPress={send}
           loading={sending}
           testID="quote-send"
         />

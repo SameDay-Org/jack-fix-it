@@ -403,6 +403,7 @@ describe("QuoteFormScreen: review and send", () => {
         scope: SCOPE,
         duration_minutes: 75,
         proposed_start_at: new Date(PREFERRED_START).toISOString(),
+        fee_rate_bps: 1500,
       },
       { auth: true, generation: 1, params: { dispatch_id: DISPATCH_ID } },
     );

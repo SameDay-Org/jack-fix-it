@@ -29,14 +29,15 @@ type ClosedReason = "gone" | "alreadyQuoted";
 /** How the send ended the form: the server took the quote, or the opportunity closed to it. */
 type Ending = { kind: "sent"; quote: SentQuote } | { kind: "closed"; reason: ClosedReason };
 
-/** The quote on its way, as the review showed it. */
-type Outgoing = { body: QuoteCreate; takeRateBps: number };
-
 /** A send the form may try again, or the session's own screens take over (`signedOut`). */
 type RetryableFailure = Exclude<SendFailure, ClosedReason>;
 
-/** The form carries the Review or Send that was just refused, when one opened or kept it. */
-type Step = { kind: "form"; refusal?: Refusal } | { kind: "review"; failed: boolean };
+/**
+ * The form carries the Review or Send that was just refused, when one opened or kept it. The review
+ * carries the fee the pro last went on with, by Review or by Send (#884): another one is news.
+ */
+type Step =
+  { kind: "form"; refusal?: Refusal } | { kind: "review"; failed: boolean; agreedRateBps: number };
 
 type FormScroll = ComponentRef<typeof ScrollView>;
 
@@ -57,7 +58,7 @@ export function QuoteFormScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { send, sending } = useSendQuote(id);
   // The quote while it is out: null before the send, and again once it failed and may go again.
-  const [outgoing, setOutgoing] = useState<Outgoing | null>(null);
+  const [outgoing, setOutgoing] = useState<QuoteCreate | null>(null);
   // The send's answer when it ended the form; nothing here asks for the opportunity after it.
   const [ending, setEnding] = useState<Ending | null>(null);
   // Denied while this screen was up: its detail answered 404 here, or on another screen (the
@@ -85,9 +86,9 @@ export function QuoteFormScreen() {
     if (denied) void forgetOpportunity(client, id);
   }, [client, denied, id]);
 
-  const sendQuote = (quote: Outgoing, onRetryable: (failure: RetryableFailure) => void) => {
+  const sendQuote = (quote: QuoteCreate, onRetryable: (failure: RetryableFailure) => void) => {
     setOutgoing(quote);
-    send(quote.body, {
+    send(quote, {
       onSent: (sent) => {
         setEnding({ kind: "sent", quote: sent });
         AccessibilityInfo.announceForAccessibility(t("quoteForm.sent.title"));
@@ -147,7 +148,7 @@ type QuoteFlowProps = {
   opportunity: OpportunityDetail;
   sending: boolean;
   /** Sends the quote; `onRetryable` hears a failure that leaves the form open. */
-  onSend: (quote: Outgoing, onRetryable: (failure: RetryableFailure) => void) => void;
+  onSend: (quote: QuoteCreate, onRetryable: (failure: RetryableFailure) => void) => void;
 };
 
 /**
@@ -159,6 +160,7 @@ function QuoteFlow({ opportunity, sending, onSend }: QuoteFlowProps) {
   const quote = useQuoteDraft(opportunity.preferred_date, opportunity);
   const [step, setStep] = useState<Step>({ kind: "form" });
   const [discarding, setDiscarding] = useState(false);
+  const rateNow = opportunity.take_rate_bps;
   const scrollRef = useRef<FormScroll>(null);
 
   // expo-router blocks every removal while the guard is on, a replayed one too: a confirmed
@@ -188,7 +190,7 @@ function QuoteFlow({ opportunity, sending, onSend }: QuoteFlowProps) {
   const review = () => {
     const wrong = quote.check();
     if (wrong) refuse(wrong);
-    else setStep({ kind: "review", failed: false });
+    else setStep({ kind: "review", failed: false, agreedRateBps: rateNow });
   };
 
   const sendQuote = () => {
@@ -199,19 +201,31 @@ function QuoteFlow({ opportunity, sending, onSend }: QuoteFlowProps) {
       refuse(wrong);
       return;
     }
-    onSend({ body: quoteBody(quote.draft), takeRateBps: opportunity.take_rate_bps }, (failure) => {
+    // Send goes on with the fee on screen, so the news of it is over, and so is an older failure.
+    setStep((current) =>
+      current.kind === "review" && current.agreedRateBps !== rateNow
+        ? { kind: "review", failed: false, agreedRateBps: rateNow }
+        : current,
+    );
+    // After `feeChanged` the opportunity holds the fee of now, not the one agreed: the review says
+    // so, and only the pro sends it again.
+    onSend(quoteBody(quote.draft, rateNow), (failure) => {
       if (failure === "invalid") refuse(quote.refused());
-      else if (failure === "failed") setStep({ kind: "review", failed: true });
+      else if (failure === "failed") {
+        setStep({ kind: "review", failed: true, agreedRateBps: rateNow });
+      }
     });
   };
 
   switch (step.kind) {
-    case "review":
+    case "review": {
+      // On its way, the quote shows the fee it went with, whatever is read meanwhile.
+      const rate = sending ? step.agreedRateBps : rateNow;
       return (
         <Screen bar="light" testID="quote-screen">
           <QuoteReviewStep
-            body={quoteBody(quote.draft)}
-            takeRateBps={opportunity.take_rate_bps}
+            body={quoteBody(quote.draft, rate)}
+            feeChanged={rate !== step.agreedRateBps}
             sending={sending}
             failed={step.failed}
             onSend={sendQuote}
@@ -219,12 +233,13 @@ function QuoteFlow({ opportunity, sending, onSend }: QuoteFlowProps) {
           />
         </Screen>
       );
+    }
     case "form":
       return (
         <FormScreen scrollRef={scrollRef}>
           <QuoteFormStep
             quote={quote}
-            takeRateBps={opportunity.take_rate_bps}
+            takeRateBps={rateNow}
             preferredDate={opportunity.preferred_date}
             preferredPeriod={opportunity.preferred_period}
             onReview={review}
@@ -266,13 +281,13 @@ function FormScreen({ children, scrollRef }: { children: ReactNode; scrollRef: R
  * and the review, as sent and locked, waits for the answer, which leads on (sent or closed).
  * Back waits too, as it does while the review sends.
  */
-function AnswerPendingState({ quote }: { quote: Outgoing }) {
+function AnswerPendingState({ quote }: { quote: QuoteCreate }) {
   usePreventRemove(true, IGNORE);
   return (
     <Screen bar="light" testID="quote-screen">
       <QuoteReviewStep
-        body={quote.body}
-        takeRateBps={quote.takeRateBps}
+        body={quote}
+        feeChanged={false}
         sending
         failed={false}
         onSend={IGNORE}
