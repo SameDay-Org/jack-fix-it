@@ -43,8 +43,8 @@ describe("the FAQ", () => {
     expect(Object.keys(help.sections).sort()).toEqual([...FAQ_SECTIONS].sort());
   });
 
-  // The cancellation and refund rule (#3), the take rate (#2) and the problem window (#4) are
-  // open or live in settings: copy that names an amount or a length of time would state them.
+  // The cancellation fee (#3) and the take rate (#2) live in settings and the problem window (#4)
+  // is open: copy that names an amount or a length of time would state them.
   it.each(CATALOGS)("%s answers state no number, price, percentage or deadline", (_, help) => {
     const stated =
       /[\d$%]|\b(hours?|horas?|percent|por ciento|fifteen|twenty|forty|quince|veinte|cuarenta)\b/i;
@@ -64,6 +64,29 @@ describe("the FAQ", () => {
     );
     expect(text(es.help)).not.toMatch(
       /garant|asegur|\bseguros?\b|reembols|devolvemos|fideicomiso|protegid|licenc/i,
+    );
+  });
+
+  // The rule Cesar decided (#3), as the API applies it: free while the job is scheduled, a fee at
+  // the API's rate once the pro is on the way (that rate can be zero, so a fee only "may" apply), no
+  // cancel once the work has started (#903). Written out whole: a sentence about money that is
+  // turned around, dropped or added to must fail here. The two buttons are named by their labels.
+  it.each([
+    [
+      "en",
+      en,
+      (cancel: string, talk: string) =>
+        `Yes, until the work starts. On your job page, tap ${cancel}. It's free until your pro is on the way. After that, a fee may apply: you see the exact cost before you confirm. If you can't cancel there, write to us from ${talk}, at the end of this page.`,
+    ],
+    [
+      "es",
+      es,
+      (cancel: string, talk: string) =>
+        `Sí, hasta que empiece el trabajo. En la página de tu trabajo, toca ${cancel}. Es gratis hasta que tu profesional esté en camino. Después, puede aplicarse un cargo: ves el costo exacto antes de confirmar. Si no puedes cancelar ahí, escríbenos desde ${talk}, al final de esta página.`,
+    ],
+  ] as const)("%s says what cancelling costs, as Cancel job does", (_, catalog, answer) => {
+    expect(catalog.help.faq.cancel.answer).toBe(
+      answer(catalog.cancellation.entry, catalog.help.contact.action),
     );
   });
 
