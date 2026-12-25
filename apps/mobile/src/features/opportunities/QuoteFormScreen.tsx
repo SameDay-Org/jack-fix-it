@@ -22,12 +22,7 @@ import {
 } from "./useOpportunity";
 import { useQuoteDraft } from "./useQuoteDraft";
 import type { Refusal } from "./useRefusalReveal";
-import {
-  useQuoteUnconfirmed,
-  useSendQuote,
-  type SendFailure,
-  type SentQuote,
-} from "./useSendQuote";
+import { useSendQuote, type SendFailure, type SentQuote } from "./useSendQuote";
 
 type ClosedReason = "gone" | "alreadyQuoted";
 
@@ -72,8 +67,7 @@ export function QuoteFormScreen() {
   const { t } = useTranslation();
   const client = useQueryClient();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { send, sending } = useSendQuote(id);
-  const unconfirmed = useQuoteUnconfirmed(id);
+  const { send, sending, unconfirmed } = useSendQuote(id);
   // The quote while it is out: null before the send, and again once it failed and may go again.
   const [outgoing, setOutgoing] = useState<QuoteCreate | null>(null);
   // The send's answer when it ended the form; nothing here asks for the opportunity after it.
@@ -171,7 +165,7 @@ export function QuoteFormScreen() {
 type QuoteFlowProps = {
   opportunity: OpportunityDetail;
   sending: boolean;
-  /** An earlier send got no clear answer: the quote may be stored. */
+  /** An earlier send may have stored the quote: the API never refused that one. */
   unconfirmed: boolean;
   /** Sends the quote; `onRetryable` hears a failure that leaves the form open. */
   onSend: (quote: QuoteCreate, onRetryable: (failure: RetryableFailure) => void) => void;
@@ -364,8 +358,8 @@ type ClosedStateProps = { reason: ClosedReason; unconfirmed: boolean; onDone: ()
 
 /**
  * The opportunity is no longer open for this pro's quote: why, and the way back to the list. After
- * a send with no clear answer it may have closed because the quote is stored, so it never says
- * that nothing was sent.
+ * a send that the API never refused it may have closed because the quote is stored, so it never
+ * says that nothing was sent.
  */
 function ClosedState({ reason: closed, unconfirmed, onDone }: ClosedStateProps) {
   const { t } = useTranslation();

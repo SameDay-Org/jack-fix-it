@@ -11,7 +11,7 @@ import {
 } from "../../pro-home/useOpportunities";
 import type { QuoteCreate } from "../quoteDraft";
 import { opportunityQueryKey, opportunityQueryOptions } from "../useOpportunity";
-import { sendFailureOf, useQuoteUnconfirmed, useSendQuote, type SentQuote } from "../useSendQuote";
+import { sendFailureOf, useSendQuote, type SentQuote } from "../useSendQuote";
 import { detail, DISPATCH_ID, newQueryClient, NOW, page, summary } from "./helpers";
 
 jest.mock("@/api", () => ({
@@ -203,42 +203,145 @@ describe("useSendQuote", () => {
   });
 });
 
-describe("useQuoteUnconfirmed", () => {
-  it("knows each request's send apart, until that request's fee is refused", async () => {
+describe("a send that may have stored the quote (#884)", () => {
+  const OTHER = summary(2).dispatch_id;
+  /** Hook results on one session's cache: two forms of one request, and one of another. */
+  async function renderForms() {
     const client = seededClient();
-    const other = summary(2).dispatch_id;
     const { result } = await renderHook(
       () => ({
         first: useSendQuote(DISPATCH_ID),
-        second: useSendQuote(other),
-        unsure: [useQuoteUnconfirmed(DISPATCH_ID), useQuoteUnconfirmed(other)],
+        again: useSendQuote(DISPATCH_ID),
+        other: useSendQuote(OTHER),
       }),
       {
         wrapper: ({ children }: { children: ReactNode }) =>
           createElement(QueryClientProvider, { client }, children),
       },
     );
-    const fails = async (which: "first" | "second", error: unknown) => {
-      jest.mocked(apiPost).mockRejectedValueOnce(error);
-      const onFailed = jest.fn();
-      await act(async () => result.current[which].send(BODY, { onSent: jest.fn(), onFailed }));
-      await waitFor(() => expect(onFailed).toHaveBeenCalled());
-      // The cache tells its readers on a timer: past it, "no change" is an answer, not a stale look.
-      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    type Form = "first" | "again" | "other";
+    /** Past the cache's own timer: then "no change" is an answer, not a stale look. */
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    /** A send from that form; it gives what answers it. */
+    const send = async (form: Form) => {
+      let settlers: { answer: (value: unknown) => void; fail: (error: unknown) => void };
+      jest.mocked(apiPost).mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settlers = { answer: resolve as (value: unknown) => void, fail: reject };
+          }),
+      );
+      const calls = jest.mocked(apiPost).mock.calls.length;
+      await act(async () =>
+        result.current[form].send(BODY, { onSent: jest.fn(), onFailed: jest.fn() }),
+      );
+      await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(calls + 1));
+      await settle();
+      return {
+        answer: async () => {
+          await act(async () => settlers.answer({}));
+          await settle();
+        },
+        fail: async (error: unknown) => {
+          await act(async () => settlers.fail(error));
+          await settle();
+        },
+      };
     };
-    expect(result.current.unsure).toEqual([false, false]);
+    const unsure = () => {
+      const { first, again, other } = result.current;
+      return { first: first.unconfirmed, again: again.unconfirmed, other: other.unconfirmed };
+    };
+    return { send, unsure };
+  }
+  const NOBODY = { first: false, again: false, other: false };
+  const BOTH = { first: true, again: true, other: false };
 
-    await fails("first", new NetworkError(true));
-    expect(result.current.unsure).toEqual([true, false]);
-    await fails("first", new NetworkError(true));
-    await fails("second", new NetworkError(false));
-    expect(result.current.unsure).toEqual([true, true]);
+  it("is told apart by request, and a lost answer lasts", async () => {
+    const { send, unsure } = await renderForms();
+    expect(unsure()).toEqual(NOBODY);
+    await (await send("first")).fail(new NetworkError(true));
+    expect(unsure()).toEqual(BOTH);
+    await (await send("other")).fail(new ApiError(503, "unavailable"));
+    expect(unsure()).toEqual({ first: true, again: true, other: true });
+  });
 
-    // A field the API refuses is checked before it looks for a quote: no proof.
-    await fails("first", new ApiError(422, "validation_error"));
-    expect(result.current.unsure).toEqual([true, true]);
-    await fails("first", feeChanged({ fee_rate_bps: 2500 }));
-    expect(result.current.unsure).toEqual([false, true]);
+  it.each<[string, unknown]>([
+    ["the fee", feeChanged({ fee_rate_bps: 2500 })],
+    ["a field", new ApiError(422, "validation_error")],
+    ["a closed request", new ApiError(409, "not_quotable")],
+    ["a request that is not theirs", new ApiError(404, "not_found")],
+  ])("a refusal for %s answers for its own send, never for the one before", async (_, refusal) => {
+    const { send, unsure } = await renderForms();
+    await (await send("first")).fail(refusal);
+    expect(unsure()).toEqual(NOBODY);
+
+    await (await send("first")).fail(new NetworkError(true));
+    await (await send("first")).fail(refusal);
+    expect(unsure()).toEqual(BOTH);
+  });
+
+  it.each<
+    [
+      string,
+      (post: Awaited<ReturnType<Awaited<ReturnType<typeof renderForms>>["send"]>>) => Promise<void>,
+    ]
+  >([
+    ["a 201", (post) => post.answer()],
+    ["a 409 quote_exists", (post) => post.fail(new ApiError(409, "quote_exists"))],
+  ])(
+    "%s keeps it: the quote is stored, and its opportunity answers 404 from then on",
+    async (_, end) => {
+      const { send, unsure } = await renderForms();
+      await end(await send("first"));
+      expect(unsure()).toEqual(BOTH);
+    },
+  );
+
+  it("never says it of the form's own send, not for one frame", async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    jest.mocked(apiPost).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const frames: string[] = [];
+    const client = seededClient();
+    const { result } = await renderHook(
+      () => {
+        const form = useSendQuote(DISPATCH_ID);
+        frames.push(
+          `${form.sending ? "sending" : "still"}, ${form.unconfirmed ? "unsure" : "sure"}`,
+        );
+        return form;
+      },
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client }, children),
+      },
+    );
+    const onFailed = jest.fn();
+    await act(async () => result.current.send(BODY, { onSent: jest.fn(), onFailed }));
+    await waitFor(() => expect(result.current.sending).toBe(true));
+    await act(async () => fail(feeChanged({ fee_rate_bps: 2500 })));
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith("feeChanged"));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(new Set(frames)).toEqual(new Set(["still, sure", "sending, sure"]));
+  });
+
+  it("counts from the press for any other form of the request, until its own refusal", async () => {
+    const { send, unsure } = await renderForms();
+    const slow = await send("first");
+    // The form it left from shows it on its way; one opened meanwhile can't say it wasn't sent.
+    expect(unsure()).toEqual({ first: false, again: true, other: false });
+
+    const quick = await send("again");
+    expect(unsure()).toEqual(BOTH);
+    await quick.fail(feeChanged({ fee_rate_bps: 2500 }));
+    expect(unsure()).toEqual({ first: false, again: true, other: false });
+    await slow.fail(feeChanged({ fee_rate_bps: 2500 }));
+    expect(unsure()).toEqual(NOBODY);
   });
 });
 

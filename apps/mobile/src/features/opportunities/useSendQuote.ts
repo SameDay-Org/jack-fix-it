@@ -20,7 +20,7 @@ export type SentQuote = ApiSchema<"QuoteOut">;
  * How a send ended, for the form: `gone` (404, or 409 `not_quotable`: the opportunity was
  * declined, expired or closed), `alreadyQuoted` (409 `quote_exists`), `invalid` (422: a field
  * the app could not check, a platform cap), `feeChanged` (409 `fee_rate_changed`: the pro's fee is
- * not the one they were shown; nothing was stored and the opportunity is still open), `signedOut`
+ * not the one they were shown; this send stored nothing, the opportunity is still open), `signedOut`
  * (the session ended; its own screens take over), `unconfirmed` (offline, timeout, 503 or any
  * other answer: the quote may be stored, since the API's yes can get lost on its way; safe to send
  * again, because the API takes one quote per pro on each request).
@@ -53,39 +53,39 @@ export function sendFailureOf(error: unknown): SendFailure {
   return "unconfirmed";
 }
 
-const UNCONFIRMED_KEY = ["quotes-unconfirmed"] as const;
-type UnconfirmedIds = readonly string[];
-const NONE: UnconfirmedIds = [];
+/** The answers by which the API says that this very send stored nothing. */
+const REFUSED: ReadonlySet<SendFailure> = new Set(["feeChanged", "gone", "invalid"]);
 
 /**
- * Whether the pro's quote may be stored with no word of it here. Kept in the session's cache, not
- * on the form: the form can close, or open again, before anyone knows.
+ * The sends that may have stored the pro's quote: each one from its press until the API refuses
+ * that very one. Another send's answer says nothing of it, a refusal for the fee included: a send
+ * that the app gave up on can still reach the API after the next one was refused. One that is
+ * known to be stored stays too, for the 404 that its opportunity answers from then on. Kept in the
+ * session's cache, not on the form: a form can close, or open again, before the answer.
  */
-function setUnconfirmed(client: QueryClient, dispatchId: string, unconfirmed: boolean): void {
+type OpenSend = { dispatchId: string; attempt: number };
+type OpenSends = readonly OpenSend[];
+const OPEN_SENDS_KEY = ["quotes-open-sends"] as const;
+const NONE: OpenSends = [];
+let lastAttempt = 0;
+
+function setOpenSends(client: QueryClient, change: (sends: OpenSends) => OpenSends): void {
   // Built with its gcTime first: `setQueryData` alone would make a query that is collected.
-  client
-    .getQueryCache()
-    .build<UnconfirmedIds>(client, { queryKey: UNCONFIRMED_KEY, gcTime: Infinity });
-  client.setQueryData<UnconfirmedIds>(UNCONFIRMED_KEY, (ids = NONE) => [
-    ...ids.filter((id) => id !== dispatchId),
-    ...(unconfirmed ? [dispatchId] : []),
-  ]);
+  client.getQueryCache().build<OpenSends>(client, { queryKey: OPEN_SENDS_KEY, gcTime: Infinity });
+  client.setQueryData<OpenSends>(OPEN_SENDS_KEY, (sends = NONE) => change(sends));
 }
 
-/**
- * A send of this quote ended with no clear answer, and the API has not refused one for its fee
- * since. Until then nothing may say that the quote wasn't sent: the opportunity's own reads can't
- * tell (one can be older than the quote, and a 404 also means that it closed).
- */
-export const useQuoteUnconfirmed = (dispatchId: string): boolean =>
+const useOpenSends = (dispatchId: string): OpenSends =>
   (
-    useQuery<UnconfirmedIds>({
-      queryKey: UNCONFIRMED_KEY,
+    useQuery<OpenSends>({
+      queryKey: OPEN_SENDS_KEY,
       queryFn: skipToken,
       staleTime: Infinity,
       gcTime: Infinity,
     }).data ?? NONE
-  ).includes(dispatchId);
+  ).filter((send) => send.dispatchId === dispatchId);
+
+type Send = { body: QuoteCreate; generation: number; attempt: number };
 
 type SendCallbacks = {
   onSent: (quote: SentQuote) => void;
@@ -102,14 +102,19 @@ type SendCallbacks = {
  * open. A second call while one is in flight is ignored, however fast the taps, so one press sends
  * one POST. The POST is pinned to the session the press was made in (#401): one that only starts
  * after a sign-out or another sign-in is refused before anything is sent (`signedOut`).
+ *
+ * `unconfirmed`: a send other than the one on its way from here may have stored the quote, so
+ * nothing may say that it wasn't sent. The opportunity's own reads can't tell: one can be older
+ * than the quote, and a 404 also means that it closed.
  */
 export function useSendQuote(dispatchId: string) {
   const client = useQueryClient();
   const inFlight = useRef(false);
+  const openSends = useOpenSends(dispatchId);
   // The cache work lives on the mutation, so it happens even when the form closed before the
   // answer; the form's own callbacks (below) run only while it is mounted.
   const mutation = useMutation({
-    mutationFn: async ({ body, generation }: { body: QuoteCreate; generation: number }) => {
+    mutationFn: async ({ body, generation }: Send) => {
       await client.cancelQueries({ queryKey: opportunityQueryKey(dispatchId), exact: true });
       return apiPost("/v1/pros/me/opportunities/{dispatch_id}/quote", body, {
         auth: true,
@@ -118,13 +123,12 @@ export function useSendQuote(dispatchId: string) {
       });
     },
     onSuccess: () => forgetOpportunity(client, dispatchId),
-    onError: async (error) => {
+    onError: async (error, { attempt }) => {
       const failure = sendFailureOf(error);
       if (failure === "signedOut") return;
-      if (failure === "unconfirmed") setUnconfirmed(client, dispatchId, true);
-      // Only this refusal says that no quote is stored, an earlier send's included: the API looks
-      // for one before it compares the fee.
-      if (failure === "feeChanged") setUnconfirmed(client, dispatchId, false);
+      if (REFUSED.has(failure)) {
+        setOpenSends(client, (sends) => sends.filter((send) => send.attempt !== attempt));
+      }
       if (failure === "gone" || failure === "alreadyQuoted") {
         await forgetOpportunity(client, dispatchId);
       } else {
@@ -141,16 +145,24 @@ export function useSendQuote(dispatchId: string) {
     (body: QuoteCreate, { onSent, onFailed }: SendCallbacks) => {
       if (inFlight.current) return;
       inFlight.current = true;
+      const attempt = ++lastAttempt;
       mutate(
-        { body, generation: sessionGeneration() },
+        { body, generation: sessionGeneration(), attempt },
         {
           onSuccess: (quote) => onSent(quote),
           onError: (error) => onFailed(sendFailureOf(error)),
         },
       );
+      // After `mutate`, so no frame shows this send as another one that may be stored.
+      setOpenSends(client, (sends) => [...sends, { dispatchId, attempt }]);
     },
-    [mutate],
+    [client, dispatchId, mutate],
   );
 
-  return { send, sending: mutation.isPending };
+  const ownAttempt = mutation.isPending ? mutation.variables.attempt : null;
+  return {
+    send,
+    sending: mutation.isPending,
+    unconfirmed: openSends.some(({ attempt }) => attempt !== ownAttempt),
+  };
 }

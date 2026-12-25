@@ -1216,7 +1216,8 @@
       "retry": "Intentar de nuevo",
       "feeChanged": {
         "title": "La comisión de John ahora es {{rate}}",
-        "body": "Tu cotización no se ha enviado. Con esta comisión recibirás {{payout}}. Revísala antes de enviarla."
+        "body": "Tu cotización no se ha enviado. Con esta comisión recibirás {{payout}}. Revísala antes de enviarla.",
+        "unconfirmedBody": "No pudimos confirmar que tu envío anterior llegó. Con esta comisión recibirás {{payout}}. Revisa tu cotización antes de volver a enviarla."
       }
     },
     "sent": {

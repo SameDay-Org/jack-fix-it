@@ -1216,7 +1216,8 @@
       "retry": "Try again",
       "feeChanged": {
         "title": "John's fee is now {{rate}}",
-        "body": "Your quote hasn't been sent. With this fee you'll receive {{payout}}. Check it before you send it."
+        "body": "Your quote hasn't been sent. With this fee you'll receive {{payout}}. Check it before you send it.",
+        "unconfirmedBody": "We couldn't confirm that your earlier try was sent. With this fee you'll receive {{payout}}. Check your quote before you send it again."
       }
     },
     "sent": {

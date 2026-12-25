@@ -23,7 +23,7 @@ type QuoteReviewStepProps = {
   /** Which change of the fee is news (#884), null for none: Send says yes to the new one. */
   feeChange: number | null;
   sending: boolean;
-  /** An earlier send got no clear answer: the quote may be stored, and it can go again. */
+  /** An earlier send may have stored the quote: the API never refused it. It can go again. */
   unconfirmed: boolean;
   onSend: () => void;
   onEdit: () => void;
@@ -107,10 +107,10 @@ export function QuoteReviewStep({
           <Notice
             tone="info"
             title={t("quoteForm.review.feeChanged.title", { rate: formatRate(body.fee_rate_bps) })}
-            // With a send unconfirmed the quote may be stored, and at the fee it went with.
+            // Says that the quote wasn't sent only when the API refused every send of it.
             body={
               unconfirmed
-                ? t("quoteForm.review.unconfirmed")
+                ? t("quoteForm.review.feeChanged.unconfirmedBody", { payout })
                 : t("quoteForm.review.feeChanged.body", { payout })
             }
             testID="quote-fee-changed"
