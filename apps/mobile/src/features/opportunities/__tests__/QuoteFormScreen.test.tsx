@@ -403,6 +403,7 @@ describe("QuoteFormScreen: review and send", () => {
         scope: SCOPE,
         duration_minutes: 75,
         proposed_start_at: new Date(PREFERRED_START).toISOString(),
+        fee_rate_bps: 1500,
       },
       { auth: true, generation: 1, params: { dispatch_id: DISPATCH_ID } },
     );
@@ -543,7 +544,7 @@ describe("QuoteFormScreen: review and send", () => {
       await press("quote-send");
 
       expect(await screen.findByTestId("quote-send-failed")).toHaveTextContent(
-        "We couldn't send your quote. Check your connection and try again.",
+        "We couldn't confirm that your quote was sent. Check it before you send it again.",
       );
       expect(screen.getByTestId("quote-send")).toHaveTextContent("Try again");
       expect(screen.getByTestId("quote-review-scope")).toHaveTextContent(SCOPE, PART);
@@ -683,7 +684,9 @@ describe("QuoteFormScreen: the opportunity's caps", () => {
     await fillAndReview();
     await press("quote-send");
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
-    await refreshCaps(client, { quote_max_amount_cents: 10_000, quote_max_duration_minutes: 74 });
+    const lowered = { quote_max_amount_cents: 10_000, quote_max_duration_minutes: 74 };
+    await refreshCaps(client, lowered);
+    jest.mocked(apiGet).mockResolvedValue(detail(lowered));
     await act(async () => post.fail(new ApiError(422, "validation_error")));
 
     // The answer's callback dates from the press: it still reads the caps as they are now.
@@ -1022,7 +1025,7 @@ describe("QuoteFormScreen: denied over a cached detail", () => {
     expect(screen.queryByTestId("quote-form")).toBeNull();
   });
 
-  it("a 404 while the quote is out closes the form once the send fails and may go again", async () => {
+  it("a read out at the press no longer counts; the one after a lost answer closes the form with its 404", async () => {
     const get = deferredGet();
     const post = deferredPost();
     const client = await renderForm();
@@ -1030,9 +1033,14 @@ describe("QuoteFormScreen: denied over a cached detail", () => {
     await press("quote-send");
     await get.fail(new ApiError(404, "not_found"));
     expect(screen.getByTestId("quote-review-step")).toBeTruthy();
+    expect(client.getQueryData(opportunityQueryKey(DISPATCH_ID))).toBeDefined();
 
+    jest.mocked(apiGet).mockRejectedValue(new ApiError(404, "not_found"));
     await act(async () => post.fail(new NetworkError(false)));
-    expect(await screen.findByTestId("quote-closed-gone")).toBeTruthy();
+    expect(await screen.findByTestId("quote-closed-unconfirmed")).toHaveTextContent(
+      "We couldn't confirm that your quote was sent.",
+      PART,
+    );
     expect(screen.queryByTestId("quote-review-step")).toBeNull();
     expect(screen.queryByTestId("quote-form")).toBeNull();
     await waitFor(() => expect(listedIds(client)).toEqual([summary(2).dispatch_id]));
@@ -1167,14 +1175,14 @@ describe("QuoteFormScreen: denied while the quote is out", () => {
     const reads = jest.mocked(apiGet).mock.calls.length;
 
     await act(async () => post.fail(new NetworkError(false)));
-    expect(await screen.findByTestId("quote-closed-gone")).toBeTruthy();
+    expect(await screen.findByTestId("quote-closed-unconfirmed")).toBeTruthy();
     expect(leftOver(client)).toEqual(NOTHING_LEFT);
     expect(apiGet).toHaveBeenCalledTimes(reads);
   });
 
   it.each<[string, unknown, string]>([
-    ["network", new NetworkError(false), "quote-closed-gone"],
-    ["503", new ApiError(503, "unavailable"), "quote-closed-gone"],
+    ["network", new NetworkError(false), "quote-closed-unconfirmed"],
+    ["503", new ApiError(503, "unavailable"), "quote-closed-unconfirmed"],
     ["404", new ApiError(404, "not_found"), "quote-closed-gone"],
     ["409 not quotable", new ApiError(409, "not_quotable"), "quote-closed-gone"],
     ["409 quote exists", new ApiError(409, "quote_exists"), "quote-closed-alreadyQuoted"],
@@ -1235,7 +1243,7 @@ describe("QuoteFormScreen: denied while the quote is out", () => {
     expect(navigation.attemptLeave()).toBe(false);
 
     await act(async () => post.fail(new ApiError(503, "unavailable")));
-    expect(await screen.findByTestId("quote-closed-gone")).toBeTruthy();
+    expect(await screen.findByTestId("quote-closed-unconfirmed")).toBeTruthy();
     expect(leftOver(client)).toEqual(NOTHING_LEFT);
     expect(apiGet).toHaveBeenCalledTimes(reads);
   });
@@ -1257,7 +1265,7 @@ describe("QuoteFormScreen: denied while the quote is out", () => {
     });
     await act(async () => post.fail(new NetworkError(false)));
 
-    expect(await screen.findByTestId("quote-closed-gone")).toBeTruthy();
+    expect(await screen.findByTestId("quote-closed-unconfirmed")).toBeTruthy();
     expect(screen.queryByTestId("quote-form")).toBeNull();
     expect(screen.queryByTestId("quote-review-step")).toBeNull();
     expect(screen.queryByTestId("quote-price")).toBeNull();

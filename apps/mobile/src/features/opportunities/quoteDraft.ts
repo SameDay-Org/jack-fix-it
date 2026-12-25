@@ -2,7 +2,11 @@ import type { ApiSchema } from "@jack/shared";
 
 import { MAX_AMOUNT_CENTS, parsePriceCents } from "./money";
 
-export type QuoteCreate = ApiSchema<"QuoteCreate">;
+/**
+ * The quote as this app sends it: always with the fee the pro was shown (#884), so the API refuses
+ * it when their fee is another one by then. The contract leaves it out for apps built before.
+ */
+export type QuoteCreate = ApiSchema<"QuoteCreate"> & { fee_rate_bps: number };
 
 /**
  * The platform's caps on one quote as the opportunity states them (#258): the highest price in
@@ -160,9 +164,10 @@ export const isDirty = (draft: QuoteDraft, initial: QuoteDraft): boolean =>
 
 /**
  * The request body for a draft that passed `draftProblems`. The notes go trimmed, as the server
- * stores them, and a blank "How I'll do the job" is left out.
+ * stores them, and a blank "How I'll do the job" is left out. `feeRateBps` is the fee on screen
+ * with it, as the API gave it: nothing worked out on the phone goes out.
  */
-export function quoteBody(draft: QuoteDraft): QuoteCreate {
+export function quoteBody(draft: QuoteDraft, feeRateBps: number): QuoteCreate {
   const amountCents = parsePriceCents(draft.price);
   if (amountCents === null) throw new RangeError("the draft's price is not valid");
   const approach = draft.approach.trim();
@@ -172,5 +177,6 @@ export function quoteBody(draft: QuoteDraft): QuoteCreate {
     ...(approach === "" ? {} : { approach }),
     duration_minutes: draft.durationMinutes,
     proposed_start_at: new Date(draft.startAt).toISOString(),
+    fee_rate_bps: feeRateBps,
   };
 }
