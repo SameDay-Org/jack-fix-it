@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState, type AppStateStatus } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { router } from "expo-router";
 
 import i18n from "@/i18n";
-import { customerJobQueryKey } from "@/features/jobs/api";
+import { customerJobQueryKey, customerJobQueryOptions } from "@/features/jobs/api";
 import type { CustomerJob } from "@/features/jobs/phase";
 
 import {
@@ -24,7 +24,7 @@ import {
 import { attachQueryClient, sessionGeneration, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
 import { customerJob, said } from "../../jobs/__tests__/helpers";
-import type { CancelPreview, Cancellation } from "../api";
+import { cancelJob, type CancelPreview, type Cancellation } from "../api";
 import { CancelJobScreen } from "../CancelJobScreen";
 
 jest.mock(
@@ -103,6 +103,9 @@ let client: QueryClient;
 let job: CustomerJob;
 /** The job's next reads fail (500). */
 let jobFails = false;
+/** The job's reads the test answers itself, oldest first, while `holdJob` is on. */
+let holdJob = false;
+let heldReads: Answer[];
 /**
  * What the preview answers: the API's numbers, a refusal / failure as [status, code], or an error
  * the request throws (no connection).
@@ -160,6 +163,8 @@ beforeEach(async () => {
   posts = [];
   job = SCHEDULED;
   jobFails = false;
+  holdJob = false;
+  heldReads = [];
   preview = FREE;
   fetchMock = installFetchMock();
   fetchMock.mockImplementation(async (...call) => {
@@ -174,6 +179,11 @@ beforeEach(async () => {
       return Array.isArray(preview)
         ? errorResponse(preview[0], preview[1])
         : jsonResponse(200, preview);
+    }
+    if (path === JOB_PATH && holdJob) {
+      const read = deferred<Response>();
+      heldReads.push(read);
+      return read.promise;
     }
     if (path === JOB_PATH) {
       return jobFails ? errorResponse(500, "internal_error") : jsonResponse(200, job);
@@ -197,7 +207,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => {
-    posts.forEach((post) => post.resolve(errorResponse(500, "internal_error")));
+    [...posts, ...heldReads].forEach((held) => held.resolve(errorResponse(500, "internal_error")));
     await settle();
   });
   await i18n.changeLanguage("en");
@@ -679,5 +689,184 @@ describe("CancelJobScreen", () => {
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
       /^Cancelar ahora cuesta .*12,34.* \(15\s?%.* del precio del trabajo\)\. Te enviaremos de vuelta .*99,99.*\.$/,
     );
+  });
+});
+
+/**
+ * The API commits a cancel before it answers it, so a read of the job can land first, and either
+ * of the two can be the one that knows how the refund ended (#903).
+ */
+describe("the cancel's answer and a read of the job, whichever lands first", () => {
+  type RefundStatus = "pending" | "succeeded" | "failed";
+  const LINES: Record<RefundStatus, string> = {
+    pending: "$180.50 still has to go back to your payment method. We're working on it.",
+    succeeded: "We sent $180.50 back to your payment method.",
+    failed: "We couldn't send $180.50 back automatically. Talk to John about it.",
+  };
+  const AT = "2026-12-25T15:00:00Z";
+  const MONEY = { fee_cents: 0, refund_cents: 18_050, cancelled_at: AT };
+  const cancelledJob = (refund_status: RefundStatus): CustomerJob => ({
+    ...SCHEDULED,
+    status: "cancelled",
+    cancellation: {
+      ...MONEY,
+      cancelled_by: "customer",
+      reason_code: "pro_late",
+      customer_total_cents: 18_050,
+      refund_status,
+    },
+  });
+  const jobKey = () => customerJobQueryKey(REQUEST_ID, sessionGeneration());
+
+  const listeners = new Set<(state: AppStateStatus) => void>();
+  const appState = Object.getOwnPropertyDescriptor(AppState, "currentState");
+  const setAppState = (value: AppStateStatus) =>
+    Object.defineProperty(AppState, "currentState", { value, configurable: true, writable: true });
+  let subscribe: jest.SpyInstance;
+
+  beforeEach(() => {
+    listeners.clear();
+    setAppState("active");
+    subscribe = jest.spyOn(AppState, "addEventListener").mockImplementation((_, listener) => {
+      const heard = listener as (state: AppStateStatus) => void;
+      listeners.add(heard);
+      return { remove: () => listeners.delete(heard) } as never;
+    });
+  });
+  afterEach(() => {
+    subscribe.mockRestore();
+    if (appState) Object.defineProperty(AppState, "currentState", appState);
+  });
+
+  /** The customer leaves the app and comes back: the job is read again. */
+  async function leaveAndReturn() {
+    const before = jobReads();
+    for (const state of ["background", "active"] as const) {
+      await act(async () => {
+        setAppState(state);
+        listeners.forEach((listener) => listener(state));
+        await settle();
+      });
+    }
+    await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
+  }
+  const readsDone = () =>
+    waitFor(() => expect(client.getQueryState(jobKey())?.fetchStatus).toBe("idle"));
+  /** The cancel's own answer, then the read of the job it asks for. */
+  async function answerCancel(refund_status: RefundStatus) {
+    const before = jobReads();
+    await answer(0, jsonResponse(200, cancellation({ ...MONEY, refund_status })));
+    await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
+  }
+  /** The refund lines on screen after one more draw, and what the job screen under it will say. */
+  async function expectOutcome(
+    rendered: Awaited<ReturnType<typeof renderScreen>>,
+    outcome: RefundStatus,
+  ) {
+    expect(await screen.findByText("Your job was cancelled")).toBeTruthy();
+    await rendered.rerender(<CancelJobScreen />);
+    expect(Object.values(LINES).filter((line) => screen.queryByText(line))).toEqual([
+      LINES[outcome],
+    ]);
+    expect(client.getQueryData<CustomerJob>(jobKey())?.cancellation?.refund_status).toBe(outcome);
+    expect(postCalls()).toHaveLength(1);
+  }
+
+  it.each<{ read: RefundStatus; sent: RefundStatus; says: RefundStatus }>([
+    { read: "pending", sent: "succeeded", says: "succeeded" },
+    { read: "pending", sent: "failed", says: "failed" },
+    { read: "succeeded", sent: "pending", says: "succeeded" },
+    { read: "failed", sent: "pending", says: "failed" },
+    { read: "pending", sent: "pending", says: "pending" },
+  ])(
+    "a read says $read, then the cancel answers $sent and the next read fails: it says $says",
+    async ({ read, sent, says }) => {
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = cancelledJob(read);
+      await leaveAndReturn();
+      expect(await screen.findByText(LINES[read])).toBeTruthy();
+
+      jobFails = true;
+      await answerCancel(sent);
+      await readsDone();
+      expect(client.getQueryState(jobKey())?.status).toBe("error");
+      await expectOutcome(rendered, says);
+    },
+  );
+
+  it.each<{ sent: RefundStatus; later: RefundStatus }>([
+    { sent: "succeeded", later: "failed" },
+    { sent: "failed", later: "succeeded" },
+    { sent: "pending", later: "succeeded" },
+    { sent: "succeeded", later: "pending" },
+  ])(
+    "the cancel answers $sent over a pending read, and a read after it says $later: that one wins",
+    async ({ sent, later }) => {
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = cancelledJob("pending");
+      await leaveAndReturn();
+      job = cancelledJob(later);
+      await answerCancel(sent);
+      await readsDone();
+      await expectOutcome(rendered, later);
+    },
+  );
+
+  it.each<RefundStatus>(["succeeded", "failed"])(
+    "a read sent before the cancel answered %s and landing after it is dropped",
+    async (sent) => {
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = cancelledJob("pending");
+      await leaveAndReturn();
+      holdJob = true;
+      await leaveAndReturn();
+      expect(heldReads).toHaveLength(1);
+
+      holdJob = false;
+      jobFails = true;
+      await answerCancel(sent);
+      await act(async () => {
+        heldReads[0]!.resolve(jsonResponse(200, cancelledJob("pending")));
+        await settle();
+      });
+      await readsDone();
+      await expectOutcome(rendered, sent);
+    },
+  );
+
+  it("drops that read too when no screen shows the job any more (the tabs' banner asked for it)", async () => {
+    const generation = sessionGeneration();
+    client.setQueryData(jobKey(), cancelledJob("pending"));
+    holdJob = true;
+    const read = client
+      .fetchQuery({ ...customerJobQueryOptions(REQUEST_ID, generation), staleTime: 0 })
+      .catch(() => undefined);
+    await waitFor(() => expect(heldReads).toHaveLength(1));
+
+    const sent = cancelJob(
+      client,
+      {
+        jobId: SCHEDULED.id,
+        requestId: REQUEST_ID,
+        body: { reason_code: "pro_late", note: null, expected_fee_cents: 0 },
+        idempotencyKey: "00000000-0000-4000-8000-000000000925",
+      },
+      generation,
+    );
+    await answer(0, jsonResponse(200, cancellation({ ...MONEY, refund_status: "succeeded" })));
+    await sent;
+    heldReads[0]!.resolve(jsonResponse(200, cancelledJob("pending")));
+    await read;
+    await settle();
+    expect(client.getQueryData(jobKey())).toEqual(cancelledJob("succeeded"));
   });
 });

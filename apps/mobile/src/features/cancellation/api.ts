@@ -12,7 +12,8 @@ import {
   useSessionGeneration,
 } from "@/api";
 import { invalidateMyRequests } from "@/features/history/useMyRequests";
-import { refreshCustomerJob } from "@/features/jobs/api";
+import { customerJobQueryKey, refreshCustomerJob } from "@/features/jobs/api";
+import type { CustomerJob } from "@/features/jobs/phase";
 import { refreshJob } from "@/features/pro-jobs/api";
 import { myRequestQueryKey, myRequestQueryOptions } from "@/features/quotes/useMyRequest";
 import { quotesQueryKey } from "@/features/quotes/useRequestQuotes";
@@ -244,12 +245,37 @@ export const isRateLimited = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 429;
 
 /**
+ * What the cancel's answer knows of the refund, kept on the job every screen shows. The API commits
+ * the cancel before it answers, so a read of the job on its way meanwhile (the app came back to the
+ * front) can land first with the refund pending, while the answer has it sent or failed: that read
+ * is the older of the two. One still in flight is cancelled first, as a confirmation does
+ * (`confirmJob`), so every read that lands from here on started after the answer and wins. A read
+ * that already knows how the refund ended stays. A sign-out took the session's job with it.
+ */
+async function keepRefundOutcome(
+  client: QueryClient,
+  requestId: string,
+  generation: number,
+  outcome: Cancellation["refund_status"],
+): Promise<void> {
+  const queryKey = customerJobQueryKey(requestId, generation);
+  await client.cancelQueries({ queryKey, exact: true });
+  const job = client.getQueryData<CustomerJob>(queryKey);
+  if (job?.cancellation?.refund_status !== "pending") return;
+  client.setQueryData<CustomerJob>(queryKey, {
+    ...job,
+    cancellation: { ...job.cancellation, refund_status: outcome },
+  });
+}
+
+/**
  * Cancels the job: one Idempotency-Key per screen, sent again with every retry, so a double tap or
  * a retry after a lost answer cancels once (the API answers with the cancellation as it is). The
  * preview's fee goes along as `expected_fee_cents`: if the cost changed since (the pro set off),
  * nothing happens and the API says so. Never an amount the phone made. A plain call, not a
- * mutation: a mutation keeps its variables, the note here, in the app-wide MutationCache. The job,
- * its preview and the lists that show it are read again. Pinned to the session it was asked in.
+ * mutation: a mutation keeps its variables, the note here, in the app-wide MutationCache. The job
+ * takes the refund's outcome (`keepRefundOutcome`), then it, its preview and the lists that show it
+ * are read again. Pinned to the session it was asked in.
  */
 export async function cancelJob(
   client: QueryClient,
@@ -262,6 +288,7 @@ export async function cancelJob(
     idempotencyKey: cancel.idempotencyKey,
     params: { job_id: cancel.jobId },
   });
+  await keepRefundOutcome(client, cancel.requestId, generation, answer.refund_status);
   if (!isCurrentGeneration(generation)) return answer;
   void client.invalidateQueries({ queryKey: cancelPreviewKey(cancel.jobId, generation) });
   refreshCustomerJob(client, cancel.requestId, generation);
