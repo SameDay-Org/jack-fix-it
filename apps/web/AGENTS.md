@@ -119,6 +119,10 @@ apply.
     (`rail.ts`, `keys.ts`, `nav.ts`, `section.ts`), and `layout.test.ts` checks the layout's
     imports. A preference is a cookie the layout reads (`jfi_rail`, `jfi_keys`). Overlays
     stack: one that closes on Escape or on a click outside stands down under a `dialog[open]`.
+  - A moment is a `<LocalTime>`: the reader's own time. The browser leaves its zone in the
+    `jfi_zone` cookie on each load (`ReaderZone`), and from the next one on the server's HTML has
+    that time too, so no row changes its height as the browser takes over. A cookie can hold any
+    text: `toZone` checks it (UTC for what is no zone), and all it ever does is format times.
   - A record's page names itself in the top bar with `<PanelCrumb>`; a page that reads its data
     again by itself renders `<PanelUpdated>` (`src/components/panel/shell-slots.tsx`). A new
     section is one entry in `nav.ts` (its group, its `g` key), its icon in the layout and one
