@@ -549,8 +549,9 @@ async def push_support_reply(
     timeout_seconds: float,
 ) -> None:
     """To the customer or the pro who wrote a support ticket, for the team's answer (#783,
-    support.replies): the reply's id, so announcing it twice pushes once. Fixed words only: never
-    the text, the topic or who on the team wrote it. Opens the ticket."""
+    support.replies), named by the reply's id. Only the request that wrote the answer calls it:
+    the worker forgets an id after PUSH_TICKET_TTL_SECONDS and would then push it again. Fixed
+    words only: never the text, the topic or who on the team wrote it. Opens the ticket."""
     await _push(
         queue,
         writer_id,

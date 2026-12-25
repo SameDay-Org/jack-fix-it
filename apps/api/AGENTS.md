@@ -843,9 +843,12 @@ the team's answers), three fields in `GET /mine` (`reply_count`, `last_reply_at`
   `tests/test_support_inbound_races.py`).
 - **The push** (`support_reply`, MESSAGES group, `/support/tickets/<id>`) goes for each new answer,
   whatever became of its email, but after that one try has ended: before it, a slow Redis would use
-  up the time the email has to start in. It goes when recording the email's outcome fails too. A
-  retry of the panel queues it again under the same message id, so it shows once. None on a resend,
-  none to a visitor. Fixed words, never the text.
+  up the time the email has to start in. It goes when recording the email's outcome fails too.
+  Only the request that wrote the answer queues it. **Never queue it on a replay** (the panel's
+  retry with the same key): the worker forgets a message id after `PUSH_TICKET_TTL_SECONDS`, so a
+  later retry would push the same answer again. A request killed between its commit and its push
+  loses that push; the answer is in the app all the same. None on a resend, none to a visitor.
+  Fixed words, never the text.
 
 ## Tests
 

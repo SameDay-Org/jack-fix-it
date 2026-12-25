@@ -75,9 +75,10 @@
   the email: `for_writer` gives them the text, the staff member's first name and the time, and
   nothing of the email. A new reply sends them one push (`support_reply`: fixed words, never the
   text), after the email's one try has ended, its outcome known or not, so a slow Redis never uses
-  up the time the email has to start in. It goes even when recording that outcome fails, and a
-  replay queues it again under the same message id, the reply's: it announces a reply whose first
-  request was killed before its push, and one already announced never shows twice. A resend pushes
+  up the time the email has to start in. It goes even when recording that outcome fails. Only the
+  request that wrote the reply queues it, never a replay: the worker forgets a message id after
+  PUSH_TICKET_TTL_SECONDS, and would then push the same reply again. So a request killed between
+  its commit and its push loses that push; the reply is in the app all the same. A resend pushes
   nothing. A visitor has no app.
 - A reply's `created_at` is the database's clock at its insert, under the ticket's row lock: a
   ticket's replies commit in that order, which the writer's read position relies on.
@@ -256,7 +257,7 @@ class SupportReplyService:
         if idempotency_key is not None:
             earlier = await self._replies.by_idempotency_key(staff.id, idempotency_key)
             if earlier is not None:
-                return await self._replay(staff, ticket, earlier, fingerprint, queue)
+                return await self._replay(staff, ticket, earlier, fingerprint)
         recipient = await self._recipient(ticket)
         await self._check_limits(staff, ticket)
         savepoint = await self._session.begin_nested()
@@ -285,7 +286,7 @@ class SupportReplyService:
             winner = await self._replies.by_idempotency_key(staff.id, idempotency_key)
             if winner is None:  # pragma: no cover - replies are never deleted meanwhile
                 raise
-            return await self._replay(staff, ticket, winner, fingerprint, queue)
+            return await self._replay(staff, ticket, winner, fingerprint)
         await savepoint.commit()
         if self._config.inbound_enabled:
             # The ticket's token, made by its first reply under the row's lock held since the top
@@ -505,25 +506,22 @@ class SupportReplyService:
         ticket: SupportTicket,
         earlier: SupportTicketReply,
         fingerprint: str,
-        queue: JobQueue,
     ) -> Replied:
         """The reply an earlier send with the same key wrote, when the text and the ticket are
-        the same; 409 when they are not. Nothing is written and no email goes. Logs never carry
-        the key."""
+        the same; 409 when they are not. Nothing is written or sent, neither the email nor the
+        push. Logs never carry the key."""
         if earlier.ticket_id != ticket.id or not same_body(
             earlier.idempotency_fingerprint, fingerprint
         ):
             await self._session.rollback()
             logger.info("support_reply_idempotency_key_reused", extra={"staff_id": str(staff.id)})
             raise ReplyIdempotencyKeyReusedError
-        ticket_id, reply_id, writer_id = ticket.id, earlier.id, ticket.user_id
         await self._session.commit()  # nothing changed: only the ticket's lock goes
         logger.info(
             "support_reply_replayed",
-            extra={"ticket_id": str(ticket_id), "reply_id": str(reply_id)},
+            extra={"ticket_id": str(ticket.id), "reply_id": str(earlier.id)},
         )
-        await self._tell_writer(queue, writer_id, reply_id, ticket_id)
-        return Replied(reply=await self._sent_out(ticket_id, reply_id), created=False)
+        return Replied(reply=await self._sent_out(ticket.id, earlier.id), created=False)
 
     async def _tell_writer(
         self,
@@ -532,8 +530,8 @@ class SupportReplyService:
         reply_id: uuid.UUID,
         ticket_id: uuid.UUID,
     ) -> None:
-        """The push to the app of who wrote the ticket; a visitor has none. Never raises, and
-        said twice it shows once (events.push_support_reply)."""
+        """The push to the app of who wrote the ticket; a visitor has none. Never raises. Only
+        for the request that wrote the reply (the module doc says why)."""
         if writer_id is not None:
             await push_support_reply(
                 queue,

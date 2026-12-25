@@ -5,20 +5,23 @@ MESSAGES group, opening /support/tickets/<id>)."""
 
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import text
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.integrations.email import EmailRefusedError, EmailUnavailableError
+from app.modules.devices.models import Device, DevicePlatform
 from app.modules.notifications import catalog, deep_links
 from app.modules.notifications.preferences import KIND_GROUP, PreferenceGroup
+from app.modules.notifications.push_tasks import send_push
 from app.modules.support.models import (
     ReplyEmailStatus,
     SupportTicket,
@@ -33,6 +36,8 @@ from app.observability import JsonFormatter
 from tests.conftest import make_settings
 from tests.job_world import JobWorld, Party, _user, build_world
 from tests.test_chat_push import Push, pushes
+from tests.test_push_tasks import OK, prefix, redis, sessions_of
+from tests.test_push_tasks import FakeSender as FakeExpo
 from tests.test_quote_list_api import counted_statements
 from tests.test_requests_api import RecordingQueue, queue
 from tests.test_support_replies_api import (
@@ -49,7 +54,7 @@ from tests.test_support_replies_api import (
 )
 from tests.test_support_tickets_api import FORBIDDEN, MINE, NOT_FOUND
 
-__all__ = ["queue", "sender", "settings"]  # fixtures, used by name
+__all__ = ["prefix", "queue", "redis", "sender", "settings"]  # fixtures, used by name
 
 BASE: Final = "/v1/support/tickets"
 FIRST: Final = f"We are looking into it {SENTINEL}."
@@ -602,28 +607,84 @@ async def test_the_push_goes_whatever_became_of_the_email_and_a_resend_adds_none
     assert pushes(queue) == []
 
 
-async def test_a_retried_answer_is_announced_under_the_same_id(
+@pytest.mark.parametrize("was_read", [False, True], ids=["unread", "read"])
+@pytest.mark.parametrize("later", ["remembered", "forgotten", "two-days-old"])
+async def test_a_retried_answer_never_pushes_again(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     lucia: Party,
     sender: FakeSender,
     queue: RecordingQueue,
+    settings: Settings,
+    redis: Redis,
+    prefix: str,
+    later: str,
+    was_read: bool,
 ) -> None:
-    """The first request may have been killed before its push. The id is the reply's, so the
-    queue and the worker show it once, however often it is said."""
-    ticket = await user_ticket(db_session, world.customer.id)
+    """Only the request that wrote the answer queues its push. The worker (the real task, over
+    Redis) forgets a message after PUSH_TICKET_TTL_SECONDS: one queued by a retry would reach the
+    phone again, for an answer that may be old and read. A new answer still pushes."""
+    phone = FakeExpo()
+    worker: dict[str, Any] = {
+        "settings": settings,
+        "session_factory": sessions_of(db_session),
+        "push_sender": phone,
+        "redis": redis,
+        "push_key_prefix": prefix,
+        "push_queue": queue,
+        "job_try": 1,
+    }
+
+    async def work() -> list[Push]:
+        """The worker sends what is queued, and the queue forgets it, as ARQ does."""
+        queued = pushes(queue)
+        queue.jobs.clear()
+        for push in queued:
+            await send_push(worker, *push)
+        return queued
+
+    writer = world.customer
+    ticket = await user_ticket(db_session, writer.id)
+    db_session.add(
+        Device(
+            user_id=writer.id,
+            expo_push_token=OK,
+            platform=DevicePlatform.ANDROID,
+            last_seen_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
     key = uuid.uuid4()
+
     first = await reply(db_client, lucia, ticket.id, key=key)
-    announced = pushes(queue)
-    queue.jobs.clear()
+    reply_id = first.json()["id"]
+    assert await work() == [push_of(writer, ticket, reply_id)]
+    assert len(phone.sent) == 1
+
+    if later == "two-days-old":
+        for table in (SupportTicket, SupportTicketReply):
+            await db_session.execute(
+                update(table).values(created_at=table.created_at - timedelta(days=2))
+            )
+        await db_session.commit()
+    if was_read:
+        assert not await marked(db_client, writer, ticket.id, reply_id)
+    remembered = f"{prefix}:message:support_reply:{reply_id}"
+    assert await redis.exists(remembered) == 1
+    if later != "remembered":
+        await redis.delete(remembered)
 
     again = await reply(db_client, lucia, ticket.id, key=key)
 
     assert (first.status_code, again.status_code) == (201, 200)
-    assert again.json()["id"] == first.json()["id"]
-    assert pushes(queue) == announced == [push_of(world.customer, ticket, first.json()["id"])]
-    assert len(sender.sent) == 1
+    assert again.json()["id"] == reply_id
+    assert await work() == []
+    assert (len(phone.sent), len(sender.sent)) == (1, 1)
+
+    new = await reply(db_client, lucia, ticket.id, SECOND)
+    assert await work() == [push_of(writer, ticket, new.json()["id"])]
+    assert len(phone.sent) == 2
 
 
 async def test_an_answer_whose_emails_outcome_cannot_be_written_is_announced(
