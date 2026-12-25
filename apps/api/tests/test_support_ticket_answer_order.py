@@ -15,9 +15,10 @@ from sqlalchemy import func, select
 
 from app.modules.support.models import SupportTicket
 from app.modules.support.repository import SupportTicketRepository
-from tests.conftest import Committed
+from tests.conftest import Committed, backend_pid
 from tests.job_world import Party
 from tests.test_account_deletion import World, world
+from tests.test_devices_api import wait_until_blocking
 from tests.test_support_replies_api import FakeSender, sender
 from tests.test_support_reply_lock_order import (
     WAIT,
@@ -77,29 +78,46 @@ async def test_an_answer_that_began_first_and_committed_last_is_the_newest_and_u
     assert await marked(committed.client, writer, ticket_id, late_id) is False
 
 
-async def test_marks_at_once_leave_the_newest(
-    committed: Committed, world: World, erasable: Erasable, sender: FakeSender
+async def test_a_late_mark_of_an_older_answer_never_moves_the_position_back(
+    committed: Committed,
+    world: World,
+    erasable: Erasable,
+    sender: FakeSender,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two phones of one person, or a retry that arrives late: the position never moves back."""
+    """Two phones of one person. The newest answer's mark is written and not committed when the
+    older one's asks for the row, as Postgres reports: it began before the newest was read, and
+    what it then finds decides."""
     writer = Party(world.customer.id, world.customer.headers)
     ticket_id = erasable.send_ticket.id
     answer_ids: list[Any] = []
-    for _ in range(4):
+    for _ in range(2):
         [answer] = await answers_of(
             asyncio.create_task(send_by(committed, erasable.first, ticket_id))
         )
         answer_ids.append(answer.json()["id"])
+    older, newest = answer_ids
+    move = SupportTicketRepository.move_read
+    written = asyncio.Event()
 
-    responses = await asyncio.wait_for(
-        asyncio.gather(
-            *(
-                mark(committed.client, writer, ticket_id, answer_id)
-                for answer_id in [*reversed(answer_ids), *answer_ids]
-            )
-        ),
-        WAIT * 3,
-    )
+    async def move_then_wait(self: SupportTicketRepository, *args: Any) -> None:
+        await move(self, *args)
+        if not written.is_set():
+            holder = await backend_pid(self._session)
+            written.set()
+            await wait_until_blocking(committed.sessions, holder=holder)
 
-    assert {response.status_code for response in responses} == {200}
+    monkeypatch.setattr(SupportTicketRepository, "move_read", move_then_wait)
+    first = asyncio.create_task(mark(committed.client, writer, ticket_id, newest))
+    try:
+        await asyncio.wait_for(written.wait(), WAIT)
+        late = await asyncio.wait_for(mark(committed.client, writer, ticket_id, older), WAIT * 3)
+        done = await asyncio.wait_for(first, WAIT)
+    finally:
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+
+    for response in (done, late):
+        assert (response.status_code, response.json()) == (200, {"has_unread_reply": False})
     found = await shown(committed.client, writer, ticket_id)
-    assert (found["reply_count"], found["has_unread_reply"]) == (4, False)
+    assert (found["reply_count"], found["has_unread_reply"]) == (2, False)

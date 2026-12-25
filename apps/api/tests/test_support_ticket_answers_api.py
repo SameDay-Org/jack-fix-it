@@ -602,7 +602,7 @@ async def test_the_push_goes_whatever_became_of_the_email_and_a_resend_adds_none
     assert pushes(queue) == []
 
 
-async def test_a_retried_answer_pushes_nothing_again(
+async def test_a_retried_answer_is_announced_under_the_same_id(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
@@ -610,16 +610,45 @@ async def test_a_retried_answer_pushes_nothing_again(
     sender: FakeSender,
     queue: RecordingQueue,
 ) -> None:
+    """The first request may have been killed before its push. The id is the reply's, so the
+    queue and the worker show it once, however often it is said."""
     ticket = await user_ticket(db_session, world.customer.id)
     key = uuid.uuid4()
     first = await reply(db_client, lucia, ticket.id, key=key)
+    announced = pushes(queue)
     queue.jobs.clear()
 
     again = await reply(db_client, lucia, ticket.id, key=key)
 
     assert (first.status_code, again.status_code) == (201, 200)
     assert again.json()["id"] == first.json()["id"]
-    assert pushes(queue) == []
+    assert pushes(queue) == announced == [push_of(world.customer, ticket, first.json()["id"])]
+    assert len(sender.sent) == 1
+
+
+async def test_an_answer_whose_emails_outcome_cannot_be_written_is_announced(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    lucia: Party,
+    sender: FakeSender,
+    queue: RecordingQueue,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The database fails after the email went: the staff member gets the error, and the answer,
+    committed before, is in the writer's app and announced there."""
+
+    async def fail(self: SupportReplyRepository, *_: object) -> bool:
+        raise RuntimeError("probe failure")
+
+    monkeypatch.setattr(SupportReplyRepository, "finish_attempt", fail)
+    ticket = await user_ticket(db_session, world.customer.id)
+
+    answer = await reply(db_client, lucia, ticket.id)
+
+    assert (answer.status_code, len(sender.sent)) == (500, 1)
+    [stored] = (await shown(db_client, world.customer, ticket.id))["replies"]
+    assert pushes(queue) == [push_of(world.customer, ticket, stored["id"])]
 
 
 async def test_a_visitor_and_a_refused_answer_push_nobody(

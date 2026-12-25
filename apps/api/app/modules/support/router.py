@@ -247,8 +247,9 @@ async def create_ticket(
     response: Response,
     idempotency_key: IdempotencyKey = None,
 ) -> SupportTicketCreatedOut:
-    """Opens a support ticket for the team. The message is kept as typed and read by the team
-    only. `job_id` ties the ticket to one of the caller's jobs."""
+    """Opens a support ticket for the team. The message is kept as typed and read by the team,
+    and by the caller in GET /v1/support/tickets/{ticket_id}. `job_id` ties the ticket to one of
+    the caller's jobs."""
     created = await tickets.create(user, data, idempotency_key)
     if not created.created:
         response.status_code = status.HTTP_200_OK
@@ -454,7 +455,7 @@ ReplyIdempotencyKey = Annotated[
             "model": SupportReplySentOut,
             "description": (
                 "A retry: this Idempotency-Key already wrote this reply. It is returned as it "
-                "is now; nothing is stored or sent."
+                "is now; nothing is stored and no email is sent."
             ),
         },
         **_REPLY_ERRORS,

@@ -1652,8 +1652,9 @@ export interface paths {
         put?: never;
         /**
          * Write to the team (Talk to Jack)
-         * @description Opens a support ticket for the team. The message is kept as typed and read by the team
-         *     only. `job_id` ties the ticket to one of the caller's jobs.
+         * @description Opens a support ticket for the team. The message is kept as typed and read by the team,
+         *     and by the caller in GET /v1/support/tickets/{ticket_id}. `job_id` ties the ticket to one of
+         *     the caller's jobs.
          */
         post: operations["create_ticket_v1_support_tickets_post"];
         delete?: never;
@@ -9249,7 +9250,7 @@ export interface components {
             topic: components["schemas"]["TicketTopic"];
             /**
              * Message
-             * @description The text, trimmed. Stored as typed and read by the team only: a phone or an email written here is kept, so the team can reach the writer.
+             * @description The text, trimmed. Stored as typed and read by the team, and by its writer in the app: a phone or an email written here is kept, so the team can reach the writer.
              */
             message: string;
             /**
@@ -15275,7 +15276,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A retry: this Idempotency-Key already wrote this reply. It is returned as it is now; nothing is stored or sent. */
+            /** @description A retry: this Idempotency-Key already wrote this reply. It is returned as it is now; nothing is stored and no email is sent. */
             200: {
                 headers: {
                     [name: string]: unknown;

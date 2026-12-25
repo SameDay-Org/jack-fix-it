@@ -841,10 +841,11 @@ the team's answers), three fields in `GET /mine` (`reply_count`, `last_reply_at`
   would sort before one already read and never show as unread, and `needs_reply` would take the
   wrong one for the last (`tests/test_support_ticket_answer_order.py`,
   `tests/test_support_inbound_races.py`).
-- **The push** (`support_reply`, MESSAGES group, `/support/tickets/<id>`) goes once per new answer,
-  whatever became of its email, but after that is known: before it, a slow Redis would use up the
-  time the email has to start in. None on a replay or a resend, none to a visitor. Fixed words,
-  never the text.
+- **The push** (`support_reply`, MESSAGES group, `/support/tickets/<id>`) goes for each new answer,
+  whatever became of its email, but after that one try has ended: before it, a slow Redis would use
+  up the time the email has to start in. It goes when recording the email's outcome fails too. A
+  retry of the panel queues it again under the same message id, so it shows once. None on a resend,
+  none to a visitor. Fixed words, never the text.
 
 ## Tests
 

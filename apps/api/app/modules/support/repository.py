@@ -474,7 +474,7 @@ class SupportReplyRepository:
     ) -> dict[uuid.UUID, datetime]:
         """When each ticket's newest reply was written, in one statement; a ticket with none is
         not in it (#878: whether the person wrote last). A reply whose email the provider refused
-        does not count: it reached nobody."""
+        does not count: its email is still owed, even when its writer reads it in the app."""
         if not ticket_ids:
             return {}
         statement = (

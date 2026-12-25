@@ -74,8 +74,11 @@
 - The writer reads the replies in the app too (#783), from the commit on and whatever became of
   the email: `for_writer` gives them the text, the staff member's first name and the time, and
   nothing of the email. A new reply sends them one push (`support_reply`: fixed words, never the
-  text), after the email's outcome is known, so a slow Redis never uses up the time the email has
-  to start in. A replay and a resend push nothing: the reply was announced. A visitor has no app.
+  text), after the email's one try has ended, its outcome known or not, so a slow Redis never uses
+  up the time the email has to start in. It goes even when recording that outcome fails, and a
+  replay queues it again under the same message id, the reply's: it announces a reply whose first
+  request was killed before its push, and one already announced never shows twice. A resend pushes
+  nothing. A visitor has no app.
 - A reply's `created_at` is the database's clock at its insert, under the ticket's row lock: a
   ticket's replies commit in that order, which the writer's read position relies on.
 
@@ -253,7 +256,7 @@ class SupportReplyService:
         if idempotency_key is not None:
             earlier = await self._replies.by_idempotency_key(staff.id, idempotency_key)
             if earlier is not None:
-                return await self._replay(staff, ticket, earlier, fingerprint)
+                return await self._replay(staff, ticket, earlier, fingerprint, queue)
         recipient = await self._recipient(ticket)
         await self._check_limits(staff, ticket)
         savepoint = await self._session.begin_nested()
@@ -282,7 +285,7 @@ class SupportReplyService:
             winner = await self._replies.by_idempotency_key(staff.id, idempotency_key)
             if winner is None:  # pragma: no cover - replies are never deleted meanwhile
                 raise
-            return await self._replay(staff, ticket, winner, fingerprint)
+            return await self._replay(staff, ticket, winner, fingerprint, queue)
         await savepoint.commit()
         if self._config.inbound_enabled:
             # The ticket's token, made by its first reply under the row's lock held since the top
@@ -318,23 +321,20 @@ class SupportReplyService:
         await self._session.commit()
         # Only now, with the reply committed and claimed (`sending`), does the email go.
         ticket_id = ticket.id
-        await self._send_and_record(
-            reply_id,
-            topic,
-            data.body,
-            recipient,
-            claim=Claim(attempt=1, seq=1),
-            email=email,
-            started=started,
-        )
-        if writer_id is not None:  # a visitor has no account, so no app to tell
-            await push_support_reply(
-                queue,
-                writer_id=writer_id,
-                reply_id=reply_id,
-                ticket_id=ticket_id,
-                timeout_seconds=self._config.push_enqueue_timeout_seconds,
+        try:
+            await self._send_and_record(
+                reply_id,
+                topic,
+                data.body,
+                recipient,
+                claim=Claim(attempt=1, seq=1),
+                email=email,
+                started=started,
             )
+        finally:
+            # The reply is in the writer's app since the commit, also when recording what became
+            # of its email fails.
+            await self._tell_writer(queue, writer_id, reply_id, ticket_id)
         out = await self._sent_out(ticket_id, reply_id)
         logger.info(
             "support_reply_created",
@@ -505,21 +505,43 @@ class SupportReplyService:
         ticket: SupportTicket,
         earlier: SupportTicketReply,
         fingerprint: str,
+        queue: JobQueue,
     ) -> Replied:
         """The reply an earlier send with the same key wrote, when the text and the ticket are
-        the same; 409 when they are not. Nothing is written or sent. Logs never carry the key."""
+        the same; 409 when they are not. Nothing is written and no email goes. Logs never carry
+        the key."""
         if earlier.ticket_id != ticket.id or not same_body(
             earlier.idempotency_fingerprint, fingerprint
         ):
             await self._session.rollback()
             logger.info("support_reply_idempotency_key_reused", extra={"staff_id": str(staff.id)})
             raise ReplyIdempotencyKeyReusedError
+        ticket_id, reply_id, writer_id = ticket.id, earlier.id, ticket.user_id
         await self._session.commit()  # nothing changed: only the ticket's lock goes
         logger.info(
             "support_reply_replayed",
-            extra={"ticket_id": str(ticket.id), "reply_id": str(earlier.id)},
+            extra={"ticket_id": str(ticket_id), "reply_id": str(reply_id)},
         )
-        return Replied(reply=await self._sent_out(ticket.id, earlier.id), created=False)
+        await self._tell_writer(queue, writer_id, reply_id, ticket_id)
+        return Replied(reply=await self._sent_out(ticket_id, reply_id), created=False)
+
+    async def _tell_writer(
+        self,
+        queue: JobQueue,
+        writer_id: uuid.UUID | None,
+        reply_id: uuid.UUID,
+        ticket_id: uuid.UUID,
+    ) -> None:
+        """The push to the app of who wrote the ticket; a visitor has none. Never raises, and
+        said twice it shows once (events.push_support_reply)."""
+        if writer_id is not None:
+            await push_support_reply(
+                queue,
+                writer_id=writer_id,
+                reply_id=reply_id,
+                ticket_id=ticket_id,
+                timeout_seconds=self._config.push_enqueue_timeout_seconds,
+            )
 
     async def _recipient(self, ticket: SupportTicket) -> _Recipient:
         """Who the email goes to, and in what language. NoRecipientError (the transaction rolled

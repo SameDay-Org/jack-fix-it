@@ -83,8 +83,8 @@ class SupportTicketIn(BaseModel):
 
     topic: TicketTopic = Field(description="What the ticket is about.")
     message: Message = Field(
-        description="The text, trimmed. Stored as typed and read by the team only: a phone or "
-        "an email written here is kept, so the team can reach the writer."
+        description="The text, trimmed. Stored as typed and read by the team, and by its writer "
+        "in the app: a phone or an email written here is kept, so the team can reach the writer."
     )
     job_id: uuid.UUID | None = Field(
         default=None,
