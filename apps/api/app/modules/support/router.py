@@ -459,7 +459,7 @@ ReplyIdempotencyKey = Annotated[
             "model": SupportReplySentOut,
             "description": (
                 "A retry: this Idempotency-Key already wrote this reply. It is returned as it "
-                "is now; nothing is stored and no email is sent."
+                "is now; nothing is stored or sent."
             ),
         },
         **_REPLY_ERRORS,
