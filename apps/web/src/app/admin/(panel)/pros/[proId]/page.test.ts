@@ -47,6 +47,7 @@ import {
   pro,
   PRO_ID,
 } from "../pros-test-helpers";
+import type { Permission } from "../../permissions";
 import ProPage from "./page";
 
 const PRO = `/v1/admin/pros/${PRO_ID}`;
@@ -134,6 +135,64 @@ describe("pro page", () => {
     expect(page).toContain("Insurance: no approved document");
     expect(page).not.toContain("Earlier documents");
     expect(page).not.toContain(ACCESS_TOKEN);
+  });
+
+  it.each<[Permission[], string[], string[]]>([
+    [
+      ["approve_pros"],
+      ["Approve pro", "Reject pro"],
+      ["You can't review documents. An admin can give you this permission."],
+    ],
+    [
+      ["review_documents"],
+      ["Approve", "Reject"],
+      ["You can't approve or reject pros. An admin can give you this permission."],
+    ],
+    [["approve_pros", "review_documents"], ["Approve", "Reject", "Approve pro", "Reject pro"], []],
+  ])(
+    "offers an agent with %j those decisions, and says why not the others (#726)",
+    async (permissions, offered, told) => {
+      fetchMock.mockImplementation(
+        routeFetch({
+          "/v1/auth/me": () => me("agent"),
+          "/v1/admin/me": () => Response.json({ id: PRO_ID, role: "agent", permissions }),
+          [PRO]: () => Response.json(pro()),
+        }),
+      );
+      const page = await render();
+      expect(buttons(page)).toEqual(offered);
+      expect(page.match(/You can't [^<]*/g) ?? []).toEqual(told);
+      // What there is to know of the documents and of the pro is there all the same.
+      expect(page).toContain(`/files/${DOCUMENT_ID}"`);
+      expect(page).toContain("Before this pro can be approved");
+    },
+  );
+
+  it("keeps each decision's control without its buttons: a refusal just told stays on the page (#726)", async () => {
+    fetchMock.mockImplementation(
+      routeFetch({
+        "/v1/auth/me": () => me("agent"),
+        "/v1/admin/me": () => Response.json({ id: PRO_ID, role: "agent", permissions: [] }),
+        [PRO]: () => Response.json(pro()),
+      }),
+    );
+    // An answer that renews the session brings the page with it: a control that went would take
+    // the reason along.
+    const page = await render();
+    expect(buttons(page)).toEqual([]);
+    expect(page.match(/<p role="status"/g)).toHaveLength(2);
+  });
+
+  it("does not speak of a review when no document waits for one (#726)", async () => {
+    fetchMock.mockImplementation(
+      routeFetch({
+        "/v1/auth/me": () => me("agent"),
+        "/v1/admin/me": () =>
+          Response.json({ id: PRO_ID, role: "agent", permissions: ["approve_pros"] }),
+        [PRO]: () => Response.json(pro({ documents: [document({ status: "approved" })] })),
+      }),
+    );
+    expect(await render()).not.toContain("You can't");
   });
 
   it("offers no review of a document that has a decision, and shows the earlier ones", async () => {

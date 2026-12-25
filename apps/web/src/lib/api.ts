@@ -28,6 +28,13 @@ export class ApiError extends Error {
   }
 }
 
+/** An agent who does not hold the permission a staff route asks for (#724), and no other refusal. */
+export function lacksPermission(failure: unknown): boolean {
+  return (
+    failure instanceof ApiError && failure.status === 403 && failure.code === "permission_required"
+  );
+}
+
 /** The API sends Retry-After as whole seconds; anything else (a date, junk, 0) is no wait. */
 function retryAfterSeconds(response: Response): number | null {
   const value = response.headers.get("retry-after")?.trim() ?? "";

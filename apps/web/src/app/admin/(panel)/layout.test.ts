@@ -66,7 +66,8 @@ afterEach(() => {
 type Shown = {
   role?: "agent" | "admin" | "customer";
   locale?: string;
-  dueToday?: number;
+  /** What `/v1/admin/followups/summary` answers: the number due, or its refusal. */
+  dueToday?: number | "refused";
   /** What `/v1/admin/me` says they may do; it can't be read without. */
   permissions?: Permission[];
   name?: [first: string, last: string];
@@ -90,7 +91,12 @@ async function render({
       }),
       ...(dueToday === undefined
         ? {}
-        : { "/v1/admin/followups/summary": () => Response.json({ due_today: dueToday }) }),
+        : {
+            "/v1/admin/followups/summary": () =>
+              dueToday === "refused"
+                ? Response.json({ error: { code: "permission_required" } }, { status: 403 })
+                : Response.json({ due_today: dueToday }),
+          }),
     }),
   );
   return decoded(renderToStaticMarkup(await PanelLayout({ children })));
@@ -242,6 +248,9 @@ describe("the panel shell", () => {
       expect(some).not.toContain(trace);
     }
     expect(some).toContain("Go to Support");
+    // What they may not read is not asked for either: it would be refused on every page.
+    const paths = () => fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname);
+    expect(paths()).not.toContain("/v1/admin/followups/summary");
 
     const asked = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/v1/admin/me"));
     expect(asked).toHaveLength(1);
@@ -267,8 +276,8 @@ describe("the panel shell", () => {
     },
   );
 
-  it("shows no badge when nothing is due, when the API cannot say, or for a section without a count", async () => {
-    for (const due of [0, undefined]) {
+  it("shows no badge when nothing is due, when the API cannot say or refuses (#726), or for a section without a count", async () => {
+    for (const due of [0, undefined, "refused"] as const) {
       const html = await render({ dueToday: due });
       expect(links(html)).toContain("/admin/followups");
       expect(html).not.toContain("data-count=");

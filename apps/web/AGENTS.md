@@ -131,6 +131,9 @@ apply.
   - The menu follows the reader's permissions (`myPermissions()`, `GET /v1/admin/me`, #726): a
     section names in `anyOf` (`nav.ts`) what its API route asks for, and `nav.test.ts` compares the
     two. It hides links and keys only: the API is what refuses.
+    Its 403 `permission_required` (`lacksPermission()`, `src/lib/api.ts`) is `<NoAccess>` on a page
+    and a 403 from a file's route, never the error state; `no-access.test.ts` lists every page by who
+    may open it.
   - A record's page names itself in the top bar with `<PanelCrumb>`; a page that reads its data
     again by itself renders `<PanelUpdated>` (`src/components/panel/shell-slots.tsx`). A new
     section is one entry in `nav.ts` (its group, its `g` key), its icon in the layout and one
