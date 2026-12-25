@@ -36,6 +36,7 @@ import {
   whereIs,
 } from "./agents-test-helpers";
 import type { AgentError, Person } from "./agents";
+import { type Permission, PERMISSIONS } from "../permissions";
 import { rowText } from "./text";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +50,7 @@ const SET: Person = { ...PERSON, password: "temporary" };
 type Action = Act<[agentId: string, form: FormData], true>;
 const actions = {
   setPassword: vi.fn() as Action,
+  setPermission: vi.fn() as Act<[string, Permission, boolean], Permission[]>,
   deactivate: vi.fn() as Action,
   reactivate: vi.fn() as Action,
 } satisfies AgentActions;
@@ -112,8 +114,13 @@ const password = () => find<HTMLInputElement>(host, '[name="temporary_password"]
 const reason = () => find<HTMLTextAreaElement>(host, '[name="reason"]');
 const submit = () => find<HTMLButtonElement>(host, '[type="submit"]');
 const said = () => [...host.querySelectorAll('[role="status"]')].at(-1)?.textContent;
-/** What the menu offers, or the prompt that is open in its place. */
-const offered = () => [...opened()!.querySelectorAll("button")].map((button) => button.textContent);
+/** What the menu offers beside the switches, or the prompt that is open in its place. */
+const offered = () =>
+  [...opened()!.querySelectorAll("button:not([role=switch])")].map((button) => button.textContent);
+const switches = () => [...host.querySelectorAll<HTMLButtonElement>("[role=switch]")];
+const toggle = (permission: Permission) => switches()[PERMISSIONS.indexOf(permission)]!;
+/** Each switch that is on, by its permission. */
+const on = () => PERMISSIONS.filter((one) => toggle(one).getAttribute("aria-checked") === "true");
 
 /** Opens a step from the row's button. */
 async function open(
@@ -203,10 +210,7 @@ describe("what an admin may do", () => {
     await press(manage());
     expect(manage().getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById(manage().getAttribute("aria-controls")!)).toBe(opened());
-    expect([...opened()!.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-      "setPassword.action",
-      "deactivate.action",
-    ]);
+    expect(offered()).toEqual(["setPassword.action", "deactivate.action"]);
 
     await press(manage());
     expect(opened()).toBeNull();
@@ -269,6 +273,220 @@ describe("what an admin may do", () => {
     await answer(ok(true));
     expect(opened()).toBeNull();
     expect(manage().hasAttribute("aria-disabled")).toBe(false);
+  });
+});
+
+describe("what an agent may do in the panel (#726)", () => {
+  const granted = () => find(host, '[data-part="granted"]').textContent;
+
+  it("is a number on the row, or everything for an admin, who has no switch: nobody can lock one out", async () => {
+    await read(PERSON);
+    expect(granted()).toBe("permissions.some 2 7");
+    await read({ ...PERSON, permissions: [] });
+    expect(granted()).toBe("permissions.none");
+    const ADMIN: Person = { ...PERSON, role: "admin", permissions: PERMISSIONS, manageable: false };
+    for (const admin of [ADMIN, { ...ADMIN, own: true }]) {
+      await read(admin);
+      expect(granted()).toBe("permissions.all");
+      expect(manageable()).toBe(false);
+      expect(switches()).toEqual([]);
+    }
+  });
+
+  it.each([PERSON, OFF])(
+    "has a switch for each one, whether the account is on or off",
+    async (person) => {
+      await read(person);
+      await press(manage());
+      expect(switches().map((one) => [one.firstChild!.textContent, ...described(one)])).toEqual(
+        PERMISSIONS.map((one) => [`permissions.names.${one}`, `permissions.hints.${one}`]),
+      );
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+      // The state in words too, never by color alone.
+      expect(toggle("approve_pros").textContent).toMatch(/permissions\.on$/);
+      expect(toggle("support_chat").textContent).toMatch(/permissions\.off$/);
+      const list = find(opened()!, "section");
+      expect(document.getElementById(list.getAttribute("aria-labelledby")!)?.textContent).toBe(
+        `permissions.title: ${NAME}`,
+      );
+    },
+  );
+
+  it("is asked for once, shows as asked while it is saved, and is then what the API says", async () => {
+    await read(PERSON);
+    await press(manage());
+    const answer = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    expect(on()).toEqual(["manage_requests"]);
+    expect(toggle("approve_pros").textContent).toMatch(/saving$/);
+    expect(toggle("approve_pros").getAttribute("aria-disabled")).toBe("true");
+    // Not saved yet: the row still says what is so.
+    expect(granted()).toContain("2 7");
+
+    // The row stays open for what comes of it, and no press is sent twice.
+    await press(toggle("approve_pros"));
+    for (const button of [manage(), ...opened()!.querySelectorAll("button:not([role=switch])")]) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await press(button as HTMLButtonElement);
+    }
+    await escape(toggle("approve_pros"));
+    expect(actions.setPermission.mock.calls).toEqual([[PERSON.id, "approve_pros", false]]);
+
+    // Another admin has turned one more on: the answer is all the agent has.
+    await answer(ok(["manage_requests", "resolve_disputes"]));
+    expect(on()).toEqual(["manage_requests", "resolve_disputes"]);
+    expect(toggle("approve_pros").textContent).toMatch(/permissions\.off$/);
+    expect(toggle("approve_pros").hasAttribute("aria-disabled")).toBe(false);
+    expect(alerts(host)).toEqual([]);
+    await press(manage());
+    expect(opened()).toBeNull();
+  });
+
+  it("several can be pressed one after the other: each waits for its own answer", async () => {
+    await read(PERSON);
+    await press(manage());
+    const first = held(actions.setPermission);
+    await press(toggle("support_chat"));
+    const second = held(actions.setPermission);
+    await press(toggle("manage_requests"));
+    expect(on()).toEqual(["approve_pros", "support_chat"]);
+
+    // The first answer is from before the second change: that one still shows as it was asked.
+    await first(ok(["approve_pros", "manage_requests", "support_chat"]));
+    expect(on()).toEqual(["approve_pros", "support_chat"]);
+    expect(toggle("manage_requests").textContent).toMatch(/saving$/);
+    await press(manage());
+    expect(opened()).not.toBeNull();
+
+    toggle("manage_requests").focus();
+    await second(ok(["approve_pros", "support_chat"]));
+    expect(on()).toEqual(["approve_pros", "support_chat"]);
+    expect(document.activeElement).toBe(toggle("manage_requests"));
+    await press(manage());
+    expect(opened()).toBeNull();
+  });
+
+  it.each(["forbidden", "unavailable"] as const)(
+    "goes back when it is refused (%s), and says why until the next press",
+    async (error) => {
+      await read(PERSON);
+      await press(manage());
+      actions.setPermission.mockResolvedValueOnce(refusedWith(error));
+      await press(toggle("approve_pros"));
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+      expect(alerts(host)).toEqual([`errors.${error}`]);
+      expect(toggle("approve_pros").closest("li")!.contains(find(host, '[role="alert"]'))).toBe(
+        true,
+      );
+      // A list that is read meanwhile does not take the reason away, unless another admin has
+      // made that change.
+      await read(PERSON);
+      expect(alerts(host)).toEqual([`errors.${error}`]);
+      await read({ ...PERSON, permissions: ["manage_requests"] });
+      expect(alerts(host)).toEqual([]);
+
+      actions.setPermission.mockResolvedValueOnce(refusedWith(error));
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual([`errors.${error}`]);
+      const answer = held(actions.setPermission);
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual([]);
+      await answer(ok(["manage_requests", "approve_pros"]));
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+    },
+  );
+
+  it("is in doubt with no answer, until the API says that the change was made", async () => {
+    const lost = async () => {
+      actions.setPermission.mockResolvedValueOnce(refusedWith("unconfirmed"));
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    };
+    await read(PERSON);
+    await press(manage());
+    // Another change's answer, or a list, has it: pressing again would then undo it.
+    await lost();
+    actions.setPermission.mockResolvedValueOnce(ok(["manage_requests", "support_chat"]));
+    await press(toggle("support_chat"));
+    expect(on()).toEqual(["manage_requests", "support_chat"]);
+    expect(alerts(host)).toEqual([]);
+    await read(PERSON);
+    await lost();
+    await read({ ...PERSON, permissions: ["manage_requests"] });
+    expect(on()).toEqual(["manage_requests"]);
+    expect(alerts(host)).toEqual([]);
+
+    // The list is read again when the row is closed, not under what may be open in another.
+    await lost();
+    expect(refresh).not.toHaveBeenCalled();
+    await press(manage());
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("stays in doubt when what comes after it does not have the change, a list from before it too", async () => {
+    await read(PERSON);
+    await press(manage());
+    const first = held(actions.setPermission);
+    await press(toggle("support_chat"));
+    const second = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    // The first answer brings a list, which Next draws once the second request has ended.
+    const HAS = [...PERSON.permissions, "support_chat"] as Permission[];
+    await first(ok(HAS));
+    const readBefore = now();
+    await second(refusedWith("unconfirmed"));
+    await draw(readBefore, { ...PERSON, permissions: HAS });
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    expect(on()).toContain("approve_pros");
+    actions.setPermission.mockResolvedValueOnce(ok([...HAS, "edit_pro_fee"]));
+    await press(toggle("edit_pro_fee"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+  });
+
+  it("with no answer, has the list read when nothing is open, never under a step, and later with no network", async () => {
+    const lost = async () => {
+      await press(manage());
+      actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    };
+    await read(PERSON);
+    await lost();
+    // The next step may be a password, which would go with the page.
+    await press(buttonIn(opened()!, "setPassword.action"));
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await lost();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await press(manage());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    await press(manage());
+    await press(manage());
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("someone who is no longer an agent: the row closes and says so", async () => {
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(refusedWith("not_found"));
+    await press(toggle("approve_pros"));
+    expect(opened()).toBeNull();
+    expect(alerts(host)).toEqual(["errors.not_found"]);
+  });
+
+  it("is what the last answer says, until a list that was read after it", async () => {
+    const asked = now();
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(ok(["manage_requests"]));
+    await press(toggle("approve_pros"));
+    await draw(asked, PERSON); // read before the change, drawn after it
+    expect(on()).toEqual(["manage_requests"]);
+    await read({ ...PERSON, permissions: PERMISSIONS });
+    expect(on()).toEqual(PERMISSIONS);
   });
 });
 

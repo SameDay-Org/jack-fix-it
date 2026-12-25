@@ -32,9 +32,10 @@ export type Send = <Done>(
  * was told, since a refusal is about that try alone (#887); unless it went through, and then the
  * list is read for that.
  *
- * `step` names what is open; it is empty when nothing is.
+ * `step` names what is open; it is empty when nothing is, and for a control that sends by itself
+ * inside something that is open (#726): what that one left in doubt, it tells with its `doubt()`.
  */
-export function useSend(step: string): { pending: boolean; send: Send } {
+export function useSend(step: string): { pending: boolean; send: Send; doubt: () => void } {
   const sending = useRef(false);
   /** The steps with a request that may have gone through, and no answer from the API since. */
   const unsure = useRef<readonly string[]>([]);
@@ -86,5 +87,9 @@ export function useSend(step: string): { pending: boolean; send: Send } {
     });
   };
 
-  return { pending, send };
+  const doubt = () => {
+    lost.current = true;
+  };
+
+  return { pending, send, doubt };
 }

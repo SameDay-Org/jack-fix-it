@@ -301,7 +301,8 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   on the scrim and on choosing a section, and gives the focus back to the button that opened it.
 - **Navigation** in three groups by what the section is for. **Work:** Home, Queue, Follow-ups.
   **People:** Pros, Support, Disputes and, for an admin only, Agents. **Insight:** KPIs. A record
-  belongs to its section: a request's card marks Queue.
+  belongs to its section: a request's card marks Queue. An agent sees the sections their
+  permissions open (#726); the others have no link and no key.
 - **The open section** has a lime tab on its edge, a raised row and white semibold text, and
   `aria-current="page"`.
 - **Badges** are live counts: an amber pill with the figure in ink, read to a screen reader as a
@@ -465,6 +466,16 @@ zoom in on focus.
 ```tsx
 <Button type="submit" variant="primary">{t("admin.queue.filters.apply")}</Button>
 <Link href={href} className={buttonClass()}>{t("admin.queue.filters.clear")}</Link>
+```
+
+### Switch
+
+Something that counts from the press, with no form around it: its name, its state in words and the
+track. What it means goes under it. While a change is being saved it shows what was asked for, says
+"Saving…" and is `aria-disabled`; refused, it goes back, with the reason under it.
+
+```tsx
+<Switch checked={on} label={name} state={on ? text.on : text.off} aria-describedby={hint} />
 ```
 
 ### Skeleton

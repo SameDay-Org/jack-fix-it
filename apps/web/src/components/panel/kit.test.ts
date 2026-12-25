@@ -28,6 +28,7 @@ import {
   SkeletonWords,
 } from "./skeleton";
 import { Stat, type StatTone } from "./stat";
+import { Switch } from "./switch";
 import { ListFact, ListTabs, TAB, TAB_REACH } from "./work-list";
 
 const html = renderToStaticMarkup;
@@ -516,5 +517,28 @@ describe("ListFact", () => {
     expect(markup).toBe(
       '<div class="flex max-w-full min-w-0 items-baseline gap-1.5 text-sm lg:block"><span class="shrink-0 text-xs text-panel-muted lg:sr-only">ZIPs</span>12</div>',
     );
+  });
+});
+
+describe("Switch", () => {
+  it.each([
+    [true, "On"],
+    [false, "Off"],
+  ])("is on or off (%s) in words too, never by color alone", (checked, state) => {
+    const markup = html(
+      createElement(Switch, { checked, label: "Approve pros", state, "aria-describedby": "why" }),
+    );
+    expect(markup).toMatch(
+      new RegExp(`<button type="button" role="switch" aria-checked="${checked}"`),
+    );
+    expect(markup).toContain('aria-describedby="why"');
+    expect(
+      markup
+        .replace(/<[^>]+>/g, "|")
+        .split("|")
+        .filter(Boolean),
+    ).toEqual(["Approve pros", state]);
+    // 48 px tall where the pointer may be a finger.
+    expect(classesOf(markup)).toEqual(expect.arrayContaining(["min-h-12", "lg:min-h-10"]));
   });
 });

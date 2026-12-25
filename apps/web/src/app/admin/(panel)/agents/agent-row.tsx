@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { type AgentError, type Answer, fill, type PasswordShown, type Person } from "./agents";
 import { FACT_BADGE, FACTS, LINE, MANAGE, NAMED, WHO } from "./frame";
 import { ErrorLine, takeFocus } from "./parts";
+import { PermissionSwitches, type SetPermission } from "./permission-switches";
 import { AlreadyActiveStep, DeactivateStep, PasswordStep } from "./steps";
 import type { AgentRowText } from "./text";
 import { useSend } from "./use-send";
@@ -17,6 +18,7 @@ import { useSend } from "./use-send";
 type AgentAction = (agentId: string, form: FormData) => Promise<Answer<true>>;
 export type AgentActions = {
   setPassword: AgentAction;
+  setPermission: SetPermission;
   deactivate: AgentAction;
   reactivate: AgentAction;
 };
@@ -40,7 +42,7 @@ type Open =
   "actions" | "password" | "given" | "deactivate" | "reactivate" | "reactivated" | "already";
 
 /** What an answer of the API says of an account. */
-type Facts = Partial<Pick<Person, "active" | "password">>;
+type Facts = Partial<Pick<Person, "active" | "password" | "permissions">>;
 
 /**
  * One person of the team's list (#857): who they are, their facts, and for an agent one button that
@@ -73,17 +75,20 @@ export function AgentRow({
     (known, { at, facts }) => (at > readAt ? { ...known, ...facts } : known),
     read,
   );
-  const { name, email, role, own, manageable, active, password } = person;
+  const { name, email, role, own, manageable, active, password, permissions } = person;
   const learn = (facts: Facts, at: number) => setAnswers((before) => [...before, { at, facts }]);
 
   const [open, setOpen] = useState<Open | null>(null);
   const given = open === "given" || open === "reactivated";
   /** Which of the two that set a password. */
-  const step = open === "reactivate" || open === "reactivated" ? "reactivate" : "setPassword";
+  const setting = open === "reactivate" || open === "reactivated" ? "reactivate" : "setPassword";
   // What the last step came to, once it is gone: what was asked, or why not.
   const [done, setDone] = useState("");
   const [refusal, setRefusal] = useState("");
-  const { pending, send } = useSend(open ?? "");
+  const { pending, send, doubt } = useSend(open ?? "");
+  /** The permissions being changed: like a step's, their answers need the row open. */
+  const [out, setOut] = useState(0);
+  const busy = pending || out > 0;
   const button = useRef<HTMLButtonElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
 
@@ -93,7 +98,7 @@ export function AgentRow({
     setOpen(next);
   };
   const close = () => {
-    if (!pending) show(null);
+    if (!busy) show(null);
   };
   const over = (error: AgentError, at: number) => {
     if (error === "already_active") {
@@ -111,6 +116,18 @@ export function AgentRow({
     setOpen(null);
     setDone(fill(text.deactivate.done, name));
   }
+
+  const step = (next: Open, label: string) => (
+    <Button
+      type="button"
+      aria-disabled={busy ? true : undefined}
+      onClick={() => {
+        if (!busy) show(next);
+      }}
+    >
+      {label}
+    </Button>
+  );
 
   // What closed gives the focus to why, when it was refused, or else back to the button.
   const was = useRef<Open | null>(null);
@@ -137,6 +154,13 @@ export function AgentRow({
             <span className="sr-only">{text.columns.email}: </span>
             {email}
           </p>
+          <p data-part="granted" className="text-xs text-panel-muted">
+            {role === "admin"
+              ? text.permissions.all
+              : permissions.length === 0
+                ? text.permissions.none
+                : fill(text.permissions.some, name, permissions.length)}
+          </p>
         </div>
         {/* A badge only where something is off or under way: a team that is well shows none. */}
         <div data-part="facts" className={cn(FACTS, "text-panel-ink")}>
@@ -161,7 +185,7 @@ export function AgentRow({
               type="button"
               aria-expanded={open !== null}
               aria-controls={open !== null ? id : undefined}
-              aria-disabled={pending ? true : undefined}
+              aria-disabled={busy ? true : undefined}
               onClick={() => (open === null ? show("actions") : close())}
               className={open !== null ? "border-panel-ink bg-panel-sunken" : undefined}
             >
@@ -172,24 +196,29 @@ export function AgentRow({
         ) : null}
       </div>
       {/* Whatever their role is by now, a password that is on its way is shown, until Done. */}
-      {(manageable || pending || given) && open !== null ? (
+      {(manageable || busy || given) && open !== null ? (
         <div id={id} data-part="open" className="mt-3 border-t border-panel-line pt-4">
           {open === "actions" ? (
-            <div role="group" aria-label={name} className="flex flex-wrap gap-2">
-              {active ? (
-                <>
-                  <Button type="button" onClick={() => show("password")}>
-                    {text.setPassword.action}
-                  </Button>
-                  <Button type="button" onClick={() => show("deactivate")}>
-                    {text.deactivate.action}
-                  </Button>
-                </>
-              ) : (
-                <Button type="button" onClick={() => show("reactivate")}>
-                  {text.reactivate.action}
-                </Button>
-              )}
+            <div className="flex flex-col gap-4">
+              <div role="group" aria-label={name} className="flex flex-wrap gap-2">
+                {active ? (
+                  <>
+                    {step("password", text.setPassword.action)}
+                    {step("deactivate", text.deactivate.action)}
+                  </>
+                ) : (
+                  step("reactivate", text.reactivate.action)
+                )}
+              </div>
+              <PermissionSwitches
+                person={person}
+                action={actions.setPermission}
+                onOut={(by) => setOut((before) => before + by)}
+                onSet={(now, at) => learn({ permissions: now }, at)}
+                onDoubt={doubt}
+                onOver={over}
+                text={text}
+              />
             </div>
           ) : open === "deactivate" ? (
             <DeactivateStep
@@ -216,14 +245,14 @@ export function AgentRow({
           ) : (
             <PasswordStep
               person={person}
-              to={step}
-              action={actions[step]}
+              to={setting}
+              action={actions[setting]}
               pending={pending}
               send={send}
               onGiven={(at) => {
-                const on: Facts = step === "reactivate" ? { active: true } : {};
+                const on: Facts = setting === "reactivate" ? { active: true } : {};
                 learn({ ...on, password: "temporary" }, at);
-                show(step === "reactivate" ? "reactivated" : "given");
+                show(setting === "reactivate" ? "reactivated" : "given");
               }}
               onDone={() => show(null)}
               onOver={over}

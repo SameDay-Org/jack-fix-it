@@ -5,6 +5,7 @@ import { toLocale } from "@/i18n/locale";
 import { emailInput } from "@/lib/public-form/email";
 
 import { AMOUNT, typedIn } from "../../change-password/change";
+import type { Permission } from "../permissions";
 
 /*
  * The team's page (#857) as plain values and functions: what the page, its forms and their
@@ -139,6 +140,8 @@ export type Person = {
   own: boolean;
   active: boolean;
   password: PasswordShown;
+  /** What they may do in the panel (#726): an admin, everything. */
+  permissions: readonly Permission[];
   /** Only an agent's account is changed here, and only when it is on or off: no other state. */
   manageable: boolean;
 };
@@ -155,6 +158,7 @@ export function personOf(member: TeamMember, viewer: string): Person {
     own,
     active,
     password: passwordShown(member),
+    permissions: member.permissions,
     manageable: role === "agent" && !own && (active || status === "suspended"),
   };
 }

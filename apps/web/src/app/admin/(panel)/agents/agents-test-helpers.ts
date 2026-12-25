@@ -19,6 +19,7 @@ export const PERSON: Person = {
   own: false,
   active: true,
   password: "own",
+  permissions: ["approve_pros", "manage_requests"],
   manageable: true,
 };
 export const OTHER: Person = {

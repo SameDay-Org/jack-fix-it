@@ -9,7 +9,13 @@ import { apiGet } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
-import { createAgent, deactivateAgent, reactivateAgent, setTemporaryPassword } from "./actions";
+import {
+  createAgent,
+  deactivateAgent,
+  reactivateAgent,
+  setPermission,
+  setTemporaryPassword,
+} from "./actions";
 import { type AgentActions, AgentRow } from "./agent-row";
 import { type Person, personOf } from "./agents";
 import { CreateAgent } from "./create-agent";
@@ -37,14 +43,15 @@ async function loadTeam(
 
 const ACTIONS: AgentActions = {
   setPassword: setTemporaryPassword,
+  setPermission,
   deactivate: deactivateAgent,
   reactivate: reactivateAgent,
 };
 
 /**
  * The people who sign in to the panel (#857), for admins: each account's login, role, status and
- * what its password is, and for an agent, a new temporary password and turning the account off and
- * on. An admin makes an agent's account here with a temporary password and hands it over; nothing
+ * what its password is, and for an agent, a new temporary password, a switch for each permission
+ * (#726), and turning the account off and on. An admin makes an agent's account here with a temporary password and hands it over; nothing
  * is emailed. The API checks again that every call is an admin's, and records every change.
  */
 export default async function AgentsPage() {
