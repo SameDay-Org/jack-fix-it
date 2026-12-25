@@ -62,21 +62,18 @@ const SHOWS_PAID = {
 
 /**
  * What the accepted quote's spoken summary says of its payment (#373), in step with this panel:
- * "Payment comes next" while it offers Pay, "paid" while it shows Paid, and nothing while it
- * looks the job up or confirms a payment (it says so itself), nor once the job was cancelled or
- * refunded. It reads what the panel's own look at the job found: an observer of that query that
- * never fetches, with the panel's options (the same session), so it cannot change what the
- * panel asks or when.
+ * "paid" while it shows Paid, and nothing otherwise. Pay on the card does not mean unpaid (#903):
+ * there may be no job yet for a payment Stripe already has. It reads what the panel's own look at
+ * the job found: an observer of that query that never fetches, with the panel's options (the same
+ * session), so it cannot change what the panel asks or when.
  */
 export function usePaymentLine(requestId: string, quoteId: string): PaymentLine {
   const confirming = useConfirming(quoteId);
-  const { data: job, isError } = useQuery({
+  const { data: job } = useQuery({
     ...jobQueryOptions(requestId, confirming?.generation),
     enabled: false,
   });
-  if (job) return SHOWS_PAID[job.status] ? "paid" : "none";
-  if (confirming) return "none";
-  return job === null || isError ? "next" : "none";
+  return job && SHOWS_PAID[job.status] ? "paid" : "none";
 }
 
 // Nothing for the customer to fix, so no alarm: the info tint. A failed payment is the danger one.
@@ -166,7 +163,7 @@ export function PaymentPanel({ requestId, quoteId, amountCents, pro, testID }: P
     );
   }
 
-  // The first look at the job claims nothing: a paid quote must not read "Payment comes next".
+  // The first look at the job offers nothing: a paid quote must not show Pay.
   if (phase === "loading") {
     return (
       <View className="gap-3" testID={`${testID}-loading`}>

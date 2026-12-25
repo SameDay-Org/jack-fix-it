@@ -29,8 +29,9 @@ const PUBLISHABLE_KEY = /^pk_(?:live|test)_[A-Za-z0-9]+$/;
 
 /**
  * How the sheet ended: `paid` (Stripe confirmed the PaymentIntent); `canceled` (the customer
- * closed it); `failed` with why (`failed`: Stripe could not take the payment, `timeout`: it took
- * too long, `unavailable`: the sheet could not open); `superseded` (the session or the screen
+ * closed it); `failed` with why (`failed`: any other error of the sheet, `timeout`: it took too
+ * long: neither says whether Stripe took the payment (#903), `unavailable`: the sheet could not
+ * open); `superseded` (the session or the screen
  * that asked for it ended before it opened: nothing was shown).
  */
 export type SheetResult =

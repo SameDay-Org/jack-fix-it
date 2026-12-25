@@ -26,7 +26,7 @@ import { claimSheet } from "./sheetLock";
 import { jobQueryKey } from "./useRequestJob";
 
 /**
- * Why a payment did not start or did not go through, for the card to say calmly; Pay stays.
+ * Why a payment did not start or could not be confirmed, for the card to say calmly; Pay stays.
  * From the API: `offline` (no answer), `notConfigured` (503 not_configured), `needsReview` (409
  * payment_needs_review: support resolves it), `proNotHireable` (409 pro_not_hireable), `generic`
  * (any other failure: 502, 503, 5xx). From the sheet: `sheetFailed`, `sheetTimeout`,
