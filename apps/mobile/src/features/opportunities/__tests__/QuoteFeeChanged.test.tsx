@@ -129,6 +129,21 @@ function deferredPost() {
   };
 }
 
+/** The next read of the opportunity, answered with a fee when the test chooses. */
+function deferredRead() {
+  let answer: ((value: OpportunityDetail) => void) | undefined;
+  jest.mocked(apiGet).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve as (value: OpportunityDetail) => void;
+      }),
+  );
+  return async (rate: number) => {
+    await act(async () => answer?.(detail({ take_rate_bps: rate })));
+    await settle();
+  };
+}
+
 /** The review whose send was just refused for the fee, `rate` being the pro's now. */
 async function openRefused(rate: number = NEW, options: { rate?: number; price?: string } = {}) {
   const client = await openReview(options);
@@ -153,6 +168,40 @@ const NOTICE_ES =
   `La comisión de John ahora es 25${NBSP}%` +
   `Tu cotización no se ha enviado. Con esta comisión recibirás 75,00${NBSP}US$. ` +
   "Revísala antes de enviarla.";
+const UNSURE = {
+  en: "We couldn't confirm that your quote was sent. Check it before you send it again.",
+  es: "No pudimos confirmar que tu cotización se envió. Compruébalo antes de volver a enviarla.",
+} as const;
+const UNSURE_CLOSED = {
+  en: [
+    "This request is no longer available",
+    "We couldn't confirm that your quote was sent. If it was, we'll let you know if the customer accepts.",
+    "See opportunities",
+  ],
+  es: [
+    "Esta solicitud ya no está disponible",
+    "No pudimos confirmar que tu cotización se envió. Si se envió, te avisaremos si el cliente la acepta.",
+    "Ver oportunidades",
+  ],
+} as const;
+/** Any way to say that the quote did not go out, in both languages. */
+const NOT_SENT =
+  /hasn't been sent|wasn't sent|nothing was sent|couldn't send|no se ha enviado|no se envió nada|no pudimos enviar/i;
+
+/** Everything a tree draws or only a screen reader says, in order, each once. */
+const said = (tree: unknown): string[] => [...new Set(spokenIn(tree))];
+
+function spokenIn(node: unknown): string[] {
+  if (typeof node === "string") return [node];
+  if (Array.isArray(node)) return node.flatMap(spokenIn);
+  if (!node) return [];
+  const { props, children } = node as { props: Record<string, unknown>; children: unknown };
+  const spoken = [props.accessibilityLabel, props.accessibilityHint];
+  return [
+    ...spoken.filter((text): text is string => typeof text === "string"),
+    ...spokenIn(children),
+  ];
+}
 
 let announced: jest.SpyInstance;
 
@@ -315,7 +364,7 @@ describe("a quote refused for its fee (#884)", () => {
     expect(sentBodies()[1]).toMatchObject({ fee_rate_bps: NEW });
   });
 
-  it("with no fee the app can show, says the send failed until the read brings the fee", async () => {
+  it("with no fee the app can read, says it couldn't confirm the send, then the fee the read brings", async () => {
     await openReview();
     jest.mocked(apiPost).mockRejectedValueOnce(new ApiError(409, "fee_rate_changed"));
     let answer: (value: OpportunityDetail) => void = () => undefined;
@@ -331,7 +380,7 @@ describe("a quote refused for its fee (#884)", () => {
 
     await act(async () => answer(detail({ take_rate_bps: NEW })));
     await settle();
-    expect(notice()).toHaveTextContent(NOTICE_EN);
+    expect(notice()).toHaveTextContent(`John's fee is now 25%${UNSURE.en}`);
     expect(screen.queryByTestId("quote-send-failed")).toBeNull();
   });
 
@@ -379,17 +428,100 @@ describe("an opportunity read again with another fee during the review (#884)", 
     expect(sentBodies()).toEqual([expect.objectContaining({ fee_rate_bps: 3000 })]);
   });
 
-  it("says nothing when the fee is the same, or is back to the one agreed", async () => {
+  it("says nothing when the fee is the same", async () => {
     const client = await openReview();
     await readAgain(client, OLD);
     expect(notice()).toBeNull();
-    await readAgain(client, NEW);
-    expect(notice()).toBeTruthy();
-    await readAgain(client, OLD);
-    expect(notice()).toBeNull();
+    expect(announced).not.toHaveBeenCalled();
 
     await press("quote-send");
     expect(sentBodies()[0]).toMatchObject({ fee_rate_bps: OLD });
+  });
+
+  it.each([
+    { first: "a read", back: OLD, fee: "15%", payout: "$85.00" },
+    { first: "a read", back: 2000, fee: "20%", payout: "$80.00" },
+    { first: "the refusal", back: OLD, fee: "15%", payout: "$85.00" },
+    { first: "the refusal", back: 2000, fee: "20%", payout: "$80.00" },
+  ])(
+    "$first lowers the fee to 10%, then a read says $fee: news again, with its own second",
+    async ({ first, back, fee, payout }) => {
+      const client = first === "a read" ? await openReview() : await openRefused(1000);
+      if (first === "a read") await readAgain(client, 1000);
+      const before = sentBodies().length;
+      expect(notice()).toHaveTextContent("John's fee is now 10%", { exact: false });
+      expect(summaryText()).toHaveTextContent("you'll receive $90.00", { exact: false });
+      await elapse(5000);
+      expect(announced).toHaveBeenCalledTimes(1);
+
+      await readAgain(client, back);
+      const news =
+        `John's fee is now ${fee}. Your quote hasn't been sent. ` +
+        `With this fee you'll receive ${payout}. Check it before you send it.`;
+      expect(notice()).toHaveTextContent(news.replace("%. ", "%"));
+      expect(summaryText()).toHaveTextContent(`you'll receive ${payout}`, { exact: false });
+      expect(announced.mock.calls.slice(1).map(([text]) => text)).toEqual([news]);
+      expect(screen.getByTestId("quote-send")).toBeEnabled();
+
+      await press("quote-send");
+      await elapse(FEE_READ_MS - 1);
+      await press("quote-send");
+      expect(sentBodies()).toHaveLength(before);
+      await elapse(1);
+      expect(sentBodies()).toHaveLength(before);
+      await press("quote-send");
+      expect(sentBodies().slice(before)).toEqual([expect.objectContaining({ fee_rate_bps: back })]);
+    },
+  );
+
+  it("says it when the read after the refusal lands seconds later with the fee of before", async () => {
+    await openReview();
+    const late = deferredRead();
+    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged(1000));
+    await press("quote-send");
+    expect(notice()).toHaveTextContent("John's fee is now 10%", { exact: false });
+    await elapse(3000);
+    expect(announced).toHaveBeenCalledTimes(1);
+
+    await late(OLD);
+    expect(notice()).toHaveTextContent("John's fee is now 15%", { exact: false });
+    expect(announced).toHaveBeenCalledTimes(2);
+    await elapse(100);
+    await press("quote-send");
+    expect(sentBodies()).toHaveLength(1);
+    await elapse(FEE_READ_MS - 100);
+    await press("quote-send");
+    expect(sentBodies().map((body) => body.fee_rate_bps)).toEqual([OLD, OLD]);
+  });
+
+  it("explains the refusal even when the read after it has the fee of before at once", async () => {
+    await openReview();
+    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged(1000));
+    answerReads(OLD);
+    await press("quote-send");
+
+    expect(notice()).toHaveTextContent("John's fee is now 15%", { exact: false });
+    await press("quote-send");
+    expect(sentBodies()).toHaveLength(1);
+    await elapse(FEE_READ_MS);
+    await press("quote-send");
+    expect(sentBodies()).toHaveLength(2);
+  });
+
+  it("counts a second refusal back to the first fee as news", async () => {
+    await openRefused(1000);
+    await elapse(FEE_READ_MS);
+    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged(OLD));
+    answerReads(OLD);
+    await press("quote-send");
+
+    expect(notice()).toHaveTextContent("John's fee is now 15%", { exact: false });
+    await elapse(FEE_READ_MS - 1);
+    await press("quote-send");
+    expect(sentBodies()).toHaveLength(2);
+    await elapse(1);
+    await press("quote-send");
+    expect(sentBodies().map((body) => body.fee_rate_bps)).toEqual([OLD, 1000, OLD]);
   });
 
   it("replaces an older failure, and that failure does not come back with Send", async () => {
@@ -399,7 +531,7 @@ describe("an opportunity read again with another fee during the review (#884)", 
     expect(screen.getByTestId("quote-send")).toHaveTextContent("Try again");
 
     await readAgain(client, NEW);
-    expect(notice()).toBeTruthy();
+    expect(notice()).toHaveTextContent(`John's fee is now 25%${UNSURE.en}`);
     expect(screen.queryByTestId("quote-send-failed")).toBeNull();
     expect(screen.getByTestId("quote-send")).toHaveTextContent("Send quote");
 
@@ -427,7 +559,165 @@ describe("an opportunity read again with another fee during the review (#884)", 
     expect(summaryText()).toHaveTextContent("you'll receive $85.00", { exact: false });
 
     await post.fail(new NetworkError(false));
-    expect(notice()).toHaveTextContent(NOTICE_EN);
+    expect(notice()).toHaveTextContent(`John's fee is now 25%${UNSURE.en}`);
     expect(summaryText()).toHaveTextContent("you'll receive $75.00", { exact: false });
+  });
+
+  it("a press while a read is out sends the fee on screen at once, and that read never lands", async () => {
+    const client = await openReview();
+    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged(NEW));
+    const late = deferredRead();
+    await press("quote-send");
+    await elapse(FEE_READ_MS);
+    const post = deferredPost();
+    await press("quote-send");
+    expect(sentBodies().map((body) => body.fee_rate_bps)).toEqual([OLD, NEW]);
+    // Nothing is read over the send: the read that was out is over, and no other one started.
+    expect(client.isFetching({ queryKey: opportunityQueryKey(DISPATCH_ID) })).toBe(0);
+    const reads = jest.mocked(apiGet).mock.calls.length;
+
+    await late(3000);
+    expect(cachedDetail(client)?.take_rate_bps).toBe(NEW);
+    expect(summaryText()).toHaveTextContent("you'll receive $75.00", { exact: false });
+    answerReads(NEW);
+    await post.fail(new NetworkError(true));
+    expect(jest.mocked(apiGet).mock.calls.length).toBe(reads + 1);
+    expect(cachedDetail(client)?.take_rate_bps).toBe(NEW);
+    expect(notice()).toBeNull();
+    expect(screen.getByTestId("quote-send-failed")).toHaveTextContent(UNSURE.en);
+  });
+});
+
+describe("a send with no clear answer (#884)", () => {
+  /** The review whose send got no answer; every read after it fails too, until the test says. */
+  async function openUnsure() {
+    const client = await openReview();
+    jest.mocked(apiPost).mockRejectedValueOnce(new NetworkError(true));
+    jest.mocked(apiGet).mockRejectedValue(new NetworkError(false));
+    await press("quote-send");
+    return client;
+  }
+  const spoken = () => announced.mock.calls.map(([text]) => String(text));
+  const everything = () => [...said(screen.toJSON()), ...spoken()].join("\n");
+  const gone = () => jest.mocked(apiGet).mockRejectedValue(new ApiError(404, "not_found"));
+  const inLanguage = async (language: "en" | "es", run: () => Promise<void>) => {
+    await act(() => i18n.changeLanguage(language));
+    try {
+      await run();
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
+  };
+
+  it.each(["en", "es"] as const)(
+    "says that it couldn't confirm it, reads the opportunity again, and sends nothing (%s)",
+    (language) =>
+      inLanguage(language, async () => {
+        const client = await openReview();
+        const reads = jest.mocked(apiGet).mock.calls.length;
+        jest.mocked(apiPost).mockRejectedValueOnce(new NetworkError(true));
+        await press("quote-send");
+
+        expect(screen.getByTestId("quote-send-failed")).toHaveTextContent(UNSURE[language]);
+        expect(jest.mocked(apiGet).mock.calls.length).toBe(reads + 1);
+        await elapse(60_000);
+        expect(apiPost).toHaveBeenCalledTimes(1);
+
+        // Another fee: news, but nothing that says the quote didn't go out, drawn or spoken.
+        await readAgain(client, NEW);
+        const title =
+          language === "en" ? "John's fee is now 25%" : `La comisión de John ahora es 25${NBSP}%`;
+        expect(notice()).toHaveTextContent(title + UNSURE[language]);
+        expect(spoken()).toEqual([`${title}. ${UNSURE[language]}`]);
+        expect(everything()).not.toMatch(NOT_SENT);
+        await press("quote-send");
+        expect(apiPost).toHaveBeenCalledTimes(1);
+      }),
+  );
+
+  it("ends on the quote the API already has when the pro sends it again", async () => {
+    await openUnsure();
+    expect(screen.getByTestId("quote-send-failed")).toHaveTextContent(UNSURE.en);
+    jest.mocked(apiPost).mockRejectedValueOnce(new ApiError(409, "quote_exists"));
+    await press("quote-send");
+
+    expect(said(screen.toJSON())).toEqual([
+      "You already quoted this request",
+      "There is one quote per pro on each request. We'll let you know if the customer accepts.",
+      "See opportunities",
+    ]);
+  });
+
+  it.each([
+    { language: "en", when: "while the quote is out" },
+    { language: "es", when: "while the quote is out" },
+    { language: "en", when: "after the answer was lost" },
+    { language: "es", when: "after the answer was lost" },
+  ] as const)("a 404 $when never says that nothing was sent ($language)", ({ language, when }) =>
+    inLanguage(language, async () => {
+      const client = await openReview();
+      const post = deferredPost();
+      await press("quote-send");
+      const reads = jest.mocked(apiGet).mock.calls.length;
+      gone();
+      if (when === "while the quote is out") {
+        await act(async () =>
+          client.refetchQueries({ queryKey: opportunityQueryKey(DISPATCH_ID) }),
+        );
+        await settle();
+      }
+      await post.fail(new NetworkError(true));
+
+      expect(jest.mocked(apiGet).mock.calls.length).toBeGreaterThan(reads);
+      expect(said(screen.toJSON())).toEqual(UNSURE_CLOSED[language]);
+      expect(everything()).not.toMatch(NOT_SENT);
+      expect(apiPost).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it("still knows it when the form was closed and opened again, and the API then says 404", async () => {
+    const client = await openUnsure();
+    await screen.unmount();
+    let refuse: (error: unknown) => void = () => undefined;
+    jest.mocked(apiGet).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    await act(async () => client.invalidateQueries({ queryKey: opportunityQueryKey(DISPATCH_ID) }));
+    await renderWithQuery(<QuoteFormScreen />, client);
+    await settle();
+    await act(async () => refuse(new ApiError(404, "not_found")));
+    await settle();
+
+    expect(said(screen.toJSON())).toEqual(UNSURE_CLOSED.en);
+  });
+
+  it("the API closing the request on the next send proves nothing to the pro either", async () => {
+    await openUnsure();
+    jest.mocked(apiPost).mockRejectedValueOnce(new ApiError(409, "not_quotable"));
+    await press("quote-send");
+    expect(said(screen.toJSON())).toEqual(UNSURE_CLOSED.en);
+  });
+
+  it("only a refusal for the fee proves that no quote is stored", async () => {
+    const client = await openUnsure();
+    // An open opportunity doesn't: that read can be older than the quote.
+    await readAgain(client, OLD);
+    expect(screen.getByTestId("quote-send-failed")).toHaveTextContent(UNSURE.en);
+
+    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged());
+    answerReads(NEW);
+    await press("quote-send");
+    expect(notice()).toHaveTextContent(NOTICE_EN);
+
+    // Proven, so an opportunity that closes now closed before any quote.
+    gone();
+    await act(async () => client.refetchQueries({ queryKey: opportunityQueryKey(DISPATCH_ID) }));
+    await settle();
+    expect(screen.getByTestId("quote-closed-gone")).toHaveTextContent("so nothing was sent", {
+      exact: false,
+    });
   });
 });

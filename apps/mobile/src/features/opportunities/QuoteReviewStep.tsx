@@ -20,11 +20,11 @@ export const FEE_READ_MS = 1000;
 type QuoteReviewStepProps = {
   /** What Send sends, its fee included: the amounts here are of this fee and no other. */
   body: QuoteCreate;
-  /** The fee is not the one the pro last went on with (#884): Send says yes to the new one. */
-  feeChanged: boolean;
+  /** Which change of the fee is news (#884), null for none: Send says yes to the new one. */
+  feeChange: number | null;
   sending: boolean;
-  /** The last send got no answer or a 503: the same quote can go again. */
-  failed: boolean;
+  /** An earlier send got no clear answer: the quote may be stored, and it can go again. */
+  unconfirmed: boolean;
   onSend: () => void;
   onEdit: () => void;
 };
@@ -32,14 +32,14 @@ type QuoteReviewStepProps = {
 /**
  * The quote as it will go out, with one sentence on top ("Send quote for $100.00 · you'll
  * receive $85.00"), then Send and Edit under the scrolling quote, always in view. Sending disables
- * both; a failed send keeps everything and says so, and Send becomes Try again. A fee that changed
- * says so above Send, with what the pro will receive now, and waits for them to send.
+ * both; a send with no clear answer keeps everything and says so, and Send becomes Try again. A fee
+ * that changed says so above Send, with what the pro will receive now, and waits for them to send.
  */
 export function QuoteReviewStep({
   body,
-  feeChanged,
+  feeChange,
   sending,
-  failed,
+  unconfirmed,
   onSend,
   onEdit,
 }: QuoteReviewStepProps) {
@@ -49,7 +49,7 @@ export function QuoteReviewStep({
 
   const feeJustChanged = useRef(false);
   useEffect(() => {
-    if (!feeChanged) return undefined;
+    if (feeChange === null) return undefined;
     feeJustChanged.current = true;
     const settle = () => {
       feeJustChanged.current = false;
@@ -59,7 +59,7 @@ export function QuoteReviewStep({
       clearTimeout(timer);
       settle();
     };
-  }, [feeChanged, body.fee_rate_bps]);
+  }, [feeChange]);
   const send = () => {
     if (!feeJustChanged.current) onSend();
   };
@@ -107,25 +107,34 @@ export function QuoteReviewStep({
       </ScrollView>
 
       <View className="gap-3 px-4 pb-4 pt-3">
-        {feeChanged ? (
+        {feeChange !== null ? (
           <Notice
             tone="info"
             title={t("quoteForm.review.feeChanged.title", { rate: formatRate(body.fee_rate_bps) })}
-            body={t("quoteForm.review.feeChanged.body", { payout })}
+            // With a send unconfirmed the quote may be stored, and at the fee it went with.
+            body={
+              unconfirmed
+                ? t("quoteForm.review.unconfirmed")
+                : t("quoteForm.review.feeChanged.body", { payout })
+            }
             testID="quote-fee-changed"
           />
-        ) : failed ? (
+        ) : unconfirmed && !sending ? (
           <Text
             accessibilityRole="alert"
             accessibilityLiveRegion="polite"
             className="text-callout text-danger"
             testID="quote-send-failed"
           >
-            {t("quoteForm.review.failed")}
+            {t("quoteForm.review.unconfirmed")}
           </Text>
         ) : null}
         <Button
-          label={failed && !feeChanged ? t("quoteForm.review.retry") : t("quoteForm.review.send")}
+          label={
+            unconfirmed && feeChange === null
+              ? t("quoteForm.review.retry")
+              : t("quoteForm.review.send")
+          }
           size="lg"
           onPress={send}
           loading={sending}

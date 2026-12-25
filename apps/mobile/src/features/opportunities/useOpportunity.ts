@@ -40,7 +40,8 @@ export const opportunityQueryOptions = (dispatchId: string) =>
           signal,
           params: { dispatch_id: dispatchId },
         });
-        allowOpportunity(client, dispatchId);
+        // A cancelled read never counts, however late it lands: see `useSendQuote`.
+        if (!signal.aborted) allowOpportunity(client, dispatchId);
         return detail;
       } catch (error) {
         // A cancelled read (a sign-out cleared the cache) belongs to a session that is gone: its

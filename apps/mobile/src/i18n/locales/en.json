@@ -1212,7 +1212,7 @@
       "start": "Start",
       "send": "Send quote",
       "edit": "Edit",
-      "failed": "We couldn't send your quote. Check your connection and try again.",
+      "unconfirmed": "We couldn't confirm that your quote was sent. Check it before you send it again.",
       "retry": "Try again",
       "feeChanged": {
         "title": "John's fee is now {{rate}}",
@@ -1229,6 +1229,7 @@
     "closed": {
       "goneTitle": "This request is no longer available",
       "goneBody": "It closed before your quote went out, so nothing was sent.",
+      "unconfirmedBody": "We couldn't confirm that your quote was sent. If it was, we'll let you know if the customer accepts.",
       "quotedTitle": "You already quoted this request",
       "quotedBody": "There is one quote per pro on each request. We'll let you know if the customer accepts.",
       "home": "See opportunities"

@@ -4,7 +4,11 @@ import { createElement, type ReactNode } from "react";
 
 import { ApiError, apiGet, apiPost, NetworkError, SessionExpiredError } from "@/api";
 
-import { flattenOpportunities, OPPORTUNITIES_QUERY_KEY } from "../../pro-home/useOpportunities";
+import {
+  flattenOpportunities,
+  isOpportunityDenied,
+  OPPORTUNITIES_QUERY_KEY,
+} from "../../pro-home/useOpportunities";
 import type { QuoteCreate } from "../quoteDraft";
 import { opportunityQueryKey, opportunityQueryOptions } from "../useOpportunity";
 import { sendFailureOf, useSendQuote, type SentQuote } from "../useSendQuote";
@@ -68,7 +72,7 @@ describe("useSendQuote", () => {
     expect(apiPost).toHaveBeenCalledTimes(1);
 
     await act(async () => fail(new NetworkError(false)));
-    await waitFor(() => expect(onFailed).toHaveBeenCalledWith("failed"));
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith("unconfirmed"));
     jest.mocked(apiPost).mockRejectedValueOnce(new NetworkError(true));
     await act(async () => result.current.send(BODY, { onSent: jest.fn(), onFailed }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2));
@@ -137,6 +141,48 @@ describe("useSendQuote", () => {
     expect(apiPost).toHaveBeenCalledTimes(1);
   });
 
+  it("cancels a read still out before it sends: that read's late answer opens nothing again", async () => {
+    let answerLate: (value: unknown) => void = () => undefined;
+    jest.mocked(apiGet).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerLate = resolve as (value: unknown) => void;
+        }),
+    );
+    jest.mocked(apiPost).mockResolvedValueOnce({} as SentQuote);
+    const client = seededClient();
+    const read = client.fetchQuery(opportunityQueryOptions(DISPATCH_ID)).catch(() => undefined);
+    const onSent = jest.fn();
+    const { result } = await renderSend(client);
+
+    await act(async () => result.current.send(BODY, { onSent, onFailed: jest.fn() }));
+    await waitFor(() => expect(onSent).toHaveBeenCalled());
+    await act(async () => {
+      answerLate(detail({ take_rate_bps: 2500 }));
+      await read;
+    });
+
+    // Quoted: no longer the pro's opportunity, whatever a read from before the press says.
+    expect(isOpportunityDenied(client, DISPATCH_ID)).toBe(true);
+    expect(client.getQueryData(opportunityQueryKey(DISPATCH_ID))).toBeUndefined();
+    expect(listed(client)).toEqual([summary(2).dispatch_id]);
+  });
+
+  it.each([
+    ["a lost answer", new NetworkError(true)],
+    ["a 422, whose cap may be new", new ApiError(422, "validation_error")],
+  ])("reads the opportunity again after %s", async (_, error) => {
+    jest.mocked(apiPost).mockRejectedValueOnce(error);
+    const client = seededClient();
+    const onFailed = jest.fn();
+    const { result } = await renderSend(client);
+
+    await act(async () => result.current.send(BODY, { onSent: jest.fn(), onFailed }));
+    await waitFor(() => expect(onFailed).toHaveBeenCalled());
+    expect(client.getQueryState(opportunityQueryKey(DISPATCH_ID))?.isInvalidated).toBe(true);
+    expect(client.getQueryData(opportunityQueryKey(DISPATCH_ID))).toEqual(detail());
+  });
+
   it("refused for the fee after the opportunity left the cache, does not bring it back", async () => {
     jest.mocked(apiPost).mockRejectedValueOnce(feeChanged({ fee_rate_bps: 2500 }));
     const client = newQueryClient();
@@ -156,15 +202,19 @@ describe("sendFailureOf", () => {
     ["409 quote_exists", new ApiError(409, "quote_exists"), "alreadyQuoted"],
     ["409 fee_rate_changed", feeChanged({ fee_rate_bps: 2500 }), "feeChanged"],
     ["409 fee_rate_changed to no fee at all", feeChanged({ fee_rate_bps: 0 }), "feeChanged"],
-    ["409 fee_rate_changed without the fee now", feeChanged(), "failed"],
-    ["409 fee_rate_changed with a fee under 0%", feeChanged({ fee_rate_bps: -1 }), "failed"],
-    ["409 fee_rate_changed with a fee over 100%", feeChanged({ fee_rate_bps: 10_001 }), "failed"],
+    ["409 fee_rate_changed without the fee now", feeChanged(), "unconfirmed"],
+    ["409 fee_rate_changed with a fee under 0%", feeChanged({ fee_rate_bps: -1 }), "unconfirmed"],
+    [
+      "409 fee_rate_changed with a fee over 100%",
+      feeChanged({ fee_rate_bps: 10_001 }),
+      "unconfirmed",
+    ],
     ["422 with that code", new ApiError(422, "fee_rate_changed"), "invalid"],
     ["422", new ApiError(422, "validation_error"), "invalid"],
-    ["503", new ApiError(503, "not_configured"), "failed"],
-    ["500", new ApiError(500, undefined), "failed"],
-    ["a network error", new NetworkError(false), "failed"],
-    ["a timeout", new NetworkError(true), "failed"],
+    ["503", new ApiError(503, "not_configured"), "unconfirmed"],
+    ["500", new ApiError(500, undefined), "unconfirmed"],
+    ["a network error", new NetworkError(false), "unconfirmed"],
+    ["a timeout", new NetworkError(true), "unconfirmed"],
     ["an ended session", new SessionExpiredError(), "signedOut"],
   ])("%s is %s", (_, error, failure) => {
     expect(sendFailureOf(error)).toBe(failure);
