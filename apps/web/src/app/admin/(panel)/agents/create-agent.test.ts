@@ -479,16 +479,21 @@ describe("a request that never came back may have made the agent (#887)", () => 
       await press(submit());
       expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
     }
-    // The way to know: the API says that the address has an account.
+    // The way to know: the API says that the address has an account. It may have had it before, too.
     answers(async () => refusedWith("email_taken"));
     await press(submit());
-    expect(alerts(host)).toEqual(["errors.email_taken"]);
+    expect(alerts(host)).toEqual(["errors.maybe_made"]);
+    expect(document.activeElement).toBe(field("email"));
     const sentence = { ...NEW, locale: "es" };
     expect(tries).toEqual([sentence, sentence, sentence, sentence]);
     expect(FIELDS.map((name) => field(name).value)).toEqual(Object.values(NEW));
     expect(language().value).toBe("es");
-    // And then another one can be made.
+    // And then another one can be made. With another password, the account is only one that exists.
     expect(canChange()).toEqual(everything);
+    await press(buttonIn(host, "password.generate"));
+    answers(async () => refusedWith("email_taken"));
+    await press(submit());
+    expect(alerts(host)).toEqual(["errors.email_taken"]);
     expect(caught).not.toHaveBeenCalled();
   });
 

@@ -25,6 +25,7 @@ function errors(t: TFunction, asked: "create" | "password" | "status"): Record<A
     already_active: t("admin.agents.errors.already_active", { name: NAME }),
     unavailable: t("admin.agents.errors.unavailable"),
     unconfirmed: t(`admin.agents.errors.unconfirmed.${asked}`),
+    maybe_made: t("admin.agents.errors.maybe_made"),
   };
 }
 

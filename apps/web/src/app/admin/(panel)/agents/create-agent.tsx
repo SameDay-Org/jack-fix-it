@@ -145,8 +145,10 @@ function NewAgent({
     }
     send(typed, create, ({ done, problem }) => {
       setUnsure(problem?.error === "unconfirmed");
-      if (problem !== null) setProblems([problem]);
-      else setMade({ login: done.login, password: agent.temporary_password });
+      if (problem === null) setMade({ login: done.login, password: agent.temporary_password });
+      else if (unsure && problem.error === "email_taken") {
+        setProblems([{ ...problem, error: "maybe_made" }]);
+      } else setProblems([problem]);
     });
   };
 

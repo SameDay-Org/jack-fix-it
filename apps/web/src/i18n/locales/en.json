@@ -1694,6 +1694,7 @@
         "email": "Enter an email like name@example.com.",
         "temporary_password": "Type a temporary password or generate one.",
         "email_taken": "This email already has an account.",
+        "maybe_made": "This email already has an account. If this form created it, this is its password. If you aren't sure, cancel and set a new one from the list.",
         "too_short": "Use at least {{amount}} characters.",
         "too_long": "Use up to {{amount}} characters.",
         "not_accepted": "One of these fields wasn't accepted. Check them and try again.",

@@ -74,9 +74,14 @@ export async function changePassword(userId: string, form: FormData): Promise<Re
   } catch (failure) {
     // Another change that was saved while this one was out has ended the session, and the API may
     // answer as it does to a wrong password (#887). The check leaves if so; when it can't tell,
-    // what the API said stands.
+    // neither can the form.
     if (failure instanceof ApiError && failure.status === 401) {
-      await passwordChangeAuth(userId).catch(unstable_rethrow);
+      try {
+        await passwordChangeAuth(userId);
+      } catch (unknown) {
+        unstable_rethrow(unknown);
+        return say("unconfirmed");
+      }
     }
     return refusalOf(failure);
   }

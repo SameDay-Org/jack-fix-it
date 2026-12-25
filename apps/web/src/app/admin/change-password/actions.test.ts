@@ -340,16 +340,22 @@ describe("the change of a temporary password (#857)", () => {
     expect(cookies.get(ACCESS_COOKIE)?.value).toBe(bound(TOKENS.access_token));
   });
 
-  it("a wrong password is still one when the API cannot say who is asking any more", async () => {
-    let asked = 0;
-    api(refused(401, { code: "invalid_credentials" }), () =>
-      (asked += 1) === 1 ? flagged() : refused(503, { code: "unavailable" })(),
-    );
+  it.each([
+    ["is busy", refused(503, { code: "unavailable" })],
+    ["does not answer", silent()],
+  ])(
+    "can't tell a wrong password from another change that was saved when the API then %s, and doesn't (#887)",
+    async (_what, look) => {
+      let asked = 0;
+      api(refused(401, { code: "invalid_credentials" }), () =>
+        (asked += 1) === 1 ? flagged() : look(),
+      );
 
-    expect((await submit()).state).toEqual({ error: "wrong_or_expired", amount: null });
-    expect(asked).toBe(2);
-    expect(cookies.deletes).toEqual([]);
-  });
+      expect((await submit()).state).toEqual({ error: "unconfirmed", amount: null });
+      expect(asked).toBe(2);
+      expect(cookies.deletes).toEqual([]);
+    },
+  );
 
   it("sends nothing for whoever is not to change it here", async () => {
     // Signed out: the sign-in. A password of their own, as the second of two tabs finds it once

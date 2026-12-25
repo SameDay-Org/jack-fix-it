@@ -26,27 +26,33 @@ export type Send = <Done>(
  * know, and what the page says to do: the API refuses a second creation and a second change of the
  * same kind, and a password can be set twice.
  *
- * A step that is left after one has the list read again, which may be old, and not before: what was
- * typed could go with the page. Whatever another try was told, since a refusal is about that try
- * alone (#887); unless it went through, and then the list is read for that.
+ * After one, the list may be old, and it is read again once nothing is open any more: before that,
+ * what was typed could go with the page, and the next step may be a password. Whatever another try
+ * was told, since a refusal is about that try alone (#887); unless it went through, and then the
+ * list is read for that.
+ *
+ * `step` names what is open; it is empty when nothing is.
  */
 export function useSend(step: string): { pending: boolean; send: Send } {
   const sending = useRef(false);
   /** The steps with a request that may have gone through, and no answer from the API since. */
   const unsure = useRef<readonly string[]>([]);
-  /** A request of the step that is open never came back, and none went through since. */
+  /** A request never came back, and since then none went through and the list was not read. */
   const lost = useRef(false);
   // From the press to the answer. The transition lasts longer: until the page that an answer brings
   // is drawn, and until every other row's request has ended.
   const [pending, setPending] = useState(false);
   const [, startTransition] = useTransition();
   const readAgain = useReadAgain();
+  const open = step !== "";
   useEffect(
     () => () => {
-      if (lost.current) readAgain();
+      // With no network it would not be read: that is left for the next thing that is closed.
+      if (!lost.current || !navigator.onLine) return;
       lost.current = false;
+      readAgain();
     },
-    [step, readAgain],
+    [open, readAgain],
   );
 
   const send: Send = (typed, action, answered) => {
