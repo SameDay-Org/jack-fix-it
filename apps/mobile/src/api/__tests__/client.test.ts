@@ -268,10 +268,17 @@ describe("the timeout runs until the body is read (#933)", () => {
 
   // The server's refusal is known from the headers: a 401 ends a session, a 429 stops the revokes.
   it.each([400, 401, 403, 404, 409, 422, 429, 500, 503])(
-    "a %i whose body stalls is still that ApiError, with its headers and no code, once the time is up",
+    "a %i whose body stalls is still that ApiError, with its headers and nothing of its body, once the time is up",
     async (status) => {
       fetchMock.mockImplementation(async (_url, init) =>
-        heldBody(errorResponse(status, "never_read", { "Retry-After": "30" }), init),
+        heldBody(
+          jsonResponse(
+            status,
+            { error: { code: "never_read", fee_rate_bps: 2500 } },
+            { "Retry-After": "30" },
+          ),
+          init,
+        ),
       );
 
       const request = watch(apiGet("/health"));
@@ -281,27 +288,26 @@ describe("the timeout runs until the body is read (#933)", () => {
 
       expect(request.error).toBeInstanceOf(ApiError);
       const error = request.error as ApiError;
-      expect([error.status, error.code, error.header("Retry-After")]).toEqual([
-        status,
-        undefined,
-        "30",
-      ]);
+      expect(error.status).toBe(status);
+      expect(error.header("Retry-After")).toBe("30");
+      expect(error.code).toBeUndefined();
+      expect(error.integer("fee_rate_bps")).toBeNull();
       expect(jest.getTimerCount()).toBe(0);
     },
   );
 
-  it("an error answer whose slow body ends in time keeps its code", async () => {
+  it("an error answer whose slow body ends in time keeps its code and its numbers", async () => {
     const body = deferred<void>();
-    fetchMock.mockImplementation(async (_url, init) =>
-      heldBody(errorResponse(409, "quote_expired"), init, body.promise),
-    );
+    const refusal = jsonResponse(409, { error: { code: "fee_rate_changed", fee_rate_bps: 2500 } });
+    fetchMock.mockImplementation(async (_url, init) => heldBody(refusal, init, body.promise));
 
     const request = watch(apiGet("/health"));
     await jest.advanceTimersByTimeAsync(timeoutMs - 1);
     body.resolve();
     await jest.advanceTimersByTimeAsync(0);
 
-    expect(request.error).toMatchObject({ status: 409, code: "quote_expired" });
+    expect(request.error).toMatchObject({ status: 409, code: "fee_rate_changed" });
+    expect((request.error as ApiError).integer("fee_rate_bps")).toBe(2500);
   });
 
   it.each<[string, () => Response | Promise<Response>]>([
