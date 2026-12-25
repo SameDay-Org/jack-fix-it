@@ -245,12 +245,24 @@ export const isRateLimited = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 429;
 
 /**
+ * How far a refund has come in each state, in the order the API stores them (`stripe_status_rank`):
+ * Stripe can still fail a refund that it had sent, never the other way.
+ */
+const REFUND_RANK: Record<Cancellation["refund_status"], number> = {
+  none: 0,
+  pending: 1,
+  succeeded: 2,
+  failed: 3,
+};
+
+/**
  * What the cancel's answer knows of the refund, kept on the job every screen shows. The API commits
  * the cancel before it answers, so a read of the job on its way meanwhile (the app came back to the
- * front) can land first with the refund pending, while the answer has it sent or failed: that read
- * is the older of the two. One still in flight is cancelled first, as a confirmation does
- * (`confirmJob`), so every read that lands from here on started after the answer and wins. A read
- * that already knows how the refund ended stays. A sign-out took the session's job with it.
+ * front) can land first, and either can be the older of the two: the state further on
+ * (`REFUND_RANK`) is the newer one and stays, so a refund known to have failed never shows as sent.
+ * A read still in flight is cancelled first, as a confirmation does (`confirmJob`), so every read
+ * that lands from here on started after the answer and wins, whatever it says. A sign-out took the
+ * session's job with it.
  */
 async function keepRefundOutcome(
   client: QueryClient,
@@ -261,7 +273,8 @@ async function keepRefundOutcome(
   const queryKey = customerJobQueryKey(requestId, generation);
   await client.cancelQueries({ queryKey, exact: true });
   const job = client.getQueryData<CustomerJob>(queryKey);
-  if (job?.cancellation?.refund_status !== "pending") return;
+  if (!job?.cancellation) return;
+  if (REFUND_RANK[outcome] <= REFUND_RANK[job.cancellation.refund_status]) return;
   client.setQueryData<CustomerJob>(queryKey, {
     ...job,
     cancellation: { ...job.cancellation, refund_status: outcome },

@@ -26,6 +26,7 @@ import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
 import { customerJob, said } from "../../jobs/__tests__/helpers";
 import { cancelJob, type CancelPreview, type Cancellation } from "../api";
 import { CancelJobScreen } from "../CancelJobScreen";
+import { CancellationStatus } from "../CancellationStatus";
 
 jest.mock(
   "../../../api/config",
@@ -704,6 +705,7 @@ describe("the cancel's answer and a read of the job, whichever lands first", () 
     failed: "We couldn't send $180.50 back automatically. Talk to John about it.",
   };
   const AT = "2026-12-25T15:00:00Z";
+  const NBSP = "\u00A0";
   const MONEY = { fee_cents: 0, refund_cents: 18_050, cancelled_at: AT };
   const cancelledJob = (refund_status: RefundStatus): CustomerJob => ({
     ...SCHEDULED,
@@ -778,6 +780,9 @@ describe("the cancel's answer and a read of the job, whichever lands first", () 
     { read: "succeeded", sent: "pending", says: "succeeded" },
     { read: "failed", sent: "pending", says: "failed" },
     { read: "pending", sent: "pending", says: "pending" },
+    // Both know an end: a refund that was sent can still fail, never the other way.
+    { read: "succeeded", sent: "failed", says: "failed" },
+    { read: "failed", sent: "succeeded", says: "failed" },
   ])(
     "a read says $read, then the cancel answers $sent and the next read fails: it says $says",
     async ({ read, sent, says }) => {
@@ -797,20 +802,24 @@ describe("the cancel's answer and a read of the job, whichever lands first", () 
     },
   );
 
-  it.each<{ sent: RefundStatus; later: RefundStatus }>([
-    { sent: "succeeded", later: "failed" },
-    { sent: "failed", later: "succeeded" },
-    { sent: "pending", later: "succeeded" },
-    { sent: "succeeded", later: "pending" },
+  it.each<{ read: RefundStatus; sent: RefundStatus; later: RefundStatus }>([
+    { read: "pending", sent: "succeeded", later: "failed" },
+    { read: "pending", sent: "failed", later: "succeeded" },
+    { read: "pending", sent: "pending", later: "succeeded" },
+    { read: "pending", sent: "succeeded", later: "pending" },
+    { read: "succeeded", sent: "failed", later: "failed" },
+    { read: "succeeded", sent: "failed", later: "succeeded" },
+    { read: "failed", sent: "succeeded", later: "succeeded" },
   ])(
-    "the cancel answers $sent over a pending read, and a read after it says $later: that one wins",
-    async ({ sent, later }) => {
+    "a read says $read, the cancel answers $sent, and a read after it says $later: that one wins",
+    async ({ read, sent, later }) => {
       const rendered = await renderScreen();
       await pick();
       await confirm();
       await waitFor(() => expect(posts).toHaveLength(1));
-      job = cancelledJob("pending");
+      job = cancelledJob(read);
       await leaveAndReturn();
+      expect(await screen.findByText(LINES[read])).toBeTruthy();
       job = cancelledJob(later);
       await answerCancel(sent);
       await readsDone();
@@ -840,6 +849,66 @@ describe("the cancel's answer and a read of the job, whichever lands first", () 
       });
       await readsDone();
       await expectOutcome(rendered, sent);
+    },
+  );
+
+  const FAILED_WITH_FEE = {
+    en: [
+      "Cancelling cost $12.34.",
+      "We couldn't send $99.99 back automatically. Talk to John about it.",
+    ],
+    es: [
+      `Cancelar costó 12,34${NBSP}US$.`,
+      `No pudimos enviar 99,99${NBSP}US$ de vuelta automáticamente. Habla con John al respecto.`,
+    ],
+  } as const;
+  it.each([
+    { read: "pending", language: "en" },
+    { read: "pending", language: "es" },
+    { read: "succeeded", language: "en" },
+    { read: "succeeded", language: "es" },
+  ] as const)(
+    "with a fee, a read says $read and the cancel answers failed: both screens say to talk to John ($language)",
+    async ({ read, language }) => {
+      const kept = { fee_cents: 1_234, refund_cents: 9_999, cancelled_at: AT };
+      const withFee = (refund_status: RefundStatus): CustomerJob => {
+        const free = cancelledJob(refund_status);
+        return {
+          ...free,
+          cancellation: { ...free.cancellation!, ...kept, customer_total_cents: 11_233 },
+        };
+      };
+      job = { ...SCHEDULED, status: "on_the_way" };
+      preview = FEE;
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = withFee(read);
+      await leaveAndReturn();
+      jobFails = true;
+      await answer(0, jsonResponse(200, cancellation({ ...kept, refund_status: "failed" })));
+      await screen.findByText("Your job was cancelled");
+      await readsDone();
+      expect(client.getQueryState(jobKey())?.status).toBe("error");
+
+      await act(async () => {
+        await i18n.changeLanguage(language);
+        await settle();
+      });
+      await rendered.rerender(<CancelJobScreen />);
+      const lines = () =>
+        said(screen.toJSON()).filter((text) => /\d/.test(text) || /John/.test(text));
+      expect(lines()).toEqual(FAILED_WITH_FEE[language]);
+      // Only the outcome moved: the amounts are the ones the API gave.
+      const held = client.getQueryData<CustomerJob>(jobKey());
+      expect(held).toEqual(withFee("failed"));
+
+      // The job screen's own card, over the same cached job.
+      await rendered.unmount();
+      await render(<CancellationStatus cancellation={held!.cancellation!} />, { wrapper });
+      expect(lines()).toEqual(FAILED_WITH_FEE[language]);
+      expect(postCalls()).toHaveLength(1);
     },
   );
 
