@@ -688,6 +688,17 @@ describe("QuoteCompareScreen", () => {
     expect(screen.queryAllByRole("button", { name: /Try again|Go to home/ })).toEqual([]);
   });
 
+  it("reads quotes already cached once as it opens: its first focus asks nothing more", async () => {
+    const client = newQueryClient();
+    client.setQueryData(quotesQueryKey(REQUEST_ID), list(QUOTES));
+    await renderWithQuery(<App />, client);
+    expect(screen.getByText("$250")).toBeTruthy();
+    await act(async () => undefined);
+
+    // A second ask would cancel the read under way and send it again.
+    expect(apiGet).toHaveBeenCalledTimes(1);
+  });
+
   it("refetches on pull, on focus and on app foreground", async () => {
     await renderWithQuery(<App />);
     await screen.findByText("$250");
