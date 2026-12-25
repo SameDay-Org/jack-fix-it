@@ -11,7 +11,7 @@ import { REPLY_MAX_LENGTH, type Reply, type ReplyEmailStatus } from "../tickets"
 export type ReplyFormText = {
   label: string;
   /** Where the email goes: the visitor's address, or "the account's email" (never printed). */
-  to: string;
+  to: ReactNode;
   /** A visitor's address was typed by them and checked by nobody; null for an account. */
   unverified: string | null;
   /** The word a screen reader hears after the count: "120 / 2000 characters". */
@@ -163,7 +163,7 @@ function ReplyFields({
           aria-describedby={`${id}-to ${id}-count${error ? ` ${id}-error` : ""}`}
           className={FIELD}
         />
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 text-sm text-gray-500">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm text-gray-500">
           <p id={`${id}-to`} className="min-w-0 wrap-anywhere">
             {text.to}
             {text.unverified ? ` ${text.unverified}` : null}

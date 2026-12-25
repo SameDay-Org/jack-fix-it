@@ -229,6 +229,8 @@ describe("the reply form (#776)", () => {
 
     expect(field().value).toBe("We fixed it.");
     expect(alert()).toBe("ERROR:unavailable");
+    // Drawn again, the form still says where the reply goes.
+    expect(container.querySelector('[id$="-to"]')?.textContent).toBe(TEXT.to);
     expect(field().readOnly).toBe(false);
     expect(nonce()).toBe(NEXT);
 

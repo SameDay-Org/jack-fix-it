@@ -212,8 +212,9 @@ class UserService:
         user = await self._users.get_by_id(user_id)
         return _to_account(user) if user else None
 
-    async def staff_accounts(self, limit: int = 500) -> list[UserAccount]:
-        """Every agent and admin, any status, oldest first: the admin's team list (#721)."""
+    async def staff_accounts(self, limit: int | None = 500) -> list[UserAccount]:
+        """Every agent and admin, any status, oldest first: the admin's team list (#721). No
+        limit: all of them (#724: the check of who has no permission misses nobody)."""
         return [_to_account(user) for user in await self._users.staff_accounts(limit)]
 
     async def get_current_shared(self, user_id: uuid.UUID) -> UserAccount | None:

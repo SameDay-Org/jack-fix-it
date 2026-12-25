@@ -11,7 +11,8 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.email import EmailSender, get_email_sender
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import AppUser, PanelUser
+from app.modules.auth.permissions import AppUser
+from app.modules.staff.permissions import SupportStaff
 from app.modules.support.errors import SupportUnavailableError
 from app.modules.support.models import MESSAGE_MAX_LENGTH, TicketStatus
 from app.modules.support.replies import ReplyConfig, SupportReplyService
@@ -190,7 +191,9 @@ _APP_ACCESS: dict[int | str, dict[str, Any]] = {
 }
 _STAFF_ACCESS: dict[int | str, dict[str, Any]] = {
     status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
-    status.HTTP_403_FORBIDDEN: _error("forbidden: only agents and admins."),
+    status.HTTP_403_FORBIDDEN: _error(
+        "forbidden: only agents and admins. permission_required: an agent without support_chat."
+    ),
 }
 _TICKET_NOT_FOUND = _error("ticket_not_found: no support ticket with this id.")
 _MY_TICKET_NOT_FOUND = _error(
@@ -354,7 +357,7 @@ async def mark_my_ticket_read(
     },
 )
 async def staff_list_tickets(
-    user: PanelUser,
+    user: SupportStaff,
     tickets: Tickets,
     status_filter: Annotated[
         TicketStatus | None,
@@ -363,8 +366,9 @@ async def staff_list_tickets(
     limit: Limit = None,
     cursor: Cursor = None,
 ) -> StaffSupportTicketPage:
-    """Every ticket, newest first, for the BDC and admins: the writer's first name and role,
-    the topic, the job and the status. The message is in the ticket's detail only."""
+    """Every ticket, newest first, for admins and the agents with support_chat: the writer's
+    first name and role, the topic, the job and the status. The message is in the ticket's
+    detail only."""
     return await tickets.staff_list(status=status_filter, limit=limit, cursor=cursor)
 
 
@@ -381,7 +385,7 @@ async def staff_list_tickets(
     },
 )
 async def staff_get_ticket(
-    ticket_id: uuid.UUID, user: PanelUser, tickets: Tickets
+    ticket_id: uuid.UUID, user: SupportStaff, tickets: Tickets
 ) -> StaffSupportTicketOut:
     """One ticket with its message as the writer typed it."""
     return await tickets.staff_get(user, ticket_id)
@@ -401,7 +405,7 @@ async def staff_get_ticket(
     },
 )
 async def staff_set_ticket_status(
-    ticket_id: uuid.UUID, data: SupportTicketStatusIn, user: PanelUser, tickets: Tickets
+    ticket_id: uuid.UUID, data: SupportTicketStatusIn, user: SupportStaff, tickets: Tickets
 ) -> StaffSupportTicketOut:
     """Moves the ticket to open, in_progress or closed; any status may follow any other. Each
     change is recorded in the audit log with the staff member who made it; the same status
@@ -464,7 +468,7 @@ ReplyIdempotencyKey = Annotated[
 async def staff_reply_to_ticket(
     ticket_id: uuid.UUID,
     data: SupportReplyIn,
-    user: PanelUser,
+    user: SupportStaff,
     replies: Replies,
     email: Annotated[EmailSender, Depends(get_email_sender)],
     queue: Annotated[JobQueue, Depends(get_job_queue)],
@@ -508,7 +512,7 @@ async def staff_reply_to_ticket(
 async def staff_resend_reply(
     ticket_id: uuid.UUID,
     reply_id: uuid.UUID,
-    user: PanelUser,
+    user: SupportStaff,
     replies: Replies,
     email: Annotated[EmailSender, Depends(get_email_sender)],
     data: SupportReplyResendIn | None = None,

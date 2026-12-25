@@ -56,6 +56,7 @@ from tests.job_world import (
     headers_for,
     make_job,
 )
+from tests.staff_helpers import grant, revoke_all
 from tests.test_pros_profile_api import FakeStorage
 
 BASE = "/v1/admin/requests"
@@ -876,6 +877,8 @@ async def _staff(session: AsyncSession, role: UserRole) -> Party:
     user = User(email=f"{role.value}-{uuid.uuid4().hex[:8]}@x.com", password_hash="x", role=role)
     session.add(user)
     await session.flush()
+    if role is UserRole.AGENT:
+        await grant(session, user.id)
     return Party(user.id, headers_for(user.id, role))
 
 
@@ -910,6 +913,7 @@ async def racers(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> Async
         ]
         session.add_all([customer, *agents])
         await session.flush()
+        await grant(session, *(agent.id for agent in agents))
         address = Address(
             user_id=customer.id, line1="1 Race Road", city="Orlando", state="FL", zip_code="32801"
         )
@@ -933,6 +937,7 @@ async def racers(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> Async
         async with committed.sessions() as session:
             await session.execute(delete(ServiceRequest).where(ServiceRequest.id == request.id))
             await session.execute(delete(Address).where(Address.id == address.id))
+            await revoke_all(session, *(agent.id for agent in agents))
             await session.execute(delete(User).where(User.id.in_([a.id for a in agents])))
             await session.commit()
 

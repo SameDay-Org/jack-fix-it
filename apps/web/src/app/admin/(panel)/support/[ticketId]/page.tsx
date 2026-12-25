@@ -26,6 +26,15 @@ const REQUEST_LINK =
 // drawn over the line under it. The link itself may not cut: a first "j" would lose its hook.
 const EMAIL_LINK =
   "flow-root w-fit rounded-sm font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+/**
+ * The box of a visitor's address in the middle of a sentence (#924). Like `Boxed` it draws nothing
+ * outside itself, but it is a word of its line: an inline box cuts nothing, and an `inline-block` that
+ * cuts is drawn higher than the words beside it. So the sentence is still one text, to copy and to a
+ * screen reader. Its room is the line's own above and below (4 px, the line is higher) and 2 px of the
+ * space on each side.
+ */
+const ADDRESS_IN_LINE =
+  "-mx-0.5 inline-flex max-w-full overflow-hidden px-0.5 py-1 leading-[normal]";
 
 /** The ticket, or why there is none to show. */
 async function loadTicket(
@@ -62,6 +71,10 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   const visitor = ticket !== "error" && ticket.role === "visitor";
   const email = visitor ? ticket.contact_email : null;
   const mailto = email ? contactLinks({ phone: null, email }).mailto : null;
+  // Both languages end with the address: the full stop goes in its box with it, and no word may.
+  const [before = "", after = ""] = t("admin.support.reply.toVisitor", {
+    email: "{{email}}",
+  }).split("{{email}}");
   const writer =
     ticket === "error"
       ? ""
@@ -226,9 +239,14 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 thread={ticket.replies.map(({ id, email_status }) => ({ id, email_status }))}
                 text={{
                   label: t("admin.support.reply.label"),
-                  to: email
-                    ? t("admin.support.reply.toVisitor", { email })
-                    : t("admin.support.reply.toAccount"),
+                  to: email ? (
+                    <>
+                      {before}
+                      <span className={ADDRESS_IN_LINE}>{`${email}${after}`}</span>
+                    </>
+                  ) : (
+                    t("admin.support.reply.toAccount")
+                  ),
                   unverified: email ? t("admin.support.detail.unverified") : null,
                   characters: t("admin.support.reply.characters"),
                   send: t("admin.support.reply.send"),

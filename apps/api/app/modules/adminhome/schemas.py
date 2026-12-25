@@ -102,13 +102,16 @@ class HomeCard(BaseModel):
 
 
 class HomeMe(BaseModel):
-    """The reader's own numbers. Null: that number could not be read this time."""
+    """The reader's own numbers. Null: that number could not be read this time, or it counts
+    what the reader has no access to."""
 
     claimed_open: int | None = Field(
         description="Requests the reader holds that are received, reviewing, finding a pro or "
-        "quote ready."
+        "quote ready; null to an agent without manage_requests."
     )
-    followups_due: int | None = Field(description="The followups_due card's count.")
+    followups_due: int | None = Field(
+        description="The followups_due card's count; null without that card."
+    )
     resolved_today: int | None = Field(
         description="What the reader closed since midnight in BUSINESS_TIME_ZONE: follow-ups "
         "done, disputes resolved, pros approved or rejected, tickets closed."

@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import CompoundSelect, delete, select, update
+from sqlalchemy import CompoundSelect, Select, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.staff.models import StaffInvite, StaffPermission
@@ -184,6 +184,11 @@ class StaffPermissionRepository:
         for user_id, permission in (await self._session.execute(statement)).all():
             grouped.setdefault(user_id, set()).add(permission)
         return {user_id: frozenset(found) for user_id, found in grouped.items()}
+
+    @staticmethod
+    def ids_granted(permission: Permission) -> Select[uuid.UUID]:
+        """The accounts with a row for this permission, as a statement."""
+        return select(StaffPermission.user_id).where(StaffPermission.permission == permission)
 
     async def add_missing(
         self,

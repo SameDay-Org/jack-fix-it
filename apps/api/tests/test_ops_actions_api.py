@@ -58,6 +58,7 @@ from tests.job_world import (
     record_pushes,
 )
 from tests.ratings_seed import confirmed_job, rate
+from tests.staff_helpers import grant, revoke_all
 from tests.test_dispatch import sessions_of
 from tests.test_ops_queue_api import (
     BASE,
@@ -132,6 +133,8 @@ async def staff(session: AsyncSession, role: UserRole) -> Party:
     user = User(email=f"{role.value}-{uuid.uuid4().hex[:8]}@x.com", password_hash="x", role=role)
     session.add(user)
     await session.flush()
+    if role is UserRole.AGENT:
+        await grant(session, user.id)
     return Party(user.id, headers_for(user.id, role))
 
 
@@ -1609,6 +1612,7 @@ async def test_two_agents_assigning_one_pro_at_once_make_one_offer(
         area = ServiceArea(region="Test", city="Orlando", state="FL", zip_code=zip_code)
         session.add_all([customer, *agents, pro_user, category, area])
         await session.flush()
+        await grant(session, *(agent.id for agent in agents))
         profile = ProProfile(
             user_id=pro_user.id,
             verification_status=ProVerificationStatus.APPROVED,
@@ -1655,6 +1659,7 @@ async def test_two_agents_assigning_one_pro_at_once_make_one_offer(
         assert len(pushes.jobs) == 1
     finally:
         async with committed.sessions() as session:
+            await revoke_all(session, *(agent.id for agent in agents))
             for statement in (
                 delete(RequestDispatch).where(RequestDispatch.request_id == request.id),
                 delete(ServiceRequest).where(ServiceRequest.id == request.id),
