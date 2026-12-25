@@ -103,7 +103,7 @@ describe("EarningsScreen", () => {
     // None of these is the sum of the rows on screen ($120.00, $90.50, $45.00, $25.00 apart).
     expect(screen.getByLabelText("Paid, $1,540.00. Sent to your payout account.")).toBeTruthy();
     expect(
-      screen.getByLabelText("On its way, $90.50. Confirmed jobs. Your payment is the next step."),
+      screen.getByLabelText("Not paid out yet, $90.50. Jobs and tips we haven't paid you for yet."),
     ).toBeTruthy();
     expect(
       screen.getByLabelText(
@@ -130,7 +130,7 @@ describe("EarningsScreen", () => {
     expect(rowIds()).toEqual([1, 2, 3, 4].map((n) => `earning-${jobId(n)}`));
     for (const label of [
       "House cleaning, $120.00, Paid, Paid on Nov 12",
-      "Plumbing, $90.50, On its way, Completed Nov 10",
+      "Plumbing, $90.50, Not paid out yet, Completed Nov 10",
       "House cleaning, $45.00, Awaiting confirmation, Completed Nov 10, Usually confirmed by Nov 15",
       "House cleaning, $25.00, Under review, Completed Nov 10",
     ]) {
