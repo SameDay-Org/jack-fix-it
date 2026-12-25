@@ -28,7 +28,7 @@ type EmailText = {
   noText: string;
   cut: string;
   files: (count: number) => string;
-  /** On every email: what is left out of it, and where the whole of it is, and until when. */
+  /** On every email: what is left out of it, who keeps the whole of it, and for how long. */
   note: string;
 };
 

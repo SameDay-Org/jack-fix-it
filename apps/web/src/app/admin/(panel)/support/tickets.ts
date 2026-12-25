@@ -14,7 +14,7 @@ export type InboundMessage = components["schemas"]["SupportInboundMessageOut"];
 export const REPLY_MAX_LENGTH = 2000;
 
 /**
- * How many days an email that came in is sure to be in the support mailbox. The rule is the
+ * How many days the support mailbox is sure to keep an email that came in. The rule is the
  * provider's, and no API gives it: Resend keeps email data for 30 days on its Free, Pro and Scale
  * plans (resend.com/docs/knowledge-base/account-quotas-and-limits).
  */

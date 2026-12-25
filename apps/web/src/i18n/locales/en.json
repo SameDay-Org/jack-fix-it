@@ -822,7 +822,7 @@
           "files_one": "{{count}} file came with this email. It isn't shown here.",
           "files_other": "{{count}} files came with this email. They aren't shown here.",
           "files_many": "{{count}} files came with this email. They aren't shown here.",
-          "note": "Quoted text and what follows a signature are left out. The whole email is in the support mailbox for {{days}} days."
+          "note": "Quoted text and what follows a signature are left out. The support mailbox keeps the whole email for {{days}} days."
         },
         "failed": "Not delivered",
         "retry": "Try again",

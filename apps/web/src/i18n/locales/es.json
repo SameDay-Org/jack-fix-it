@@ -822,7 +822,7 @@
           "files_one": "Este correo llegó con {{count}} archivo. No se muestra aquí.",
           "files_other": "Este correo llegó con {{count}} archivos. No se muestran aquí.",
           "files_many": "Este correo llegó con {{count}} archivos. No se muestran aquí.",
-          "note": "El texto citado y lo que va después de la firma se omiten. El correo completo está en el buzón de soporte durante {{days}} días."
+          "note": "El texto citado y lo que va después de la firma se omiten. El buzón de soporte guarda el correo completo durante {{days}} días."
         },
         "failed": "No entregado",
         "retry": "Reintentar",

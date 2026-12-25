@@ -43,9 +43,10 @@ async function loadTicket(
 /**
  * One support ticket: who wrote it and about what, the conversation (their message, then the
  * replies the team sent by email, #776, and the answers that came back by email, #878) with the
- * form that answers them, and the status control. A visitor's ticket (the public form, #643) has no account: it names the contact the
- * visitor gave, with an email link to answer at (no phone: the form asks for none), and says
- * that nobody verified that address. An id that is not a UUID never reaches the API.
+ * form that answers them, and the status control. A visitor's ticket (the public form, #643) has
+ * no account: it names the contact the visitor gave, with an email link to answer at (no phone:
+ * the form asks for none), and says that nobody verified that address. An id that is not a UUID
+ * never reaches the API.
  */
 export default async function TicketPage({ params }: { params: Promise<{ ticketId: string }> }) {
   // Cached per request: the layout already asked the API who this is.

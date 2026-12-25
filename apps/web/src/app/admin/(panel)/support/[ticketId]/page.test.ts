@@ -539,8 +539,8 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
 describe("support ticket page: the answers that came by email (#878)", () => {
   const LATER = "5e6f7a8b-1111-4222-8333-944455556666";
   const NOTE = {
-    en: "Quoted text and what follows a signature are left out. The whole email is in the support mailbox for 30 days.",
-    es: "El texto citado y lo que va después de la firma se omiten. El correo completo está en el buzón de soporte durante 30 días.",
+    en: "Quoted text and what follows a signature are left out. The support mailbox keeps the whole email for 30 days.",
+    es: "El texto citado y lo que va después de la firma se omiten. El buzón de soporte guarda el correo completo durante 30 días.",
   };
 
   it("lists them among the team's replies, by the time each reached the ticket", async () => {
