@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -35,10 +35,12 @@ vi.mock("./nav-counts", () => ({
 }));
 
 import PanelLayout from "./layout";
+import { LocalTime } from "./local-time";
 import { NavBadge } from "./nav-badge";
 import { KEYS_COOKIE } from "./keys";
 import { RAIL_COOKIE } from "./rail";
 import { decoded, signIn } from "./support/support-test-helpers";
+import { ZONE_COOKIE } from "./time-zone";
 
 const fetchMock = vi.fn<typeof fetch>();
 let cookies: FakeCookieJar;
@@ -64,6 +66,7 @@ type Shown = {
   locale?: string;
   dueToday?: number;
   name?: [first: string, last: string];
+  children?: ReactNode;
 };
 
 async function render({
@@ -71,6 +74,7 @@ async function render({
   locale = "en",
   dueToday,
   name,
+  children = "page",
 }: Shown = {}): Promise<string> {
   const who = user(role, name ? { locale, first_name: name[0], last_name: name[1] } : { locale });
   fetchMock.mockImplementation(
@@ -81,7 +85,7 @@ async function render({
         : { "/v1/admin/followups/summary": () => Response.json({ due_today: dueToday }) }),
     }),
   );
-  return decoded(renderToStaticMarkup(await PanelLayout({ children: "page" })));
+  return decoded(renderToStaticMarkup(await PanelLayout({ children })));
 }
 
 const sidebar = (html: string): string => /<aside[^>]*>(.*?)<\/aside>/.exec(html)?.[1] ?? "";
@@ -281,6 +285,16 @@ describe("the panel shell", () => {
     expect(state(await render())).toEqual({ frame: "off", switches: ["false", "false"] });
     cookies.values.set(KEYS_COOKIE, "1");
     expect(state(await render())).toEqual({ frame: "on", switches: ["true", "true"] });
+  });
+
+  it("writes a page's times in the zone that the reader's browser left, checked: UTC without one", async () => {
+    const children = createElement(LocalTime, { iso: "2026-11-07T14:30:00Z", locale: "en" });
+    const shown = async () => /<time [^>]*>([^<]*)</.exec(await render({ children }))?.[1];
+    expect(await shown()).toBe("Nov 7, 2026, 2:30 PM UTC");
+    cookies.values.set(ZONE_COOKIE, "America/New_York");
+    expect(await shown()).toBe("Nov 7, 2026, 9:30 AM EST");
+    cookies.values.set(ZONE_COOKIE, "+05:30");
+    expect(await shown()).toBe("Nov 7, 2026, 2:30 PM UTC");
   });
 
   it.each([

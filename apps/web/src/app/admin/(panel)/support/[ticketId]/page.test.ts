@@ -700,7 +700,7 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
   it("says so of one with files alone too, in the reader's own time and outside its box", async () => {
     const created_at = "2026-11-08T09:00:00Z";
-    // The server writes UTC, and the browser puts the reader's own time in a LocalTime's <time>. That
+    // On a first page the server writes UTC, and the browser puts the reader's own time there. That
     // may be longer ("GMT-3"): on a phone it has a line to itself, or the note under it would move down
     // as the browser takes over.
     const line = new RegExp(
