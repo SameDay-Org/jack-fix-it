@@ -35,7 +35,7 @@ from app.modules.requests.models import (
 from app.modules.requests.queue import RequestQueueReader
 from app.modules.support.models import SupportTicket, TicketRole, TicketStatus, TicketTopic
 from app.modules.users.models import User
-from app.modules.users.types import UserRole
+from app.modules.users.types import UserRole, UserStatus
 from app.observability import JsonFormatter
 from tests.audit_helpers import AuditRow, audit_rows
 from tests.conftest import Committed, make_settings
@@ -53,6 +53,7 @@ from tests.job_world import (
     PRO_PHONE,
     JobWorld,
     Party,
+    _user,
     build_world,
     headers_for,
     make_job,
@@ -1008,6 +1009,10 @@ async def test_logs_carry_ids_only(
 ) -> None:
     request = await make_request(db_session, world)
     staff = world.agent.headers
+    gone = {"first_name": "Quetzaline", "last_name": "Gone909", "email": "gone-909@example.com"}
+    holder = await _user(db_session, UserRole.AGENT, status=UserStatus.SUSPENDED, **gone)
+    await make_request(db_session, world, assigned_agent_id=holder.id)
+    await db_session.commit()
 
     with caplog.at_level(logging.DEBUG):
         await db_client.get(BASE, params={"q": request.public_code, "zip": "32801"}, headers=staff)
@@ -1015,6 +1020,7 @@ async def test_logs_carry_ids_only(
         await db_client.get(one(request), headers=staff)
         await db_client.post(f"{one(request)}/claim", headers=staff)
         await db_client.post(f"{one(request)}/release", headers=staff)
+        await db_client.post(f"{BASE}/release-unattended", headers=world.admin.headers)
 
     events = {record.getMessage(): record.__dict__ for record in caplog.records}
     read = events["request_card_read_by_staff"]
@@ -1024,7 +1030,15 @@ async def test_logs_carry_ids_only(
         "new",
     )
     assert events["request_assignment_changed"]["action"] == "service_request.release"
+    let_go = events["unattended_requests_released"]
+    assert (let_go["staff_id"], let_go["released"]) == (str(world.admin.id), 1)
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     logs = "\n".join(JsonFormatter().format(r) + r.getMessage() for r in caplog.records)
-    for leak in (*CONTACT_LEAKS, CUSTOMER_FIRST, DESCRIPTION, request.public_code):
+    for leak in (
+        *CONTACT_LEAKS,
+        *gone.values(),
+        CUSTOMER_FIRST,
+        DESCRIPTION,
+        request.public_code,
+    ):
         assert leak not in logs

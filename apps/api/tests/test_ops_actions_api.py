@@ -784,9 +784,9 @@ async def test_the_pickers_list_only_who_can_be_given_the_work(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
     """`permission` is the work to give (#909): the agents who hold it now and the admins, never
-    an invitee or a suspended account who holds it too. Without it the list is everybody's, as
-    before. Any staff member asks, whatever they hold, and only for the two kinds of work: who
-    holds another permission is not said."""
+    an invitee or a suspended account who holds it too, and only for the two kinds of work: who
+    holds another permission is not said. An admin asks, as only an admin gives it. Without it
+    the list is everybody's and any staff member's to read, whatever they hold, as before."""
     requests_only, chats_only, neither = [await staff(db_session, UserRole.AGENT) for _ in range(3)]
     await revoke_all(db_session, requests_only.id, chats_only.id, neither.id)
     await grant(db_session, requests_only.id, permissions=[Permission.MANAGE_REQUESTS])
@@ -798,14 +798,21 @@ async def test_the_pickers_list_only_who_can_be_given_the_work(
     )
     await db_session.commit()
 
-    async def listed(**params: str) -> set[str]:
-        response = await db_client.get("/v1/admin/staff", params=params, headers=neither.headers)
+    async def listed(reader: Party, **params: str) -> set[str]:
+        response = await db_client.get("/v1/admin/staff", params=params, headers=reader.headers)
         assert response.status_code == 200, response.text
         return {member["id"] for member in response.json()["staff"]}
 
-    everybody = await listed()
-    for_requests = await listed(permission="manage_requests")
-    for_chats = await listed(permission="support_chat")
+    everybody = await listed(neither)
+    for_requests = await listed(world.admin, permission="manage_requests")
+    for_chats = await listed(world.admin, permission="support_chat")
+    # Not even who holds it, or every permission there is.
+    await grant(db_session, neither.id, permissions=ALL_PERMISSIONS)
+    await db_session.commit()
+    agents = [
+        await db_client.get("/v1/admin/staff", params={"permission": name}, headers=neither.headers)
+        for name in ("manage_requests", "support_chat")
+    ]
     other = [
         await db_client.get(
             "/v1/admin/staff", params={"permission": name}, headers=world.admin.headers
@@ -820,6 +827,8 @@ async def test_the_pickers_list_only_who_can_be_given_the_work(
     assert everybody == for_requests | for_chats | {str(neither.id)}
     assert not everybody & {str(invitee.id), str(suspended.id)}
     assert [response.status_code for response in other] == [422, 422, 422]
+    assert [response.status_code for response in agents] == [403, 403]
+    assert {response.json()["error"]["code"] for response in agents} == {"forbidden"}
 
 
 async def test_the_badge_counts_my_open_followups_due_by_tonight_overdue_included(

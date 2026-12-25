@@ -13,8 +13,9 @@ account, 403 password_change_required with a temporary password (#856), 403 forb
 customer or a pro. Then the permissions are read from the database, on every request and
 before the route runs: nothing is kept in the token or in memory, so one an admin takes away is
 refused at the agent's next request. A read already past the check finishes. A write asks again
-inside its transaction, before it writes (AgentPermissions.current_holder, #909): one that waited on
-a row while the permission was turned off is refused too.
+inside its transaction, before it writes (AgentPermissions.current_holder, #909), and so do two
+reads, a request's card and the follow-ups list: one that waited on a row while the permission was
+turned off is refused too.
 
 A limit that counts a route's calls takes the same alias as the route, so a refused call spends
 nothing of it.
@@ -38,7 +39,10 @@ from app.modules.users.types import UserAccount
 OPEN_TO_ANY_STAFF: Final[Mapping[tuple[str, str], str]] = {
     ("GET", "/v1/admin/me"): "Who is asking and what they may do, for the panel's menu (#726).",
     ("GET", "/v1/admin/home"): "The first page: its cards are the ones the caller may open.",
-    ("GET", "/v1/admin/staff"): "First names and roles of the team, for the assignee pickers.",
+    ("GET", "/v1/admin/staff"): (
+        "First names and roles of the team, for the assignee pickers. Which of them hold a "
+        "permission is told to admins only (#909)."
+    ),
     ("GET", "/v1/admin/metrics"): (
         "The dashboard's counts: no name, contact or id. Its amounts are null without "
         "financial_actions (#909)."

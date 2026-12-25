@@ -33,7 +33,7 @@ import httpx
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
 from fastapi.routing import APIRoute, iter_route_contexts
-from sqlalchemy import delete, event, select, text, update
+from sqlalchemy import Executable, delete, event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route as PlainRoute
@@ -1000,6 +1000,7 @@ async def test_an_allowed_caller_is_served(
 
 # The one write that does not ask again: the caller's own read position in a conversation.
 OWN_MARKER: Final = "POST /support/chats/{chat_id}/read"
+FIRST_KEY: Final = {"Idempotency-Key": "9090909a-0909-4909-8909-090909090909"}
 # Two reads that do, as they wait on the caller's row too: the request's card, which shows the
 # customer's contacts, and the follow-ups.
 READS_ASKING_AGAIN: Final = frozenset({f"GET {REQUEST}", "GET /followups"})
@@ -1010,6 +1011,28 @@ ASKS_AGAIN: Final = tuple(
     and (route.method != "GET" or str(route) in READS_ASKING_AGAIN)
     and str(route) != OWN_MARKER
 )
+
+
+def taken_away(agent_id: uuid.UUID, permissions: frozenset[Permission]) -> Executable:
+    return delete(StaffPermission).where(
+        StaffPermission.user_id == agent_id, StaffPermission.permission.in_(permissions)
+    )
+
+
+def after_the_check(monkeypatch: pytest.MonkeyPatch, change: Executable) -> None:
+    """From now on the change is committed as soon as a route's check of the permission passed."""
+    check = RequirePermission.__call__
+
+    @functools.wraps(check)  # FastAPI reads the check's own parameters
+    async def check_then_change(
+        self: RequirePermission, user: UserAccount, session: AsyncSession
+    ) -> UserAccount:
+        account = await check(self, user, session)
+        await session.execute(change)
+        await session.commit()
+        return account
+
+    monkeypatch.setattr(RequirePermission, "__call__", check_then_change)
 
 
 @pytest.mark.parametrize("lost", ["permission", "account"])
@@ -1029,25 +1052,12 @@ async def test_a_write_asks_again_after_the_routes_check(
     scene = await seed(db_session)
     agent_id = scene.world.agent.id
     headers = await become(db_session, scene, agent_with(ALL_PERMISSIONS, "every permission"))
-    taken_away = (
-        delete(StaffPermission).where(
-            StaffPermission.user_id == agent_id, StaffPermission.permission.in_(route.needs)
-        )
+    after_the_check(
+        monkeypatch,
+        taken_away(agent_id, route.needs)
         if lost == "permission"
-        else update(User).where(User.id == agent_id).values(status=UserStatus.SUSPENDED)
+        else update(User).where(User.id == agent_id).values(status=UserStatus.SUSPENDED),
     )
-    check = RequirePermission.__call__
-
-    @functools.wraps(check)  # FastAPI reads the check's own parameters
-    async def check_then_lose_it(
-        self: RequirePermission, user: UserAccount, session: AsyncSession
-    ) -> UserAccount:
-        account = await check(self, user, session)
-        await session.execute(taken_away)
-        await session.commit()
-        return account
-
-    monkeypatch.setattr(RequirePermission, "__call__", check_then_lose_it)
     rows, others = await fingerprint(db_session), outside.seen()
 
     response = await route.call(db_client, scene, headers)
@@ -1060,10 +1070,37 @@ async def test_a_write_asks_again_after_the_routes_check(
     assert changed(others, outside.seen()) <= {LIMIT}
 
 
+@pytest.mark.parametrize("route", ASKS_AGAIN, ids=str)
+async def test_the_same_call_again_asks_again_too(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    outside: Outside,
+    monkeypatch: pytest.MonkeyPatch,
+    route: Route,
+) -> None:
+    """Made once by who may, and then again as the permission goes: a call with nothing left to
+    change (a replay, a 409) is refused like the first, never answered with what it found."""
+    assert not isinstance(route.needs, Who)
+    scene = await seed(db_session)
+    headers = await become(db_session, scene, agent_with(ALL_PERMISSIONS, "every permission"))
+    headers = headers | FIRST_KEY  # a reply's: the second is its replay
+    first = await route.call(db_client, scene, headers)
+    after_the_check(monkeypatch, taken_away(scene.world.agent.id, route.needs))
+    rows, others = await fingerprint(db_session), outside.seen()
+
+    again = await route.call(db_client, scene, headers)
+
+    assert first.status_code == route.status, first.text
+    assert (again.status_code, again.json()) == (403, PERMISSION_REQUIRED)
+    assert changed(rows, await fingerprint(db_session)) == {"staff_permissions"}
+    assert changed(others, outside.seen()) <= {LIMIT}
+
+
 @dataclass
 class Steps:
     """What a request does, in order: "caller" share-locks the caller's own users row,
-    "permission" reads a staff member's, "write" changes a row."""
+    "permission" reads a staff member's, "write" changes a row, "commit" lets the locks go (in
+    the rolled-back test session it is the release of a savepoint)."""
 
     caller: uuid.UUID
     taken: list[str] = field(default_factory=list)
@@ -1079,6 +1116,8 @@ class Steps:
         text = " ".join(sql.split())
         if text.startswith(("INSERT", "UPDATE", "DELETE")):
             self.taken.append("write")
+        elif text.startswith("RELEASE SAVEPOINT"):
+            self.taken.append("commit")
         elif "FROM staff_permissions" in text:
             self.taken.append("permission")
         elif self.shares_the_callers_row(text, parameters):
@@ -1090,9 +1129,9 @@ async def test_a_write_asks_again_under_the_lock_that_keeps_the_answer_true(
     db_client: httpx.AsyncClient, db_session: AsyncSession, outside: Outside, route: Route
 ) -> None:
     """The caller's own row, which a change of their permissions locks first, then the
-    permission, and only then the first change. Read before that lock, the answer could be the
-    one a change is about to replace. Wherever the write waits for its own row, the caller's
-    stays locked until the commit."""
+    permission, and only then the first change, with no commit between: it would let that row
+    go. Read before that lock, the answer could be the one a change is about to replace.
+    Wherever the write waits for its own row, the caller's stays locked until the commit."""
     assert not isinstance(route.needs, Who)
     scene = await seed(db_session)
     headers = await become(db_session, scene, agent_with(route.needs, "what it needs"))
@@ -1105,9 +1144,9 @@ async def test_a_write_asks_again_under_the_lock_that_keeps_the_answer_true(
         event.remove(connection, "before_cursor_execute", steps.record)
 
     assert response.status_code == route.status, response.text
-    first_change = steps.taken.index("write") if route.writes else len(steps.taken)
     # The first is the route's own check.
-    assert steps.taken[:first_change] == ["permission", "caller", "permission"], steps.taken
+    expected = ["permission", "caller", "permission", *(["write"] if route.writes else [])]
+    assert steps.taken[: len(expected)] == expected, steps.taken
 
 
 # --- their own pro profile ---------------------------------------------------------------------

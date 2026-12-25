@@ -25,6 +25,7 @@ from app.modules.adminhome.service import AdminHomeService, HomeConfig
 from app.modules.adminhome.targets import HomeTargets
 from app.modules.audit.models import AuditLog
 from app.modules.audit.types import AuditAction, AuditEntityType
+from app.modules.auth.models import RefreshToken
 from app.modules.categories.models import Category
 from app.modules.categories.repository import CategoryRepository
 from app.modules.disputes.models import Dispute, DisputeReason, DisputeResolution, DisputeStatus
@@ -69,6 +70,7 @@ from tests.job_world import (
     Party,
     _user,
     build_world,
+    headers_for,
     make_job,
 )
 from tests.staff_helpers import grant, revoke_all
@@ -924,6 +926,7 @@ async def test_no_agent_sees_that_card_and_it_is_not_read_for_them(
     db_session: AsyncSession,
     world: JobWorld,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """It is an admin's work: an agent, whatever they hold, lets go of their own requests only.
     Their version says nothing of it either."""
@@ -934,10 +937,12 @@ async def test_no_agent_sees_that_card_and_it_is_not_read_for_them(
     await db_session.commit()
     admins_now = await read(db_client, world.admin)
     repository, method = UNATTENDED_SOURCE
-    monkeypatch.setattr(repository, method, broken)  # a read of it would show as a failure
+    monkeypatch.setattr(repository, method, broken)  # a read of it is logged as a failure
 
-    body = await read(db_client, world.agent)
+    with caplog.at_level(logging.WARNING):
+        body = await read(db_client, world.agent)
 
+    assert source_failures(caplog) == []
     assert [card["key"] for card in body["cards"]] == AGENT_KEYS
     assert body["version"] == seen["version"]
     assert cards(admins_now)[UNATTENDED]["count"] == 1
@@ -1492,6 +1497,21 @@ def staff_account(world: JobWorld, role: UserRole = UserRole.AGENT) -> UserAccou
     )
 
 
+async def with_a_session(session: AsyncSession, party: Party, role: UserRole) -> Party:
+    """The same person with a token as the API issues it: it names a live session (#161)."""
+    family = uuid.uuid4()
+    session.add(
+        RefreshToken(
+            user_id=party.id,
+            family_id=family,
+            token_hash=family.hex * 2,
+            expires_at=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
+    await session.commit()
+    return Party(party.id, headers_for(party.id, role, family))
+
+
 @pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
 async def test_home_statement_budget(
     db_client: httpx.AsyncClient,
@@ -1501,10 +1521,11 @@ async def test_home_statement_budget(
     clock: Clock,
     role: UserRole,
 ) -> None:
-    """At most 12 statements for the whole request, its authentication included, on a board
-    where every card has rows and every name is read; and not one more with more rows. An
-    admin's: one card more, and no permission to read."""
-    reader = world.agent if role is UserRole.AGENT else world.admin
+    """At most 12 statements of the board's own, where every card has rows and every name is
+    read; and not one more with more rows. An admin's: one card more, and no permission to
+    read. The request takes two more, for its token: the account and its session."""
+    party = world.agent if role is UserRole.AGENT else world.admin
+    reader = await with_a_session(db_session, party, role)
     seeded = await seed_board(db_session, world)
     idle = await _user(db_session, UserRole.AGENT, status=UserStatus.SUSPENDED)
     await add_request(db_session, world, assigned_agent_id=idle.id)
@@ -1529,7 +1550,6 @@ async def test_home_statement_budget(
 
     busy = await cost_of_a_read()
     statements = list(counted.all)
-    assert busy <= 12, statements
     # Read-only: nothing but SELECTs.
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in statements)
     # The service's own share: the agent's permissions or the admin's seventh card, the six
@@ -1541,7 +1561,8 @@ async def test_home_statement_budget(
         await service.read(staff_account(world, role))
     finally:
         event.remove(connection.sync_connection, "before_cursor_execute", counted.record)
-    assert len(counted.all) == 11, counted.all
+    assert len(counted.all) == 11, counted.all  # 12 is the most it may be (#777)
+    assert busy == 11 + 2, statements
     # No N+1: seven more rows on every card cost nothing.
     for _ in range(7):
         request = await add_request(db_session, world)

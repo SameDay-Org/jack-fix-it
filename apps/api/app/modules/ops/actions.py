@@ -549,10 +549,12 @@ class OpsActions:
     async def staff_members(self, staff: UserAccount, permission: Permission | None) -> StaffList:
         """The active agents and admins, for the panel's assignee pickers, without an invited
         agent who never accepted the invite (#722: not a team member yet). With `permission`,
-        only who can be given the work it opens (#909). The caller must be active staff now.
-        Ends its transaction."""
+        only who can be given the work it opens (#909): an admin's question, as only an admin
+        gives work to someone else and reads what each agent may do. The caller must be active
+        staff now. Ends its transaction."""
         try:
-            if not await self._audit.active_staff(staff.id):
+            may_ask = self._audit.active_staff if permission is None else self._audit.active_admin
+            if not await may_ask(staff.id):
                 raise ForbiddenError
             members = await self._users.active_staff()
             if permission is None:

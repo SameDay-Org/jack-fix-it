@@ -13,7 +13,10 @@ type RatingMetric = components["schemas"]["RatingMetric"];
 /** A figure as a card shows it: its value and the lines under it, or no value at all. */
 export type Figure = { value: string; details: string[] } | null;
 
-/** The cards, in the plan's order (`metricCards`); the loading view draws one for each. */
+/**
+ * The cards, in the plan's order (`metricCards`). The loading view draws one for each, and none
+ * of `AMOUNT_CARDS` for an agent.
+ */
 export const CARD_KEYS = [
   "firstResponse",
   "contactRate",

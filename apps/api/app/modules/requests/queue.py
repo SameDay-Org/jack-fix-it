@@ -84,8 +84,10 @@ class RequestScope:
 
 @dataclass(frozen=True)
 class LockedRequest:
-    """A request whose row this transaction holds FOR UPDATE: its id, who holds it now, and
-    what the BDC's actions read (#82). Handed back to `RequestQueueReader` to change it."""
+    """A request whose row this transaction holds locked (FOR UPDATE; FOR NO KEY UPDATE from
+    `lock_unattended`, which lets a row that names the request be added): its id, who holds it
+    now, and what the BDC's actions read (#82). Handed back to `RequestQueueReader` to change
+    it."""
 
     id: uuid.UUID
     assigned_agent_id: uuid.UUID | None

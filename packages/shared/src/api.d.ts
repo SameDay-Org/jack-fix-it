@@ -17860,7 +17860,7 @@ export interface operations {
     staff_members_v1_admin_staff_get: {
         parameters: {
             query?: {
-                /** @description Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat). An admin always can. */
+                /** @description Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat). An admin always can. Admins only. */
                 permission?: ("manage_requests" | "support_chat") | null;
             };
             header?: never;
@@ -17887,7 +17887,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins; only an admin names a permission. */
             403: {
                 headers: {
                     [name: string]: unknown;

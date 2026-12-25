@@ -156,9 +156,10 @@ rules apply.
 
 `GET /v1/admin/home` (`app/modules/adminhome`, any active staff member, `NoStoreRoute`) is the
 panel's home: each card is one statement in the module that owns its table (`app/board.py`),
-read through that module's service, and a request stays within 12 statements (a test counts
-them). A new card is a `Board` read in its module plus a source in `AdminHomeService`, never
-a join from `adminhome`, and its line in `CARD_PERMISSIONS` (#724): the permissions of the
+read through that module's service, and the board stays within 12 statements, however many rows
+(a test counts them; every request's token takes two more, the account and its session). A new
+card is a `Board` read in its module plus a source in `AdminHomeService`, never a join from
+`adminhome`, and its line in `CARD_PERMISSIONS` (#724): the permissions of the
 route its rows open, or none; one that is an admin's work is in `ADMIN_CARDS` too (#909). A
 card an agent cannot open is neither listed nor read;
 `me.claimed_open` and `me.followups_due` are null without `manage_requests`, and
@@ -500,7 +501,8 @@ them idempotent: they can run twice.
     `ProFeeStaff` (`edit_pro_fee`), `ProDecisionStaff` (`approve_pros`), `ProDocumentStaff`
     (`review_documents`), `ProReviewStaff` (either of the last two). An admin passes; an agent
     passes with ANY of the ones listed, else 403 `permission_required`;
-  - `AdminUser`: the team (`/agents`), the resolution of a dispute, the hand-over of a chat;
+  - `AdminUser`: the team (`/agents`), the resolution of a dispute, the hand-over of a chat, the
+    release of the unattended requests;
   - `PanelUser` for any active staff member, and then the route is in `OPEN_TO_ANY_STAFF` with
     its reason: `me`, `home`, `staff`, `metrics`, the disputes' list and detail.
 
@@ -524,10 +526,10 @@ them idempotent: they can run twice.
   read marker, the caller's own.
 - **Work is given to who can do it (#909).** Naming another agent, a write share-locks their users
   row, then reads their permissions: 422 `assignee_lacks_permission` for a support chat without
-  `support_chat` and a follow-up without `manage_requests`. An admin always can. The pickers ask
-  `GET /v1/admin/staff?permission=` for either. What an agent already has stays theirs when they
-  lose the permission: the admins see their chats on the badge and their open requests on the
-  home.
+  `support_chat` and a follow-up without `manage_requests`. An admin always can. For the pickers
+  (#726), `GET /v1/admin/staff?permission=` lists who can be given either, to an admin only: who
+  holds what is not an agent's to read. What an agent already has stays theirs when they lose the
+  permission: the admins see their chats on the badge and their open requests on the home.
 - **Their own pro profile (#724).** A pro who became staff keeps their pro profile, and someone
   else on the team acts on it. The decision on it, the review of its documents and its fee
   override answer its owner 403 `own_pro_profile_not_allowed`, an admin too, whatever they ask,
@@ -770,7 +772,7 @@ them idempotent: they can run twice.
   refuses an address whose part before the @ is not ASCII (new tickets only), the rule
   `SUPPORT_REPLY_TO` follows. All staff
   together are capped per rolling day by `SUPPORT_REPLY_DAILY_CAP` (20, #818): 429
-  `support_reply_daily_cap`, counted under a third advisory lock taken after the other two (the
+  `support_reply_daily_cap`, counted under an advisory lock taken after all of those (the
   free Resend plan's 100 a day is shared with the reset codes and the public form's
   confirmations; raise it with the plan). EVERY new attempt that calls the provider takes a slot,
   in the transaction that claims it: a first send, a resend of a failed reply, a confirmed new

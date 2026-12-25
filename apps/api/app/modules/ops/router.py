@@ -553,6 +553,9 @@ async def staff_followups_summary(user: RequestsStaff, actions: Actions) -> Foll
     summary="The active agents and admins (staff)",
     responses={
         **_PANEL_ACCESS,
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only agents and admins; only an admin names a permission."
+        ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error("validation_error: another permission."),
     },
 )
@@ -563,7 +566,7 @@ async def staff_members(
         Literal["manage_requests", "support_chat"] | None,
         Query(
             description="Only who can be given the work this permission opens: a follow-up "
-            "(manage_requests) or a support chat (support_chat). An admin always can."
+            "(manage_requests) or a support chat (support_chat). An admin always can. Admins only."
         ),
     ] = None,
 ) -> StaffList:

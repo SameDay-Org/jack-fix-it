@@ -92,19 +92,24 @@ def settings() -> Settings:
     )
 
 
-async def advisory_locks_waiting(committed: Committed) -> int:
+async def advisory_locks(committed: Committed, *, granted: bool) -> int:
     async with committed.sessions() as session:
         return int(
             await session.scalar(
                 # This database's only: another test run on the same server is not counted.
                 text(
-                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
-                    "AND database = "
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                    "AND granted = :granted AND database = "
                     "(SELECT oid FROM pg_database WHERE datname = current_database())"
-                )
+                ),
+                {"granted": granted},
             )
             or 0
         )
+
+
+async def advisory_locks_waiting(committed: Committed) -> int:
+    return await advisory_locks(committed, granted=False)
 
 
 @pytest.mark.parametrize("held", ["send", "resend"])
@@ -497,6 +502,7 @@ async def test_a_held_lock_on_the_staff_members_own_row_never_deadlocks_their_re
             resend_waits_for = await blockers_once_settled(
                 committed, requests[1], await backends.of(failed_id)
             )
+            in_hand = await advisory_locks(committed, granted=True)
         finally:
             await holder.rollback()
     answers = await answers_of(*requests)
@@ -505,6 +511,7 @@ async def test_a_held_lock_on_the_staff_members_own_row_never_deadlocks_their_re
     assert len(sender.sent) == 2
     # The contention was real, and the resend did not queue behind the send.
     assert send_waits_for == resend_waits_for == {holder_pid}
+    assert in_hand == 0  # neither had a budget or the cap
 
 
 # --- The writer's account deletion: an erase takes no advisory lock ----------------------------

@@ -53,7 +53,7 @@
   transaction lock keyed by the staff id), so the limits are counted and the reply inserted one
   staff member's send at a time, across tickets: at most SUPPORT_REPLY_MAX_PER_TICKET replies per
   ticket and SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF per staff member per rolling day, exactly (429,
-  each with its own code). Then, under one more advisory lock (always last of the three),
+  each with its own code). Then, under one more advisory lock (always last of the four),
   SUPPORT_REPLY_DAILY_CAP emails by ALL staff together per rolling day (429
   `support_reply_daily_cap`, #818): the shared email account's quota is not any one member's. The
   count is of audit rows (a first send's and each resend's, written in the claiming transaction),
@@ -522,7 +522,7 @@ class SupportReplyService:
         taken in the transaction that claims the attempt: a first send, a resend of a failed
         reply, a confirmed new attempt of an unknown one. A replay that sends nothing and a
         resend that is refused never get here. One advisory lock, always after the others (the
-        ticket's or the reply's row, then the staff member's budget), serializes count and
+        ticket's or the reply's row, the staff member's own, their budget), serializes count and
         claim across all staff; the claim's audit row, committed with it, IS the slot, so it is
         never given back: not when the outcome is unknown, not when the reply is later deleted
         (the audit log is append-only and an account deletion leaves it)."""

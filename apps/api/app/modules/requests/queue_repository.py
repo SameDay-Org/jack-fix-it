@@ -168,8 +168,8 @@ def bucket_of(sources: QueueSources, rules: QueueRules) -> ColumnElement[str]:
 
 @dataclass(frozen=True)
 class WaitingRequest:
-    """A request nobody holds yet, as the home board names it (#777): where and what,
-    nothing about its customer."""
+    """A request as the home board names it (#777): where and what, nothing about its
+    customer."""
 
     id: uuid.UUID
     created_at: datetime
@@ -337,9 +337,9 @@ class RequestQueueRepository:
         )
 
     async def set_assigned_agent(self, request: ServiceRequest, agent_id: uuid.UUID | None) -> None:
-        """Writes who holds the request (None: nobody) on the row the caller locked
-        (get_for_update). Through the row, not an UPDATE statement: statements on
-        service_requests belong to the state machine (#160)."""
+        """Writes who holds the request (None: nobody) on the row the caller locked. Through
+        the row, not an UPDATE statement: statements on service_requests belong to the state
+        machine (#160)."""
         request.assigned_agent_id = agent_id
         await self._session.flush()
 
