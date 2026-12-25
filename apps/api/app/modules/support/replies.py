@@ -524,7 +524,7 @@ class SupportReplyService:
             await self._session.rollback()
             logger.info("support_reply_idempotency_key_reused", extra={"staff_id": str(staff.id)})
             raise ReplyIdempotencyKeyReusedError
-        await self._session.commit()  # nothing changed: only the ticket's lock goes
+        await self._session.commit()  # nothing changed: only the locks go
         logger.info(
             "support_reply_replayed",
             extra={"ticket_id": str(ticket.id), "reply_id": str(earlier.id)},
