@@ -267,10 +267,10 @@ describe("support ticket page", () => {
     api(() => Response.json(visitorTicket({ contact_email: email })));
 
     const box = new RegExp(
-      `<(a|span) [^>]*class="([^"]*)"[^>]*>${email}</\\1><span class="block [^"]*">Address typed by the visitor, not verified\\.<`,
+      `<(a|dd) [^>]*><span class="([^"]*)">${email}</span>(?:</a>)?<span class="block [^"]*">Address typed by the visitor, not verified\\.<`,
     ).exec(await markup());
 
-    expect(box?.[1]).toBe(name === "" ? "span" : "a");
+    expect(box?.[1]).toBe(name === "" ? "dd" : "a");
     // An inline box would cut nothing.
     expect(box?.[2]?.split(" ")).toEqual(expect.arrayContaining(["block", "overflow-hidden"]));
   });

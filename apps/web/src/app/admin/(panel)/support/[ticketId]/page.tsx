@@ -22,10 +22,14 @@ import { StatusControl } from "./status-control";
 
 const REQUEST_LINK =
   "rounded-sm font-mono font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
-// A box of its own cuts accents stacked over the lines around it (#921), with room at its sides alone:
-// the line that says that nobody verified it is right under it.
 const EMAIL_LINK =
-  "-mx-1 block w-fit overflow-hidden rounded-sm px-1 font-semibold break-all text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+  "block w-fit rounded-sm font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+/**
+ * The visitor's address in the card: nothing is drawn outside its box, as in NAME, but its room is at
+ * its sides alone, since the line that says that nobody verified it is right under it. Not the link's
+ * own box: the round corners of its focus ring would cut the hook of a first "j".
+ */
+const ADDRESS = "-mx-1 block overflow-hidden px-1 break-all";
 
 /** The ticket, or why there is none to show. */
 async function loadTicket(
@@ -120,10 +124,10 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                   <dd className="min-w-0">
                     {mailto ? (
                       <a href={mailto} className={EMAIL_LINK}>
-                        {email}
+                        <span className={ADDRESS}>{email}</span>
                       </a>
                     ) : (
-                      <span className="-mx-1 block overflow-hidden px-1 break-all">{email}</span>
+                      <span className={ADDRESS}>{email}</span>
                     )}
                     {/* Anyone can type any address in the public form: it proves nothing. */}
                     <span className="block text-xs text-gray-500">
