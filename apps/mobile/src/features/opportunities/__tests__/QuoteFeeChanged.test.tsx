@@ -262,9 +262,12 @@ describe("a quote refused for its fee (#884)", () => {
 
   it("takes no tap meant for the old fee, then Send works", async () => {
     await openRefused();
+    // Ignored, never disabled: nothing on screen or in a screen reader says Send can't be used.
+    expect(screen.getByTestId("quote-send")).toBeEnabled();
     await press("quote-send");
     await elapse(FEE_READ_MS - 1);
     await press("quote-send");
+    expect(screen.getByTestId("quote-send")).toBeEnabled();
     expect(apiPost).toHaveBeenCalledTimes(1);
 
     await elapse(1);
@@ -360,6 +363,20 @@ describe("an opportunity read again with another fee during the review (#884)", 
     await press("quote-send");
     expect(sentBodies()).toHaveLength(1);
     expect(sentBodies()[0]).toMatchObject({ fee_rate_bps: NEW });
+  });
+
+  it("gives a fee that changes again under the notice its own second to be read", async () => {
+    const client = await openReview();
+    await readAgain(client, NEW);
+    await elapse(FEE_READ_MS);
+    await readAgain(client, 3000);
+    expect(notice()).toHaveTextContent("John's fee is now 30%", { exact: false });
+    await press("quote-send");
+    expect(apiPost).not.toHaveBeenCalled();
+
+    await elapse(FEE_READ_MS);
+    await press("quote-send");
+    expect(sentBodies()).toEqual([expect.objectContaining({ fee_rate_bps: 3000 })]);
   });
 
   it("says nothing when the fee is the same, or is back to the one agreed", async () => {
