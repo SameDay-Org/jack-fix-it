@@ -804,6 +804,7 @@
       "loadError": "We couldn't load the tickets. Try again in a moment.",
       "retry": "Try again",
       "answered": "Answered",
+      "needsReply": "Needs a reply",
       "conversation": {
         "title": "Conversation",
         "team": "Team",
@@ -812,6 +813,17 @@
           "sent": "Sent by email",
           "sending": "Being sent. Reload in a few minutes to see how it went.",
           "unconfirmed": "Delivery not confirmed: it may have arrived. If the person did not get it, write a new reply."
+        },
+        "email": {
+          "received": "Email received",
+          "from": "From (as the email says):",
+          "unverified": "Not verified",
+          "noText": "No new text found in this email.",
+          "cut": "The text was cut: the email was longer.",
+          "files_one": "{{count}} file came with this email. It isn't shown here.",
+          "files_other": "{{count}} files came with this email. They aren't shown here.",
+          "files_many": "{{count}} files came with this email. They aren't shown here.",
+          "note": "Quoted text and signatures are left out when they can be recognized. The support mailbox keeps the whole email for {{days}} days."
         },
         "failed": "Not delivered",
         "retry": "Try again",
