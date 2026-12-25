@@ -823,6 +823,7 @@
           "files_one": "Este correo llegó con {{count}} archivo. No se muestra aquí.",
           "files_other": "Este correo llegó con {{count}} archivos. No se muestran aquí.",
           "files_many": "Este correo llegó con {{count}} archivos. No se muestran aquí.",
+          "reached": "Llegó a este ticket:",
           "note": "El texto citado y las firmas se omiten cuando se pueden reconocer. El buzón de soporte guarda el correo completo durante {{days}} días."
         },
         "failed": "No entregado",

@@ -642,15 +642,18 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     [
       "en",
       "Email received Nov 7, 2026, 4:10 PM UTC From (as the email says): ana@example.com Not verified It works now. Thank you!",
+      "Reached this ticket: Nov 8, 2026, 9:00 AM UTC",
     ],
     [
       "es",
       "Correo recibido 7 nov 2026, 16:10 UTC De (según el correo): ana@example.com Sin verificar It works now. Thank you!",
+      "Llegó a este ticket: 8 nov 2026, 9:00 UTC",
     ],
   ] as const)(
     "says when each came and from what address, which nobody verified, and names no author (%s)",
-    async (locale, said) => {
-      // Stored the next day: what shows is when it was written, not when the panel got it.
+    async (locale, said, reached) => {
+      // Stored the next day: first is when it was received, and a line says when it reached the ticket,
+      // where it stands (#922).
       const late = inbound({ created_at: "2026-11-08T09:00:00Z" });
       api(() => Response.json(ticket({ inbound_messages: [late] })), locale);
 
@@ -659,12 +662,30 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
       expect(more).toEqual([]);
       expect(answer?.replaceAll(/[\u00a0\u202f]/g, " ")).toBe(
-        `inbound-${INBOUND_ID}: ${said} ${NOTE[locale]}`,
+        `inbound-${INBOUND_ID}: ${said} ${reached} ${NOTE[locale]}`,
       );
       expect(answer).not.toContain("Ana");
       expect(html.split(`id="inbound-${INBOUND_ID}"`)).toHaveLength(2);
       // The address stands apart from the words around it, whatever way its letters run.
       expect(html).toMatch(/<bdi [^>]*><span [^>]*>ana@example\.com<\/span><\/bdi>/);
+    },
+  );
+
+  // An email is received at 16:10:00 and stands where it reached the ticket.
+  it.each([
+    ["seconds after it", "16:10:02.345678", false],
+    ["a minute after it", "16:11:00", false],
+    ["more than a minute after it", "16:11:01", true],
+  ])(
+    "says when an email reached the ticket only if that was late: %s (#922)",
+    async (_, at, says) => {
+      api(() =>
+        Response.json(ticket({ inbound_messages: [inbound({ created_at: `2026-11-07T${at}Z` })] })),
+      );
+
+      const [, answer] = entries(await markup());
+
+      expect(answer?.includes("Reached this ticket")).toBe(says);
     },
   );
 

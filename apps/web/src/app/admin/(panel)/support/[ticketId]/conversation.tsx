@@ -29,6 +29,8 @@ type EmailText = {
   noText: string;
   cut: string;
   files: (count: number) => string;
+  /** Before the time it reached the ticket, on an email that did so late. */
+  reached: string;
   /** On every email: what is left out of it, who keeps the whole of it, and for how long. */
   note: string;
 };
@@ -39,6 +41,12 @@ type EmailText = {
  */
 const BODY = "overflow-hidden rounded-md p-4 whitespace-pre-wrap wrap-anywhere xl:max-w-prose";
 const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
+/**
+ * An email shows when it was received, but stands where it reached the ticket. When more than this
+ * lies between the two (its delivery had to be tried again), a reply the team sent in between is
+ * above it with a later time: a line says when it reached the ticket (#922).
+ */
+const LATE_MS = 60_000;
 /**
  * A stranger's name or address next to words of the panel's. Nothing is drawn outside its box, where
  * stacked accents would cover them (#921). Letters have room in it: a line is as high as the font of
@@ -234,6 +242,11 @@ function EmailAnswer({
         {email.body === null ? <p>{text.noText}</p> : null}
         {email.truncated ? <p>{text.cut}</p> : null}
         {email.attachment_count > 0 ? <p>{text.files(email.attachment_count)}</p> : null}
+        {Date.parse(email.created_at) - Date.parse(email.received_at) > LATE_MS ? (
+          <p className="text-xs text-gray-500">
+            {text.reached} <LocalTime iso={email.created_at} locale={locale} />
+          </p>
+        ) : null}
         <p className="text-xs text-gray-500">{text.note}</p>
       </div>
     </li>
