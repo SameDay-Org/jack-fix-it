@@ -802,6 +802,9 @@ page carries none of them.
   serves, reactivate nobody. The panel's Reactivate and that route changed together. With only one
   of api and web on a build without #885, every reactivation is a 422 ("One of these fields wasn't
   accepted") that changes nothing: bring both to the same side.
+- Do not roll the api back to a build older than PR #914 once an app that sends the platform fee
+  with each quote (`fee_rate_bps`, #884) is out: the older build refuses the field, so every quote
+  from that app gets a 422, which the app shows as a price or a duration above the allowed most.
 
 ## Health signals
 
