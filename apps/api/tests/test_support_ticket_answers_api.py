@@ -389,6 +389,11 @@ async def test_the_read_position_only_moves_forward_and_changes_nothing_else(
     ticket = await user_ticket(db_session, world.customer.id, status=TicketStatus.CLOSED)
     other = await user_ticket(db_session, world.customer.id)
     first, second, third = [await answered(db_session, ticket, lucia, n) for n in (1, 2, 3)]
+    # Changed for the last time a day ago: in one transaction a new now() would look the same.
+    await db_session.execute(
+        text("UPDATE support_tickets SET updated_at = now() - interval '1 day'")
+    )
+    await db_session.commit()
     unmoved = {row[0]: row[2] for row in await stored(db_session)}
     positions: list[datetime | None] = []
 
