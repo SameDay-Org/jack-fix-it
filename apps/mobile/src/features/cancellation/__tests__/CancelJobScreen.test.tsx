@@ -298,11 +298,35 @@ describe("CancelJobScreen", () => {
     expect(screen.getByText("Your job was cancelled")).toBeTruthy();
     expect(screen.getByText("Cancelling cost $12.34.")).toBeTruthy();
     expect(
-      screen.getByText("$99.99 is going back to your payment method. It's being processed."),
+      screen.getByText("$99.99 still has to go back to your payment method. We're working on it."),
     ).toBeTruthy();
     await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
     await fireEvent.press(screen.getByTestId("cancel-back"));
     expect(router.back).toHaveBeenCalled();
+  });
+
+  it("once the job is read again, the money stands where the job says, not where the cancel left it", async () => {
+    await renderScreen();
+    await pick();
+    await confirm();
+    job = {
+      ...SCHEDULED,
+      status: "cancelled",
+      cancellation: {
+        cancelled_by: "customer",
+        reason_code: "changed_my_mind",
+        cancelled_at: new Date().toISOString(),
+        customer_total_cents: 18_050,
+        fee_cents: 0,
+        refund_cents: 18_050,
+        refund_status: "succeeded",
+      },
+    } as typeof job;
+    await answer(0, jsonResponse(200, cancellation({ fee_cents: 0, refund_cents: 18_050 })));
+
+    expect(await screen.findByText("We sent $180.50 back to your payment method.")).toBeTruthy();
+    expect(screen.getByText("Your job was cancelled")).toBeTruthy();
+    expect(screen.queryByText(/still has to go back/)).toBeNull();
   });
 
   it("a cancel that finds the pro's, made first, says the pro cancelled, never that the customer did", async () => {
@@ -323,10 +347,11 @@ describe("CancelJobScreen", () => {
       ),
     );
     expect(await screen.findByText("Dan cancelled this job")).toBeTruthy();
-    const support = "This costs you nothing. You can start a new request to find another pro.";
+    const support =
+      "You don't pay a cancellation fee. You can start a new request to find another pro.";
     expect(screen.getByText(support)).toBeTruthy();
     expect(
-      screen.getByText("$180.50 is going back to your payment method. It's being processed."),
+      screen.getByText("$180.50 still has to go back to your payment method. We're working on it."),
     ).toBeTruthy();
     expect(screen.queryByText("Your job was cancelled")).toBeNull();
     expect(screen.queryByText("Your pro was told.")).toBeNull();
@@ -344,11 +369,11 @@ describe("CancelJobScreen", () => {
     await rendered.rerender(<CancelJobScreen />);
     expect(await screen.findByTestId("cancel-closed")).toBeTruthy();
     expect(screen.queryByText("Your job was cancelled")).toBeNull();
-    expect(screen.queryByText(/going back to your payment method/)).toBeNull();
+    expect(screen.queryByText(/go back to your payment method/)).toBeNull();
   });
 
   it.each([
-    ["succeeded", 0, ["$180.50 went back to your payment method."]],
+    ["succeeded", 0, ["We sent $180.50 back to your payment method."]],
     [
       "failed",
       1_234,

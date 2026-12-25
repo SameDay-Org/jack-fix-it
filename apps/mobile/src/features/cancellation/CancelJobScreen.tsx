@@ -87,7 +87,8 @@ export function CancelJobScreen() {
   const limited = failed && isRateLimited(preview.error);
   const [sendingFor, setSendingFor] = useState<string | null>(null);
   const sending = sendingFor === id;
-  const cancelled = sentHere ?? job.data?.cancellation ?? null;
+  // The job's own first: read again after the cancel, it knows where the money stands now.
+  const cancelled = job.data?.cancellation ?? sentHere;
   const back = () => (router.canGoBack() ? router.back() : router.replace(jobHref(id)));
   const reread = () => void Promise.all([job.refetch(), preview.refetch()]);
 

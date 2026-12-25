@@ -31,7 +31,7 @@ export function costStatement(
 
 /**
  * Where a cancelled job's money stands, in neutral words: what cancelling cost (if anything), then
- * what goes back to the payment method as the API reports it (on its way, back, or not yet with
+ * what goes back to the payment method as the API reports it (still to go, sent, or not sent, with
  * the team looking into it). No timing is promised.
  */
 export function moneyLines(

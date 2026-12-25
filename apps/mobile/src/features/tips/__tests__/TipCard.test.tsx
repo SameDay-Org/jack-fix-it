@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react-native";
 import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
+import { AccessibilityInfo } from "react-native";
 
 import { ApiError, apiGet, apiPost, NetworkError } from "@/api";
 import { customerJobQueryOptions } from "@/features/jobs/api";
@@ -289,6 +290,56 @@ describe("TipCard (#273)", () => {
     expect(screen.getByTestId("tip-skipped")).toHaveTextContent("No tip added");
   });
 
+  it.each([
+    ["en", "No tip", "No tip added"],
+    ["es", "Sin propina", "Sin propina"],
+  ] as const)(
+    "%s: no tip is said once the API has it, never at the press",
+    async (lang, name, said) => {
+      await act(() => i18n.changeLanguage(lang));
+      const announce = jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+      let send: (value: unknown) => void = () => undefined;
+      jest
+        .mocked(apiPost)
+        .mockImplementation(
+          (() => new Promise((resolve) => (send = resolve))) as unknown as typeof apiPost,
+        );
+      await renderCard();
+
+      await act(async () => fireEvent.press(screen.getByRole("button", { name })));
+      expect(tipCalls()).toHaveLength(1);
+      expect(announce).not.toHaveBeenCalled();
+
+      answer("declined", { choice: "none" });
+      await act(async () =>
+        send({ tip: tipOut({ status: "declined", choice: "none" }), sheet: null }),
+      );
+      await flush();
+      expect(announce.mock.calls).toEqual([[said]]);
+    },
+  );
+
+  it.each([
+    ["refused: the tip was paid", () => Promise.reject(new ApiError(409, "tip_already_paid"))],
+    ["refused: no change now", () => Promise.reject(new ApiError(409, "tip_in_progress"))],
+    ["not answered", () => Promise.reject(new NetworkError(false))],
+    // A repeat of the same key answers with the tip as it is now.
+    [
+      "answered with a paid tip",
+      () => Promise.resolve({ tip: tipOut({ status: "succeeded" }), sheet: null }),
+    ],
+  ] as const)("No tip %s: never said", async (_, reply) => {
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    jest.mocked(apiPost).mockImplementation(reply as unknown as typeof apiPost);
+    await renderCard();
+
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "No tip" })));
+    await flush();
+
+    expect(tipCalls()).toHaveLength(1);
+    expect(announce.mock.calls.flat()).not.toContain("No tip added");
+  });
+
   it("a custom amount is checked against the server's bounds before any request", async () => {
     await renderCard();
     jest.mocked(apiPost).mockResolvedValue({
@@ -404,7 +455,7 @@ describe("TipCard (#273)", () => {
     expect(tipCalls()).toHaveLength(1);
   });
 
-  it("a tip already under way asks for the job again and says it shows soon", async () => {
+  it("a tip the API will not change now asks for the job again and claims nothing", async () => {
     await renderCard();
     jest.mocked(apiPost).mockRejectedValue(new ApiError(409, "tip_in_progress"));
     const reads = () => jest.mocked(apiGet).mock.calls.length;
@@ -415,9 +466,9 @@ describe("TipCard (#273)", () => {
 
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(screen.getByTestId("tip-failed")).toHaveTextContent(
-      "This tip is already being processed. It shows here soon.",
+      "We can't change this tip right now. Try again in a moment.",
     );
-    // Under way is news, not an error: the info tint, not the danger one.
+    // Not now is news, not an error: the info tint, not the danger one.
     expect(screen.getByTestId("tip-failed").props.className).toContain("bg-navy-900/5");
   });
 

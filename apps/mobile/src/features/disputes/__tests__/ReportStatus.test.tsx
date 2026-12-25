@@ -124,11 +124,11 @@ describe("ReportStatus", () => {
     ["released", "Our team reviewed the report and the payment for this job was completed."],
     [
       "partial_release",
-      "Our team reviewed the report and part of your payment went back to your payment method.",
+      "Our team reviewed the report, and we sent part of your payment back to your payment method.",
     ],
     [
       "refunded",
-      "Our team reviewed the report and your payment for this job went back to your payment method.",
+      "Our team reviewed the report, and we sent your payment for this job back to your payment method.",
     ],
   ] as const)("words a %s resolution, and no amount", async (resolution, words) => {
     answer = respond({
@@ -215,7 +215,7 @@ describe("ReportStatus", () => {
     await waitFor(() => expect(reads()).toBe(before + 2));
     expect(await screen.findByLabelText("The work isn't finished, Today, Resolved")).toBeTruthy();
     expect(screen.getByTestId("job-report-summary-outcome")).toHaveTextContent(
-      "Our team reviewed the report and your payment for this job went back to your payment method.",
+      "Our team reviewed the report, and we sent your payment for this job back to your payment method.",
     );
     expect(screen.queryByTestId("job-report-error")).toBeNull();
   });

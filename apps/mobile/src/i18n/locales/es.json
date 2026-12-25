@@ -226,10 +226,10 @@
         "title": "Tu cuenta aún no se puede eliminar",
         "activeJob": "Tienes un trabajo en curso, esperando confirmación o su pago. Termínalo e inténtalo de nuevo.",
         "openDispute": "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta.",
-        "refundPending": "Un abono a tu tarjeta aún no ha llegado. Inténtalo cuando llegue.",
+        "refundPending": "Un pago que te enviamos de vuelta aún no se ha cerrado. Inténtalo más tarde.",
         "paymentInProgress": "Uno de tus pagos aún no se ha cerrado. Inténtalo más tarde.",
-        "payoutPending": "Un pago a ti aún va en camino. Inténtalo cuando llegue.",
-        "activeQuote": "Tienes un presupuesto abierto o en cobro. Inténtalo cuando se cierre."
+        "payoutPending": "Uno de tus cobros aún no se ha cerrado. Inténtalo más tarde.",
+        "activeQuote": "Tienes un presupuesto que aún no se ha cerrado. Inténtalo cuando se cierre."
       }
     },
     "logOut": {
@@ -1563,8 +1563,8 @@
       "done": "Este trabajo se completó.",
       "attention": "Se reportó un problema en este trabajo.",
       "cancelled": "No necesitas hacer nada más.",
-      "cancelledByPro": "Esto no te cuesta nada. Puedes empezar una nueva solicitud para encontrar otro profesional.",
-      "refunded": "Tu pago de este trabajo volvió a tu método de pago."
+      "cancelledByPro": "No pagas ningún cargo por cancelación. Puedes empezar una nueva solicitud para encontrar otro profesional.",
+      "refunded": "Enviamos tu pago de este trabajo de vuelta a tu método de pago."
     },
     "eta": {
       "close": "Llegada estimada: {{time}} · {{countdown}}",
@@ -2205,8 +2205,8 @@
       "title": "Cancelación",
       "fee": "Cancelar costó {{fee}}.",
       "none": "No había nada que devolverte.",
-      "pending": "{{amount}} está volviendo a tu método de pago. Se está procesando.",
-      "succeeded": "{{amount}} volvió a tu método de pago.",
+      "pending": "{{amount}} todavía tiene que volver a tu método de pago. Estamos en ello.",
+      "succeeded": "Enviamos {{amount}} de vuelta a tu método de pago.",
       "failed": "{{amount}} todavía no volvió a tu método de pago. Nuestro equipo lo está revisando y te contactará en la app."
     },
     "closed": {
@@ -2261,7 +2261,7 @@
         "other": "Otra cosa"
       },
       "costTitle": "Qué pasa",
-      "cost": "Cancelar no le cuesta nada a {{name}}: todo su pago vuelve a su método de pago. No recibirás pago por este trabajo.",
+      "cost": "No hay cargo por cancelación para {{name}}. No recibirás pago por este trabajo.",
       "byYou": {
         "title": "Cancelaste este trabajo",
         "body": "Le avisamos a {{name}}. No pagará ningún cargo por cancelación."
@@ -2305,8 +2305,8 @@
       "openBody": "Nuestro equipo lo está revisando y te contactará en la app.",
       "resolution": {
         "released": "Nuestro equipo revisó el reporte y el pago de este trabajo se completó.",
-        "partial_release": "Nuestro equipo revisó el reporte y parte de tu pago volvió a tu método de pago.",
-        "refunded": "Nuestro equipo revisó el reporte y tu pago de este trabajo volvió a tu método de pago."
+        "partial_release": "Nuestro equipo revisó el reporte y enviamos parte de tu pago de vuelta a tu método de pago.",
+        "refunded": "Nuestro equipo revisó el reporte y enviamos tu pago de este trabajo de vuelta a tu método de pago."
       },
       "loadFailed": "No pudimos cargar tu reporte.",
       "updateFailed": "No pudimos actualizar este reporte.",
@@ -2474,7 +2474,7 @@
     "generic": "Algo salió mal con la propina. Tu trabajo sigue confirmado.",
     "delayed": "Seguimos confirmando tu propina. Aparecerá aquí pronto.",
     "rateLimited": "Demasiados intentos en poco tiempo. Espera un momento y vuelve a intentarlo. Tu trabajo sigue confirmado.",
-    "inProgress": "Esta propina ya se está procesando. Aparecerá aquí pronto.",
+    "inProgress": "Ahora no podemos cambiar esta propina. Inténtalo de nuevo en un momento.",
     "needsReview": "Nuestro equipo de soporte está revisando esta propina. Tu trabajo sigue confirmado; no necesitas hacer nada."
   },
   "receipt": {
@@ -2486,7 +2486,7 @@
     "tax": "Impuestos",
     "tip": "Propina para {{name}}",
     "tipNoName": "Propina",
-    "returned": "Devuelto a tu método de pago",
+    "returned": "Enviado de vuelta a tu método de pago",
     "total": "Total pagado",
     "paidWith": "Pagado con {{method}}",
     "paidByCard": "Pagado con tarjeta",
@@ -2498,8 +2498,8 @@
     "status": {
       "paid": "Pagado",
       "under_review": "En revisión",
-      "partly_returned": "Devuelto en parte",
-      "returned": "Devuelto"
+      "partly_returned": "Enviado en parte",
+      "returned": "Enviado de vuelta"
     },
     "see": "Ver recibo",
     "share": "Compartir",
@@ -2507,7 +2507,7 @@
     "shareFailed": "No pudimos compartir el recibo. Inténtalo de nuevo.",
     "addTip": "Dejar propina",
     "loading": "Cargando tu recibo",
-    "notYet": "Tu recibo aparece aquí cuando se complete el pago.",
+    "notYet": "Tu recibo aparece aquí cuando se confirme tu pago.",
     "error": {
       "title": "No pudimos cargar tu recibo",
       "retry": "Intentar de nuevo"

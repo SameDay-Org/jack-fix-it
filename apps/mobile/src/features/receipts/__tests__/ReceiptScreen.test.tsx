@@ -208,9 +208,9 @@ describe("ReceiptScreen (#62)", () => {
     await screen.findByTestId("receipt-paper");
 
     expect(
-      screen.getByLabelText("Returned to your payment method, Nov 20, 2026, -$47.94"),
+      screen.getByLabelText("Sent back to your payment method, Nov 20, 2026, -$47.94"),
     ).toBeTruthy();
-    expect(paper().getByTestId("receipt-status")).toHaveTextContent("Partly returned");
+    expect(paper().getByTestId("receipt-status")).toHaveTextContent("Partly sent back");
     expect(screen.getByLabelText("Total paid, $47.06")).toBeTruthy();
   });
 
@@ -295,12 +295,12 @@ describe("ReceiptScreen (#62)", () => {
     expect(screen.queryByRole("button", { name: "Add a tip" })).toBeNull();
   });
 
-  it("before the payment went through, it says the receipt comes then", async () => {
+  it("before the payment is confirmed, it says the receipt comes then", async () => {
     await renderScreen(async () => {
       throw new ApiError(404, "receipt_not_available");
     });
     expect(await screen.findByTestId("receipt-not-yet")).toHaveTextContent(
-      "Your receipt shows here once the payment goes through.",
+      "Your receipt shows here once your payment is confirmed.",
     );
   });
 

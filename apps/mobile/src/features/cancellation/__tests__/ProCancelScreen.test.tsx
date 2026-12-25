@@ -61,8 +61,7 @@ const OTHER_JOB_ID = "00000000-0000-4000-8000-000000000699";
 const JOB_PATH = `/v1/pros/me/jobs/${JOB_ID}`;
 const CANCEL_PATH = `/v1/pros/me/jobs/${JOB_ID}/cancel`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const STATEMENT =
-  "Cancelling costs Maria nothing: their whole payment goes back to their payment method. You won't be paid for this job.";
+const STATEMENT = "There's no cancellation fee for Maria. You won't be paid for this job.";
 
 const cancellation = (overrides: Partial<ProCancellation> = {}): ProCancellation => ({
   cancelled_by: "pro",
@@ -427,7 +426,7 @@ describe("ProCancelScreen", () => {
       "Otra cosa",
     ]);
     expect(screen.getByTestId("cancel-cost-statement")).toHaveTextContent(
-      "Cancelar no le cuesta nada a Maria: todo su pago vuelve a su método de pago. No recibirás pago por este trabajo.",
+      "No hay cargo por cancelación para Maria. No recibirás pago por este trabajo.",
     );
   });
 

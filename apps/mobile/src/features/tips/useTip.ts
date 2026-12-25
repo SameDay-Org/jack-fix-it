@@ -30,8 +30,8 @@ export type TipSelection = { kind: "percent"; percent: number } | { kind: "custo
  * Why a tip is not confirmed, said calmly with "Try again" and "No tip": `declined` (the sheet
  * ended without a payment it could confirm, or the API reported it failed: Stripe may still have
  * taken it, #903, so the card says neither), `offline` (no answer), `rateLimited`
- * (too many choices in a short time), `inProgress` (its payment, or another change of it, is under
- * way), `generic` (any other failure). `needsReview`: support has to look at the tip first, so the
+ * (too many choices in a short time), `inProgress` (the API takes no change of it now: a payment or
+ * another change may be under way, or nothing at all, so the card says neither), `generic` (any other failure). `needsReview`: support has to look at the tip first, so the
  * card offers no choice. A failed tip never touches the job: it stays confirmed.
  */
 export type TipFailure =
@@ -197,7 +197,13 @@ export function useTip(requestId: string, job: CustomerJob): TipState {
       sentKey.current = null;
       if (!current()) return;
       rememberTip(queryClient, requestId, started, answer.tip);
-      if (!answer.sheet) return;
+      if (!answer.sheet) {
+        // Said once the API has it, never at the press: a tip Stripe took meanwhile answers paid.
+        if (answer.tip.status === "declined") {
+          AccessibilityInfo.announceForAccessibility(t("tips.skipped"));
+        }
+        return;
+      }
       const result = await openPaymentSheet(answer.sheet, {
         merchantName: t("brand.name"),
         stillWanted: current,
@@ -247,7 +253,6 @@ export function useTip(requestId: string, job: CustomerJob): TipState {
 
   function skip() {
     if (phase !== "idle") return;
-    AccessibilityInfo.announceForAccessibility(t("tips.skipped"));
     void send({ choice: "none" });
   }
 

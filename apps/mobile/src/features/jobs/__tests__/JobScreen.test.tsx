@@ -416,6 +416,7 @@ describe("JobScreen", () => {
 
     expect(await screen.findByTestId("job-booking")).toBeTruthy();
     expect(screen.getByRole("header", { name: "Your job isn't ready yet" })).toBeTruthy();
+    expect(screen.getByText(/^Once your payment is confirmed, your pro and/)).toBeTruthy();
     expect(jobCalls()).toBe(1);
 
     answerJob(ON_THE_WAY);
@@ -646,7 +647,7 @@ describe("JobScreen", () => {
     expect(screen.getByTestId("job-cancellation")).toBeTruthy();
     expect(screen.getByText("Cancelling cost $27.08.")).toBeTruthy();
     expect(
-      screen.getByText("$153.42 is going back to your payment method. It's being processed."),
+      screen.getByText("$153.42 still has to go back to your payment method. We're working on it."),
     ).toBeTruthy();
     expect(previewCalls()).toBe(0);
     // The customer called it off: no new request offered.
@@ -669,10 +670,12 @@ describe("JobScreen", () => {
     await renderWithQuery(<JobScreen />);
     await loaded("Dan cancelled this job");
     expect(
-      screen.getByText("This costs you nothing. You can start a new request to find another pro."),
+      screen.getByText(
+        "You don't pay a cancellation fee. You can start a new request to find another pro.",
+      ),
     ).toBeTruthy();
     expect(
-      screen.getByText("$180.50 is going back to your payment method. It's being processed."),
+      screen.getByText("$180.50 still has to go back to your payment method. We're working on it."),
     ).toBeTruthy();
     expect(screen.queryByText(/Cancelling cost/)).toBeNull();
     await act(async () => fireEvent.press(screen.getByRole("button", { name: "New request" })));
