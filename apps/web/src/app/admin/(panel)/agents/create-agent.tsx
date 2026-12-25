@@ -18,7 +18,15 @@ import { NAME_MAX_LENGTH } from "@/features/request-flow/input";
 import { EMAIL_MAX_LENGTH } from "@/lib/public-form/email";
 import { cn } from "@/lib/utils";
 
-import { type AgentField, type Answer, FIELD_OF, fill, newAgentIn, type Problem } from "./agents";
+import {
+  type AgentError,
+  type AgentField,
+  type Answer,
+  FIELD_OF,
+  fill,
+  newAgentIn,
+  type Problem,
+} from "./agents";
 import { Handover } from "./handover";
 import { ErrorLine, focusField, FormButtons, LOCKED } from "./parts";
 import { PasswordField } from "./password-field";
@@ -26,6 +34,9 @@ import type { CreateAgentText } from "./text";
 import { useSend } from "./use-send";
 
 type CreateAction = (typed: FormData) => Promise<Answer<{ login: string }>>;
+
+/** The API refuses what was typed itself: no try before can have made an agent with it. */
+const SETTLES: readonly AgentError[] = ["too_short", "too_long", "not_accepted"];
 
 /**
  * The page's heading and, in one place under it, the way to a new agent (#857): the form its
@@ -110,7 +121,8 @@ function NewAgent({
   const [made, setMade] = useState<{ login: string; password: string } | null>(null);
   const { pending, send } = useSend("create");
   // The agent may have been made, and only this form knows with which password (#887). It stays as
-  // it was sent until the API answers another try, which says whether the address has an account.
+  // it was sent until an answer settles that. That the address has an account does not: it may be
+  // this one, and what the page then says of the password below is true of the one that was sent.
   const [unsure, setUnsure] = useState(false);
   const locked = pending || unsure;
   const look = unsure ? LOCKED : undefined;
@@ -144,11 +156,15 @@ function NewAgent({
       event.currentTarget.querySelector<HTMLElement>('[type="submit"]')?.focus();
     }
     send(typed, create, ({ done, problem }) => {
-      setUnsure(problem?.error === "unconfirmed");
-      if (problem === null) setMade({ login: done.login, password: agent.temporary_password });
-      else if (unsure && problem.error === "email_taken") {
-        setProblems([{ ...problem, error: "maybe_made" }]);
-      } else setProblems([problem]);
+      if (problem === null) {
+        setMade({ login: done.login, password: agent.temporary_password });
+        return;
+      }
+      const { error } = problem;
+      setUnsure(error === "unconfirmed" || (unsure && !SETTLES.includes(error)));
+      setProblems([
+        unsure && error === "email_taken" ? { ...problem, error: "maybe_made" } : problem,
+      ]);
     });
   };
 

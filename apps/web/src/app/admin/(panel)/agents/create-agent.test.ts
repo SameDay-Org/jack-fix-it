@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { TFunction } from "i18next";
 import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
 import { redirect } from "next/navigation";
 import { act, Component, createElement, type ReactNode } from "react";
@@ -11,6 +12,8 @@ vi.mock("next/navigation", async (original) => ({
   ...(await original<typeof import("next/navigation")>()),
   useRouter: () => ({ refresh }),
 }));
+
+import { getT } from "@/i18n/server";
 
 import {
   type Act,
@@ -64,8 +67,8 @@ class Boundary extends Component<{ children?: ReactNode }, { failed: boolean }> 
 let host: HTMLDivElement;
 let root: Root;
 let sent: ReturnType<typeof submissions>;
-const tree = () => {
-  const props = { create, empty: "no agent yet", text: createText(KEYS) };
+const tree = (t: TFunction = KEYS) => {
+  const props = { create, empty: "no agent yet", text: createText(t) };
   return createElement(Boundary, null, createElement(CreateAgent, props));
 };
 
@@ -89,8 +92,11 @@ const opener = () => buttonIn(host, "create.open");
 const field = (name: AgentField) => find<HTMLInputElement>(host, `[name="${name}"]`);
 const submit = () => find<HTMLButtonElement>(host, '[type="submit"]');
 const sentencesOf = (name: AgentField) => described(field(name));
-async function fill(typed: Partial<Record<AgentField, string>> = NEW): Promise<void> {
-  await press(opener());
+async function fill(
+  typed: Partial<Record<AgentField, string>> = NEW,
+  open = opener(),
+): Promise<void> {
+  await press(open);
   for (const name of FIELDS) if (typed[name] !== undefined) await type(field(name), typed[name]);
 }
 /** The form sent and the agent made, with their login and password on screen. */
@@ -470,7 +476,7 @@ describe("a request that never came back may have made the agent (#887)", () => 
     expect(alerts(host)).toEqual(["errors.unconfirmed.create"]);
   });
 
-  it("until the API answers another try, what is on screen is what she was made with", async () => {
+  it("what is on screen stays what she was made with", async () => {
     // Nothing can change it, and an API that is still down settles nothing.
     for (const answer of [async () => refusedWith("unavailable"), lost]) {
       expect(canChange()).toEqual([]);
@@ -488,14 +494,49 @@ describe("a request that never came back may have made the agent (#887)", () => 
     expect(tries).toEqual([sentence, sentence, sentence, sentence]);
     expect(FIELDS.map((name) => field(name).value)).toEqual(Object.values(NEW));
     expect(language().value).toBe("es");
-    // And then another one can be made. With another password, the account is only one that exists.
+    expect(caught).not.toHaveBeenCalled();
+  });
+
+  it("an address that has an account settles nothing: only another form makes another agent", async () => {
+    // That one may be hers, whatever the next tries are told of anything but what was typed.
+    for (const [error, sentence] of [
+      ["email_taken", "errors.maybe_made"],
+      ["unavailable", "errors.unavailable"],
+      ["email_taken", "errors.maybe_made"],
+      ["forbidden", "errors.forbidden"],
+      ["email_taken", "errors.maybe_made"],
+    ] as const) {
+      answers(async () => refusedWith(error));
+      await press(submit());
+      expect(alerts(host)).toEqual([sentence]);
+      await press(buttonIn(host, "password.generate"));
+      expect([canChange(), field("temporary_password").value]).toEqual([[], TYPED]);
+    }
+    expect(tries).toEqual(Array.from({ length: 6 }, () => ({ ...NEW, locale: "es" })));
+    // Cancel is the way on, and the next form knows nothing of this one.
+    await press(buttonIn(host, "cancel"));
+    await fill();
     expect(canChange()).toEqual(everything);
-    await press(buttonIn(host, "password.generate"));
     answers(async () => refusedWith("email_taken"));
     await press(submit());
     expect(alerts(host)).toEqual(["errors.email_taken"]);
-    expect(caught).not.toHaveBeenCalled();
+    expect(canChange()).toEqual(everything);
   });
+
+  it.each(["too_short", "too_long", "not_accepted"] as const)(
+    "a refusal of what was typed settles it, and it can be put right (%s)",
+    async (error) => {
+      answers(async () => refusedWith(error, 14));
+      await press(submit());
+      expect(canChange()).toEqual(everything);
+      // None of the tries before can have made her: with another password, the account is only one
+      // that was there.
+      await press(buttonIn(host, "password.generate"));
+      answers(async () => refusedWith("email_taken"));
+      await press(submit());
+      expect(alerts(host)).toEqual(["errors.email_taken"]);
+    },
+  );
 
   it("the fields look as locked as they are, while another try is out too", async () => {
     const locked = () =>
@@ -508,6 +549,9 @@ describe("a request that never came back may have made the agent (#887)", () => 
     await press(submit());
     expect(locked()).toEqual(everything);
     await act(async () => answer(refusedWith("email_taken")));
+    expect(locked()).toEqual(everything);
+    answers(async () => refusedWith("not_accepted"));
+    await press(submit());
     expect(locked()).toEqual([]);
     // Each keeps the edge it has when it is refused.
     for (const name of FIELDS) {
@@ -515,14 +559,22 @@ describe("a request that never came back may have made the agent (#887)", () => 
     }
   });
 
-  it("meanwhile her password can be shown and copied", async () => {
-    const writeText = clipboard();
-    await press(buttonIn(host, "password.copy"));
-    expect(writeText.mock.calls).toEqual([[TYPED]]);
-    await press(buttonIn(host, "password.show"));
-    expect(field("temporary_password").type).toBe("text");
-    expect(canChange()).toEqual([]);
-  });
+  it.each(["before another try", "beside the sentence that speaks of it"])(
+    "meanwhile her password can be shown and copied (%s)",
+    async (when) => {
+      if (when !== "before another try") {
+        answers(async () => refusedWith("email_taken"));
+        await press(submit());
+        expect(alerts(host)).toEqual(["errors.maybe_made"]);
+      }
+      const writeText = clipboard();
+      await press(buttonIn(host, "password.copy"));
+      expect(writeText.mock.calls).toEqual([[TYPED]]);
+      await press(buttonIn(host, "password.show"));
+      expect(field("temporary_password").type).toBe("text");
+      expect(canChange()).toEqual([]);
+    },
+  );
 
   it.each(["email_taken", "too_short", "not_accepted", "forbidden", "unavailable"] as const)(
     "the list is read again once the form is left, whatever another try is told (%s)",
@@ -551,6 +603,44 @@ describe("a request that never came back may have made the agent (#887)", () => 
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
+
+describe.each(["en", "es"] as const)(
+  "the password below the sentence of it (%s, #887)",
+  (locale) => {
+    // "If this form created it, the password below is the right one": of the one that was sent, and
+    // of no other. Looked at before anything else is sent, or a new answer would hide it.
+    it.each(["typing", "Generate", "nothing"] as const)(
+      "is still that one after %s",
+      async (how) => {
+        const t = await getT(locale);
+        const words = createText(t);
+        await act(async () => root.render(tree(t)));
+        await fill(NEW, buttonIn(host, words.open));
+        create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+        await press(submit());
+        create.mockResolvedValueOnce(refusedWith("email_taken"));
+        await press(submit());
+        const input = field("temporary_password");
+        const generate = buttonIn(host, words.passwordField.generate);
+        const said = () => ({ sentence: alerts(host), below: input.value });
+        const right = { sentence: [words.errors.maybe_made], below: TYPED };
+        expect(said()).toEqual(right);
+
+        if (how === "typing" && !input.readOnly) await type(input, `${TYPED}2`);
+        if (how === "Generate") await press(generate);
+        expect(said()).toEqual(right);
+        expect(changeable(find(host, "form"))).toEqual([]);
+        expect(generate.getAttribute("aria-disabled")).toBe("true");
+        expect(create).toHaveBeenCalledTimes(2);
+
+        expect(refresh).not.toHaveBeenCalled();
+        await press(buttonIn(host, words.cancel));
+        expect(host.querySelector("form")).toBeNull();
+        expect(refresh).toHaveBeenCalledTimes(1);
+      },
+    );
+  },
+);
 
 describe("the agent is made", () => {
   it("shows the login the API stored and the password once, and only Done takes them away", async () => {
