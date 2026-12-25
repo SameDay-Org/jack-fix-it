@@ -11,8 +11,9 @@ receives the person's answer and tells the api with a signed `email.received` we
 - THE ORDER, cheapest and safest first:
   1. the signature on the raw body (`app.svix_signature`); then the event's shape;
   2. what the event alone decides, with no call to the provider: a delivery-system sender, our
-     own address as sender, no token or more than one, a token no ticket has, a ticket whose
-     writer deleted their account, an email already stored, a ticket whose day is full;
+     own address as sender or one that reads the same, no token or more than one, a token no
+     ticket has, a ticket whose writer deleted their account, an email already stored, a ticket
+     whose day is full;
   3. the read budget (Redis): the provider's API is asked for at most so many mails of a ticket a
      day, and at most so many times an hour for all, whatever the mails turn out to be;
   4. the content, read from the provider with NO transaction and NO lock held;
@@ -26,9 +27,10 @@ receives the person's answer and tells the api with a signed `email.received` we
   body: it never tells what happened to a mail, or whether a token exists); 401 for a signature
   that does not hold, 400 for a signed body that is not an event; 503 only when a later
   delivery may do better (the content could not be read, everyone's read budget is spent or could
-  not be counted). A dropped mail stores NOTHING and stays in the support mailbox (but for the
-  text of one above the provider's quota, which nobody gets). Nothing is ever sent back to the
-  mail's sender: an automatic answer to a mail is how two mailboxes talk to each other forever.
+  not be counted). A dropped mail stores NOTHING and stays in the support mailbox, which the
+  provider keeps for 30 days (but for the text of one above its quota, which nobody gets). Nothing
+  is ever sent back to the mail's sender: an automatic answer to a mail is how two mailboxes talk
+  to each other forever.
 - LOCKS: the ticket's row (as a reply and a status change take it first), then the hourly cap's
   advisory lock, last. No staff budget, no replies' cap, no reply's row: a send, a resend, a
   status change and an account deletion never wait for more than the ticket's row here, and
@@ -38,7 +40,7 @@ receives the person's answer and tells the api with a signed `email.received` we
   counted from the audit log under the locks (exact; an erased answer gives no slot back). Over
   one, the mail is dropped. The hourly one is everyone's, so it can cost a person who did nothing
   wrong their place in the panel: it logs an ERROR, which Sentry shows (at most one per read of
-  the provider), and the provider can send that event again by hand.
+  the provider), and the provider can send that event again by hand while it has the mail.
 
 Never logged: the text, the subject, an address, the token, the signature. Logs carry the
 provider's email id, a reason code and the ticket's id.
@@ -70,7 +72,7 @@ from app.integrations.resend_inbound import (
 )
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import AuditAction, AuditEntity, AuditEntityType
-from app.modules.support.addresses import address_of, reply_tokens
+from app.modules.support.addresses import address_of, reads_as_ours, reply_tokens
 from app.modules.support.errors import (
     InboundPayloadError,
     InboundSignatureError,
@@ -314,10 +316,9 @@ class SupportInboundService:
         sender = address_of(event.sender)
         if sender is None or len(sender) > INBOUND_SENDER_MAX_LENGTH:
             return Dropped.NO_SENDER
-        address = sender.lower()
-        if address.rpartition("@")[0] in _SYSTEM_SENDERS:
+        if sender.lower().rpartition("@")[0] in _SYSTEM_SENDERS:
             return Dropped.SYSTEM_SENDER
-        if address in self._config.own_addresses or reply_tokens([address], self._config.reply_to):
+        if reads_as_ours(sender, self._config.own_addresses):
             return Dropped.OWN_SENDER
         tokens = reply_tokens(event.recipients, self._config.reply_to)
         if not tokens:

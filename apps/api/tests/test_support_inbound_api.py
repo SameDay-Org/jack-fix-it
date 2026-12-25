@@ -1093,6 +1093,82 @@ async def test_mail_from_a_delivery_system_from_us_or_from_nobody_stores_nothing
     await nothing_was_stored(db_session, ticket_id)
 
 
+_NAME, _DOMAIN = REPLY_TO.split("@")
+
+
+@pytest.mark.parametrize(
+    "sender_address",
+    [
+        f"{_NAME}\u200b@{_DOMAIN}",
+        f"{_NAME}\u2060@{_DOMAIN}",
+        f"{_NAME}@{_DOMAIN[:7]}\u00ad{_DOMAIN[7:]}",
+        f"\u200e{REPLY_TO}",
+        f"\u061c{REPLY_TO}",
+        f"{_NAME}\u034f@{_DOMAIN}",
+        f"Ana Lima <{_NAME}\u3164@{_DOMAIN}>",
+        f"{_NAME}\U000e0061@{_DOMAIN}",
+        "no-reply\u200d@mail.example.com",
+        f"{_NAME}+0123456789abcdef\u200b0123456789abcdef@{_DOMAIN}",
+        "".join(chr(0x1D5BA - 97 + ord(c)) if c.isalpha() else c for c in REPLY_TO),
+        "no\u2011reply@mail.example.com",
+        "no-reply@mai\u0307l.example.com",
+        f"Support <{_NAME}+team@{_DOMAIN}>",
+        f"{_NAME}+0123456789abcdef0123456789abcde@{_DOMAIN}",
+        f"{REPLY_TO}.",
+    ],
+    ids=[
+        "zero_width_space",
+        "word_joiner",
+        "soft_hyphen",
+        "left_to_right_mark",
+        "arabic_letter_mark",
+        "grapheme_joiner",
+        "a_filler_and_a_name",
+        "a_tag",
+        "the_address_we_send_from",
+        "a_tickets_address",
+        "mathematical_letters",
+        "another_hyphen",
+        "a_dot_on_a_dot",
+        "a_tag_of_our_mailbox",
+        "almost_a_tickets_address",
+        "a_final_dot",
+    ],
+)
+async def test_a_sender_that_reads_as_our_own_address_stores_nothing(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    sender_address: str,
+) -> None:
+    """The panel would show staff a stranger's words as written by the company."""
+    ticket_id, address = thread
+    own = event(address, **{"from": sender_address})
+
+    await expect_dropped(db_client, caplog, own, Dropped.OWN_SENDER)
+
+    assert reader.asked == []
+    await nothing_was_stored(db_session, ticket_id)
+
+
+async def test_a_sender_is_stored_without_what_a_reader_does_not_see(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+) -> None:
+    """It may be a person's all the same: their answer is kept, with the address as it reads."""
+    ticket_id, address = thread
+    claimed = {"from": "Ana <\u200eAna.zq878\u200b@Example.com>"}
+
+    assert (await deliver(db_client, event(address, **claimed))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.sender_email == "Ana.zq878@Example.com"
+
+
 @pytest.mark.parametrize(
     ("text", "html"),
     [
@@ -1190,6 +1266,26 @@ async def test_photos_sent_alone_are_stored_without_text_and_with_their_number(
     assert (served["body"], served["truncated"], served["attachment_count"]) == (None, False, 2)
     assert "zq878-file" not in json.dumps(shown)
     assert "zq878-file" not in logged(caplog)
+
+
+async def test_a_photo_with_a_text_too_long_to_be_read_is_not_said_to_have_none(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+) -> None:
+    """The person's words may be under the quote, past what is read: the text stays, marked as
+    cut."""
+    ticket_id, address = thread
+    long_quote = OURS_QUOTED + "\n> zq878-quoted" * 4_000
+    reader.answer = content(text=f"{long_quote}\nIt leaks, see the photo.", attachments=1)
+
+    assert (await deliver(db_client, event(address))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.body is not None
+    assert (len(message.body), message.truncated) == (10_000, True)
+    assert message.attachment_count == 1
 
 
 @pytest.mark.parametrize(

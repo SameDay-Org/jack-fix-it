@@ -26357,12 +26357,12 @@
               }
             ],
             "title": "Body",
-            "description": "The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted mail and the signature are taken off where they can be told; a ticket's reply address in it has lost its token. Null when the mail came with files and no text was found besides the quoted mail (a photo sent alone): say so in the reader's language, with `attachment_count`, which is then above 0, and that the whole mail is in the support mailbox. Never say that the person wrote nothing: they may have typed inside the quote."
+            "description": "The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted mail and the signature are taken off where they can be told; a ticket's reply address in it has lost its token. Null when the mail came with files and no text was found besides the quoted mail (a photo sent alone): say so in the reader's language, with `attachment_count`, which is then above 0, and that the whole mail is in the support mailbox for 30 days from `received_at`, and nowhere after that. Never say that the person wrote nothing: they may have typed inside the quote."
           },
           "truncated": {
             "type": "boolean",
             "title": "Truncated",
-            "description": "True when the mail's text was longer than what is kept: the whole mail is in the support mailbox."
+            "description": "True when the mail's text was longer than what is kept: the whole mail is in the support mailbox, for 30 days from `received_at`."
           },
           "sender_email": {
             "type": "string",
@@ -26384,7 +26384,7 @@
           "attachment_count": {
             "type": "integer",
             "title": "Attachment Count",
-            "description": "How many files came with the mail. None is stored or served: they are in the support mailbox."
+            "description": "How many files came with the mail. None is stored or served: they are in the support mailbox, for 30 days from `received_at`."
           }
         },
         "additionalProperties": false,

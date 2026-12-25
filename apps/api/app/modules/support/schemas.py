@@ -319,11 +319,12 @@ class SupportInboundMessageOut(_Out):
         "address in it has lost its token. Null when the mail came with files and no text was "
         "found besides the quoted mail (a photo sent alone): say so in the reader's language, with "
         "`attachment_count`, which is then above 0, and that the whole mail is in the support "
-        "mailbox. Never say that the person wrote nothing: they may have typed inside the quote."
+        "mailbox for 30 days from `received_at`, and nowhere after that. Never say that the person "
+        "wrote nothing: they may have typed inside the quote."
     )
     truncated: bool = Field(
         description="True when the mail's text was longer than what is kept: the whole mail is "
-        "in the support mailbox."
+        "in the support mailbox, for 30 days from `received_at`."
     )
     sender_email: str = Field(
         description="The address the mail claims to come from. UNVERIFIED: the mail reached "
@@ -334,7 +335,7 @@ class SupportInboundMessageOut(_Out):
     created_at: datetime = Field(description="When it was stored on the ticket.")
     attachment_count: int = Field(
         description="How many files came with the mail. None is stored or served: they are in "
-        "the support mailbox."
+        "the support mailbox, for 30 days from `received_at`."
     )
 
 

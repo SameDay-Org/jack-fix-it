@@ -267,10 +267,10 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
     sent to the ticket's reply token, which proves the sender holds the token, not who they are.
     `sender_email` is the address the mail claims (one cleaned line, shown as unverified),
     `body` its text alone (never HTML; the quoted history and the signature taken off as far as
-    that can be told, cut to INBOUND_BODY_MAX_LENGTH, `truncated` when it was longer),
-    `attachment_count` how many files came with it (none is stored: they stay in the support
-    mailbox). `body` is NULL for a mail of files where no text of the person's was found, a photo
-    sent alone: the panel says so in its own words, and never shows a file's name.
+    that can be told, cut to INBOUND_BODY_MAX_LENGTH, `truncated` when it or the mail was too long),
+    `attachment_count` how many files came with it (none is stored: they are in the support
+    mailbox for 30 days). `body` is NULL for a mail of files where no text of the person's was
+    found, a photo sent alone: the panel says so in its own words, and never shows a file's name.
     PII: `body` and `sender_email` are never logged and never in an audit row.
     `provider_email_id` is the provider's id of the received email: one message per id, so a
     delivery sent again stores nothing. `received_at` is when the provider received the mail;
