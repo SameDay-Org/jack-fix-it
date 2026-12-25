@@ -1,7 +1,7 @@
 """support_tickets: how far the writer has read the team's answers (#783)
 
 Revision ID: b8d41f6a7c90
-Revises: 175a34e684e9
+Revises: e4b7a92d6c15
 Create Date: 2026-12-24 21:30:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "b8d41f6a7c90"
-down_revision: str | Sequence[str] | None = "175a34e684e9"
+down_revision: str | Sequence[str] | None = "e4b7a92d6c15"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -52,7 +52,7 @@ async def test_the_round_trip_touches_only_the_column(db_session: AsyncSession) 
         columns = [c for c in tables[TABLE]["columns"] if c[0] != COLUMN]
         return tables | {TABLE: tables[TABLE] | {"columns": columns}}
 
-    assert migration(READ_POSITION_MIGRATION).down_revision == "175a34e684e9"
+    assert migration(READ_POSITION_MIGRATION).down_revision == "e4b7a92d6c15"
     for name in ("downgrade", "upgrade", "downgrade", "upgrade"):
         await step(db_session, name, READ_POSITION_MIGRATION)
         now = await connection.run_sync(schema)
