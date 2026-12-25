@@ -382,11 +382,14 @@ class SupportTicketService:
         ticket = await self._tickets.get_of_user(ticket_id, user.id)
         if ticket is None:
             raise TicketNotFoundError
+        # The answers, then their count: one that commits in between is counted and unread but
+        # not listed, so the app reads again. The other way round it would show it as read.
+        answers = await self._replies.for_writer(ticket.id)
         replies = await self._replies.stats_of({ticket.id})
         return MySupportTicketDetailOut(
             **_my_item(ticket, replies.get(ticket.id)).model_dump(),
             message=ticket.message,
-            replies=await self._replies.for_writer(ticket.id),
+            replies=answers,
         )
 
     async def mark_read(

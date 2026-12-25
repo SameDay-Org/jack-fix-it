@@ -15,6 +15,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import Settings
 from app.integrations.email import EmailRefusedError, EmailUnavailableError
 from app.modules.notifications import catalog, deep_links
 from app.modules.notifications.preferences import KIND_GROUP, PreferenceGroup
@@ -26,6 +27,7 @@ from app.modules.support.models import (
     TicketStatus,
 )
 from app.modules.support.replies import ReplyConfig
+from app.modules.support.repository import SupportReplyRepository
 from app.modules.users.types import UserRole
 from app.observability import JsonFormatter
 from tests.conftest import make_settings
@@ -427,6 +429,43 @@ async def test_an_answer_that_comes_after_the_read_stays_unread(
     assert await marked(db_client, world.customer, ticket.id, late.id) is False
 
 
+async def test_an_answer_that_comes_during_the_read_is_counted_and_unread(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    lucia: Party,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Between the read's two statements: never listed as read, so the app reads again."""
+    ticket = await user_ticket(db_session, world.customer.id)
+    first = await answered(db_session, ticket, lucia, 1, FIRST)
+    assert await marked(db_client, world.customer, ticket.id, first.id) is False
+    of_tickets = SupportReplyRepository.stats_for_tickets
+    newest = SupportReplyRepository.newest_for_ticket
+    reads: list[str] = []
+
+    async def meanwhile(read: str) -> None:
+        reads.append(read)
+        if len(reads) == 2:
+            await answered(db_session, ticket, lucia, 2, SECOND)
+
+    async def count(self: SupportReplyRepository, ids: Any) -> Any:
+        await meanwhile("count")
+        return await of_tickets(self, ids)
+
+    async def listed(self: SupportReplyRepository, ticket_id: uuid.UUID, limit: int) -> Any:
+        await meanwhile("list")
+        return await newest(self, ticket_id, limit)
+
+    monkeypatch.setattr(SupportReplyRepository, "stats_for_tickets", count)
+    monkeypatch.setattr(SupportReplyRepository, "newest_for_ticket", listed)
+    found = await shown(db_client, world.customer, ticket.id)
+
+    assert sorted(reads) == ["count", "list"]
+    assert [answer["id"] for answer in found["replies"]] == [str(first.id)]
+    assert (found["reply_count"], found["has_unread_reply"]) == (2, True)
+
+
 @pytest.mark.parametrize("which", ["another_ticket", "somebody_elses", "unknown"])
 async def test_an_answer_that_is_not_on_the_ticket_marks_nothing(
     db_client: httpx.AsyncClient,
@@ -668,7 +707,25 @@ async def test_openapi_documents_the_two_routes(client: httpx.AsyncClient) -> No
     assert "invalid_reply" in marking["responses"]["422"]["description"]
 
 
-def test_the_push_waits_as_long_as_every_other_one() -> None:
-    config = ReplyConfig.from_settings(make_settings(job_enqueue_timeout_seconds=1.25))
+async def test_the_push_waits_as_long_as_every_other_one(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    lucia: Party,
+    sender: FakeSender,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The staff member's request waits for the queue: never longer than for any other push."""
+    ticket = await user_ticket(db_session, world.customer.id)
+    waits: list[float] = []
 
+    async def queue_it(_queue: object, *, timeout_seconds: float, **_event: object) -> None:
+        waits.append(timeout_seconds)
+
+    monkeypatch.setattr("app.modules.support.replies.push_support_reply", queue_it)
+    await reply(db_client, lucia, ticket.id)
+
+    assert waits == [settings.job_enqueue_timeout_seconds]
+    config = ReplyConfig.from_settings(make_settings(job_enqueue_timeout_seconds=1.25))
     assert config.push_enqueue_timeout_seconds == 1.25
