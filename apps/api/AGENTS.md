@@ -896,6 +896,35 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   never says that the person wrote nothing. The names of a mail's files are never stored, served or
   logged, and what a mail app writes in the text in a file's place goes where it is known.
 
+## Support tickets in the app (#783)
+
+Whoever wrote a ticket reads it back in the app: `GET /v1/support/tickets/{id}` (their message and
+the team's answers), three fields in `GET /mine` (`reply_count`, `last_reply_at`,
+`has_unread_reply`) and `POST /{id}/read {up_to}`. `AppUser`: staff have the panel's routes.
+
+- **The writer only.** `SupportTicketRepository.get_of_user` names the user in the statement.
+  Somebody else's ticket, a visitor's and an unknown one are the same 404 `ticket_not_found`.
+- **What they read of an answer** is its text, its time and the first name of who wrote it. Never
+  the email's status, a staff id or address, or the reply token. The person's own email answers
+  (#878) are left out: a mail shows that its sender has the token, not who they are.
+- **The read position** (`user_last_read_reply_at`) is the time of an answer the app showed, named
+  by its id and never "now", so one that commits meanwhile stays unread. One UPDATE moves it,
+  forward only, and keeps `updated_at`, which staff read as the ticket's last change.
+- **An answer's `created_at` is `clock_timestamp()` at its insert, under the ticket's row lock**,
+  and so is a stored mail's: a thread's times follow the order of its commits. Never put either
+  back on the column's default, the start of the transaction. An answer that waited for the lock
+  would sort before one already read and never show as unread, and `needs_reply` would take the
+  wrong one for the last (`tests/test_support_ticket_answer_order.py`,
+  `tests/test_support_inbound_races.py`).
+- **The push** (`support_reply`, MESSAGES group, `/support/tickets/<id>`) goes for each new answer,
+  whatever became of its email, but after that one try has ended: before it, a slow Redis would use
+  up the time the email has to start in. It goes when recording the email's outcome fails too.
+  Only the request that wrote the answer queues it. **Never queue it on a replay** (the panel's
+  retry with the same key): the worker forgets a message id after `PUSH_TICKET_TTL_SECONDS`, so a
+  later retry would push the same answer again. A request killed between its commit and its push
+  loses that push; the answer is in the app all the same. None on a resend, none to a visitor.
+  Fixed words, never the text.
+
 ## Tests
 
 `pytest` with `asyncio_mode = auto`; `tests/conftest.py` builds the app from explicit settings

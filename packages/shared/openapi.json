@@ -6772,7 +6772,7 @@
           "support"
         ],
         "summary": "Write to the team (Talk to Jack)",
-        "description": "Opens a support ticket for the team. The message is kept as typed and read by the team\nonly. `job_id` ties the ticket to one of the caller's jobs.",
+        "description": "Opens a support ticket for the team. The message is kept as typed and read by the team,\nand by the caller in GET /v1/support/tickets/{ticket_id}. `job_id` ties the ticket to one of\nthe caller's jobs.",
         "operationId": "create_ticket_v1_support_tickets_post",
         "security": [
           {
@@ -6898,7 +6898,7 @@
           "support"
         ],
         "summary": "List my support tickets",
-        "description": "The caller's own tickets, newest first: the topic, the job, the status and the dates,\nwhat the app shows after a ticket was sent. Never the message, and never anyone else's.",
+        "description": "The caller's own tickets, newest first: the topic, the job, the status and the dates,\nhow many times the team answered and whether an answer is unread. Never the message or an\nanswer's text (the ticket's own read has them), and never anyone else's.",
         "operationId": "list_my_tickets_v1_support_tickets_mine_get",
         "security": [
           {
@@ -6976,6 +6976,174 @@
           },
           "403": {
             "description": "forbidden: only customers and pros write tickets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/support/tickets/{ticket_id}": {
+      "get": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Read one of my support tickets, with the team's answers",
+        "description": "One ticket the caller wrote: their own message and the team's answers, oldest first,\neach with the first name of who wrote it. An answer is here as soon as the team sends it,\nwhether or not its email arrived. What the caller answered by email is not listed. Reading\nmarks nothing read: POST .../read does.",
+        "operationId": "read_my_ticket_v1_support_tickets__ticket_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySupportTicketDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only customers and pros write tickets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/support/tickets/{ticket_id}/read": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Mark one of my tickets read up to an answer",
+        "description": "Moves the caller's read position on their ticket to the answer, only forward: an older\none, or the same again, changes nothing. Send the newest answer the app has shown: one that\ncame meanwhile stays unread. Allowed in every status.",
+        "operationId": "mark_my_ticket_read_v1_support_tickets__ticket_id__read_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportTicketReadIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportTicketReadOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_reply: up_to is not an answer on this ticket; validation_error: a bad body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only customers and pros write tickets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7342,7 +7510,7 @@
           "support"
         ],
         "summary": "Reply to a support ticket by email (staff)",
-        "description": "Stores the reply and sends it by email to the person who wrote the ticket: a visitor's\naddress, or an app user's account email, from the support sender with Reply-To the support\nmailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.\nThe reply is committed (`sending`) before the email goes. If the provider refuses it the\nreply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if\nthe answer is lost it stays `sending`. Each reply is recorded in the audit log, without its\ntext.",
+        "description": "Stores the reply and sends it by email to the person who wrote the ticket: a visitor's\naddress, or an app user's account email, from the support sender with Reply-To the support\nmailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.\nThe reply is committed (`sending`) before the email goes. If the provider refuses it the\nreply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if\nthe answer is lost it stays `sending`. An app user reads the reply in the app as well, and\ngets a push that never shows its text. Each reply is recorded in the audit log, without its\ntext.",
         "operationId": "staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post",
         "security": [
           {
@@ -18401,6 +18569,145 @@
         ],
         "title": "MyReviewOut"
       },
+      "MySupportReplyOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body",
+            "description": "The answer as written, plain text: never markup."
+          },
+          "staff_first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff First Name",
+            "description": "The first name alone of who wrote it; null when they have none or it shows a contact detail."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "body",
+          "staff_first_name",
+          "created_at"
+        ],
+        "title": "MySupportReplyOut",
+        "description": "One answer of the team, as the ticket's writer reads it in the app (#783)."
+      },
+      "MySupportTicketDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "topic": {
+            "$ref": "#/components/schemas/TicketTopic"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At",
+            "description": "Set while the ticket is closed."
+          },
+          "reply_count": {
+            "type": "integer",
+            "title": "Reply Count",
+            "description": "How many answers the team wrote on the ticket (#783)."
+          },
+          "last_reply_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reply At",
+            "description": "When the team's newest answer was written; null without one (#783)."
+          },
+          "has_unread_reply": {
+            "type": "boolean",
+            "title": "Has Unread Reply",
+            "description": "True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783)."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "The caller's own message, as they typed it."
+          },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/MySupportReplyOut"
+            },
+            "type": "array",
+            "title": "Replies",
+            "description": "The team's answers, oldest first; at most 100, the newest kept."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "topic",
+          "job_id",
+          "status",
+          "created_at",
+          "closed_at",
+          "reply_count",
+          "last_reply_at",
+          "has_unread_reply",
+          "message",
+          "replies"
+        ],
+        "title": "MySupportTicketDetailOut",
+        "description": "One of the caller's tickets, with what they wrote and what the team answered (#783)."
+      },
       "MySupportTicketOut": {
         "properties": {
           "id": {
@@ -18443,6 +18750,29 @@
             ],
             "title": "Closed At",
             "description": "Set while the ticket is closed."
+          },
+          "reply_count": {
+            "type": "integer",
+            "title": "Reply Count",
+            "description": "How many answers the team wrote on the ticket (#783)."
+          },
+          "last_reply_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reply At",
+            "description": "When the team's newest answer was written; null without one (#783)."
+          },
+          "has_unread_reply": {
+            "type": "boolean",
+            "title": "Has Unread Reply",
+            "description": "True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783)."
           }
         },
         "additionalProperties": false,
@@ -18453,10 +18783,13 @@
           "job_id",
           "status",
           "created_at",
-          "closed_at"
+          "closed_at",
+          "reply_count",
+          "last_reply_at",
+          "has_unread_reply"
         ],
         "title": "MySupportTicketOut",
-        "description": "One of the caller's tickets in their list: no free text, so never the message."
+        "description": "One of the caller's tickets in their list: no free text, so never the message or an\nanswer of the team."
       },
       "MySupportTicketPage": {
         "properties": {
@@ -26244,7 +26577,7 @@
             "minLength": 1,
             "pattern": "^[^\\x00]*$",
             "title": "Message",
-            "description": "The text, trimmed. Stored as typed and read by the team only: a phone or an email written here is kept, so the team can reach the writer."
+            "description": "The text, trimmed. Stored as typed and read by the team, and by its writer in the app: a phone or an email written here is kept, so the team can reach the writer."
           },
           "job_id": {
             "anyOf": [
@@ -26293,6 +26626,37 @@
           "message"
         ],
         "title": "SupportTicketIn"
+      },
+      "SupportTicketReadIn": {
+        "properties": {
+          "up_to": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Up To",
+            "description": "The newest answer on this ticket the caller has seen. The read position only moves forward: an older answer changes nothing."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "up_to"
+        ],
+        "title": "SupportTicketReadIn"
+      },
+      "SupportTicketReadOut": {
+        "properties": {
+          "has_unread_reply": {
+            "type": "boolean",
+            "title": "Has Unread Reply",
+            "description": "Whether the team wrote a newer answer, once the position moved."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "has_unread_reply"
+        ],
+        "title": "SupportTicketReadOut"
       },
       "SupportTicketStatusIn": {
         "properties": {

@@ -410,7 +410,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         status=201,
         writes=frozenset({"support_ticket_replies", "support_tickets", AUDIT}),
         body=says(body="Thanks for writing. We are on it."),
-        outside=frozenset({EMAIL}),
+        outside=frozenset({EMAIL, JOB}),  # the writer's push (#783)
     ),
     Route(
         "POST",
