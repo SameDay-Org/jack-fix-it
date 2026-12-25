@@ -2,18 +2,21 @@ import { Card, CardDescription } from "@/components/ui/card";
 import { defaultLocale } from "@/i18n/config";
 import { getT } from "@/i18n/server";
 import { RETURN_PARAM, safeReturnPath } from "@/lib/return-path";
+import { ENDED_PARAM } from "@/lib/session";
 
 import { LoginForm } from "./login-form";
 
 // Before sign-in the account's language is unknown: the panel's default language. The page a
 // signed-out staff member asked for (`?next=`) rides along in the form, if it is a panel path.
+// Someone whose change of password found its session over is told so (`ENDED_PARAM`).
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const t = await getT(defaultLocale);
-  const requested = (await searchParams)[RETURN_PARAM];
+  const query = await searchParams;
+  const requested = query[RETURN_PARAM];
   const returnTo = safeReturnPath(typeof requested === "string" ? requested : null);
 
   return (
@@ -28,6 +31,11 @@ export default async function LoginPage({
             <h1 className="text-xl font-bold">{t("admin.login.title")}</h1>
             <CardDescription>{t("admin.login.subtitle")}</CardDescription>
           </div>
+          {ENDED_PARAM in query ? (
+            <p role="alert" className="text-sm font-semibold">
+              {t("admin.login.ended")}
+            </p>
+          ) : null}
           <LoginForm
             returnTo={returnTo}
             text={{

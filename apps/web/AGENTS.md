@@ -51,7 +51,8 @@ apply.
   opens the actions, whose `staffActionAuth()` is held by `src/lib/session.test.ts`. The change
   page and its action use `requirePasswordChange()` and `passwordChangeAuth()`, which send every
   other account to the panel. What is typed there stays in the inputs: no action state, prop,
-  address or log carries a password.
+  address or log carries a password. Its presses leave one at a time in the whole browser
+  (`navigator.locks`, #887): the tabs share one session, which a change ends and replaces.
 - **A form with a password that can be shown says `autoComplete="off"` on the `<form>`.** Shown,
   the password is a text field, and a browser writes those in clear to a file of its profile, to
   restore the tab with (measured in Edge, #883). Each field keeps its own value
