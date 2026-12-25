@@ -519,6 +519,7 @@
       "password": "Password",
       "submit": "Sign in",
       "submitting": "Signing in…",
+      "ended": "Your password was already changed, or your session ended. Use the new password first.",
       "errors": {
         "invalid_credentials": "Email or password is incorrect.",
         "account_suspended": "This account is suspended.",
@@ -1693,6 +1694,7 @@
         "email": "Enter an email like name@example.com.",
         "temporary_password": "Type a temporary password or generate one.",
         "email_taken": "This email already has an account.",
+        "maybe_made": "This email already has an account. If this form created it, the password below is the right one. If you aren't sure, cancel and set a new one from the list.",
         "too_short": "Use at least {{amount}} characters.",
         "too_long": "Use up to {{amount}} characters.",
         "not_accepted": "One of these fields wasn't accepted. Check them and try again.",
@@ -1702,7 +1704,7 @@
         "already_active": "{{name}} was already active.",
         "unavailable": "We couldn't save it. Try again in a moment.",
         "unconfirmed": {
-          "create": "We couldn't confirm that the agent was created. Try again: if it was, you'll see that this email already has an account.",
+          "create": "We couldn't confirm that the agent was created. Try again: if it was, you'll see that this email already has an account. To change something, cancel first.",
           "password": "We couldn't confirm that the password was set. Set it again.",
           "status": "We couldn't confirm it. Try again: if it went through, you'll see it here."
         }

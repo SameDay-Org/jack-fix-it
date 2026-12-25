@@ -674,6 +674,70 @@ describe("a request that got no answer", () => {
     expect(caught).not.toHaveBeenCalled();
   });
 
+  it("has the list read again when the step is left, whatever another try was told (#887)", async () => {
+    await read(PERSON);
+    await open("setPassword");
+    await type(password(), TYPED);
+    actions.setPassword.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    actions.setPassword.mockResolvedValueOnce(refusedWith("too_short", 9));
+    await press(submit());
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // Once: what is opened and closed after that is no reason to.
+    await open("setPassword");
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("never has it read between two steps: what comes next may be a password (#887)", async () => {
+    await read(OFF);
+    await open("reactivate");
+    actions.reactivate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    actions.reactivate.mockResolvedValueOnce(refusedWith("already_active"));
+    await press(submit());
+    await press(buttonIn(opened()!, "setPassword.action"));
+    await type(password(), TYPED);
+    actions.setPassword.mockResolvedValueOnce(ok(true));
+    await press(submit());
+    expect(find(host, "code").textContent).toBe(TYPED);
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "handover.done"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("has it read as the next step is left when there was no network for this one (#887)", async () => {
+    await read(PERSON);
+    await open("deactivate");
+    actions.deactivate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    for (const before of [0, 1]) {
+      await open("setPassword");
+      expect(refresh).toHaveBeenCalledTimes(before);
+      await press(buttonIn(host, "cancel"));
+      expect(refresh).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("is settled by one that goes through: the list is read once, after the password is gone", async () => {
+    await read(PERSON);
+    await open("setPassword");
+    await type(password(), TYPED);
+    actions.setPassword.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(submit());
+    actions.setPassword.mockResolvedValueOnce(ok(true));
+    await press(submit());
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "handover.done"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("has the list read again when the step is left, which may be old, but never under it", async () => {
     await read(OFF);
     await open("reactivate");

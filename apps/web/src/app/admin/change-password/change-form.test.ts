@@ -324,6 +324,75 @@ describe("sending", () => {
   });
 });
 
+describe("the form in two tabs of one browser (#887)", () => {
+  let second: Root;
+  let other: HTMLDivElement;
+  let leave: () => void = () => undefined;
+  const save2 = () => other.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+  beforeEach(async () => {
+    // As a browser has it: one holder at a time, in the order they asked, whatever comes of it.
+    let last: Promise<unknown> = Promise.resolve();
+    const request = (name: string, send: () => Promise<unknown>) => {
+      expect(name).toBe("jfi-change-password");
+      const turn = last.then(send, send);
+      last = turn;
+      return turn;
+    };
+    Object.defineProperty(navigator, "locks", { value: { request }, configurable: true });
+
+    other = document.createElement("div");
+    document.body.append(other);
+    second = createRoot(other);
+    await act(async () => second.render(tree()));
+    await type(TYPED);
+    for (const name of PASSWORD_FIELDS) {
+      other.querySelector<HTMLInputElement>(`#${name}`)!.value = `${TYPED[name]}-2`;
+    }
+  });
+  afterEach(async () => {
+    Reflect.deleteProperty(navigator, "locks");
+    // React ends no transition while another one is out: a test that fails here keeps to itself.
+    await act(async () => leave());
+    await act(async () => second.unmount());
+    other.remove();
+  });
+
+  it("the second press leaves once the first is answered, with the session it brought", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answers = new Promise<void>((resolve) => (leave = resolve));
+    action.mockImplementationOnce(async () => {
+      await answers;
+      return redirect("/admin");
+    });
+    action.mockImplementationOnce(async () => redirect("/admin"));
+    await press(save());
+    await press(save2());
+    expect(action).toHaveBeenCalledTimes(1);
+    expect([save().textContent, save2().textContent]).toEqual(["Saving…", "Saving…"]);
+
+    await act(async () => leave());
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(action.mock.calls[1]![0].get("new_password")).toBe(`${TYPED.new_password}-2`);
+    // Both go where their answer says: the panel.
+    expect([host.textContent, other.textContent]).toEqual(["another page", "another page"]);
+    expect(caught).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for nothing once a try is refused, or never answered", async () => {
+    action.mockResolvedValueOnce({ error: "same", amount: null });
+    await press(save());
+    expect(alerts()).toEqual(["same as before"]);
+    action.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(save2());
+    expect(other.querySelector('[role="alert"]')?.textContent).toBe("may be saved");
+    action.mockResolvedValueOnce({ error: "too_short", amount: 14 });
+    await press(save());
+    expect(alerts()).toEqual(["at least 14"]);
+    expect(action).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("a refusal", () => {
   it.each<[ChangeError, number | null, string, PasswordField | null]>([
     ["same", null, "same as before", "new_password"],
