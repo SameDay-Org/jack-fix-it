@@ -13,6 +13,10 @@ export const MAX_AMOUNT_CENTS = 2_147_483_647;
 /** What the pro receives and what the platform keeps of an amount. */
 export type Split = { proPayoutCents: number; platformFeeCents: number };
 
+/** A rate `split` takes, and the API too: whole basis points, from 0% to 100%. */
+export const isRateBps = (rate: number): boolean =>
+  Number.isInteger(rate) && rate >= 0 && rate <= BPS_DENOMINATOR;
+
 /**
  * The server's `split_amount` (`apps/api/app/money.py`), for the form's live preview: the fee is
  * the amount times the take rate, rounded half up to the cent, and the payout is the rest, so the
@@ -23,7 +27,7 @@ export function split(amountCents: number, takeRateBps: number): Split {
   if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
     throw new RangeError("amountCents must be a non-negative integer");
   }
-  if (!Number.isInteger(takeRateBps) || takeRateBps < 0 || takeRateBps > BPS_DENOMINATOR) {
+  if (!isRateBps(takeRateBps)) {
     throw new RangeError("takeRateBps must be an integer from 0 to 10000");
   }
   const fee = Math.floor((amountCents * takeRateBps + BPS_DENOMINATOR / 2) / BPS_DENOMINATOR);

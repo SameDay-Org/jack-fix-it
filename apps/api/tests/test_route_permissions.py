@@ -1,6 +1,8 @@
-"""Every /v1 route makes an auth decision: public (PUBLIC_ROUTES) or authenticated (#124)."""
+"""Every /v1 route makes an auth decision: public (PUBLIC_ROUTES) or authenticated (#124). Which
+staff each /v1/admin route takes is in tests/test_staff_route_permissions.py (#724), which
+walks the routes with the same `dependencies`."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI
@@ -20,9 +22,18 @@ from tests.conftest import make_settings
 V1_PREFIX = "/v1"
 
 
+def dependencies(dependant: Dependant) -> Iterator[Callable[..., object]]:
+    """Every callable of a route's dependency tree: its own, a router's, an include's, and
+    theirs."""
+    for sub in dependant.dependencies:
+        if sub.call is not None:
+            yield sub.call
+        yield from dependencies(sub)
+
+
 def depends_on(dependant: Dependant, target: Callable[..., object]) -> bool:
     """`target` anywhere in the dependency tree: directly, through require_roles or an alias."""
-    return any(sub.call is target or depends_on(sub, target) for sub in dependant.dependencies)
+    return any(call is target for call in dependencies(dependant))
 
 
 def v1_routes(app: FastAPI) -> dict[tuple[str, str], bool]:

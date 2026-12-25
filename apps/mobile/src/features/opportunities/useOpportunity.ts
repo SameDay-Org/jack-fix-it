@@ -40,7 +40,8 @@ export const opportunityQueryOptions = (dispatchId: string) =>
           signal,
           params: { dispatch_id: dispatchId },
         });
-        allowOpportunity(client, dispatchId);
+        // A cancelled read never counts, however late it lands: see `useSendQuote`.
+        if (!signal.aborted) allowOpportunity(client, dispatchId);
         return detail;
       } catch (error) {
         // A cancelled read (a sign-out cleared the cache) belongs to a session that is gone: its
@@ -75,6 +76,29 @@ export async function forgetOpportunity(client: QueryClient, dispatchId: string)
   }
   evictOpportunity(client, dispatchId);
   client.removeQueries({ queryKey: opportunityQueryKey(dispatchId), exact: true });
+}
+
+/**
+ * The API refused a quote for the fee it was shown (#884), and `feeRateBps` is the pro's fee now:
+ * the opportunity takes it at once, wherever it is shown, and is then read again. A read already
+ * out may hold the old fee, so it is cancelled first. With no fee given, the read alone brings it.
+ * The rest is as old as it was: its media URLs still count as read when they were.
+ */
+export async function refreshOpportunityFee(
+  client: QueryClient,
+  dispatchId: string,
+  feeRateBps: number | null,
+): Promise<void> {
+  const queryKey = opportunityQueryKey(dispatchId);
+  await client.cancelQueries({ queryKey, exact: true });
+  if (feeRateBps !== null) {
+    client.setQueryData<OpportunityDetail>(
+      queryKey,
+      (detail) => detail && { ...detail, take_rate_bps: feeRateBps },
+      { updatedAt: client.getQueryState(queryKey)?.dataUpdatedAt },
+    );
+  }
+  void client.invalidateQueries({ queryKey, exact: true });
 }
 
 /** Its signed URL is past `expires_at` at `now`: never shown, fetched again instead. */

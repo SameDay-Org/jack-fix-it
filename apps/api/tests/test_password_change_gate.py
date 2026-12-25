@@ -38,6 +38,7 @@ from app.modules.waitlist.models import WaitlistEntry
 from tests.audit_helpers import make_staff
 from tests.conftest import make_settings
 from tests.job_world import headers_for
+from tests.staff_helpers import grant
 from tests.test_password_change_api import (
     EMAIL,
     ME,
@@ -282,6 +283,8 @@ async def test_the_row_decides_at_each_request_whatever_the_token_says(
     again: the answers follow the row at the very next request. Nothing about the temporary
     state is in the token, so no token outlives it and none waits to pick it up."""
     user_id = await make_account(db_session, password=OWN, temporary_for=None)
+    await grant(db_session, user_id)
+    await db_session.commit()
     session = await signed_in(db_client, EMAIL, OWN)
     headers = bearer(session)
 
@@ -295,10 +298,12 @@ async def test_the_row_decides_at_each_request_whatever_the_token_says(
 
     required = REQUIRED["error"]["code"]
     # The control: with a password of its own the account is never told to change it, and
-    # the session is good (an agent reaches its own routes, and is refused the others' by role).
+    # the session is good: an agent reaches the routes of the permissions a new one starts with
+    # (#724), and is refused the others by role or by permission.
     assert required not in free.values()
     assert INVALID_TOKEN not in free.values()
     assert free[f"GET {STAFF_ME}"] is None
+    assert free["GET /v1/admin/requests"] is None
     assert set(flagged.values()) == {required}
     assert freed == free
     assert set(flagged_again.values()) == {required}

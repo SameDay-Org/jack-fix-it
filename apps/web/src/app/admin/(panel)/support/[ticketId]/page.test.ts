@@ -486,7 +486,9 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
     const page = await render();
 
     expect(page.split("Address typed by the visitor, not verified.")).toHaveLength(3);
-    expect(page).toContain(
+    // As it reads, and as a screen reader says it of the field and the button: the box round the
+    // address (#924) adds and takes away nothing.
+    expect(page.replaceAll(/<[^>]*>/g, "")).toContain(
       "Sent by email to rosa@example.com. Address typed by the visitor, not verified.",
     );
     expect(entries(page)[0]).toMatch(/^ticket-message: Rosa /);
@@ -772,6 +774,30 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     expect([...html.matchAll(name)].map(([, tag]) => tag)).toEqual(["dd", "p"]);
     expect(html).toMatch(new RegExp(`<p class="${cut}">The app froze`));
   });
+
+  it.each([
+    ["en", "Sent by email to ", " Address typed by the visitor, not verified."],
+    ["es", "Se envía por correo a ", " Dirección escrita por el visitante, sin verificar."],
+  ] as const)(
+    "keeps a visitor's accents off the sentence that says where a reply goes (%s)",
+    async (locale, before, after) => {
+      // The public form takes accents after the @, and U+11363 is drawn sideways, over what follows on
+      // the line (#924).
+      const email = `rosa@e${"\u{11363}\u0333".repeat(20)}xample.com`;
+      const visitor = { role: "visitor", user_id: null, contact_email: email } as const;
+      api(() => Response.json(ticket(visitor)), locale);
+
+      const hint = /<p id="[^"]*-to" class="([^"]*)">(.*?)<\/p>/.exec(await markup());
+
+      // A long address wraps in its box, which has that from the sentence.
+      expect(hint?.[1]).toBe("min-w-0 wrap-anywhere");
+      // The box cuts them, and holds no word of the panel's. The spaces beside it are the sentence's:
+      // it takes its room from them, and a screen reader hears the words apart.
+      expect(hint?.[2]).toBe(
+        `${before}<span class="-mx-0.5 inline-flex max-w-full overflow-hidden px-0.5 py-1 leading-[normal]">${email}.</span>${after}`,
+      );
+    },
+  );
 
   it("draws the edge of what a stranger wrote, and says that it is quoted", async () => {
     api(() => Response.json(ticket({ inbound_messages: [inbound()] })));

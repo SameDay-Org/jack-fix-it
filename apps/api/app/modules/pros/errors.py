@@ -83,6 +83,14 @@ class FeeOverrideNotAllowedError(ForbiddenError):
     message = "Your role cannot make this change to the platform fee."
 
 
+class OwnProProfileError(ForbiddenError):
+    """The pro profile is the caller's own (#724). A pro who became staff keeps it, and someone
+    else on the team decides on it, reviews its documents and sets its fee: an admin's too."""
+
+    code = "own_pro_profile_not_allowed"
+    message = "This is your own pro profile: someone else on the team has to do this."
+
+
 class ProNotApprovableError(AppError):
     """The profile does not meet what an approval requires (#41). The message lists what is
     missing in fixed words (the blocker kinds and document types): nothing the pro wrote."""

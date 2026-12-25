@@ -2,9 +2,10 @@
 any conversation's thread, and each staff member's own read position. The tables and their
 rules are in support_chat.models; the pro's side is support_chat.service.
 
-- Who: staff only (agent and admin). The role is the account's own (auth reads it on every
-  request); pros and customers get a 403. Every staff member reads every conversation, in every
-  status: the team reaches a chat by role, never through a read marker or a message row.
+- Who: an admin, or an agent with support_chat (#724: the routes' SupportStaff, read from
+  the database on every request, before any conversation is looked up); pros and customers get
+  a 403. The team reads every conversation, in every status, by that permission, never
+  through a read marker or a message row.
 - The inbox: one group at a time. requested: oldest first by (created_at, id), the queue to
   accept; open: latest message first by (last_message_at, id); closed: latest closed first by
   (closed_at, id). Each order is its index's. The cursor names its group, so a cursor of another
@@ -16,12 +17,12 @@ rules are in support_chat.models; the pro's side is support_chat.service.
   member's reading changes nothing in the caller's counts.
 - The summary: the conversations waiting to be accepted (all of them), and the caller's own
   open conversations (assigned to the caller) with an unread message of the pro: the panel's
-  badge and tab title. An admin's count also takes the open conversations whose assignee does
-  not attend chats (#736): no longer an active agent or admin, or an invited account that never
-  accepted its invite (InviteAcceptanceService.never_accepted, the rule a hand-over's target
-  meets in support_chat.actions). A deactivated agent keeps their conversations, and only an
-  admin can hand them over, so the pro's next message reaches the admins' badges. One
-  statement.
+  badge and tab title. An admin's count also takes the open conversations whose assignee
+  cannot attend them (#736): no longer an active agent or admin, an agent without support_chat
+  (#724: the routes refuse them), or an invited account that never accepted its invite
+  (InviteAcceptanceService.never_accepted, the rule a hand-over's target meets in
+  support_chat.actions). Such an agent keeps their conversations, and only an admin can hand
+  them over, so the pro's next message reaches the admins' badges. One statement.
 - The thread: any conversation, with its messages newest first and the same `cursor` and
   `after` paging as the pro's thread (support_chat.service), each message the pro's or the
   staff's, a staff message with its writer's first name. Four statements a page.
@@ -41,7 +42,8 @@ from sqlalchemy import except_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ForbiddenError, NotFoundError
-from app.modules.staff.service import InviteAcceptanceService
+from app.modules.staff.service import AgentPermissions, InviteAcceptanceService
+from app.modules.staff.types import Permission
 from app.modules.support_chat.cursors import (
     decode_group_position,
     decode_position,
@@ -105,14 +107,13 @@ class SupportChatInboxService:
 
     async def summary(self, staff: UserAccount) -> SupportChatInboxSummary:
         """The waiting conversations, and the caller's own open ones with an unread message of
-        the pro (an admin's: also those whose assignee does not attend chats)."""
+        the pro (an admin's: also those whose assignee cannot attend them)."""
         _ensure_staff(staff)
-        # Who attends chats: the active agents and admins, less the invitees who never accepted.
+        # Who can attend a chat: the admins and the active agents with support_chat, less the
+        # invitees who never accepted.
         attending = (
             except_(
-                UserService.active_ids_of_role(UserRole.AGENT).union(
-                    UserService.active_ids_of_role(UserRole.ADMIN)
-                ),
+                AgentPermissions.holder_ids(Permission.SUPPORT_CHAT),
                 InviteAcceptanceService.never_accepted_ids(),
             )
             if staff.role is UserRole.ADMIN
@@ -203,8 +204,8 @@ class SupportChatInboxService:
 
 
 def _ensure_staff(user: UserAccount) -> None:
-    """The routes take staff only (PanelUser); the service says so too, so no other caller of
-    it can read the inbox for another role."""
+    """The routes take staff with support_chat (SupportStaff); the service refuses another
+    role too, so no other caller of it can read the inbox for a pro or a customer."""
     if user.role not in _STAFF_ROLES:
         raise ForbiddenError
 

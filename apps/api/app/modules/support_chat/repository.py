@@ -40,11 +40,11 @@ class SupportChatRepository:
     move_read) name only the chat id they are given: they rely on the caller having found that
     chat through get_of_pro first, which every service method does before calling them.
 
-    The team's routes (#735) reach every chat by role: `get`, `page_of_status`,
-    `unread_from_pro` and `summary_counts` name no owner, and the inbox service checks the
-    caller's role before it asks. Their child helpers are the thread's above, after `get`. The
-    team's actions (#736) lock a chat through `get(lock=True)`, after the users rows (see
-    support_chat.actions)."""
+    The team's routes (#735) reach every chat by the support_chat permission (#724): `get`,
+    `page_of_status`, `unread_from_pro` and `summary_counts` name no owner, and the inbox
+    service checks the caller's role too before it asks. Their child helpers are the
+    thread's above, after `get`. The team's actions (#736) lock a chat through
+    `get(lock=True)`, after the users rows (see support_chat.actions)."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -315,10 +315,10 @@ class SupportChatRepository:
     ) -> tuple[int, int]:
         """The inbox's counts, in one statement: the chats waiting to be accepted, and the
         staff member's own open chats (assigned to them) with a message of the pro after their
-        own marker. With `attending` (the ids of the staff who attend chats, as a statement),
-        also the open chats whose assignee is not among them, with a message of the pro after
-        the staff member's own marker: a deactivated agent's chats, or an invitee's who never
-        accepted (#736)."""
+        own marker. With `attending` (the ids of the staff who can attend a chat, as a
+        statement), also the open chats whose assignee is not among them, with a message of
+        the pro after the staff member's own marker: the chats of a deactivated agent, of one
+        without support_chat (#724), or of an invitee who never accepted (#736)."""
         marker = SupportChatRead
         waiting = (
             select(func.count())
