@@ -31,8 +31,9 @@ export type TipSelection = { kind: "percent"; percent: number } | { kind: "custo
  * ended without a payment it could confirm, or the API reported it failed: Stripe may still have
  * taken it, #903, so the card says neither), `offline` (no answer), `rateLimited`
  * (too many choices in a short time), `inProgress` (the API takes no change of it now: a payment or
- * another change may be under way, or nothing at all, so the card says neither), `generic` (any other failure). `needsReview`: support has to look at the tip first, so the
- * card offers no choice. A failed tip never touches the job: it stays confirmed.
+ * another change may be under way, or nothing at all, so the card says neither), `generic` (any
+ * other failure). `needsReview`: support has to look at the tip first, so the card offers no
+ * choice. A failed tip never touches the job: it stays confirmed.
  */
 export type TipFailure =
   "declined" | "offline" | "rateLimited" | "inProgress" | "needsReview" | "generic";
