@@ -212,6 +212,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 noText: t("admin.support.conversation.email.noText"),
                 cut: t("admin.support.conversation.email.cut"),
                 files: (count) => t("admin.support.conversation.email.files", { count }),
+                reached: t("admin.support.conversation.email.reached"),
                 note: t("admin.support.conversation.email.note", { days: MAILBOX_DAYS }),
               },
             }}
