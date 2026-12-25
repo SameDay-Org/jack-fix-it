@@ -23,6 +23,9 @@ ALLOWED_DEEP_LINKS: Final = (
     # A new message of the team in a pro's live support chat (#737): the conversation. Appended
     # last, as the app's list (no screen opens it there yet: #740/#741 add it).
     re.compile(rf"/support/chats/{_UUID}"),
+    # The team's answer to a support ticket (#783): the ticket, for whoever wrote it. Appended last,
+    # as the app's list.
+    re.compile(rf"/support/tickets/{_UUID}"),
 )
 
 

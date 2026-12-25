@@ -32,6 +32,8 @@ export const ALLOWED_PUSH_PATHS = [
   "/requests/{id}/job/chat",
   // A message of the team in the pro's live support chat (#737).
   "/support/chats/{id}",
+  // The team's answer to a support ticket (#783).
+  "/support/tickets/{id}",
 ] as const;
 
 export type PushPath = (typeof ALLOWED_PUSH_PATHS)[number];
@@ -163,6 +165,8 @@ const ROUTES: Record<IdPushPath, PushRoute | null> = {
     probe: (client, id, generation) =>
       client.fetchQuery(supportThreadQueryOptions(client, id, generation)),
   },
+  // No screen opens a support ticket yet: the app's part of #783 adds it.
+  "/support/tickets/{id}": null,
 };
 
 /**
