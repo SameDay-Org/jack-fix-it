@@ -245,8 +245,10 @@ export const isRateLimited = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 429;
 
 /**
- * How far a refund has come in each state, in the order the API stores them (`stripe_status_rank`):
- * Stripe can still fail a refund that it had sent, never the other way.
+ * Which of two refund states stays when nothing says which is newer, in the order the API stores
+ * Stripe's own (`stripe_status_rank`): Stripe can fail a refund that it had sent. The API's "failed"
+ * also covers a refund whose answer from Stripe got lost, and that one can still turn out sent. The
+ * job then says failed until a read works, which sends the customer to John: the safe side.
  */
 const REFUND_RANK: Record<Cancellation["refund_status"], number> = {
   none: 0,
@@ -259,7 +261,7 @@ const REFUND_RANK: Record<Cancellation["refund_status"], number> = {
  * What the cancel's answer knows of the refund, kept on the job every screen shows. The API commits
  * the cancel before it answers, so a read of the job on its way meanwhile (the app came back to the
  * front) can land first, and either can be the older of the two: the state further on
- * (`REFUND_RANK`) is the newer one and stays, so a refund known to have failed never shows as sent.
+ * (`REFUND_RANK`) stays, so the cancel's answer never turns a refund known to have failed into sent.
  * A read still in flight is cancelled first, as a confirmation does (`confirmJob`), so every read
  * that lands from here on started after the answer and wins, whatever it says. A sign-out took the
  * session's job with it.

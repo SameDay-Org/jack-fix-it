@@ -226,6 +226,11 @@ describe("CancelJobScreen", () => {
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
       "Cancelling is free: we'll send back the full $180.50.",
     );
+    // The cost and nothing beside it, not even for a screen reader.
+    expect(said(screen.getByTestId("cancel-cost").toJSON())).toEqual([
+      "What it costs",
+      "Cancelling is free: we'll send back the full $180.50.",
+    ]);
   });
 
   it("says what cancelling costs once the pro is on the way, in the API's numbers only", async () => {
@@ -308,11 +313,14 @@ describe("CancelJobScreen", () => {
     job = { ...SCHEDULED, status: "on_the_way" };
     await renderScreen();
     const before = jobReads();
+    const announce = announced().mockClear();
     await pick();
     await confirm();
     await answer(0, jsonResponse(200, cancellation()));
     expect(await screen.findByTestId("cancel-sent")).toBeTruthy();
     expect(screen.getByText("Your job was cancelled")).toBeTruthy();
+    // Announced: that it was cancelled, and nothing about the money.
+    expect(announce.mock.calls.map(([text]) => text)).toEqual(["Your job was cancelled"]);
     expect(said(screen.toJSON())).toEqual([
       "Back",
       "Your job was cancelled",
@@ -780,7 +788,7 @@ describe("the cancel's answer and a read of the job, whichever lands first", () 
     { read: "succeeded", sent: "pending", says: "succeeded" },
     { read: "failed", sent: "pending", says: "failed" },
     { read: "pending", sent: "pending", says: "pending" },
-    // Both know an end: a refund that was sent can still fail, never the other way.
+    // Both know an end, and nothing says which is newer: a failure stays, the safe side.
     { read: "succeeded", sent: "failed", says: "failed" },
     { read: "failed", sent: "succeeded", says: "failed" },
   ])(

@@ -226,7 +226,7 @@
         "title": "Your account can't be deleted yet",
         "activeJob": "You have a job in progress, waiting for confirmation or for its payout. Finish it, then try again.",
         "openDispute": "A dispute is still open. Once it is settled, you can delete your account.",
-        "refundPending": "A payment we're sending back to you hasn't closed yet. Try again later.",
+        "refundPending": "A payment back to you hasn't closed yet. Try again later.",
         "paymentInProgress": "One of your payments hasn't closed yet. Try again later.",
         "payoutPending": "A payout or a tip for you hasn't closed yet. Try again later.",
         "activeQuote": "You have a quote that hasn't closed yet. Try again once it has."

@@ -22,6 +22,7 @@ import {
 } from "../../../api/__tests__/helpers";
 import { attachQueryClient, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
+import { said } from "../../jobs/__tests__/helpers";
 import { proJobsQueryKey } from "../../pro-jobs/api";
 import type { ProJob } from "../../pro-jobs/phase";
 import { arrived, JOB_ID, onTheWay, proJob, working } from "../../pro-jobs/__tests__/helpers";
@@ -177,7 +178,7 @@ describe("ProCancelScreen", () => {
       "The job is different from what was asked",
       "Something else",
     ]);
-    expect(screen.getByTestId("cancel-cost-statement")).toHaveTextContent(STATEMENT);
+    expect(said(screen.getByTestId("cancel-cost").toJSON())).toEqual(["What happens", STATEMENT]);
     // No amount on this side: the customer's money is the API's to give back.
     expect(screen.queryByText(/\$/)).toBeNull();
   });

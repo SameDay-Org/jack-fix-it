@@ -13,6 +13,7 @@ import type { ReceiptOut } from "../api";
 import { paymentMethodText, proFirstName } from "../format";
 import { ReceiptScreen } from "../ReceiptScreen";
 import { deferred } from "../../../api/__tests__/helpers";
+import { said as saidIn } from "../../jobs/__tests__/helpers";
 
 jest.mock("@/api", () => ({
   ...jest.requireActual("../../../api/errors"),
@@ -227,6 +228,12 @@ describe("ReceiptScreen (#62)", () => {
         await renderScreen(async () => receipt({ status }));
         await screen.findByTestId("receipt-paper");
         expect(paper().getByTestId("receipt-status")).toHaveTextContent(said, { exact: true });
+        // The badge is all that tells it from a paid receipt, for a screen reader too.
+        const words = saidIn(screen.getByTestId("receipt-paper").toJSON());
+        await screen.unmount();
+        await renderScreen(async () => receipt());
+        const paid = saidIn((await screen.findByTestId("receipt-paper")).toJSON());
+        expect(words.filter((text) => !paid.includes(text))).toEqual([said]);
       } finally {
         await act(() => i18n.changeLanguage("en"));
       }

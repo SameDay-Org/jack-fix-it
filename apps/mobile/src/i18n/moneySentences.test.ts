@@ -19,8 +19,8 @@ const SENTENCES: Record<string, readonly [en: string, es: string]> = {
     "Tienes un presupuesto que aún no se ha cerrado. Inténtalo cuando se cierre.",
   ],
   "account.delete.blocked.refundPending": [
-    "A payment we're sending back to you hasn't closed yet. Try again later.",
-    "Un pago que te enviamos de vuelta aún no se ha cerrado. Inténtalo más tarde.",
+    "A payment back to you hasn't closed yet. Try again later.",
+    "Un abono a tu favor aún no se ha cerrado. Inténtalo más tarde.",
   ],
   // A tip the customer only started to pay also blocks the pro: there may never be a payout.
   "account.delete.blocked.payoutPending": [

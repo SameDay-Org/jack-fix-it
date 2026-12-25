@@ -416,7 +416,10 @@ describe("JobScreen", () => {
 
     expect(await screen.findByTestId("job-booking")).toBeTruthy();
     expect(screen.getByRole("header", { name: "Your job isn't ready yet" })).toBeTruthy();
-    expect(screen.getByText(/^Once your payment is confirmed, your pro and/)).toBeTruthy();
+    expect(said(screen.getByTestId("job-booking").toJSON()).slice(-2)).toEqual([
+      "Your job isn't ready yet",
+      "Once your payment is confirmed, your pro and their progress show up here. This page updates on its own.",
+    ]);
     expect(jobCalls()).toBe(1);
 
     answerJob(ON_THE_WAY);
@@ -627,6 +630,17 @@ describe("JobScreen", () => {
     await act(settle);
     expect(screen.queryByTestId("job-cancel")).toBeNull();
     expect(screen.queryByTestId("job-cancel-check-failed")).toBeNull();
+  });
+
+  it("a refunded job says we sent the payment back, and nothing beside it (#903)", async () => {
+    answerJob(
+      job({ status: "refunded", timeline: [CREATED, LEFT, CHECKED_IN, STARTED, FINISHED] }),
+    );
+    await renderWithQuery(<JobScreen />);
+    await screen.findByTestId("job-support");
+    expect(said(screen.getByTestId("job-support").toJSON())).toEqual([
+      "We sent your payment for this job back to your payment method.",
+    ]);
   });
 
   it("shows a cancelled job's money, and asks it for no preview (#69)", async () => {

@@ -226,7 +226,7 @@
         "title": "Tu cuenta aún no se puede eliminar",
         "activeJob": "Tienes un trabajo en curso, esperando confirmación o su pago. Termínalo e inténtalo de nuevo.",
         "openDispute": "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta.",
-        "refundPending": "Un pago que te enviamos de vuelta aún no se ha cerrado. Inténtalo más tarde.",
+        "refundPending": "Un abono a tu favor aún no se ha cerrado. Inténtalo más tarde.",
         "paymentInProgress": "Uno de tus pagos aún no se ha cerrado. Inténtalo más tarde.",
         "payoutPending": "Un cobro o una propina para ti aún no se ha cerrado. Inténtalo más tarde.",
         "activeQuote": "Tienes un presupuesto que aún no se ha cerrado. Inténtalo cuando se cierre."

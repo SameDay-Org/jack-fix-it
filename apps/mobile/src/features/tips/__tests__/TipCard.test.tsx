@@ -474,12 +474,15 @@ describe("TipCard (#273)", () => {
     const before = reads();
 
     await act(async () => fireEvent.press(chip("10% · $9.99")));
+    const shown = new Set(said(screen.toJSON()));
     await act(async () => fireEvent.press(payButton()));
 
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
-    expect(screen.getByTestId("tip-failed")).toHaveTextContent(
-      "We can't change this tip right now. Try again in a moment.",
-    );
+    const text = "We can't change this tip right now. Try again in a moment.";
+    expect(screen.getByTestId("tip-failed")).toHaveTextContent(text);
+    // That one sentence, drawn and announced once: nothing else, not even spoken.
+    expect(said(screen.toJSON()).filter((now) => !shown.has(now))).toEqual([text]);
+    expect(announced()).toEqual([text]);
     // Not now is news, not an error: the info tint, not the danger one.
     expect(screen.getByTestId("tip-failed").props.className).toContain("bg-navy-900/5");
   });
