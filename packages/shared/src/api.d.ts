@@ -1657,8 +1657,9 @@ export interface paths {
         put?: never;
         /**
          * Write to the team (Talk to Jack)
-         * @description Opens a support ticket for the team. The message is kept as typed and read by the team
-         *     only. `job_id` ties the ticket to one of the caller's jobs.
+         * @description Opens a support ticket for the team. The message is kept as typed and read by the team,
+         *     and by the caller in GET /v1/support/tickets/{ticket_id}. `job_id` ties the ticket to one of
+         *     the caller's jobs.
          */
         post: operations["create_ticket_v1_support_tickets_post"];
         delete?: never;
@@ -1677,11 +1678,57 @@ export interface paths {
         /**
          * List my support tickets
          * @description The caller's own tickets, newest first: the topic, the job, the status and the dates,
-         *     what the app shows after a ticket was sent. Never the message, and never anyone else's.
+         *     how many times the team answered and whether an answer is unread. Never the message or an
+         *     answer's text (the ticket's own read has them), and never anyone else's.
          */
         get: operations["list_my_tickets_v1_support_tickets_mine_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support/tickets/{ticket_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one of my support tickets, with the team's answers
+         * @description One ticket the caller wrote: their own message and the team's answers, oldest first,
+         *     each with the first name of who wrote it. An answer is here as soon as the team sends it,
+         *     whether or not its email arrived. What the caller answered by email is not listed. Reading
+         *     marks nothing read: POST .../read does.
+         */
+        get: operations["read_my_ticket_v1_support_tickets__ticket_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support/tickets/{ticket_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark one of my tickets read up to an answer
+         * @description Moves the caller's read position on their ticket to the answer, only forward: an older
+         *     one, or the same again, changes nothing. Send the newest answer the app has shown: one that
+         *     came meanwhile stays unread. Allowed in every status.
+         */
+        post: operations["mark_my_ticket_read_v1_support_tickets__ticket_id__read_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1775,7 +1822,8 @@ export interface paths {
          *     mailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.
          *     The reply is committed (`sending`) before the email goes. If the provider refuses it the
          *     reply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if
-         *     the answer is lost it stays `sending`. Each reply is recorded in the audit log, without its
+         *     the answer is lost it stays `sending`. An app user reads the reply in the app as well, and
+         *     gets a push that never shows its text. Each reply is recorded in the audit log, without its
          *     text.
          */
         post: operations["staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post"];
@@ -5407,8 +5455,85 @@ export interface components {
             can_review: boolean;
         };
         /**
+         * MySupportReplyOut
+         * @description One answer of the team, as the ticket's writer reads it in the app (#783).
+         */
+        MySupportReplyOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Body
+             * @description The answer as written, plain text: never markup.
+             */
+            body: string;
+            /**
+             * Staff First Name
+             * @description The first name alone of who wrote it; null when they have none or it shows a contact detail.
+             */
+            staff_first_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * MySupportTicketDetailOut
+         * @description One of the caller's tickets, with what they wrote and what the team answered (#783).
+         */
+        MySupportTicketDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            topic: components["schemas"]["TicketTopic"];
+            /** Job Id */
+            job_id: string | null;
+            status: components["schemas"]["TicketStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Closed At
+             * @description Set while the ticket is closed.
+             */
+            closed_at: string | null;
+            /**
+             * Reply Count
+             * @description How many answers the team wrote on the ticket (#783).
+             */
+            reply_count: number;
+            /**
+             * Last Reply At
+             * @description When the team's newest answer was written; null without one (#783).
+             */
+            last_reply_at: string | null;
+            /**
+             * Has Unread Reply
+             * @description True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783).
+             */
+            has_unread_reply: boolean;
+            /**
+             * Message
+             * @description The caller's own message, as they typed it.
+             */
+            message: string;
+            /**
+             * Replies
+             * @description The team's answers, oldest first; at most 100, the newest kept.
+             */
+            replies: components["schemas"]["MySupportReplyOut"][];
+        };
+        /**
          * MySupportTicketOut
-         * @description One of the caller's tickets in their list: no free text, so never the message.
+         * @description One of the caller's tickets in their list: no free text, so never the message or an
+         *     answer of the team.
          */
         MySupportTicketOut: {
             /**
@@ -5430,6 +5555,21 @@ export interface components {
              * @description Set while the ticket is closed.
              */
             closed_at: string | null;
+            /**
+             * Reply Count
+             * @description How many answers the team wrote on the ticket (#783).
+             */
+            reply_count: number;
+            /**
+             * Last Reply At
+             * @description When the team's newest answer was written; null without one (#783).
+             */
+            last_reply_at: string | null;
+            /**
+             * Has Unread Reply
+             * @description True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783).
+             */
+            has_unread_reply: boolean;
         };
         /** MySupportTicketPage */
         MySupportTicketPage: {
@@ -9118,7 +9258,7 @@ export interface components {
             topic: components["schemas"]["TicketTopic"];
             /**
              * Message
-             * @description The text, trimmed. Stored as typed and read by the team only: a phone or an email written here is kept, so the team can reach the writer.
+             * @description The text, trimmed. Stored as typed and read by the team, and by its writer in the app: a phone or an email written here is kept, so the team can reach the writer.
              */
             message: string;
             /**
@@ -9133,6 +9273,23 @@ export interface components {
             app_version?: string | null;
             /** @description The device the ticket was written on. */
             platform?: components["schemas"]["TicketPlatform"] | null;
+        };
+        /** SupportTicketReadIn */
+        SupportTicketReadIn: {
+            /**
+             * Up To
+             * Format: uuid
+             * @description The newest answer on this ticket the caller has seen. The read position only moves forward: an older answer changes nothing.
+             */
+            up_to: string;
+        };
+        /** SupportTicketReadOut */
+        SupportTicketReadOut: {
+            /**
+             * Has Unread Reply
+             * @description Whether the team wrote a newer answer, once the position moved.
+             */
+            has_unread_reply: boolean;
         };
         /** SupportTicketStatusIn */
         SupportTicketStatusIn: {
@@ -14753,6 +14910,126 @@ export interface operations {
                 };
             };
             /** @description validation_error: a bad cursor or limit. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_my_ticket_v1_support_tickets__ticket_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySupportTicketDetailOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers and pros write tickets. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    mark_my_ticket_read_v1_support_tickets__ticket_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportTicketReadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportTicketReadOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers and pros write tickets. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_reply: up_to is not an answer on this ticket; validation_error: a bad body. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -81,8 +81,9 @@ class SupportTicket(IdTimestampsMixin, Base):
     """One message from a customer or a pro to the team ("Talk to Jack", #274), or from a
     visitor with no account through the public form (#643).
 
-    `message` is stored as typed, not redacted: only staff read it, and the user may need to
-    give a phone or an email to be reached. PII: never logged, never shown to another user.
+    `message` is stored as typed, not redacted: staff read it, and its writer in the app
+    (#783), who may need to give a phone or an email to be reached. PII: never logged, never
+    shown to another user.
     A visitor's ticket has no user: `role` is visitor, and `contact_name` and `contact_email`
     say who wrote it (staff read them in the ticket's detail only). An app user's ticket has
     neither.
@@ -179,6 +180,10 @@ class SupportTicket(IdTimestampsMixin, Base):
     # account is deleted (erasure.py), so a later answer matches nothing. A SECRET: whoever
     # holds it can write into the ticket's thread. Never logged, audited or sent by the API.
     reply_token: Mapped[str | None] = mapped_column(String(SUPPORT_REPLY_TOKEN_LENGTH))
+    # How far the writer has read the team's answers in the app (#783): the created_at of the
+    # newest reply they marked read, moved forward only. NULL until the first mark, and always
+    # for a visitor's ticket, which nobody reads in the app.
+    user_last_read_reply_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ReplyEmailStatus(StrEnum):
@@ -193,7 +198,8 @@ class ReplyEmailStatus(StrEnum):
 
 
 class SupportTicketReply(IdTimestampsMixin, Base):
-    """What a staff member answered on a ticket, sent by email to its writer (#775).
+    """What a staff member answered on a ticket, sent by email to its writer (#775), who also
+    reads it in the app when they have an account (#783).
 
     `body` is the staff member's own text, plain, as written: PII, never logged, never in an
     audit row. The writer's address is not stored here: the ticket knows it (a visitor's
@@ -207,6 +213,9 @@ class SupportTicketReply(IdTimestampsMixin, Base):
     `send_attempts` counts the tries and keys each one to the provider: every try is a new message
     (a new attempt, a new key) dispatched once. The idempotency key and fingerprint make a retried
     send answer the first reply instead of writing a second.
+    `created_at` is the database's clock at the insert, under the ticket's row lock, so a
+    ticket's replies commit in the order of their times: the writer's read position relies on
+    it (#783), and so does who wrote last (#878, whose messages take theirs the same way).
     """
 
     __tablename__ = "support_ticket_replies"
@@ -265,7 +274,8 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
     PII: `body` and `sender_email` are never logged and never in an audit row.
     `provider_email_id` is the provider's id of the received email: one message per id, so a
     delivery sent again stores nothing. `received_at` is when the provider received the mail;
-    `created_at` when the api stored it. Deleted with the writer's account (erasure.py).
+    `created_at` when the api stored it (the clock under the ticket's lock, as a reply's).
+    Deleted with the writer's account (erasure.py).
     """
 
     __tablename__ = "support_ticket_inbound_messages"
