@@ -90,6 +90,44 @@ describe("the FAQ", () => {
     );
   });
 
+  // The other texts of Help where a word about money could slip in (the Vault's review of #912):
+  // the cancel question, the page's intro and what to do when a payment does not go through.
+  it.each([
+    [
+      "en",
+      en.help,
+      {
+        intro: "Answers to common questions about requests, payments and jobs.",
+        cancel: "Can I cancel after I've booked?",
+        payFailed: {
+          question: "What if my payment doesn't go through?",
+          answer:
+            "Your job isn't booked until the payment succeeds. Try again from the same quote, with the same card or another payment method, while the quote is still open.",
+        },
+      },
+    ],
+    [
+      "es",
+      es.help,
+      {
+        intro: "Respuestas a preguntas frecuentes sobre solicitudes, pagos y trabajos.",
+        cancel: "¿Puedo cancelar después de reservar?",
+        payFailed: {
+          question: "¿Qué pasa si mi pago no se completa?",
+          answer:
+            "Tu trabajo no queda reservado hasta que el pago se complete. Inténtalo de nuevo desde el mismo presupuesto, con la misma tarjeta u otro método de pago, mientras el presupuesto siga abierto.",
+        },
+      },
+    ],
+  ] as const)(
+    "%s adds no word to its intro, the cancel question or a failed payment",
+    (_, help, said) => {
+      expect(help.intro).toBe(said.intro);
+      expect(help.faq.cancel.question).toBe(said.cancel);
+      expect(help.faq.payFailed).toEqual(said.payFailed);
+    },
+  );
+
   // The language is chosen in Account > Settings > Language and saved to the account (#218): the
   // answer names that path by the labels on screen, and no longer says the phone decides.
   it.each([
