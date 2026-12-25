@@ -1,6 +1,7 @@
 """Agent permissions (#723, staff admin P3): the defaults a new agent gets, the toggle
 (PUT /v1/admin/agents/{id}/permissions/{permission}), the team list's `permissions` and
-GET /v1/admin/me. Enforcement on the routes is #724: nothing here gates a route yet."""
+GET /v1/admin/me. What each permission opens is in tests/test_staff_route_permissions.py
+(#724)."""
 
 import asyncio
 import uuid
@@ -125,7 +126,8 @@ async def set_rows(session: AsyncSession, agent_id: uuid.UUID) -> list[AuditRow]
 
 
 async def make_agent(session: AsyncSession, email: str = "agent.723@example.com") -> uuid.UUID:
-    return await make_staff(session, email=email, role=UserRole.AGENT)
+    """An agent with no permission: each test here gives the ones it is about."""
+    return await make_staff(session, email=email, role=UserRole.AGENT, permissions=())
 
 
 # --- the defaults ------------------------------------------------------------------------------

@@ -23,6 +23,7 @@ from app.modules.users.types import UserRole
 from app.queue import get_job_queue
 from tests.conftest import TEST_JWT_SECRET
 from tests.helpers import as_status_writer, letter_tag
+from tests.staff_helpers import grant
 from tests.test_requests_api import RecordingQueue
 
 CUSTOMER_EMAIL = "probe-customer-63@example.com"
@@ -80,6 +81,8 @@ async def _user(session: AsyncSession, role: UserRole, **fields: object) -> Part
     user = User(password_hash="x", role=role, **fields)
     session.add(user)
     await session.flush()
+    if role is UserRole.AGENT:
+        await grant(session, user.id)
     return Party(user.id, headers_for(user.id, role))
 
 

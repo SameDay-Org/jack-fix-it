@@ -2,21 +2,23 @@
 message, write in it, close it, and (admins) hand it to another staff member. The inbox and the
 reads are support_chat.inbox (#735); the pro's side is support_chat.service.
 
-- Who: staff only (agent and admin), decided on the caller's account as last committed, read
-  share-locked first (AuditService.current_staff): a staff member suspended or demoted since
-  their token was issued is refused (403), and cannot be until this commits. Each action is
-  audited in its own transaction (AuditService.record_staff_action): an audit write that fails
-  rolls the action back. One commit per action.
+- Who: an admin, or an agent with support_chat (#724, the routes' SupportStaff). Then the
+  caller's account as last committed, read share-locked first (AuditService.current_staff): a
+  staff member suspended or demoted since their token was issued is refused (403), and cannot
+  be until this commits. Each action is audited in its own transaction
+  (AuditService.record_staff_action): an audit write that fails rolls the action back. One
+  commit per action.
 - Who may be an assignee: an active agent or admin as last committed who is a team member,
   so not an invited account that never accepted its invite (#722,
   InviteAcceptanceService.never_accepted): 422 invalid_assignee for the hand-over's target and
-  for an accept by such an account. The inbox's badge reads the same rule (support_chat.inbox).
+  for an accept by such an account. Permissions are not looked at: a chat handed to an agent
+  without support_chat is on the admins' badge (support_chat.inbox, #724).
 - Accept: a `requested` conversation becomes `open`, assigned to the caller, with
   `accepted_at`, the caller's first message and `last_message_at` all at one database clock
   read. The first accept wins: the slower of two reads the conversation open under its lock and
-  gets 409 support_chat_already_accepted; a closed one is 409 support_chat_closed. Any staff
-  member may accept, an admin too (Cesar 2026-12-17: the admin reads every conversation,
-  read-only unless assigned).
+  gets 409 support_chat_already_accepted; a closed one is 409 support_chat_closed. Anyone of
+  the team above may accept, an admin too (Cesar 2026-12-17: the admin reads every
+  conversation, read-only unless assigned).
 - Write: only the assignee, only while open (409 support_chat_not_accepted while requested, 409
   support_chat_closed once closed, 403 support_chat_not_assignee for anyone else, an admin
   included). Rate-limited per staff member per conversation (the router).

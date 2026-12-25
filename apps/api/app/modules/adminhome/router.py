@@ -49,8 +49,8 @@ async def staff_home(
     user: PanelUser,
     service: Annotated[AdminHomeService, Depends(get_admin_home_service)],
 ) -> AdminHomeOut:
-    """The panel's home board in one read: per work area how many rows wait, since when and
-    the few to show, plus the reader's own numbers. A row is named by safe facts (`label`),
-    never by a contact or by text someone typed. A card that cannot be read answers
-    `available` false and the rest still answer. Read-only."""
+    """The panel's home board in one read: per work area the reader may open, how many rows
+    wait, since when and the few to show, plus the reader's own numbers. A row is named by
+    safe facts (`label`), never by a contact or by text someone typed. A card that cannot
+    be read answers `available` false and the rest still answer. Read-only."""
     return await service.read(user)

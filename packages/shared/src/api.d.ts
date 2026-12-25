@@ -525,10 +525,11 @@ export interface paths {
         /**
          * List pros by verification status (staff)
          * @description The pros in one verification status (pending when left out), newest profile first, for
-         *     the BDC and admins: first name and last initial, categories, how many ZIPs they serve and
-         *     their documents by status, plus how many pros each status has. Pending, the work to do,
-         *     leaves out pros who deleted their account, in its items and its count; approved and
-         *     rejected keep them (`pro_deleted`). Never an email, a phone, a last name or an address.
+         *     admins and the agents with approve_pros or review_documents: first name and last initial,
+         *     categories, how many ZIPs they serve and their documents by status, plus how many pros each
+         *     status has. Pending, the work to do, leaves out pros who deleted their account, in its
+         *     items and its count; approved and rejected keep them (`pro_deleted`). Never an email, a
+         *     phone, a last name or an address.
          */
         get: operations["staff_list_pros_v1_admin_pros_get"];
         put?: never;
@@ -573,8 +574,9 @@ export interface paths {
         /**
          * Approve or reject a pro's document (staff)
          * @description Reviews a pending document. A rejection needs a reason, which the pro reads. The same
-         *     decision again answers the document as first decided and changes nothing. Each review is
-         *     recorded in the audit log with the staff member who made it.
+         *     decision again answers the document as first decided and changes nothing. Nobody reviews
+         *     the documents of their own pro profile. Each review is recorded in the audit log with the
+         *     staff member who made it.
          */
         post: operations["staff_review_document_v1_admin_pros__pro_id__documents__document_id__review_post"];
         delete?: never;
@@ -596,8 +598,9 @@ export interface paths {
          * Approve or reject a pro (staff)
          * @description Approves or rejects the profile. Only an approved pro (with payouts enabled) receives
          *     requests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected
-         *     pro can be approved later. The same decision again changes nothing. Each decision is
-         *     recorded in the audit log with the staff member who made it.
+         *     pro can be approved later. The same decision again changes nothing. Nobody decides on
+         *     their own pro profile. Each decision is recorded in the audit log with the staff member
+         *     who made it.
          */
         post: operations["staff_decide_pro_v1_admin_pros__pro_id__decision_post"];
         delete?: never;
@@ -620,11 +623,12 @@ export interface paths {
          * @description Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes
          *     before the pro's tier and the default rate, and applies to quotes created after the
          *     change: a quote already made keeps the rate it was created with. Each role has its own
-         *     range, and an agent changes or clears only an override inside theirs. The same value again
-         *     changes nothing. Each change is recorded in the audit log with the staff member, the old
-         *     and the new rate and the reason. Nobody is notified, and no answer to the pro says that
-         *     staff changed their fee: a quote sent with the rate they were shown before is refused with
-         *     the new one (409 `fee_rate_changed`).
+         *     range, and an agent changes or clears only an override inside theirs. Nobody changes
+         *     the fee of their own pro profile. The same value again changes nothing. Each change is
+         *     recorded in the audit log with the staff member, the old and the new rate and the
+         *     reason. Nobody is notified, and no answer to the pro says that staff changed their fee: a
+         *     quote sent with the rate they were shown before is refused with the new one (409
+         *     `fee_rate_changed`).
          */
         post: operations["staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post"];
         delete?: never;
@@ -855,11 +859,12 @@ export interface paths {
         };
         /**
          * Read a job's transfer to its pro (staff)
-         * @description Any job's transfer to its pro, for the BDC and admins: the amount (the pro's payout
-         *     frozen at payment), the status, Stripe's transfer id once it is made, the attempts so far
-         *     and the last error code. `transfer` is null until the job's first release, which follows
-         *     its confirmation. Read-only: nothing here releases, retries or reverses a transfer. Every
-         *     read is recorded in the audit log.
+         * @description Any job's transfer to its pro, for admins and the agents with financial_actions: the
+         *     amount (the pro's payout frozen at payment), the status, Stripe's transfer id once it is
+         *     made, the attempts so far and the last error code. `transfer` is null until the job's
+         *     first release, which follows its confirmation. A disputed job's is also in the dispute's
+         *     detail, for any staff member. Read-only: nothing here releases, retries or reverses a
+         *     transfer. Every read is recorded in the audit log.
          */
         get: operations["read_job_transfer_v1_admin_jobs__job_id__transfer_get"];
         put?: never;
@@ -1332,10 +1337,10 @@ export interface paths {
         };
         /**
          * Read a job's chat (staff)
-         * @description Any job's messages, newest first, for the BDC and admins, with the original of each
-         *     redacted message while it is kept, and every message's receipt. Read-only: no marker moves,
-         *     and the parties' unread counts and receipts do not change. A response that carries an
-         *     original is recorded in the audit log.
+         * @description Any job's messages, newest first, for admins and the agents with manage_requests, with
+         *     the original of each redacted message while it is kept, and every message's receipt.
+         *     Read-only: no marker moves, and the parties' unread counts and receipts do not change. A
+         *     response that carries an original is recorded in the audit log.
          */
         get: operations["staff_list_messages_v1_admin_jobs__job_id__messages_get"];
         put?: never;
@@ -1715,8 +1720,9 @@ export interface paths {
         };
         /**
          * List support tickets (staff)
-         * @description Every ticket, newest first, for the BDC and admins: the writer's first name and role,
-         *     the topic, the job and the status. The message is in the ticket's detail only.
+         * @description Every ticket, newest first, for admins and the agents with support_chat: the writer's
+         *     first name and role, the topic, the job and the status. The message is in the ticket's
+         *     detail only.
          */
         get: operations["staff_list_tickets_v1_admin_support_tickets_get"];
         put?: never;
@@ -1901,7 +1907,8 @@ export interface paths {
          * @description One group of the conversations: requested oldest first (the queue to accept), open with
          *     the latest message first, closed with the latest closed first. Each names the pro, the
          *     assignee and the closer by first name alone, with the caller's own unread count (the pro's
-         *     messages after the caller's read position). Every staff member sees every conversation.
+         *     messages after the caller's read position). Everyone who works the chat sees every
+         *     conversation.
          */
         get: operations["staff_list_chats_v1_admin_support_chats_get"];
         put?: never;
@@ -2270,10 +2277,10 @@ export interface paths {
         };
         /**
          * The operations queue (staff)
-         * @description The requests for the BDC and admins. Each is in one bucket, by precedence: problems,
-         *     urgent, new, waiting_customer, waiting_pro, quote_ready, scheduled_today. Inside a bucket
-         *     the request waiting longest comes first; `all` lists every request, newest first. Never a
-         *     phone, an email, a last name or a street.
+         * @description The requests, for admins and the agents with manage_requests. Each is in one bucket, by
+         *     precedence: problems, urgent, new, waiting_customer, waiting_pro, quote_ready,
+         *     scheduled_today. Inside a bucket the request waiting longest comes first; `all` lists every
+         *     request, newest first. Never a phone, an email, a last name or a street.
          */
         get: operations["staff_list_requests_v1_admin_requests_get"];
         put?: never;
@@ -2994,10 +3001,10 @@ export interface paths {
         };
         /**
          * What needs the team now (staff)
-         * @description The panel's home board in one read: per work area how many rows wait, since when and
-         *     the few to show, plus the reader's own numbers. A row is named by safe facts (`label`),
-         *     never by a contact or by text someone typed. A card that cannot be read answers
-         *     `available` false and the rest still answer. Read-only.
+         * @description The panel's home board in one read: per work area the reader may open, how many rows
+         *     wait, since when and the few to show, plus the reader's own numbers. A row is named by
+         *     safe facts (`label`), never by a contact or by text someone typed. A card that cannot
+         *     be read answers `available` false and the rest still answer. Read-only.
          */
         get: operations["staff_home_v1_admin_home_get"];
         put?: never;
@@ -4828,17 +4835,18 @@ export interface components {
         };
         /**
          * HomeMe
-         * @description The reader's own numbers. Null: that number could not be read this time.
+         * @description The reader's own numbers. Null: that number could not be read this time, or it counts
+         *     what the reader has no access to.
          */
         HomeMe: {
             /**
              * Claimed Open
-             * @description Requests the reader holds that are received, reviewing, finding a pro or quote ready.
+             * @description Requests the reader holds that are received, reviewing, finding a pro or quote ready; null to an agent without manage_requests.
              */
             claimed_open: number | null;
             /**
              * Followups Due
-             * @description The followups_due card's count.
+             * @description The followups_due card's count; null without that card.
              */
             followups_due: number | null;
             /**
@@ -8756,7 +8764,7 @@ export interface components {
             requested: number;
             /**
              * Unread Chats
-             * @description The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee is no longer an active agent or admin, which only an admin can hand over.
+             * @description The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee cannot attend them (no longer an active agent or admin, or an agent without support_chat), which only an admin can hand over.
              */
             unread_chats: number;
         };
@@ -11152,7 +11160,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros or review_documents. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11201,7 +11209,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros or review_documents. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11264,7 +11272,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without review_documents. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11335,7 +11343,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11406,7 +11414,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins, as their account is now. fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
+            /** @description forbidden: only agents and admins, as their account is now. permission_required: an agent without edit_pro_fee. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12127,7 +12135,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without financial_actions. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13635,7 +13643,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13697,7 +13705,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14841,7 +14849,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14890,7 +14898,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14952,7 +14960,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15026,7 +15034,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15107,7 +15115,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15516,7 +15524,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15563,7 +15571,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15617,7 +15625,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15679,7 +15687,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only). */
+            /** @description forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only). permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15761,7 +15769,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15823,7 +15831,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15890,7 +15898,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee. */
+            /** @description forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16663,7 +16671,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16710,7 +16718,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16759,7 +16767,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16817,7 +16825,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16884,7 +16892,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16955,7 +16963,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17031,7 +17039,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17111,7 +17119,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17191,7 +17199,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17267,7 +17275,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17347,7 +17355,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17423,7 +17431,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17485,7 +17493,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17565,7 +17573,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins; only an admin gives a follow-up to someone else. */
+            /** @description forbidden: only active agents and admins; only an admin gives a follow-up to someone else. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17642,7 +17650,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only its assignee or an admin, an active one. */
+            /** @description forbidden: only its assignee or an admin, an active one. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17715,7 +17723,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins; only an admin names an assignee (their own id included). */
+            /** @description forbidden: only active agents and admins; only an admin names an assignee (their own id included). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17762,7 +17770,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
