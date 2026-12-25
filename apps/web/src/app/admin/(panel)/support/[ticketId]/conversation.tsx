@@ -246,8 +246,8 @@ function EmailAnswer({
         {email.body === null ? <p>{text.noText}</p> : null}
         {email.truncated ? <p>{text.cut}</p> : null}
         {email.attachment_count > 0 ? <p>{text.files(email.attachment_count)}</p> : null}
-        {/* The browser puts the reader's own time where the server wrote UTC, and that may be longer.
-            On a phone it has a line to itself, so that the note under it stays where it is. */}
+        {/* A first page may have UTC until the browser puts the reader's own time there, and that may
+            be longer. On a phone it has a line to itself, so that the note under it stays put. */}
         {late(email) ? (
           <p className="flex flex-col text-xs text-gray-500 md:block">
             {text.reached} <LocalTime iso={email.created_at} locale={locale} />
