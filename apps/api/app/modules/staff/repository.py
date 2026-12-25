@@ -190,6 +190,10 @@ class StaffPermissionRepository:
         """The accounts with a row for this permission, as a statement."""
         return select(StaffPermission.user_id).where(StaffPermission.permission == permission)
 
+    async def ids_of(self, statement: CompoundSelect[uuid.UUID]) -> set[uuid.UUID]:
+        """The ids a statement of the module gives."""
+        return set((await self._session.scalars(statement)).all())
+
     async def add_missing(
         self,
         user_id: uuid.UUID,

@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,7 +11,7 @@ from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.storage import StorageProvider, get_storage_provider
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import PanelUser
+from app.modules.auth.permissions import AdminUser, PanelUser
 from app.modules.ops.actions import ActionsConfig, OpsActions, utc_now
 from app.modules.ops.schemas import (
     AssignedFilter,
@@ -34,6 +34,7 @@ from app.modules.ops.schemas import (
     NoteOut,
     QueuePage,
     QueueSummary,
+    ReleasedOut,
     RequestCard,
     ResumeOut,
     StaffList,
@@ -43,6 +44,7 @@ from app.modules.ops.schemas import (
 from app.modules.ops.service import OpsConfig, OpsQueueService
 from app.modules.requests.queue import RequestStatus
 from app.modules.staff.permissions import RequestsStaff
+from app.modules.staff.types import Permission
 from app.queue import JobQueue, get_job_queue
 from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 
@@ -241,6 +243,23 @@ async def staff_release_request(
     """Unassigns a request the caller holds; an admin may release anyone's. Releasing a
     request nobody holds changes nothing. Recorded in the audit log."""
     return await queue.release(user, request_id)
+
+
+@staff_router.post(
+    "/release-unattended",
+    response_model=ReleasedOut,
+    summary="Let go of the requests nobody can work (admin)",
+    responses={
+        status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
+        status.HTTP_403_FORBIDDEN: _error("forbidden: only admins."),
+    },
+)
+async def staff_release_unattended(admin: AdminUser, queue: Queue) -> ReleasedOut:
+    """Unassigns every open request held by an agent without manage_requests or a deactivated
+    one: what the home card requests_unattended counts, so anyone may claim them. One someone
+    is acting on at that moment is left, and so is the end of a very long list: call again
+    while the card counts any. Each is recorded in the audit log."""
+    return await queue.release_unattended(admin)
 
 
 # --- The BDC's actions (#82) -------------------------------------------------------------------
@@ -449,6 +468,7 @@ async def staff_assign_pro(
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
             "followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS "
             "ahead; assignee_not_staff: the assignee is not an active agent or admin; "
+            "assignee_lacks_permission: the assignee is an agent without manage_requests; "
             "validation_error: a note empty or over 500 characters, a bad id."
         ),
     },
@@ -530,9 +550,22 @@ async def staff_followups_summary(user: RequestsStaff, actions: Actions) -> Foll
     "",
     response_model=StaffList,
     summary="The active agents and admins (staff)",
-    responses={**_PANEL_ACCESS},
+    responses={
+        **_PANEL_ACCESS,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error("validation_error: another permission."),
+    },
 )
-async def staff_members(user: PanelUser, actions: Actions) -> StaffList:
-    """Id, first name and role of every active agent and admin, for assigning a follow-up and
-    filtering the follow-ups list. No contact."""
-    return await actions.staff_members(user)
+async def staff_members(
+    user: PanelUser,
+    actions: Actions,
+    permission: Annotated[
+        Literal["manage_requests", "support_chat"] | None,
+        Query(
+            description="Only who can be given the work this permission opens: a follow-up "
+            "(manage_requests) or a support chat (support_chat). An admin always can."
+        ),
+    ] = None,
+) -> StaffList:
+    """Id, first name and role of every active agent and admin, for assigning a follow-up or a
+    chat and filtering the follow-ups list. No contact."""
+    return await actions.staff_members(user, None if permission is None else Permission(permission))

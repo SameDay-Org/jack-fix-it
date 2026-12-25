@@ -46,7 +46,10 @@
   UPDATE of the row (`claim_attempt`, `mark_unconfirmed`, `finish_attempt`) carries that guard:
   `tests/test_support_reply_claim_guard.py` fails on any other.
 - The ticket's row is locked first (as a status change does), so replies to one ticket and a
-  status change run one after the other. Then the staff member's budget is locked (an advisory
+  status change run one after the other. Under it (a resend: under the reply's), the staff
+  member's account and support_chat are read again, share-locked until the commit
+  (AgentPermissions.current_holder, #909): nothing goes out by the hand of someone who lost
+  either while this waited. Then the staff member's budget is locked (an advisory
   transaction lock keyed by the staff id), so the limits are counted and the reply inserted one
   staff member's send at a time, across tickets: at most SUPPORT_REPLY_MAX_PER_TICKET replies per
   ticket and SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF per staff member per rolling day, exactly (429,
@@ -100,6 +103,8 @@ from app.modules.audit.types import (
     AuditEntity,
     AuditEntityType,
 )
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.support.addresses import reply_address
 from app.modules.support.email_copy import TICKET_REPLY, ticket_reply_email
 from app.modules.support.errors import (
@@ -213,6 +218,7 @@ class SupportReplyService:
         self._tickets = SupportTicketRepository(session)
         self._replies = SupportReplyRepository(session)
         self._users = UserService(session)
+        self._permissions = AgentPermissions(session)
         self._audit = AuditService(session)
 
     async def reply(
@@ -228,6 +234,7 @@ class SupportReplyService:
         ticket = await self._tickets.get_for_update(ticket_id)
         if ticket is None:
             raise TicketNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.SUPPORT_CHAT)
         fingerprint = body_fingerprint(data)
         if idempotency_key is not None:
             earlier = await self._replies.by_idempotency_key(staff.id, idempotency_key)
@@ -336,6 +343,7 @@ class SupportReplyService:
         if reply is None or reply.ticket_id != ticket_id:
             await self._session.rollback()
             raise ReplyNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.SUPPORT_CHAT)
         status = reply.email_status
         # The claim this resend decided on, read under the row's lock: every write below is
         # conditional on it still being the current one.

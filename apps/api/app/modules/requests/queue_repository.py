@@ -15,6 +15,7 @@ from typing import Any, Final
 
 from sqlalchemy import (
     ColumnElement,
+    CompoundSelect,
     Date,
     Select,
     Subquery,
@@ -176,6 +177,22 @@ class WaitingRequest:
     zip_code: str
 
 
+@dataclass(frozen=True)
+class HeldRequest(WaitingRequest):
+    """A request and who holds it."""
+
+    holder_id: uuid.UUID
+
+
+def _unattended(attending: CompoundSelect[uuid.UUID]) -> tuple[ColumnElement[bool], ...]:
+    """Open work held by someone who is not among `attending` (#909)."""
+    return (
+        _R.status.in_(CLAIMED_OPEN_STATUSES),
+        _R.assigned_agent_id.is_not(None),
+        _R.assigned_agent_id.not_in(attending),
+    )
+
+
 class RequestQueueRepository:
     """Queries only. A request's status never changes here (RequestStateMachine)."""
 
@@ -272,6 +289,42 @@ class RequestQueueRepository:
         return await read_board(
             self._session, statement, lambda row: WaitingRequest(row[0], row[1], row[2], row[3])
         )
+
+    async def unattended_board(
+        self, attending: CompoundSelect[uuid.UUID], zips: Subquery, limit: int
+    ) -> Board[HeldRequest]:
+        """The unattended requests (`_unattended`), the oldest first, each with its ZIP (`zips`:
+        address_id, zip_code) and its holder. One statement."""
+        statement = board_statement(
+            select(_R.id, _R.created_at, _R.category_id, zips.c.zip_code, _R.assigned_agent_id)
+            .join(zips, zips.c.address_id == _R.address_id)
+            .where(*_unattended(attending)),
+            _R.id,
+            _R.created_at,
+            oldest_first=True,
+            limit=limit,
+        )
+        return await read_board(
+            self._session,
+            statement,
+            lambda row: HeldRequest(row[0], row[1], row[2], row[3], row[4]),
+        )
+
+    async def lock_unattended(
+        self, attending: CompoundSelect[uuid.UUID], limit: int
+    ) -> list[ServiceRequest]:
+        """The oldest `limit` of them, FOR NO KEY UPDATE until the transaction ends. A row
+        another transaction holds is skipped: this never waits, so it cannot deadlock with one
+        that locks several requests too (an account deletion)."""
+        statement = (
+            select(_R)
+            .where(*_unattended(attending))
+            .order_by(_R.created_at, _R.id)
+            .limit(limit)
+            .with_for_update(key_share=True, skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        return list((await self._session.scalars(statement)).all())
 
     @staticmethod
     def claimed_open_count(agent_id: uuid.UUID) -> Select[int]:

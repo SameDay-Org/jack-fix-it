@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 
-from sqlalchemy import CompoundSelect
+from sqlalchemy import CompoundSelect, except_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -74,6 +74,7 @@ from app.modules.staff.errors import (
     InvalidInviteError,
     InviteNotPendingError,
     InvitesUnavailableError,
+    PermissionRequiredError,
 )
 from app.modules.staff.models import StaffInvite
 from app.modules.staff.repository import StaffInviteRepository, StaffPermissionRepository
@@ -200,6 +201,7 @@ class AgentPermissions:
 
     def __init__(self, session: AsyncSession) -> None:
         self._permissions = StaffPermissionRepository(session)
+        self._audit = AuditService(session)
 
     async def of(self, account: UserAccount) -> frozenset[Permission]:
         """An admin always has every permission; an agent has the ones stored; anyone else
@@ -210,16 +212,50 @@ class AgentPermissions:
             return await self._permissions.granted(account.id)
         return frozenset()
 
+    async def require(self, account: UserAccount, any_of: frozenset[Permission]) -> None:
+        """PermissionRequiredError unless the account holds any of `any_of` now."""
+        if any_of.isdisjoint(await self.of(account)):
+            logger.info(
+                "staff_permission_refused",
+                extra={
+                    "staff_id": str(account.id),
+                    "any_of": [permission.value for permission in sorted_permissions(any_of)],
+                },
+            )
+            raise PermissionRequiredError
+
+    async def current_holder(self, user_id: uuid.UUID, *any_of: Permission) -> UserAccount:
+        """The caller of a write, asked again inside its transaction (#909): their account as
+        last committed, when they are active staff who hold any of `any_of`; ForbiddenError or
+        PermissionRequiredError otherwise, before anything is written.
+
+        A write can wait on a row after the route's check, and the permission can be turned
+        off meanwhile. The caller's users row is share-locked until the commit
+        (AuditService.current_staff) BEFORE the permissions are read, and turning one off takes
+        that row first (set_permission): one under way is waited for and seen, and a later one
+        waits for this commit."""
+        account = await self._audit.current_staff(user_id)
+        if account is None:
+            raise ForbiddenError
+        await self.require(account, frozenset(any_of))
+        return account
+
     @staticmethod
-    def holder_ids(permission: Permission) -> CompoundSelect[uuid.UUID]:
-        """Who holds this permission now, as a statement for another module's query (the
-        support chat's badge): every active admin, and the active agents it is stored
-        for."""
-        return UserService.active_ids_of_role(UserRole.ADMIN).union(
+    def attending_ids(permission: Permission) -> CompoundSelect[uuid.UUID]:
+        """Who can do the work this permission opens, as a statement for another module's
+        query: every active admin and the active agents it is stored for, less the invitees
+        who never accepted (#722). What anyone else holds waits for nobody: the admins' chat
+        badge (#736) and their home card of requests (#909) count it."""
+        holders = UserService.active_ids_of_role(UserRole.ADMIN).union(
             UserService.active_ids_of_role(UserRole.AGENT).intersect(
                 StaffPermissionRepository.ids_granted(permission)
             )
         )
+        return except_(holders, InviteAcceptanceService.never_accepted_ids())
+
+    async def attending(self, permission: Permission) -> set[uuid.UUID]:
+        """The same people, read now."""
+        return await self._permissions.ids_of(self.attending_ids(permission))
 
     async def grant_defaults(self, user_id: uuid.UUID) -> None:
         """A new agent's starting permissions, in the caller's transaction (the invite that

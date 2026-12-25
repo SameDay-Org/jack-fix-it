@@ -1,6 +1,8 @@
 """The panel's home board (#777): GET /v1/admin/home."""
 
+import json
 import logging
+import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -45,7 +47,7 @@ from app.modules.requests.queue_repository import RequestQueueRepository
 from app.modules.service_areas.models import ServiceArea
 from app.modules.service_areas.repository import ServiceAreaRepository
 from app.modules.staff.repository import StaffPermissionRepository
-from app.modules.staff.types import Permission
+from app.modules.staff.types import ALL_PERMISSIONS, Permission
 from app.modules.support.models import SupportTicket, TicketRole, TicketStatus, TicketTopic
 from app.modules.support.repository import SupportTicketRepository
 from app.modules.users.models import User
@@ -65,6 +67,7 @@ from tests.job_world import (
     PRO_PHONE,
     JobWorld,
     Party,
+    _user,
     build_world,
     make_job,
 )
@@ -89,6 +92,7 @@ TARGETS: Final = {
 KEYS: Final = [
     "requests_waiting",
     "requests_stalled",
+    "requests_unattended",
     "followups_due",
     "pros_pending",
     "documents_review",
@@ -97,6 +101,9 @@ KEYS: Final = [
     "chats_waiting",
 ]
 NOT_YET: Final = {"requests_stalled", "chats_waiting"}
+# Only an admin's: whatever an agent holds, they never see it.
+UNATTENDED: Final = "requests_unattended"
+AGENT_KEYS: Final = [key for key in KEYS if key != UNATTENDED]
 # The address's ZIP is served as CITY; its customer typed TYPED_CITY.
 ZIP: Final = "32899"
 CITY: Final = "Orlando"
@@ -816,6 +823,176 @@ def test_a_target_outside_one_unit_to_thirty_days_stops_the_api_from_starting(
         assert targets.of(card) == timedelta(seconds=accepted * unit_seconds)
 
 
+# --- The open requests nobody can work (#909) ---
+
+
+async def held_by(
+    session: AsyncSession, world: JobWorld, holder: Party, *statuses: RequestStatus, hours: int
+) -> list[ServiceRequest]:
+    """One request in each status, all held by `holder`: the first made `hours` ago, each of
+    the others a minute later."""
+    first = NOW - timedelta(hours=hours)
+    return [
+        await add_request(
+            session,
+            world,
+            status,
+            created_at=first + timedelta(minutes=n),
+            assigned_agent_id=holder.id,
+        )
+        for n, status in enumerate(statuses)
+    ]
+
+
+async def test_an_admin_sees_the_open_requests_nobody_can_work_until_they_let_go_of_them(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """An agent keeps their requests when their manage_requests is turned off, or when they are
+    deactivated: the oldest first, each with who holds it. A request someone can work, one
+    nobody holds and one past open are not here. What the card counts is what one action lets
+    go of, and then they wait like any other."""
+    olga = await _user(db_session, UserRole.AGENT, first_name="Olga", last_name="Zqlast")
+    await hold(db_session, olga, *(ALL_PERMISSIONS - {Permission.MANAGE_REQUESTS}))
+    gabe = await _user(db_session, UserRole.AGENT, first_name="Gabe", status=UserStatus.SUSPENDED)
+    received, reviewing, finding, ready = await held_by(
+        db_session,
+        world,
+        olga,
+        RequestStatus.RECEIVED,
+        RequestStatus.REVIEWING,
+        RequestStatus.FINDING_PRO,
+        RequestStatus.QUOTE_READY,
+        hours=2,
+    )
+    gabes = await held_by(
+        db_session, world, gabe, RequestStatus.RECEIVED, RequestStatus.QUOTE_READY, hours=3
+    )
+    for holder in (world.agent, world.admin):
+        await held_by(db_session, world, holder, RequestStatus.RECEIVED, hours=9)
+    past_open = (RequestStatus.ACCEPTED, RequestStatus.EXPIRED, RequestStatus.CANCELLED)
+    await held_by(db_session, world, olga, *past_open, hours=9)
+    waiting = await add_request(db_session, world, created_at=NOW - timedelta(hours=9))
+    await db_session.commit()
+
+    before = await read(db_client, world.admin)
+
+    category = await db_session.get_one(Category, world.category_id)
+    card = cards(before)[UNATTENDED]
+    assert {key: card[key] for key in card if key != "items"} == {
+        "key": UNATTENDED,
+        "available": True,
+        "count": 6,
+        "oldest_at": "2031-04-20T09:00:00Z",
+        "newest_at": "2031-04-20T10:03:00Z",
+        "target_seconds": None,
+    }
+    assert ids(card) == [str(r.id) for r in (*gabes, received, reviewing, finding)]
+    assert [item["label"]["first_name"] for item in card["items"]] == ["Gabe"] * 2 + ["Olga"] * 3
+    assert card["items"][2] == {
+        "id": str(received.id),
+        "label": {
+            "category": {"id": str(category.id), "slug": category.slug, "names": category.names},
+            "city": CITY,
+            "request_code": None,
+            "topic": None,
+            "first_name": "Olga",
+            "document_type": None,
+        },
+        "created_at": "2031-04-20T10:00:00Z",
+        "due_at": None,
+        "href_path": f"/admin/requests/{received.id}",
+        "badge": None,
+    }
+    assert ids(cards(before)["requests_waiting"]) == [str(waiting.id)]
+
+    released = await db_client.post(
+        "/v1/admin/requests/release-unattended", headers=world.admin.headers
+    )
+    after = await read(db_client, world.admin)
+
+    assert (released.status_code, released.json()) == (200, {"released": 6})
+    assert (cards(after)[UNATTENDED]["count"], ids(cards(after)[UNATTENDED])) == (0, [])
+    assert after["version"] != before["version"]
+    assert ids(cards(after)["requests_waiting"]) == [
+        str(r.id) for r in (waiting, gabes[0], received, reviewing)
+    ]
+    assert str(ready.id) not in ids(cards(after)["requests_waiting"])  # quoted: not the queue's
+
+
+async def test_no_agent_sees_that_card_and_it_is_not_read_for_them(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It is an admin's work: an agent, whatever they hold, lets go of their own requests only.
+    Their version says nothing of it either."""
+    idle = await _user(db_session, UserRole.AGENT, status=UserStatus.SUSPENDED)
+    await hold(db_session, world.agent, *ALL_PERMISSIONS)
+    seen, admins = await read(db_client, world.agent), await read(db_client, world.admin)
+    await held_by(db_session, world, idle, RequestStatus.RECEIVED, hours=1)
+    await db_session.commit()
+    admins_now = await read(db_client, world.admin)
+    repository, method = UNATTENDED_SOURCE
+    monkeypatch.setattr(repository, method, broken)  # a read of it would show as a failure
+
+    body = await read(db_client, world.agent)
+
+    assert [card["key"] for card in body["cards"]] == AGENT_KEYS
+    assert body["version"] == seen["version"]
+    assert cards(admins_now)[UNATTENDED]["count"] == 1
+    assert admins_now["version"] != admins["version"]
+
+
+async def test_that_card_failing_degrades_only_itself(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await seed_board(db_session, world)
+    healthy = cards(await read(db_client, world.admin))
+    repository, method = UNATTENDED_SOURCE
+    monkeypatch.setattr(repository, method, broken)
+
+    home = cards(await read(db_client, world.admin))
+
+    assert (home[UNATTENDED]["available"], home[UNATTENDED]["count"]) == (False, 0)
+    assert {key: card for key, card in home.items() if key != UNATTENDED} == {
+        key: card for key, card in healthy.items() if key != UNATTENDED
+    }
+
+
+# --- Counts, never amounts (#909) ---
+
+
+def test_the_board_holds_no_amount_of_money(app: FastAPI) -> None:
+    """Every active staff member reads the board, whatever they hold, and the business's totals
+    are for admins and the agents with financial_actions: they are in the metrics alone. Money
+    in this API is whole cents, so an amount would be a number no one has listed here."""
+    schemas = app.openapi()["components"]["schemas"]
+    reached, numbers = {"AdminHomeOut"}, set()
+    todo = ["AdminHomeOut"]
+    while todo:
+        name = todo.pop()
+        for field, spec in schemas[name].get("properties", {}).items():
+            text = json.dumps(spec)
+            if '"integer"' in text or '"number"' in text:
+                numbers.add((name, field))
+            found = set(re.findall(r"#/components/schemas/(\w+)", text)) - reached
+            reached |= found
+            todo += found
+
+    assert {"HomeCard", "HomeItem", "HomeItemLabel", "HomeMe"} <= reached
+    assert numbers == {
+        ("HomeCard", "count"),
+        ("HomeCard", "target_seconds"),
+        ("HomeMe", "claimed_open"),
+        ("HomeMe", "resolved_today"),
+        ("HomeMe", "followups_due"),
+    }
+
+
 # --- What an agent may open (#724) ---
 
 # The cards each permission opens, by hand and never from the code's own table: the disputes'
@@ -868,7 +1045,7 @@ async def test_an_agent_gets_the_cards_of_their_permissions_and_no_other_is_read
 
         return call
 
-    for key, (repository, method) in CARD_SOURCES.items():
+    for key, (repository, method) in {**CARD_SOURCES, UNATTENDED: UNATTENDED_SOURCE}.items():
         monkeypatch.setattr(repository, method, noted(key, getattr(repository, method)))
 
     body = await read(db_client, world.agent)
@@ -1126,6 +1303,7 @@ CARD_SOURCES: Final = {
     "disputes_open": (DisputeRepository, "open_board"),
     "support_open": (SupportTicketRepository, "open_board"),
 }
+UNATTENDED_SOURCE: Final = (RequestQueueRepository, "unattended_board")
 SEEDED_COUNTS: Final = {
     "requests_waiting": 3,
     "followups_due": 1,
@@ -1178,7 +1356,7 @@ async def test_one_failing_card_degrades_only_itself(
     }
     # Every other card answers as it did, the ones read after the failure included, names and
     # all: the failed statement's transaction did not take them with it.
-    for key in KEYS:
+    for key in AGENT_KEYS:
         if key != failing:
             assert home[key] == before[key], key
             assert home[key]["count"] == SEEDED_COUNTS.get(key, 0)
@@ -1301,12 +1479,12 @@ class Statements:
             self.all.append(statement)
 
 
-def staff_account(world: JobWorld) -> UserAccount:
-    """The world's agent as the route hands it to the service."""
+def staff_account(world: JobWorld, role: UserRole = UserRole.AGENT) -> UserAccount:
+    """The world's agent, or its admin, as the route hands it to the service."""
     return UserAccount(
-        id=world.agent.id,
-        email="agent@x.com",
-        role=UserRole.AGENT,
+        id=world.agent.id if role is UserRole.AGENT else world.admin.id,
+        email="staff@x.com",
+        role=role,
         locale="en",
         status=UserStatus.ACTIVE,
         public_code="AAAAAAAA",
@@ -1314,16 +1492,24 @@ def staff_account(world: JobWorld) -> UserAccount:
     )
 
 
+@pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])
 async def test_home_statement_budget(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     settings: Settings,
     clock: Clock,
+    role: UserRole,
 ) -> None:
     """At most 12 statements for the whole request, its authentication included, on a board
-    where every card has rows and every name is read; and not one more with more rows."""
-    await seed_board(db_session, world)
+    where every card has rows and every name is read; and not one more with more rows. An
+    admin's: one card more, and no permission to read."""
+    reader = world.agent if role is UserRole.AGENT else world.admin
+    seeded = await seed_board(db_session, world)
+    idle = await _user(db_session, UserRole.AGENT, status=UserStatus.SUSPENDED)
+    await add_request(db_session, world, assigned_agent_id=idle.id)
+    await add_followup(db_session, seeded["held"], world.admin.id, NOW - timedelta(hours=1))
+    await db_session.commit()
     connection = await db_session.connection()
     counted = Statements()
 
@@ -1331,10 +1517,13 @@ async def test_home_statement_budget(
         counted.all.clear()
         event.listen(connection.sync_connection, "before_cursor_execute", counted.record)
         try:
-            body = await read(db_client, world.agent)
+            body = await read(db_client, reader)
         finally:
             event.remove(connection.sync_connection, "before_cursor_execute", counted.record)
         # A busy board: every card that has a source holds rows.
+        assert [card["key"] for card in body["cards"]] == (
+            AGENT_KEYS if role is UserRole.AGENT else KEYS
+        )
         assert all(card["items"] for card in body["cards"] if card["key"] not in NOT_YET)
         return len(counted.all)
 
@@ -1343,20 +1532,21 @@ async def test_home_statement_budget(
     assert busy <= 12, statements
     # Read-only: nothing but SELECTs.
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in statements)
-    # The service's own share: the agent's permissions, six cards, the reader's numbers and
-    # three names.
+    # The service's own share: the agent's permissions or the admin's seventh card, the six
+    # others, the reader's numbers and three names.
     counted.all.clear()
     event.listen(connection.sync_connection, "before_cursor_execute", counted.record)
     try:
         service = AdminHomeService(db_session, HomeConfig.from_settings(settings), clock)
-        await service.read(staff_account(world))
+        await service.read(staff_account(world, role))
     finally:
         event.remove(connection.sync_connection, "before_cursor_execute", counted.record)
     assert len(counted.all) == 11, counted.all
     # No N+1: seven more rows on every card cost nothing.
     for _ in range(7):
         request = await add_request(db_session, world)
-        await add_followup(db_session, request, world.agent.id, NOW - timedelta(hours=1))
+        await add_request(db_session, world, assigned_agent_id=idle.id)
+        await add_followup(db_session, request, reader.id, NOW - timedelta(hours=1))
         await add_dispute(db_session, world)
         await add_ticket(db_session, world)
         pro = await add_pro(db_session, "Nova", category_ids=(world.category_id,))

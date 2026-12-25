@@ -12,13 +12,14 @@ The account is checked first, as on every route: 401 without a good token or for
 account, 403 password_change_required with a temporary password (#856), 403 forbidden for a
 customer or a pro. Then the permissions are read from the database, on every request and
 before the route runs: nothing is kept in the token or in memory, so one an admin takes away is
-refused at the agent's next request. A request already past the check finishes.
+refused at the agent's next request. A read already past the check finishes. A write asks again
+inside its transaction, before it writes (AgentPermissions.current_holder, #909): one that waited on
+a row while the permission was turned off is refused too.
 
 A limit that counts a route's calls takes the same alias as the route, so a refused call spends
 nothing of it.
 """
 
-import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Final
@@ -28,12 +29,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.modules.auth.permissions import PanelUser
-from app.modules.staff.errors import PermissionRequiredError
 from app.modules.staff.service import AgentPermissions
-from app.modules.staff.types import Permission, sorted_permissions
+from app.modules.staff.types import Permission
 from app.modules.users.types import UserAccount
-
-logger = logging.getLogger(__name__)
 
 # (method, path) of the /v1/admin routes any active agent or admin may call, whatever their
 # permissions, each with the reason. Every other one asks for a permission or for an admin.
@@ -41,7 +39,10 @@ OPEN_TO_ANY_STAFF: Final[Mapping[tuple[str, str], str]] = {
     ("GET", "/v1/admin/me"): "Who is asking and what they may do, for the panel's menu (#726).",
     ("GET", "/v1/admin/home"): "The first page: its cards are the ones the caller may open.",
     ("GET", "/v1/admin/staff"): "First names and roles of the team, for the assignee pickers.",
-    ("GET", "/v1/admin/metrics"): "The dashboard's totals: no name, contact or id.",
+    ("GET", "/v1/admin/metrics"): (
+        "The dashboard's counts: no name, contact or id. Its amounts are null without "
+        "financial_actions (#909)."
+    ),
     ("GET", "/v1/admin/disputes"): "Every staff member follows the disputes; an admin decides.",
     ("GET", "/v1/admin/disputes/{dispute_id}"): (
         "As the list, with both sides' text and photos and the job's payment, refund and "
@@ -61,15 +62,7 @@ class RequirePermission:
     async def __call__(
         self, user: PanelUser, session: Annotated[AsyncSession, Depends(get_session)]
     ) -> UserAccount:
-        if self.any_of.isdisjoint(await AgentPermissions(session).of(user)):
-            logger.info(
-                "staff_permission_refused",
-                extra={
-                    "staff_id": str(user.id),
-                    "any_of": [permission.value for permission in sorted_permissions(self.any_of)],
-                },
-            )
-            raise PermissionRequiredError
+        await AgentPermissions(session).require(user, self.any_of)
         return user
 
 

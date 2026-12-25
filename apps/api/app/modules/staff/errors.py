@@ -9,6 +9,16 @@ class PermissionRequiredError(ForbiddenError):
     message = "You do not have the permission this needs."
 
 
+class AssigneeLacksPermissionError(AppError):
+    """Work given to an agent who does not hold the permission it takes (#909): the routes would
+    refuse them, so nobody would do it. A support chat (support_chat) and a follow-up
+    (manage_requests) answer the same."""
+
+    status_code = 422
+    code = "assignee_lacks_permission"
+    message = "That agent does not have the permission this needs."
+
+
 class InvalidInviteError(BadRequestError):
     """One body for every problem with an invite link: unknown, expired, already used, replaced
     by a re-send, or the account is no longer an active agent. It never tells which."""

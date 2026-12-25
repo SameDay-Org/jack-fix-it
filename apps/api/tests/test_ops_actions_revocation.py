@@ -1,5 +1,6 @@
 """#499 Vault round 1: what a staff member may do and read follows their account as the action's
-own transaction reads it, never the role they were authenticated with.
+own transaction reads it, never the role they were authenticated with. So does who a follow-up
+may be given to (#909), in both orders.
 
 B1 and B3 run on real commits, on separate connections: the request is authenticated, then a
 demotion or a suspension is COMMITTED by another connection, then the action's transaction
@@ -8,8 +9,9 @@ session. The audit writes of the committed tests are recorded instead of written
 append-only, so a committed row could never be cleaned up (the racers' way, test_ops_queue_api).
 """
 
+import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -24,14 +26,18 @@ from app.modules.addresses.models import Address
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import AuditAction
 from app.modules.ops.models import RequestFollowup, RequestNote
+from app.modules.ops.repository import FollowupRepository
 from app.modules.requests.models import RequestOrigin, ServiceRequest
 from app.modules.users.models import User
+from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole
-from tests.conftest import Committed
+from tests.conftest import LOCK_WAIT_DEADLINE_SECONDS, Committed, backend_pid
 from tests.job_world import JobWorld, Party, headers_for, record_pushes
 from tests.staff_helpers import grant, revoke_all
+from tests.test_devices_api import wait_until_blocking
 from tests.test_ops_actions_api import FOLLOWUPS, NOW, Clock, _followup, clock, staff
 from tests.test_ops_queue_api import BASE, FORBIDDEN, HELD, make_request, storage, world
+from tests.test_staff_permissions_api import put as set_permission
 
 __all__ = ["clock", "storage", "world"]  # fixtures, used by name
 
@@ -72,7 +78,8 @@ async def team(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
         ]
         session.add_all([customer, *members])
         await session.flush()
-        await grant(session, *(m.id for m in members if m.role is UserRole.AGENT))
+        # The admin's too: demoted, they are an agent with these, and the holder rule decides.
+        await grant(session, *(m.id for m in members))
         address = Address(
             user_id=customer.id, line1="1 Revoke Road", city="Orlando", state="FL", zip_code="32801"
         )
@@ -323,6 +330,99 @@ async def test_another_agent_s_followup_marked_done(
         assert row.done_by == team.admin.id
 
 
+# --- An assignee whose manage_requests is turned off meanwhile (#909) -------------------------
+
+
+async def give_and_turn_off(
+    team: Staff, first: asyncio.Event, *, change_first: bool
+) -> tuple[httpx.Response, httpx.Response]:
+    """An admin gives the other agent a follow-up and turns their manage_requests off, on two
+    connections: the second is sent once the first holds the agent's row (`first`). The two
+    answers, the follow-up's and the change's."""
+
+    async def give() -> httpx.Response:
+        return await team.client.post(
+            f"{BASE}/{team.request_id}/followups",
+            json=followup_in(team.other_agent),
+            headers=team.admin.headers,
+        )
+
+    async def turn_off() -> httpx.Response:
+        return await set_permission(
+            team.client, team.admin.headers, team.other_agent.id, "manage_requests", False
+        )
+
+    async def after_the_first(request: Callable[[], Awaitable[httpx.Response]]) -> httpx.Response:
+        await first.wait()
+        return await request()
+
+    async with asyncio.timeout(LOCK_WAIT_DEADLINE_SECONDS):
+        if change_first:
+            changed, given = await asyncio.gather(turn_off(), after_the_first(give))
+        else:
+            given, changed = await asyncio.gather(give(), after_the_first(turn_off))
+    return given, changed
+
+
+@pytest.fixture
+def quiet_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The permission's own audit row, not written either."""
+
+    async def no_row(self: AuditService, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(AuditService, "record", no_row)
+
+
+async def test_a_followup_that_waited_for_the_permission_turned_off_is_refused(
+    team: Staff, monkeypatch: pytest.MonkeyPatch, quiet_changes: None
+) -> None:
+    """The change holds the assignee's row; the follow-up waits for it (as Postgres reports),
+    then reads them without manage_requests: 422, and nothing is written."""
+    lock_for_change = UserService.get_for_status_change
+    locked = asyncio.Event()
+
+    async def changing(self: UserService, user_id: uuid.UUID) -> Any:
+        account = await lock_for_change(self, user_id)
+        holder = await backend_pid(self._session)
+        locked.set()
+        await wait_until_blocking(team.sessions, holder=holder)
+        return account
+
+    monkeypatch.setattr(UserService, "get_for_status_change", changing)
+
+    given, changed = await give_and_turn_off(team, locked, change_first=True)
+
+    assert changed.status_code == 200, changed.text
+    assert (given.status_code, given.json()["error"]["code"]) == (422, "assignee_lacks_permission")
+    assert await followups_of(team) == []
+    assert team.audited == []
+
+
+async def test_a_permission_turned_off_waits_for_the_followup_that_read_it(
+    team: Staff, monkeypatch: pytest.MonkeyPatch, quiet_changes: None
+) -> None:
+    """The other order: the follow-up has read the assignee and holds their row until its
+    commit; the change waits for it (as Postgres reports)."""
+    add = FollowupRepository.add
+    read = asyncio.Event()
+
+    async def adding(self: FollowupRepository, followup: RequestFollowup) -> RequestFollowup:
+        holder = await backend_pid(self._session)
+        read.set()
+        await wait_until_blocking(team.sessions, holder=holder)
+        return await add(self, followup)
+
+    monkeypatch.setattr(FollowupRepository, "add", adding)
+
+    given, changed = await give_and_turn_off(team, read, change_first=False)
+
+    assert (given.status_code, changed.status_code) == (201, 200), (given.text, changed.text)
+    [row] = await followups_of(team)
+    assert row.assigned_to == team.other_agent.id
+    assert "manage_requests" not in changed.json()["permissions"]
+
+
 # --- B3: a done follow-up's replay checks the actor first -------------------------------------
 
 
@@ -442,6 +542,9 @@ async def test_reads_follow_the_current_role_not_the_token_s(
             demoted.append("done")
         return await original(self, user_id)
 
+    # Demoted, they are an agent with manage_requests (#724): what narrows the card and
+    # refuses the list below is their role.
+    await grant(db_session, world.admin.id)
     await db_session.commit()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(AuditService, "current_staff", demote_then_read)
@@ -450,8 +553,6 @@ async def test_reads_follow_the_current_role_not_the_token_s(
     assert card.status_code == 200, card.text
     assert card.json()["followups"] == []
     assert card.json()["actions_allowed"] is False
-    # An agent with manage_requests (#724): what refuses the list below is their role.
-    await grant(db_session, world.admin.id)
     named = await db_client.get(
         FOLLOWUPS, params={"assignee": str(world.agent.id)}, headers=world.admin.headers
     )
