@@ -679,9 +679,9 @@ describe("support ticket page: the answers that came by email (#878)", () => {
         `>From \\(as the email says\\):<bdi class="${cut}">a${accents}na@example\\.com</bdi><span [^>]*>Not verified</span></p>`,
       ),
     );
-    // The name and the message that opened the ticket are a stranger's too.
-    expect(html).toMatch(
-      new RegExp(`<p id="ticket-message"[^>]*><span class="${cut}">R${accents}osa</span>`),
+    // The name, in the card and in the thread, and the message are a stranger's too.
+    expect(html.match(new RegExp(`<span class="${cut}">R${accents}osa</span>`, "g"))).toHaveLength(
+      2,
     );
     expect(html).toMatch(new RegExp(`<p class="${cut}">The app froze`));
   });
