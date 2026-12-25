@@ -17860,7 +17860,7 @@ export interface operations {
     staff_members_v1_admin_staff_get: {
         parameters: {
             query?: {
-                /** @description Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat). An admin always can. Admins only. */
+                /** @description Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat), every admin included. Only an admin may send it. */
                 permission?: ("manage_requests" | "support_chat") | null;
             };
             header?: never;

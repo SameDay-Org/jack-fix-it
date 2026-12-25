@@ -566,7 +566,8 @@ async def staff_members(
         Literal["manage_requests", "support_chat"] | None,
         Query(
             description="Only who can be given the work this permission opens: a follow-up "
-            "(manage_requests) or a support chat (support_chat). An admin always can. Admins only."
+            "(manage_requests) or a support chat (support_chat), every admin included. Only an "
+            "admin may send it."
         ),
     ] = None,
 ) -> StaffList:
