@@ -241,18 +241,23 @@ describe("the words of the page", () => {
       en,
       "Share it with the agent safely. They must choose their own password at the first login.",
       "{{name}} is signed out everywhere and must choose a new password at the next login.",
+      "{{name}} is deactivated: this password won't sign them in. Reactivate the account with a different one.",
       "{{name}} is signed out everywhere and can't sign in until reactivated.",
+      "{{name}} will sign in with the temporary password you set here, then must choose their own. Any password from before stops working, and their old sessions don't come back.",
     ],
     [
       es,
       "Compártela con el agente de forma segura. Tendrá que elegir su propia contraseña la primera vez que ingrese.",
       "{{name}} saldrá de todas sus sesiones y tendrá que elegir una nueva contraseña la próxima vez que ingrese.",
+      "La cuenta de {{name}} está desactivada: esta contraseña no le servirá para ingresar. Reactiva la cuenta con otra.",
       "{{name}} saldrá de todas sus sesiones y no podrá ingresar hasta que reactives la cuenta.",
+      "{{name}} ingresará con la contraseña temporal que pongas aquí y después tendrá que elegir la suya. Cualquier contraseña de antes deja de servir y sus sesiones anteriores no vuelven.",
     ],
-  ])("say what each press will do (#857's own sentences)", ({ admin }, share, reset, off) => {
-    expect(admin.agents.create.share).toBe(share);
-    expect(admin.agents.setPassword.effect).toBe(reset);
-    expect(admin.agents.deactivate.effect).toBe(off);
+  ])("say what each press will do (#857's sentences, and #885's)", ({ admin }, ...sentences) => {
+    const { create, setPassword, deactivate, reactivate } = admin.agents;
+    const { effect, off } = setPassword;
+    const effects = [create.share, effect, off, deactivate.effect, reactivate.effect];
+    expect(effects).toEqual(sentences);
   });
 
   it.each(["en", "es"] as const)("leave no place unfilled (%s)", async (locale) => {

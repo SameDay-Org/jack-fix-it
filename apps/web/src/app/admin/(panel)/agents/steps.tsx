@@ -12,7 +12,6 @@ import {
   type Answer,
   FIELD_OF,
   fill,
-  passwordBack,
   type Person,
   type Problem,
   REASON_MAX_LENGTH,
@@ -42,13 +41,36 @@ type StepProps = {
   text: AgentRowText;
 };
 
+/** Why an account is turned off, or on again: for the audit log. */
+function ReasonField({ pending, text }: { pending: boolean; text: AgentRowText["reason"] }) {
+  const id = useId();
+  return (
+    <div className="flex max-w-prose flex-col gap-1">
+      <Label htmlFor={id}>{text.label}</Label>
+      <Textarea
+        id={id}
+        name="reason"
+        rows={2}
+        maxLength={REASON_MAX_LENGTH}
+        readOnly={pending}
+        aria-describedby={`${id}-hint`}
+      />
+      <p id={`${id}-hint`} className="text-sm text-panel-muted">
+        {text.hint}
+      </p>
+    </div>
+  );
+}
+
 /**
- * A new temporary password for an agent, then the password to hand over, once. The password is
- * this component's and not the row's: what Done takes off the screen has to leave the page's
- * memory too, and React keeps what a component that stays has held.
+ * A new temporary password for an agent, then the password to hand over, once. Turning an account
+ * on again is the same step with a reason: the API takes no reactivation without a new password
+ * (#885). The password is this component's and not the row's: what Done takes off the screen has to
+ * leave the page's memory too, and React keeps what a component that stays has held.
  */
 export function PasswordStep({
   person: { id: agentId, name, email, active },
+  to,
   action,
   pending,
   send,
@@ -57,7 +79,7 @@ export function PasswordStep({
   onOver,
   onCancel,
   text,
-}: StepProps & { onGiven: () => void }) {
+}: StepProps & { to: "setPassword" | "reactivate"; onGiven: () => void }) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -94,14 +116,17 @@ export function PasswordStep({
     );
   };
 
-  const words = text.setPassword;
+  const words = text[to];
+  // Someone else has turned the account off since this step was opened. The API sets the password
+  // all the same, and then the reactivation refuses that very one.
+  const off = to === "setPassword" && !active ? fill(text.setPassword.off, name) : null;
   if (given !== null) {
     return (
       <Handover
         title={fill(words.done, name)}
         login={email}
         password={given}
-        lines={active ? [words.share] : [words.share, fill(words.stillDeactivated, name)]}
+        lines={[off ?? text.share]}
         onDone={onDone}
         text={text.handover}
       />
@@ -124,10 +149,9 @@ export function PasswordStep({
       <OpenedTitle id={id} describedBy={`${id}-effect`}>
         {fill(words.title, name)}
       </OpenedTitle>
-      <div id={`${id}-effect`} className={SENTENCES}>
-        <p>{fill(words.effect, name)}</p>
-        {active ? null : <p>{words.staysDeactivated}</p>}
-      </div>
+      <p id={`${id}-effect`} className={SENTENCES}>
+        {off ?? fill(words.effect, name)}
+      </p>
       <div className={SENTENCES}>
         <p>
           <span className="text-panel-muted">{text.columns.email}: </span>
@@ -141,6 +165,7 @@ export function PasswordStep({
         press={press}
         text={text.passwordField}
       />
+      {to === "reactivate" ? <ReasonField pending={pending} text={text.reason} /> : null}
       {sentence !== null && !onField ? <ErrorLine>{sentence}</ErrorLine> : null}
       <FormButtons
         pending={pending}
@@ -153,10 +178,9 @@ export function PasswordStep({
   );
 }
 
-/** Turning the account off, or on again, with a reason for the audit log. */
-export function StatusStep({
-  person: { id: agentId, name, password },
-  to,
+/** Turning the account off. */
+export function DeactivateStep({
+  person: { id: agentId, name },
   action,
   pending,
   send,
@@ -164,13 +188,10 @@ export function StatusStep({
   onOver,
   onCancel,
   text,
-}: StepProps & { to: "deactivate" | "reactivate" }) {
+}: StepProps) {
   const id = useId();
   const [problem, setProblem] = useState<Problem | null>(null);
-  const { title, submit } = text[to];
-  // What comes back with the account is said before it does: its old password (#885).
-  const effect =
-    to === "deactivate" ? text.deactivate.effect : text.reactivate.effect[passwordBack(password)];
+  const { title, effect, submit } = text.deactivate;
 
   return (
     <form
@@ -199,20 +220,7 @@ export function StatusStep({
       <p id={`${id}-effect`} className={SENTENCES}>
         {fill(effect, name)}
       </p>
-      <div className="flex max-w-prose flex-col gap-1">
-        <Label htmlFor={`${id}-reason`}>{text.reason.label}</Label>
-        <Textarea
-          id={`${id}-reason`}
-          name="reason"
-          rows={2}
-          maxLength={REASON_MAX_LENGTH}
-          readOnly={pending}
-          aria-describedby={`${id}-reason-hint`}
-        />
-        <p id={`${id}-reason-hint`} className="text-sm text-panel-muted">
-          {text.reason.hint}
-        </p>
-      </div>
+      <ReasonField pending={pending} text={text.reason} />
       {problem !== null ? <ErrorLine>{fill(text.errors[problem.error], name)}</ErrorLine> : null}
       <FormButtons
         pending={pending}
@@ -225,29 +233,31 @@ export function StatusStep({
   );
 }
 
-/** Right after a reactivation: the password the account had is back, so a new one is due. */
-export function ReactivatedStep({
-  person: { name, password },
-  already,
+/**
+ * The account that was to be turned on was on already: thanks to someone else, or to an earlier
+ * press whose answer was lost. Nobody can say here which password it has, so the one that was
+ * typed is not handed over, and another can be set.
+ */
+export function AlreadyActiveStep({
+  name,
   onSetPassword,
   onLater,
   text,
 }: {
-  person: Person;
-  already: boolean;
+  name: string;
   onSetPassword: () => void;
   onLater: () => void;
   text: AgentRowText;
 }) {
   const id = useId();
-  const { done, now, later } = text.reactivate;
+  const { already, later } = text.reactivate;
   return (
     <div role="group" aria-labelledby={id} className={STEP}>
-      <OpenedTitle id={id} describedBy={`${id}-now`}>
-        {fill(already ? text.errors.already_active : done, name)}
+      <OpenedTitle id={id} describedBy={`${id}-already`}>
+        {fill(text.errors.already_active, name)}
       </OpenedTitle>
-      <p id={`${id}-now`} className={SENTENCES}>
-        {now[passwordBack(password)]}
+      <p id={`${id}-already`} className={SENTENCES}>
+        {already}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="primary" onClick={onSetPassword}>

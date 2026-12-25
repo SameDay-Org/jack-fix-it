@@ -1652,11 +1652,10 @@
         "action": "Nueva contraseña temporal",
         "title": "Nueva contraseña temporal para {{name}}",
         "effect": "{{name}} saldrá de todas sus sesiones y tendrá que elegir una nueva contraseña la próxima vez que ingrese.",
-        "staysDeactivated": "La cuenta sigue desactivada.",
         "submit": "Guardar contraseña",
         "done": "{{name}} ya tiene una nueva contraseña temporal",
         "share": "Compártela con el agente de forma segura. Tendrá que elegir su propia contraseña la próxima vez que ingrese.",
-        "stillDeactivated": "La cuenta de {{name}} sigue desactivada. Cuando termines aquí, reactívala para que pueda ingresar."
+        "off": "La cuenta de {{name}} está desactivada: esta contraseña no le servirá para ingresar. Reactiva la cuenta con otra."
       },
       "deactivate": {
         "action": "Desactivar",
@@ -1668,18 +1667,10 @@
       "reactivate": {
         "action": "Reactivar",
         "title": "¿Reactivar a {{name}}?",
-        "effect": {
-          "own": "{{name}} podrá ingresar otra vez con la contraseña de antes, hasta que pongas una nueva temporal. Sus sesiones anteriores no vuelven.",
-          "temporary": "{{name}} podrá ingresar otra vez con la última contraseña temporal que se le puso. Sus sesiones anteriores no vuelven.",
-          "none": "{{name}} no tiene una contraseña que sirva: tendrás que ponerle una temporal."
-        },
+        "effect": "{{name}} ingresará con la contraseña temporal que pongas aquí y después tendrá que elegir la suya. Cualquier contraseña de antes deja de servir y sus sesiones anteriores no vuelven.",
         "submit": "Sí, reactivar",
         "done": "La cuenta de {{name}} está activa otra vez",
-        "now": {
-          "own": "Puede ingresar con la contraseña de antes. Pon ahora una nueva contraseña temporal para que la anterior deje de servir.",
-          "temporary": "Puede ingresar con la última contraseña temporal que se le puso. Si fue antes de desactivar la cuenta, pon ahora una nueva.",
-          "none": "No tiene una contraseña que sirva. Pon una contraseña temporal para que pueda ingresar."
-        },
+        "already": "Puede que la contraseña que escribiste no sea la que sirve. Para compartir una, pon una nueva contraseña temporal.",
         "later": "Ahora no"
       },
       "reason": {
@@ -1697,6 +1688,7 @@
         "maybe_made": "Este correo ya tiene una cuenta. Si la creó este formulario, la contraseña de abajo es la correcta. Si tienes dudas, cancela y asígnale una nueva desde la lista.",
         "too_short": "Usa al menos {{amount}} caracteres.",
         "too_long": "Usa hasta {{amount}} caracteres.",
+        "same_password": "La cuenta ya tiene esta contraseña. Usa otra.",
         "not_accepted": "Uno de estos campos no fue aceptado. Revísalos y vuelve a intentarlo.",
         "forbidden": "Solo un administrador puede hacer esto.",
         "not_found": "Esta persona ya no es agente. No se cambió nada.",

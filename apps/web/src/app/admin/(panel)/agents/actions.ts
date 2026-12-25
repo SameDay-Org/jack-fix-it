@@ -36,7 +36,7 @@ function refusalOf(failure: unknown): Answer<never> {
       // The API names the limit that was broken (#856); it is never written here.
       if (failure.minLength !== null) return refused("too_short", failure.minLength);
       if (failure.maxLength !== null) return refused("too_long", failure.maxLength);
-      return refused("not_accepted");
+      return refused(failure.code === "same_password" ? "same_password" : "not_accepted");
     default:
       return refused("unavailable");
   }
@@ -79,9 +79,9 @@ async function send<Done>(call: (auth: RequestInit) => Promise<Done>): Promise<A
  * stored, for the admin to hand over. The password goes to the API and nowhere else: not in the
  * answer, a log, an address or a cookie.
  *
- * Once it is set the list is not read again here, nor by `setTemporaryPassword`: the answer would
- * bring the whole page with it, and if that could not be drawn it would take the password off the
- * screen, the only place where it still is. The page asks for it when the password leaves the
+ * Once it is set the list is not read again here, nor by the other two that set one: the answer
+ * would bring the whole page with it, and if that could not be drawn it would take the password off
+ * the screen, the only place where it still is. The page asks for it when the password leaves the
  * screen. Next brings the page all the same with an answer that also renews the session, since that
  * sets cookies: if that redraw fails, the way on is to set another password.
  */
@@ -117,29 +117,34 @@ function reasonIn(form: FormData): { reason: string } | undefined {
   return reason === "" ? undefined : { reason };
 }
 
-/** Turns an agent's account off, or on again, and has the list read again. */
-async function changeStatus(
-  path: "/v1/admin/agents/{user_id}/deactivate" | "/v1/admin/agents/{user_id}/reactivate",
-  agentId: string,
-  form: FormData,
-): Promise<Answer<true>> {
+/** Suspends an agent, whom the API then signs out everywhere, and has the list read again. */
+export async function deactivateAgent(agentId: string, form: FormData): Promise<Answer<true>> {
   if (!isUuid(agentId)) return refused("not_found");
   return send<true>(async (auth) => {
-    await apiPost(path, reasonIn(form), { ...auth, params: { user_id: agentId } });
+    await apiPost("/v1/admin/agents/{user_id}/deactivate", reasonIn(form), {
+      ...auth,
+      params: { user_id: agentId },
+    });
     revalidatePath(AGENTS_PATH);
     return true;
   });
 }
 
-/** Suspends an agent, whom the API then signs out everywhere. */
-export async function deactivateAgent(agentId: string, form: FormData): Promise<Answer<true>> {
-  return changeStatus("/v1/admin/agents/{user_id}/deactivate", agentId, form);
-}
-
 /**
- * Makes a suspended agent active again. The API brings back the password they had, so the page
- * asks for a new one right away (#725, #885).
+ * Makes a suspended agent active again with a new temporary password. The API takes no other way:
+ * someone else may know the one from before (#885). Its address is written out here, and not shared
+ * with the deactivation's: the compiler then checks this body, whose password that one has not.
  */
 export async function reactivateAgent(agentId: string, form: FormData): Promise<Answer<true>> {
-  return changeStatus("/v1/admin/agents/{user_id}/reactivate", agentId, form);
+  if (!isUuid(agentId)) return refused("not_found");
+  const password = typedIn(form, "temporary_password");
+  if (password === "") return refused("temporary_password");
+  return send<true>(async (auth) => {
+    await apiPost(
+      "/v1/admin/agents/{user_id}/reactivate",
+      { temporary_password: password, ...reasonIn(form) },
+      { ...auth, params: { user_id: agentId } },
+    );
+    return true;
+  });
 }

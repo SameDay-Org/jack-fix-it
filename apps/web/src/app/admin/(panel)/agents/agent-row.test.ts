@@ -116,12 +116,20 @@ async function open(
   await press(buttonIn(row, "manage"));
   await press(buttonIn(find(row, '[data-part="open"]'), `${step}.action`));
 }
+/** The two steps that set a password and hand it over, each with someone it is for. */
+const SETS = [
+  ["setPassword", PERSON],
+  ["reactivate", OFF],
+] as const;
 /** A row read, with a new password for its agent just set and on screen. */
-async function given(person: Person = PERSON): Promise<void> {
+async function given(
+  person: Person = PERSON,
+  step: "setPassword" | "reactivate" = "setPassword",
+): Promise<void> {
   await read(person);
-  await open("setPassword");
+  await open(step);
   await type(password(), TYPED);
-  actions.setPassword.mockResolvedValueOnce(ok(true));
+  actions[step].mockResolvedValueOnce(ok(true));
   await press(submit());
 }
 
@@ -198,19 +206,18 @@ describe("what an admin may do", () => {
     expect(document.activeElement).toBe(manage());
   });
 
-  it("turns an account that is off on, and never off again", async () => {
+  it("only turns an account that is off on: that is when it gets a new password (#885)", async () => {
     await read(OFF);
     await press(manage());
     expect([...opened()!.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-      "setPassword.action",
       "reactivate.action",
     ]);
   });
 
-  it.each(["setPassword", "deactivate"] as const)(
+  it.each([...SETS, ["deactivate", PERSON]] as const)(
     "%s: says what it does and to whom before anything is sent, and leaves without a trace",
-    async (step) => {
-      await read(PERSON);
+    async (step, person) => {
+      await read(person);
       for (const leave of [
         () => press(buttonIn(host, "cancel")),
         () => escape(document.activeElement!),
@@ -260,7 +267,7 @@ describe("a new temporary password", () => {
     await read(PERSON);
     await open("setPassword");
     expect(opened()!.textContent).toContain(`columns.email: ${PERSON.email}mailbox`);
-    expect(opened()!.textContent).not.toContain("staysDeactivated");
+    expect(host.querySelector('[name="reason"]')).toBeNull(); // the API takes none here
     const account = find<HTMLInputElement>(host, 'input[autocomplete="username"]');
     expect([account.value, account.hidden, account.name]).toEqual([PERSON.email, true, ""]);
     // Shown, the password is a text field: without this Edge writes it to its profile, in clear.
@@ -269,21 +276,25 @@ describe("a new temporary password", () => {
     expect(find<HTMLFormElement>(host, "form").getAttribute("method")).toBe("post");
   });
 
-  it("says that an account that is off stays off, before and after", async () => {
-    await read(OFF);
+  it("signs nobody in once someone else has turned the account off, and says so (#885)", async () => {
+    await read(PERSON);
     await open("setPassword");
-    expect(described(heading())[0]).toBe(`setPassword.effect ${NAME}setPassword.staysDeactivated`);
+    const off = `setPassword.off ${NAME}`;
+    await read({ ...PERSON, active: false }); // another row's answer brings the list
+    expect(described(heading())).toEqual([off]);
     await type(password(), TYPED);
     actions.setPassword.mockResolvedValueOnce(ok(true));
     await press(submit());
-    expect(opened()!.textContent).toContain(`setPassword.stillDeactivated ${NAME}`);
+    // The API set it all the same. It is not one to share: the reactivation takes another.
+    expect(described(heading())).toEqual([`handover.once${off}`]);
+    expect(find(host, "code").textContent).toBe(TYPED);
   });
 
-  it("asks for one before anything is sent", async () => {
-    await read(PERSON);
-    await open("setPassword");
+  it.each(SETS)("%s: asks for one before anything is sent", async (step, person) => {
+    await read(person);
+    await open(step);
     await press(submit());
-    expect(actions.setPassword).not.toHaveBeenCalled();
+    expect(actions[step]).not.toHaveBeenCalled();
     expect(alerts(host)).toEqual(["errors.temporary_password"]);
     expect(described(password())).toEqual(["errors.temporary_password"]);
     expect(password().getAttribute("aria-invalid")).toBe("true");
@@ -325,10 +336,10 @@ describe("a new temporary password", () => {
     expect(find(host, "code").textContent).toBe(TYPED);
   });
 
-  it("is then on screen once, to hand over with the login, and only Done takes it away", async () => {
-    await given();
+  it.each(SETS)("%s: is then on screen once, and only Done takes it away", async (step, person) => {
+    await given(person, step);
     expect(document.activeElement).toBe(heading());
-    expect(heading().textContent).toBe(`setPassword.done ${NAME}`);
+    expect(heading().textContent).toBe(`${step}.done ${NAME}`);
     // Read out with what to do, never with the password.
     expect(described(heading())).toEqual(["handover.oncesetPassword.share"]);
     expect([...host.querySelectorAll("dd")].map((value) => value.textContent)).toEqual([
@@ -437,6 +448,7 @@ describe("a new temporary password", () => {
   it.each<[AgentError, number | null, string, boolean]>([
     ["too_short", 14, "errors.too_short 14", true],
     ["too_long", 128, "errors.too_long 128", true],
+    ["same_password", null, "errors.same_password", true],
     ["not_accepted", null, "errors.not_accepted", false],
     ["forbidden", null, "errors.forbidden", false],
     ["unavailable", null, "errors.unavailable", false],
@@ -499,12 +511,16 @@ describe("each step", () => {
     async (step) => {
       await read(step === "reactivate" ? OFF : PERSON);
       await open(step);
-      if (step === "setPassword") await type(password(), TYPED);
+      if (step !== "deactivate") await type(password(), TYPED);
       actions[step].mockResolvedValueOnce(refusedWith("not_accepted"));
       await press(submit());
       expect(alerts(host)).toEqual(["errors.not_accepted"]);
-      const field = step === "setPassword" ? "temporary_password" : "reason";
-      expect(changeable(find(opened()!, "form"))).toEqual([field]);
+      const fields = {
+        setPassword: ["temporary_password"],
+        deactivate: ["reason"],
+        reactivate: ["temporary_password", "reason"],
+      };
+      expect(changeable(find(opened()!, "form"))).toEqual(fields[step]);
       const answer = held(actions[step]);
       await press(submit());
       // What shows is what was sent.
@@ -694,6 +710,7 @@ describe("a request that got no answer", () => {
   it("never has it read between two steps: what comes next may be a password (#887)", async () => {
     await read(OFF);
     await open("reactivate");
+    await type(password(), TYPED);
     actions.reactivate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await press(submit());
     actions.reactivate.mockResolvedValueOnce(refusedWith("already_active"));
@@ -741,9 +758,11 @@ describe("a request that got no answer", () => {
   it("has the list read again when the step is left, which may be old, but never under it", async () => {
     await read(OFF);
     await open("reactivate");
+    await type(password(), TYPED);
     actions.reactivate.mockRejectedValue(new TypeError("Failed to fetch"));
     await press(submit());
     await press(submit());
+    expect(actions.reactivate).toHaveBeenCalledTimes(2);
     expect(refresh).not.toHaveBeenCalled();
     await press(buttonIn(host, "cancel"));
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -852,95 +871,123 @@ describe("turning an account off", () => {
   });
 });
 
-describe("turning an account on again (#725)", () => {
-  const KINDS: [string, Person["password"], "own" | "temporary" | "none"][] = [
-    ["a password of their own", "own", "own"],
-    ["a temporary one", "temporary", "temporary"],
-    ["a temporary one that ran out", "temporary_expired", "none"],
-    ["an invite never used", "invite_pending", "none"],
-    ["no password", "none", "none"],
-  ];
-
-  it.each(KINDS)(
-    "%s: says what comes back with the account, before and after",
-    async (_, kind, back) => {
-      await read({ ...OFF, password: kind });
-      await open("reactivate");
-      expect(described(heading())).toEqual([`reactivate.effect.${back} ${NAME}`]);
-      actions.reactivate.mockResolvedValueOnce(ok(true));
-      await press(submit());
-
-      expect(actions.reactivate.mock.calls[0]![0]).toBe(PERSON.id);
-      expect(document.activeElement).toBe(heading());
-      expect(heading().textContent).toBe(`reactivate.done ${NAME}`);
-      expect(described(heading())).toEqual([`reactivate.now.${back}`]);
-      expect(facts()[1]).toEqual(["columns.status", "status.active"]);
-    },
-  );
-
-  it("asks for a new password at once: one press, and the step is open on that account", async () => {
+describe("turning an account on again (#885)", () => {
+  it("sends the new password and the reason, once, for the row's own agent", async () => {
     await read(OFF);
     await open("reactivate");
-    actions.reactivate.mockResolvedValueOnce(ok(true));
-    await press(submit());
-    await press(buttonIn(opened()!, "setPassword.action"));
-
-    expect(document.activeElement).toBe(heading());
-    expect(heading().textContent).toBe(`setPassword.title ${NAME}`);
-    // The account is on now, and the step knows it before the list does.
-    expect(opened()!.textContent).not.toContain("staysDeactivated");
+    expect(find(host, "form").getAttribute("autocomplete")).toBe("off");
+    expect(described(reason())).toEqual(["reason.hint 500"]);
     await type(password(), TYPED);
-    actions.setPassword.mockResolvedValueOnce(ok(true));
-    await press(submit());
-    expect(actions.setPassword.mock.calls[0]![0]).toBe(PERSON.id);
-    expect(opened()!.textContent).not.toContain("stillDeactivated");
-  });
-
-  it("is said wherever in the row they wait for it", async () => {
-    await read(OFF);
-    await open("reactivate");
+    await type(reason(), "Back in the team.");
     const answer = held(actions.reactivate);
     await press(submit());
+    await press(submit());
+
+    expect(actions.reactivate).toHaveBeenCalledTimes(1);
+    const [agentId, form] = actions.reactivate.mock.calls[0]!;
+    expect(agentId).toBe(PERSON.id);
+    expect([...form]).toEqual([
+      ["temporary_password", TYPED],
+      ["reason", "Back in the team."],
+    ]);
+    // Said wherever in the row they wait for it.
     manage().focus();
     await answer(ok(true));
     expect(document.activeElement).toBe(heading());
   });
 
-  it("can be left for later", async () => {
+  it("is what the row says of the account from then on, until the list says it", async () => {
+    const NOW = [
+      ["columns.role", "admin.roles.agent"],
+      ["columns.status", "status.active"],
+      ["columns.password", "passwords.temporary"],
+    ];
+    await given(OFF, "reactivate");
+    expect(facts()).toEqual(NOW);
+    // Another row's answer brings a list, and it was read before this account was on.
     await read(OFF);
-    await open("reactivate");
-    actions.reactivate.mockResolvedValueOnce(ok(true));
-    await press(submit());
-    await press(buttonIn(host, "reactivate.later"));
-    expect(opened()).toBeNull();
-    expect(document.activeElement).toBe(manage());
-    expect(badges()).toEqual([]);
+    expect(facts()).toEqual(NOW);
+    expect(host.querySelector("code")?.textContent).toBe(TYPED);
+    await press(buttonIn(host, "handover.done"));
+    expect(facts()).toEqual(NOW);
+    await press(manage());
+    expect(buttonIn(opened()!, "deactivate.action")).toBeTruthy();
+    // Someone turned it off meanwhile: the list has the last word.
+    await read(OFF);
+    expect(badges()).toEqual([["status.off", "raised"]]);
   });
 
-  it("asks for one also when the account was on already: an earlier press may be why", async () => {
+  it("keeps both fields when it is refused, and says which one is wrong", async () => {
     await read(OFF);
     await open("reactivate");
-    actions.reactivate.mockResolvedValueOnce(refusedWith("already_active"));
-    await press(submit());
-    expect(heading().textContent).toBe(`errors.already_active ${NAME}`);
-    expect(described(heading())).toEqual(["reactivate.now.own"]);
-    expect(badges()).toEqual([]);
-    expect(buttonIn(opened()!, "setPassword.action")).toBeTruthy();
+    await type(password(), TYPED);
+    await type(reason(), "Back in the team.");
+    for (const [refusal, sentence, onField] of [
+      [refusedWith("same_password"), "errors.same_password", true],
+      [refusedWith("too_short", 14), "errors.too_short 14", true],
+      [refusedWith("unconfirmed"), "errors.unconfirmed.status", false],
+    ] as const) {
+      actions.reactivate.mockResolvedValueOnce(refusal);
+      await press(submit());
+      expect(alerts(host)).toEqual([sentence]);
+      expect(described(password())).toEqual(onField ? [sentence] : []);
+      expect([password().value, reason().value]).toEqual([TYPED, "Back in the team."]);
+      expect(badges()).toEqual([["status.off", "raised"]]);
+    }
+  });
+
+  describe("when the account was on already", () => {
+    beforeEach(async () => {
+      await read(OFF);
+      await open("reactivate");
+      await type(password(), TYPED);
+      actions.reactivate.mockResolvedValueOnce(refusedWith("already_active"));
+      await press(submit());
+    });
+
+    it("says so and hands nothing over: which password it has is not known here", async () => {
+      expect(document.activeElement).toBe(heading());
+      expect(heading().textContent).toBe(`errors.already_active ${NAME}`);
+      expect(described(heading())).toEqual(["reactivate.already"]);
+      expect(facts()[1]).toEqual(["columns.status", "status.active"]);
+      expect(host.querySelector("code")).toBeNull();
+      expect(whereIs(TYPED, host)).toEqual([]);
+    });
+
+    it("offers a new one: one press, and the step is open on that account, empty", async () => {
+      await press(buttonIn(opened()!, "setPassword.action"));
+      expect(document.activeElement).toBe(heading());
+      expect(heading().textContent).toBe(`setPassword.title ${NAME}`);
+      expect(password().value).toBe("");
+      await type(password(), TYPED);
+      actions.setPassword.mockResolvedValueOnce(ok(true));
+      await press(submit());
+      expect(actions.setPassword.mock.calls[0]![0]).toBe(PERSON.id);
+      expect(actions.reactivate).toHaveBeenCalledTimes(1);
+      expect(host.querySelector("code")?.textContent).toBe(TYPED);
+    });
+
+    it("can be left for later", async () => {
+      await press(buttonIn(host, "reactivate.later"));
+      expect(opened()).toBeNull();
+      expect(document.activeElement).toBe(manage());
+      expect(badges()).toEqual([]);
+    });
   });
 });
 
-describe("where the password is", () => {
+describe.each(SETS)("where the password is: %s", (step, person) => {
   it("only in its field, then only in the one place to read it, and nowhere once Done is pressed", async () => {
     const printed = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation(() => undefined),
     );
-    await read(PERSON);
-    await open("setPassword");
+    await read(person);
+    await open(step);
     await type(password(), TYPED);
     expect(whereIs(TYPED, host)).toEqual(["fields"]);
     await press(buttonIn(host, "password.show"));
     expect(whereIs(TYPED, host)).toEqual(["fields"]);
-    actions.setPassword.mockResolvedValueOnce(ok(true));
+    actions[step].mockResolvedValueOnce(ok(true));
     await press(submit());
     // On screen now, so React has it too: this look does find what is there.
     expect(whereIs(TYPED, host)).toEqual(["markup", "react"]);
@@ -951,15 +998,15 @@ describe("where the password is", () => {
   });
 
   it("nowhere once the step is left, sent or not", async () => {
-    await read(PERSON);
-    await open("setPassword");
+    await read(person);
+    await open(step);
     await type(password(), TYPED);
     await press(buttonIn(host, "cancel"));
     expect(whereIs(TYPED, host)).toEqual([]);
 
-    await open("setPassword");
+    await open(step);
     await type(password(), TYPED);
-    actions.setPassword.mockResolvedValueOnce(refusedWith("too_short", 9));
+    actions[step].mockResolvedValueOnce(refusedWith("too_short", 9));
     await press(submit());
     // React keeps what a form was sent with while that form is there (`useFormStatus`).
     expect(whereIs(TYPED, host)).toEqual(["fields", "react"]);
@@ -972,12 +1019,12 @@ describe("where the password is", () => {
     ["it is refused", async () => refusedWith("too_short", 9)],
     ["no answer came", () => Promise.reject(new TypeError("Failed to fetch"))],
   ])("no longer in what was sent, which Next keeps, once %s", async (_, answer) => {
-    await read(PERSON);
-    await open("setPassword");
+    await read(person);
+    await open(step);
     await type(password(), TYPED);
-    const release = held(actions.setPassword);
+    const release = held(actions[step]);
     await press(submit());
-    const form = actions.setPassword.mock.calls[0]![1];
+    const form = actions[step].mock.calls[0]![1];
     expect(form.get("temporary_password")).toBe(TYPED);
     await release(answer() as never);
     expect(form.has("temporary_password")).toBe(false);
