@@ -2,9 +2,9 @@
  * The panel's return address (#464): the page a signed-out staff member asked for, carried as
  * `?next=` through the session routes and the sign-in form, so the sign-in ends where they
  * were going. Only a path of this site's panel is ever accepted. Anything else is ignored
- * (another host, a scheme, a backslash, an encoded slash or control character, a dot segment,
- * the sign-in, session and change-password routes themselves), so the parameter can never send
- * anyone off the site: no open redirect.
+ * (another host, a scheme, a backslash, an escape in the path, an encoded slash or control
+ * character, a dot segment, the sign-in, session and change-password routes themselves), so the
+ * parameter can never send anyone off the site: no open redirect.
  */
 
 /** The query parameter that carries the return address. */
@@ -56,6 +56,9 @@ export function safeReturnPath(raw: unknown): string | null {
   const path = url.pathname;
   // The path as written, unchanged by normalization: no "." or ".." segments, no escapes.
   if (path !== raw.split(/[?#]/)[0]) return null;
+  // `%2d` is a hyphen to whoever serves the page, so an escape could hide one of the routes below.
+  // No address of the panel has any: its ids are UUIDs and numbers, and text goes in the query.
+  if (path.includes("%")) return null;
   if (path !== PANEL && !path.startsWith(`${PANEL}/`)) return null;
   if (NOT_A_RETURN.some((route) => path === route || path.startsWith(`${route}/`))) return null;
   for (const name of NEXT_INTERNAL) url.searchParams.delete(name);

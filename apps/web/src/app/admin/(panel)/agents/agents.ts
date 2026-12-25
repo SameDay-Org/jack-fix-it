@@ -89,7 +89,9 @@ export type AgentError =
   | "already_active"
   | "unavailable"
   // No answer came back: it may have gone through.
-  | "unconfirmed";
+  | "unconfirmed"
+  // And then the API says that the address has an account: that one, or one that was there before.
+  | "maybe_made";
 
 /**
  * What the page says of a try that failed. `amount` is the number in its sentence, when it has
@@ -106,6 +108,7 @@ export const FIELD_OF: Readonly<Partial<Record<AgentError, AgentField>>> = {
   last_name: "last_name",
   email: "email",
   email_taken: "email",
+  maybe_made: "email",
   temporary_password: "temporary_password",
   too_short: "temporary_password",
   too_long: "temporary_password",

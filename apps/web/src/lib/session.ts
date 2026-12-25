@@ -69,6 +69,8 @@ export const BUSY_PATH = "/admin/session/busy";
 /** The busy page's wait before its one retry (`?wait=`), and the refresh route's mark on it. */
 export const WAIT_PARAM = "wait";
 export const RETRIED_PARAM = "retried";
+/** The sign-in's mark (`?ended=1`) after a change of password that found its session over (#887). */
+export const ENDED_PARAM = "ended";
 /** The longest API wait (Retry-After, seconds) the busy page retries after by itself (#530). */
 export const BUSY_AUTO_RETRY_MAX_SECONDS = 5;
 const STAFF_ROLES: ReadonlySet<string> = new Set(["agent", "admin"]);
@@ -169,6 +171,11 @@ export async function startSession(tokens: AuthResponse): Promise<void> {
     cookieOptions(refreshTokenTtlSeconds()),
   );
   await setSession(tokens, sid);
+}
+
+/** Whether an answer holds a session: someone, and both of their tokens. */
+export function holdsSession(answer: Partial<AuthResponse> | null | undefined): boolean {
+  return Boolean(answer?.user?.id && answer.access_token && answer.refresh_token);
 }
 
 /** Removes every session cookie. Only callable from a server action or a route handler. */
@@ -323,7 +330,7 @@ async function actionSession(purpose: Purpose): Promise<StaffSession> {
   }
   if (typeof session === "string") {
     await endSession();
-    redirect(LOGIN_PATH);
+    redirect(purpose === "change" ? `${LOGIN_PATH}?${ENDED_PARAM}=1` : LOGIN_PATH);
   }
   redirectUnlessFor(purpose, session.user);
   return session;
@@ -346,10 +353,12 @@ export async function staffActionAuth(): Promise<RequestInit> {
 /**
  * The credentials for the change of a temporary password (#857): `staffActionAuth()` with the
  * accounts the other way round (one whose password is its own goes to the panel), plus the
- * visitor's address, since the API counts the tries per caller. Two more differences:
+ * visitor's address, since the API counts the tries per caller. Three more differences:
  * - They are for `userId` alone, the account the page was drawn for. When another one has signed
  *   in since, in another tab, the page is drawn again for it: what was typed is not its own.
  * - It throws when the API is too busy to renew the session, which stays.
+ * - A session that is over ends at a sign-in that says why (`ENDED_PARAM`): most likely an earlier
+ *   try was saved, and its answer lost (#887).
  */
 export async function passwordChangeAuth(userId: string): Promise<RequestInit> {
   const { user, accessToken } = await actionSession("change");
