@@ -22,8 +22,9 @@ import { StatusControl } from "./status-control";
 
 const REQUEST_LINK =
   "rounded-sm font-mono font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+// A box as wide as the address, which cuts accents stacked over the lines around it (#921).
 const EMAIL_LINK =
-  "rounded-sm font-semibold break-all text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+  "block w-fit overflow-hidden rounded-sm font-semibold break-all text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
 /** The ticket, or why there is none to show. */
 async function loadTicket(
@@ -125,7 +126,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                         {email}
                       </a>
                     ) : (
-                      <span className="break-all">{email}</span>
+                      <span className="block overflow-hidden break-all">{email}</span>
                     )}
                     {/* Anyone can type any address in the public form: it proves nothing. */}
                     <span className="block text-xs text-gray-500">

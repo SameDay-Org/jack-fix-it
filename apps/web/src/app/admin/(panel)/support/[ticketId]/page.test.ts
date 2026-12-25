@@ -257,6 +257,24 @@ describe("support ticket page", () => {
     expect(classes(email)).toContain("break-all");
   });
 
+  it.each([
+    ["a link", "rosa"],
+    ["plain text, with nothing before its @", ""],
+  ])("keeps the accents of a visitor's email off the line on it: %s (#921)", async (_, name) => {
+    // The public form takes accents after the @, stacked too: they would cross that nobody
+    // verified the address, right under it.
+    const email = `${name}@e${"\u0332".repeat(40)}xample.com`;
+    api(() => Response.json(visitorTicket({ contact_email: email })));
+
+    const box = new RegExp(
+      `<(a|span) [^>]*class="([^"]*)"[^>]*>${email}</\\1><span class="block [^"]*">Address typed by the visitor, not verified\\.<`,
+    ).exec(await markup());
+
+    expect(box?.[1]).toBe(name === "" ? "span" : "a");
+    // An inline box would cut nothing.
+    expect(box?.[2]?.split(" ")).toEqual(expect.arrayContaining(["block", "overflow-hidden"]));
+  });
+
   it("names no contact on a customer's ticket, even if the API sent one (#710)", async () => {
     api(() =>
       Response.json(ticket({ contact_name: "Someone Else", contact_email: "else@example.com" })),
@@ -663,6 +681,8 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     // that cuts them: in one shared with a word of the panel's, they would cross that word (#921).
     const accents = "\u0315\u0322".repeat(35);
     const cut = '[^"]*\\boverflow-hidden\\b[^"]*';
+    // In a row each is a box; as words among words it would be none, and cut nothing.
+    const row = 'class="(?:[^" ]+ )*flex(?: [^"]*)?"';
     const answer = inbound({ body: `N${accents}o`, sender_email: `a${accents}na@example.com` });
     const visitor = { role: "visitor", user_id: null, contact_email: "rosa@example.com" } as const;
     api(() =>
@@ -676,13 +696,12 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     expect(html).toMatch(new RegExp(`<blockquote [^>]*class="${cut}">N${accents}o</blockquote>`));
     expect(html).toMatch(
       new RegExp(
-        `>From \\(as the email says\\):<bdi class="${cut}">a${accents}na@example\\.com</bdi><span [^>]*>Not verified</span></p>`,
+        `<p ${row}>From \\(as the email says\\):<bdi class="${cut}">a${accents}na@example\\.com</bdi><span [^>]*>Not verified</span></p>`,
       ),
     );
     // The name, in the card and in the thread, and the message are a stranger's too.
-    expect(html.match(new RegExp(`<span class="${cut}">R${accents}osa</span>`, "g"))).toHaveLength(
-      2,
-    );
+    const name = new RegExp(`<(p|dd)[^>]* ${row}><span class="${cut}">R${accents}osa</span>`, "g");
+    expect([...html.matchAll(name)].map(([, tag]) => tag)).toEqual(["dd", "p"]);
     expect(html).toMatch(new RegExp(`<p class="${cut}">The app froze`));
   });
 
