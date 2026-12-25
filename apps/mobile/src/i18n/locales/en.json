@@ -228,7 +228,7 @@
         "openDispute": "A dispute is still open. Once it is settled, you can delete your account.",
         "refundPending": "A payment we're sending back to you hasn't closed yet. Try again later.",
         "paymentInProgress": "One of your payments hasn't closed yet. Try again later.",
-        "payoutPending": "One of your payouts hasn't closed yet. Try again later.",
+        "payoutPending": "A payout or a tip for you hasn't closed yet. Try again later.",
         "activeQuote": "You have a quote that hasn't closed yet. Try again once it has."
       }
     },
@@ -2398,7 +2398,7 @@
       },
       "on_the_way": {
         "label": "Not paid out yet",
-        "body": "Jobs we haven't paid you for yet."
+        "body": "Jobs and tips we haven't paid you for yet."
       },
       "awaiting_confirmation": {
         "label": "Awaiting customer confirmation",

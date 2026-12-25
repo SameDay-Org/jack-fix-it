@@ -22,9 +22,10 @@ const SENTENCES: Record<string, readonly [en: string, es: string]> = {
     "A payment we're sending back to you hasn't closed yet. Try again later.",
     "Un pago que te enviamos de vuelta aún no se ha cerrado. Inténtalo más tarde.",
   ],
+  // A tip the customer only started to pay also blocks the pro: there may never be a payout.
   "account.delete.blocked.payoutPending": [
-    "One of your payouts hasn't closed yet. Try again later.",
-    "Uno de tus cobros aún no se ha cerrado. Inténtalo más tarde.",
+    "A payout or a tip for you hasn't closed yet. Try again later.",
+    "Un cobro o una propina para ti aún no se ha cerrado. Inténtalo más tarde.",
   ],
   // Paid at Stripe and not booked yet looks the same as not paid.
   "jobs.booking.body": [
@@ -74,11 +75,11 @@ const SENTENCES: Record<string, readonly [en: string, es: string]> = {
     "Our team reviewed the report and decided to pay the pro for this job.",
     "Nuestro equipo revisó el reporte y decidió pagarle al profesional por este trabajo.",
   ],
-  // Also payouts that failed, wait for the pro's setup or follow a reported problem.
+  // Also payouts that failed or wait for the pro's setup, and a tip on a job already paid.
   "earnings.figure.on_the_way.label": ["Not paid out yet", "Aún no te pagamos"],
   "earnings.figure.on_the_way.body": [
-    "Jobs we haven't paid you for yet.",
-    "Trabajos que aún no te hemos pagado.",
+    "Jobs and tips we haven't paid you for yet.",
+    "Trabajos y propinas que aún no te hemos pagado.",
   ],
   "earnings.status.on_the_way": ["Not paid out yet", "Aún no te pagamos"],
   "receipt.returned": ["Sent back to your payment method", "Enviado de vuelta a tu método de pago"],

@@ -150,7 +150,7 @@ describe("DeleteAccountScreen", () => {
     ["open_dispute", "A dispute is still open. Once it is settled, you can delete your account."],
     ["refund_pending", "A payment we're sending back to you hasn't closed yet. Try again later."],
     ["payment_in_progress", "One of your payments hasn't closed yet. Try again later."],
-    ["payout_pending", "One of your payouts hasn't closed yet. Try again later."],
+    ["payout_pending", "A payout or a tip for you hasn't closed yet. Try again later."],
     ["active_quote", "You have a quote that hasn't closed yet. Try again once it has."],
   ])(
     "explains the 409 %s in words, never the code, and deletes nothing",
@@ -377,7 +377,7 @@ describe("DeleteAccountScreen in Spanish", () => {
       "Un pago que te enviamos de vuelta aún no se ha cerrado. Inténtalo más tarde.",
     ],
     ["payment_in_progress", "Uno de tus pagos aún no se ha cerrado. Inténtalo más tarde."],
-    ["payout_pending", "Uno de tus cobros aún no se ha cerrado. Inténtalo más tarde."],
+    ["payout_pending", "Un cobro o una propina para ti aún no se ha cerrado. Inténtalo más tarde."],
     ["active_quote", "Tienes un presupuesto que aún no se ha cerrado. Inténtalo cuando se cierre."],
   ])(
     "explains the 409 %s in Spanish, never the code, and deletes nothing",

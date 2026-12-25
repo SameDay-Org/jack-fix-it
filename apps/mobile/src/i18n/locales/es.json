@@ -228,7 +228,7 @@
         "openDispute": "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta.",
         "refundPending": "Un pago que te enviamos de vuelta aún no se ha cerrado. Inténtalo más tarde.",
         "paymentInProgress": "Uno de tus pagos aún no se ha cerrado. Inténtalo más tarde.",
-        "payoutPending": "Uno de tus cobros aún no se ha cerrado. Inténtalo más tarde.",
+        "payoutPending": "Un cobro o una propina para ti aún no se ha cerrado. Inténtalo más tarde.",
         "activeQuote": "Tienes un presupuesto que aún no se ha cerrado. Inténtalo cuando se cierre."
       }
     },
@@ -2398,7 +2398,7 @@
       },
       "on_the_way": {
         "label": "Aún no te pagamos",
-        "body": "Trabajos que aún no te hemos pagado."
+        "body": "Trabajos y propinas que aún no te hemos pagado."
       },
       "awaiting_confirmation": {
         "label": "Esperando la confirmación del cliente",

@@ -6,6 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { router } from "expo-router";
 
 import i18n from "@/i18n";
+import { customerJobQueryKey } from "@/features/jobs/api";
 import type { CustomerJob } from "@/features/jobs/phase";
 
 import {
@@ -20,7 +21,7 @@ import {
   user,
   type FetchMock,
 } from "../../../api/__tests__/helpers";
-import { attachQueryClient, sessionStore } from "../../../api/session";
+import { attachQueryClient, sessionGeneration, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
 import { customerJob } from "../../jobs/__tests__/helpers";
 import type { CancelPreview, Cancellation } from "../api";
@@ -100,6 +101,8 @@ const cancellation = (overrides: Partial<Cancellation> = {}): Cancellation => ({
 let fetchMock: FetchMock;
 let client: QueryClient;
 let job: CustomerJob;
+/** The job's next reads fail (500). */
+let jobFails = false;
 /**
  * What the preview answers: the API's numbers, a refusal / failure as [status, code], or an error
  * the request throws (no connection).
@@ -156,6 +159,7 @@ beforeEach(async () => {
   mockParams.id = REQUEST_ID;
   posts = [];
   job = SCHEDULED;
+  jobFails = false;
   preview = FREE;
   fetchMock = installFetchMock();
   fetchMock.mockImplementation(async (...call) => {
@@ -171,7 +175,9 @@ beforeEach(async () => {
         ? errorResponse(preview[0], preview[1])
         : jsonResponse(200, preview);
     }
-    if (path === JOB_PATH) return jsonResponse(200, job);
+    if (path === JOB_PATH) {
+      return jobFails ? errorResponse(500, "internal_error") : jsonResponse(200, job);
+    }
     if (path === `/v1/requests/${OTHER_REQUEST_ID}/job`) return jsonResponse(200, OTHER_JOB);
     return errorResponse(404, "not_found");
   });
@@ -305,28 +311,55 @@ describe("CancelJobScreen", () => {
     expect(router.back).toHaveBeenCalled();
   });
 
-  it("once the job is read again, the money stands where the job says, not where the cancel left it", async () => {
-    await renderScreen();
-    await pick();
-    await confirm();
-    job = {
+  it("the money follows the job's latest read: once it was sent, 'still has to go back' never returns", async () => {
+    const PENDING = "$180.50 still has to go back to your payment method. We're working on it.";
+    const SENT = "We sent $180.50 back to your payment method.";
+    const cancelledJob = (refund_status: "pending" | "succeeded") => ({
       ...SCHEDULED,
-      status: "cancelled",
+      status: "cancelled" as const,
       cancellation: {
-        cancelled_by: "customer",
-        reason_code: "changed_my_mind",
+        cancelled_by: "customer" as const,
+        reason_code: "changed_my_mind" as const,
         cancelled_at: new Date().toISOString(),
         customer_total_cents: 18_050,
         fee_cents: 0,
         refund_cents: 18_050,
-        refund_status: "succeeded",
+        refund_status,
       },
-    } as typeof job;
+    });
+    const readJob = async () => {
+      const before = jobReads();
+      await act(async () => {
+        await client.refetchQueries({
+          queryKey: customerJobQueryKey(REQUEST_ID, sessionGeneration()),
+          exact: true,
+        });
+        await settle();
+      });
+      expect(jobReads()).toBeGreaterThan(before);
+    };
+    const rendered = await renderScreen();
+    await pick();
+    await confirm();
+    // The cancel's own answer, and the job read after it: the money has not gone yet.
+    job = cancelledJob("pending");
     await answer(0, jsonResponse(200, cancellation({ fee_cents: 0, refund_cents: 18_050 })));
+    expect(await screen.findByText(PENDING)).toBeTruthy();
 
-    expect(await screen.findByText("We sent $180.50 back to your payment method.")).toBeTruthy();
+    // The job read again says it was sent, while the cancel's answer is still the pending one.
+    job = cancelledJob("succeeded");
+    await readJob();
+    expect(await screen.findByText(SENT)).toBeTruthy();
+    expect(screen.queryByText(PENDING)).toBeNull();
     expect(screen.getByText("Your job was cancelled")).toBeTruthy();
-    expect(screen.queryByText(/still has to go back/)).toBeNull();
+
+    // Drawn again, and after a read that fails, it stays sent.
+    await rendered.rerender(<CancelJobScreen />);
+    expect(screen.getByText(SENT)).toBeTruthy();
+    jobFails = true;
+    await readJob();
+    expect(screen.getByText(SENT)).toBeTruthy();
+    expect(screen.queryByText(PENDING)).toBeNull();
   });
 
   it("a cancel that finds the pro's, made first, says the pro cancelled, never that the customer did", async () => {

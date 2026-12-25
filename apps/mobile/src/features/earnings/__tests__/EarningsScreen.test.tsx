@@ -103,7 +103,7 @@ describe("EarningsScreen", () => {
     // None of these is the sum of the rows on screen ($120.00, $90.50, $45.00, $25.00 apart).
     expect(screen.getByLabelText("Paid, $1,540.00. Sent to your payout account.")).toBeTruthy();
     expect(
-      screen.getByLabelText("Not paid out yet, $90.50. Jobs we haven't paid you for yet."),
+      screen.getByLabelText("Not paid out yet, $90.50. Jobs and tips we haven't paid you for yet."),
     ).toBeTruthy();
     expect(
       screen.getByLabelText(
