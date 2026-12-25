@@ -43,7 +43,7 @@ const BODY = "overflow-hidden rounded-md p-4 whitespace-pre-wrap wrap-anywhere x
 const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
 /**
  * An email shows when it was received, but stands where it reached the ticket. When more than this
- * lies between the two (its delivery had to be tried again), a reply the team sent in between is
+ * lies between the two (its delivery came late or was tried again), a reply the team sent meanwhile is
  * above it with a later time: a line says when it reached the ticket (#922).
  */
 const LATE_MS = 60_000;

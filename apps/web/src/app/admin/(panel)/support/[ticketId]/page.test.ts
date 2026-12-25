@@ -689,6 +689,19 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     },
   );
 
+  it("says so of one with files alone too, in the reader's own time and outside its box", async () => {
+    const created_at = "2026-11-08T09:00:00Z";
+    // The server writes UTC, and the browser puts the reader's own time in a LocalTime's <time>.
+    const line = new RegExp(`Reached this ticket: <time [^>]*"${created_at}"`);
+
+    const { html, quoted } = await told({ created_at });
+    const files = await told({ created_at, body: null, attachment_count: 2 });
+
+    expect(html).toMatch(line);
+    expect(quoted).toEqual(["It works now.\nThank you!"]);
+    expect(files.html).toMatch(line);
+  });
+
   it("draws what a stranger wrote as text, with no markup and no link", async () => {
     const body =
       '<img src=x onerror="alert(1)"> **now** [here](https://evil.example/a)\nhttps://evil.example/b me@evil.example 305-555-0142';
