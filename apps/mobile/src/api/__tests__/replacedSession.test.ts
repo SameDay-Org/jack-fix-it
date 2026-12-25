@@ -22,7 +22,9 @@ import {
   errorResponse,
   installFetchMock,
   jsonResponse,
+  ONBOARDING_MARKER_KEY,
   REFRESH_TOKEN_KEY,
+  REVOCATIONS_KEY,
   resetSecureStore,
   restoreSecureStore,
   secureStoreMock,
@@ -31,6 +33,7 @@ import {
   settle,
   snapshotSecureStore,
   storedRefreshToken,
+  storedRevocations,
   user,
   watchConsole,
   type FetchMock,
@@ -70,6 +73,7 @@ let consoleWatch: ReturnType<typeof watchConsole>;
 let stopTask: () => void = () => undefined;
 const setItem = secureStoreMock.setItemAsync.getMockImplementation();
 const getItem = secureStoreMock.getItemAsync.getMockImplementation();
+const deleteItem = secureStoreMock.deleteItemAsync.getMockImplementation();
 
 /**
  * Two accounts. Each login issues a new token of its account ("refresh-a1", "refresh-b2") and
@@ -210,6 +214,7 @@ afterEach(() => {
   stopTask = () => undefined;
   if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
   if (getItem) secureStoreMock.getItemAsync.mockImplementation(getItem);
+  if (deleteItem) secureStoreMock.deleteItemAsync.mockImplementation(deleteItem);
   consoleWatch.assertNoTokenLogged();
   consoleWatch.restore();
 });
@@ -310,6 +315,10 @@ describe("an account is not left on screen with nothing behind it (N2)", () => {
     expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
     expect(storedRefreshToken()).toBeNull();
     expect(server.liveSessions(user)).toBe(0);
+    // A's session went by the token its refresh was answered. The one it spent is off the list
+    // again: no start revokes A again (#880).
+    expect(revoked()).toEqual([{ refresh_token: "refresh-b2" }, { refresh_token: "refresh-a1.3" }]);
+    expect(storedRevocations()).toEqual([]);
   });
 
   it("nobody on screen (a start kept A's token: its refresh got 429), and A's refresh answers after B's failed sign-in: A is never shown", async () => {
@@ -425,6 +434,158 @@ describe("an account is not left on screen with nothing behind it (N2)", () => {
     expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
     expect(storedRefreshToken()).toBeNull();
     expect(server.liveSessions(user)).toBe(0);
+  });
+});
+
+describe("a refused refresh leaves one token to revoke: the one it was answered (#880)", () => {
+  /**
+   * A signed in, its refresh sent. `answered()` lets the server's answer arrive: it rotated A's
+   * token to "refresh-a1.<n>". No revoke is answered until `revokes.release()`.
+   */
+  async function refreshingA() {
+    const server = await signedInAsA();
+    const answer = server.hold(REFRESH);
+    const refreshing = refreshSession();
+    refreshing.catch(() => undefined);
+    await settle();
+    const revokes = server.hold(LOGOUT);
+    return {
+      revokes,
+      answered: async (): Promise<void> => {
+        answer.release();
+        await settle();
+      },
+      refused: async (): Promise<void> => expect(refreshing).rejects.toMatchObject(SUPERSEDED),
+    };
+  }
+
+  it("B replaced A while A's logout runs its tasks: when they are done, A's old token does not go back on the list, and the next start sends the new one once", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    const cleanup = deferred<void>();
+    stopTask = beforeSignOut(() => cleanup.promise, { timeoutMs: 3_000 });
+    const leavingA = logout();
+    await signIn(ACCOUNT_B);
+    expect(storedRevocations()).toEqual(["refresh-a1"]);
+    await answered();
+    expect(storedRevocations()).toEqual(["refresh-a1.3"]);
+
+    cleanup.resolve();
+    await leavingA;
+    await settle();
+
+    expect(storedRevocations()).toEqual(["refresh-a1.3"]);
+    const kept = snapshotSecureStore(); // the app ends here, no revoke answered
+    revokes.release();
+    await refused();
+    await settle();
+    restoreSecureStore(kept);
+    sessionStore.setState({ status: "restoring" });
+    fetchMock.mockClear();
+    await restoreSession();
+    await settle();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1.3" }]);
+  });
+
+  // A's old token is still the stored one then. The API honours a rotated token for a while (a lost
+  // answer, #152), so from the moment A is let go of, it is on the list or off the device.
+  it.each([
+    ["with A's old token on the list", 2, "refresh-a1"],
+    ["with it off the device", 3, "refresh-a1"],
+    ["with the new one in its place", 4, "refresh-a1.3"],
+  ])(
+    "B's sign-in could not store its token, and the app is killed %s: the next start does not sign in from it, and revokes A once",
+    async (_when, kill, left) => {
+      const { answered, refused, revokes } = await refreshingA();
+      const write = holdNextWrite(REFRESH_TOKEN_KEY);
+      const signingB = signIn(ACCOUNT_B);
+      await settle(); // B's token write is held
+      await answered(); // A's answer waits behind it
+      const kept: ReturnType<typeof snapshotSecureStore>[] = [];
+      secureStoreMock.setItemAsync.mockImplementation(async (key: string, value: string) => {
+        await setItem?.(key, value);
+        kept.push(snapshotSecureStore());
+      });
+      secureStoreMock.deleteItemAsync.mockImplementation(async (key: string) => {
+        await deleteItem?.(key);
+        kept.push(snapshotSecureStore());
+      });
+      write.reject(new Error("keychain busy"));
+      await settle();
+      expect(kept.map((now) => [now.get(REFRESH_TOKEN_KEY), now.get(REVOCATIONS_KEY)])).toEqual([
+        ["refresh-a1", undefined], // B's write failed: the device is A's again
+        ["refresh-a1", '["refresh-b2"]'],
+        ["refresh-a1", '["refresh-b2","refresh-a1"]'],
+        [undefined, '["refresh-b2","refresh-a1"]'],
+        [undefined, '["refresh-b2","refresh-a1.3"]'],
+      ]);
+      const atKill = kept[kill]; // no revoke answered yet
+      revokes.release();
+      await expect(signingB).rejects.toThrow("keychain busy");
+      await refused();
+      await settle();
+
+      restoreSecureStore(atKill);
+      sessionStore.setState({ status: "restoring" });
+      fetchMock.mockClear();
+      await restoreSession();
+      await settle();
+
+      expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+      expect(callsTo(fetchMock, REFRESH)).toEqual([]);
+      expect(storedRefreshToken()).toBeNull();
+      expect(revoked()).toEqual([{ refresh_token: "refresh-b2" }, { refresh_token: left }]);
+      expect(storedRevocations()).toEqual([]);
+    },
+  );
+
+  it("A's logout could not read A's token, and the list fails once as the answer lands: the new token is on it before its revoke is answered", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    failNextRead(REFRESH_TOKEN_KEY);
+    const leavingA = logout();
+    await settle();
+    expect(storedRefreshToken()).toBeNull(); // only the token of the answer can end A now
+    failNextRead(REVOCATIONS_KEY);
+    await answered();
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1.2" }]);
+    expect(storedRevocations()).toEqual(["refresh-a1.2"]);
+    revokes.release();
+    await refused();
+    await leavingA;
+  });
+
+  it("its revoke does not wait for the store", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    await signIn(ACCOUNT_B);
+    await settle();
+    const write = holdNextWrite(REVOCATIONS_KEY);
+    await answered();
+    expect(revoked()).toEqual([{ refresh_token: "refresh-a1" }, { refresh_token: "refresh-a1.3" }]);
+    expect(storedRevocations()).toEqual(["refresh-a1"]);
+    write.resolve();
+    revokes.release();
+    await refused();
+  });
+
+  it("A's logout took A's token before the answer: its revoke does not put that token back on the list", async () => {
+    const { answered, refused, revokes } = await refreshingA();
+    // The logout's step after the take is slow: the answer lands before the logout's own revoke.
+    const marker = deferred<void>();
+    secureStoreMock.deleteItemAsync.mockImplementation(async (key: string) => {
+      if (key === ONBOARDING_MARKER_KEY) await marker.promise;
+      await deleteItem?.(key);
+    });
+    const leavingA = logout();
+    await settle();
+    expect(storedRevocations()).toEqual(["refresh-a1"]);
+    await answered();
+    marker.resolve();
+    await settle();
+
+    expect(storedRevocations()).toEqual(["refresh-a1.2"]);
+    revokes.release();
+    await refused();
+    await leavingA;
   });
 });
 

@@ -54,7 +54,7 @@ export const mayCancel = (status: string): boolean => CANCELLABLE.has(status);
 
 /**
  * The request's statuses its customer may cancel with `POST /v1/requests/{id}/cancel` (#652): sent,
- * no quote accepted yet. Free: nothing was paid. Once a quote is accepted, the job's own cancel
+ * no quote accepted yet. Free: it has no fee. Once a quote is accepted, the job's own cancel
  * (and its fee rule) takes over.
  */
 const REQUEST_CANCELLABLE: ReadonlySet<RequestStatus> = new Set<RequestStatus>([
@@ -290,7 +290,7 @@ export function cancelFailureOf(error: unknown): CancelFailure | null {
 }
 
 /**
- * The pro cancels their job (`POST /v1/pros/me/jobs/{id}/cancel`): the customer is never charged,
+ * The pro cancels their job (`POST /v1/pros/me/jobs/{id}/cancel`): the customer never pays a fee,
  * whatever the job's step (the API refunds the whole payment). One Idempotency-Key per screen,
  * sent again with every retry, as for the customer. The answer is the cancellation, not the job:
  * the job and the pro's lists are read again. Pinned to the session it was asked in.
