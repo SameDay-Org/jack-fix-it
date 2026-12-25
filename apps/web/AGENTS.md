@@ -80,9 +80,10 @@ apply.
   (#878) is a stranger's: its entry names no author, its address is said to be the email's claim
   and "Not verified". Each text of a stranger's in the ticket's card and its thread (name, address,
   message, email) has a box of its own that cuts what is drawn outside it, with no word of the
-  panel's in it: stacked accents would cover that label. Nothing promises the whole email past
-  `MAILBOX_DAYS`, nor that every quote was taken off. Pro approval (#41) is in
-  `src/app/admin/(panel)/pros/`. A pro's documents (IDs) and photo open in a new tab through
+  panel's in it: stacked accents would cover that label. The hint under the reply has none yet
+  (#924). Nothing promises the whole email past `MAILBOX_DAYS`, nor that every quote was taken off.
+  Pro approval (#41) is in `src/app/admin/(panel)/pros/`. A pro's documents (IDs) and photo open in
+  a new tab through
   the panel's `pros/[proId]/files/[fileId]` route: it reads the pro through the audited API
   detail and passes the file on, never cached, so the storage's signed address never reaches
   the browser (its history, the page's HTML) and never goes into a log or an error.

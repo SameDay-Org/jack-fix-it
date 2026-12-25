@@ -39,6 +39,12 @@ type EmailText = {
  */
 const BODY = "overflow-hidden rounded-md p-4 whitespace-pre-wrap wrap-anywhere xl:max-w-prose";
 const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
+/**
+ * A stranger's name or address in a row (`flex`) of the panel's words: one unbroken word shrinks and
+ * wraps anywhere (#743), and nothing is drawn outside its box (#921). The room that its margin takes
+ * back is for whole letters that reach out of their line: Burmese ones, the hook of a first "j".
+ */
+export const NAME = "-m-1 min-w-0 overflow-hidden p-1 wrap-anywhere";
 
 /**
  * A time of the API as text that sorts as the instants do: it is in UTC, with six digits after
@@ -87,7 +93,7 @@ export function Conversation({
       <ol aria-labelledby="ticket-conversation" className="flex flex-col gap-4">
         <li aria-labelledby="ticket-message" className="flex flex-col gap-2">
           <p id="ticket-message" className={WHO}>
-            <span className="min-w-0 overflow-hidden font-semibold wrap-anywhere">{writer}</span>
+            <span className={`${NAME} font-semibold`}>{writer}</span>
             <span className="text-gray-500">
               <LocalTime iso={ticket.created_at} locale={locale} />
             </span>
@@ -193,7 +199,7 @@ function EmailAnswer({
         <p className={`${WHO} text-gray-500`}>
           {text.from}
           {/* In a box of its own, as the body is: its accents would cross the words that shared it. */}
-          <bdi className="min-w-0 overflow-hidden wrap-anywhere">{email.sender_email}</bdi>
+          <bdi className={NAME}>{email.sender_email}</bdi>
           <Badge variant="muted" className="shrink-0">
             {text.unverified}
           </Badge>

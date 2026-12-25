@@ -16,15 +16,16 @@ import { LocalTime } from "../../local-time";
 import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
-import { Conversation } from "./conversation";
+import { Conversation, NAME } from "./conversation";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
 const REQUEST_LINK =
   "rounded-sm font-mono font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
-// A box as wide as the address, which cuts accents stacked over the lines around it (#921).
+// A box of its own cuts accents stacked over the lines around it (#921), with room at its sides alone:
+// the line that says that nobody verified it is right under it.
 const EMAIL_LINK =
-  "block w-fit overflow-hidden rounded-sm font-semibold break-all text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+  "-mx-1 block w-fit overflow-hidden rounded-sm px-1 font-semibold break-all text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
 /** The ticket, or why there is none to show. */
 async function loadTicket(
@@ -107,12 +108,8 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
               <dt className="text-gray-500">{t("admin.support.detail.from")}</dt>
               <dd className="flex min-w-0 flex-wrap items-center gap-2">
-                {/* A name may be one unbroken word (a visitor types up to 80 characters): it
-                    shrinks and wraps anywhere, and the badge keeps its size (#743). Its accents
-                    are cut to its box: stacked, they would cross the lines under it (#921). */}
-                <span className="min-w-0 overflow-hidden font-semibold wrap-anywhere">
-                  {writer}
-                </span>
+                {/* A visitor types up to 80 characters: the badge keeps its size (#743). */}
+                <span className={`${NAME} font-semibold`}>{writer}</span>
                 <Badge variant="muted" className="shrink-0">
                   {t(`admin.support.role.${ticket.role}`)}
                 </Badge>
@@ -126,7 +123,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                         {email}
                       </a>
                     ) : (
-                      <span className="block overflow-hidden break-all">{email}</span>
+                      <span className="-mx-1 block overflow-hidden px-1 break-all">{email}</span>
                     )}
                     {/* Anyone can type any address in the public form: it proves nothing. */}
                     <span className="block text-xs text-gray-500">

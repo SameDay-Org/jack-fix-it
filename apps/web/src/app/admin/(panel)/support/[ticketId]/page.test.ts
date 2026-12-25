@@ -263,7 +263,7 @@ describe("support ticket page", () => {
   ])("keeps the accents of a visitor's email off the line on it: %s (#921)", async (_, name) => {
     // The public form takes accents after the @, stacked too: they would cross that nobody
     // verified the address, right under it.
-    const email = `${name}@e${"\u0332".repeat(40)}xample.com`;
+    const email = `${name}@e${"\u0333".repeat(40)}xample.com`;
     api(() => Response.json(visitorTicket({ contact_email: email })));
 
     const box = new RegExp(
@@ -679,10 +679,10 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     // Stacked on one letter, they are drawn far above and below its line: over the label that says
     // that nobody verified the address, and over the team's reply. Each text has a box of its own
     // that cuts them: in one shared with a word of the panel's, they would cross that word (#921).
-    const accents = "\u0315\u0322".repeat(35);
-    const cut = '[^"]*\\boverflow-hidden\\b[^"]*';
+    const accents = "\u0333\u0305".repeat(35);
+    const cut = '(?:[^" ]+ )*overflow-hidden(?: [^" ]+)*';
     // In a row each is a box; as words among words it would be none, and cut nothing.
-    const row = 'class="(?:[^" ]+ )*flex(?: [^"]*)?"';
+    const row = 'class="(?:[^" ]+ )*flex(?: [^" ]+)*"';
     const answer = inbound({ body: `N${accents}o`, sender_email: `a${accents}na@example.com` });
     const visitor = { role: "visitor", user_id: null, contact_email: "rosa@example.com" } as const;
     api(() =>
