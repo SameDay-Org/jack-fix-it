@@ -2190,8 +2190,8 @@
     "tooLong_other": "Tiene {{count}} caracteres de más.",
     "costTitle": "Cuánto cuesta",
     "cost": {
-      "free": "Cancelar no tiene costo: recibes de vuelta el total de {{amount}}.",
-      "fee": "Cancelar ahora cuesta {{fee}} ({{rate}} del precio del trabajo). Recibes de vuelta {{amount}}."
+      "free": "Cancelar no tiene costo: te enviaremos de vuelta el total de {{amount}}.",
+      "fee": "Cancelar ahora cuesta {{fee}} ({{rate}} del precio del trabajo). Te enviaremos de vuelta {{amount}}."
     },
     "confirm": "Cancelar trabajo",
     "keep": "No cancelar",
@@ -2207,7 +2207,7 @@
       "none": "No había nada que devolverte.",
       "pending": "{{amount}} todavía tiene que volver a tu método de pago. Estamos en ello.",
       "succeeded": "Enviamos {{amount}} de vuelta a tu método de pago.",
-      "failed": "{{amount}} todavía no volvió a tu método de pago. Nuestro equipo lo está revisando y te contactará en la app."
+      "failed": "No pudimos enviar {{amount}} de vuelta automáticamente. Habla con John al respecto."
     },
     "closed": {
       "title": "Este trabajo ya no se puede cancelar",
@@ -2304,7 +2304,7 @@
       "label": "{{reason}}, {{day}}, {{status}}",
       "openBody": "Nuestro equipo lo está revisando y te contactará en la app.",
       "resolution": {
-        "released": "Nuestro equipo revisó el reporte y el pago de este trabajo se completó.",
+        "released": "Nuestro equipo revisó el reporte y decidió pagarle al profesional por este trabajo.",
         "partial_release": "Nuestro equipo revisó el reporte y enviamos parte de tu pago de vuelta a tu método de pago.",
         "refunded": "Nuestro equipo revisó el reporte y enviamos tu pago de este trabajo de vuelta a tu método de pago."
       },
@@ -2397,8 +2397,8 @@
         "body": "Enviado a tu cuenta de pagos."
       },
       "on_the_way": {
-        "label": "En camino",
-        "body": "Trabajos confirmados. Tu pago es el siguiente paso."
+        "label": "Aún no te pagamos",
+        "body": "Trabajos que aún no te hemos pagado."
       },
       "awaiting_confirmation": {
         "label": "Esperando la confirmación del cliente",
@@ -2411,7 +2411,7 @@
     },
     "status": {
       "paid": "Pagado",
-      "on_the_way": "En camino",
+      "on_the_way": "Aún no te pagamos",
       "awaiting_confirmation": "Esperando confirmación",
       "on_hold": "En revisión"
     },

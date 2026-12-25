@@ -207,7 +207,7 @@ describe("CancelJobScreen", () => {
       "Something else",
     ]);
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
-      "Cancelling is free: you'll get back the full $180.50.",
+      "Cancelling is free: we'll send back the full $180.50.",
     );
   });
 
@@ -216,7 +216,7 @@ describe("CancelJobScreen", () => {
     job = { ...SCHEDULED, status: "on_the_way" };
     await renderScreen();
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
-      "Cancelling now costs $12.34 (15% of the job price). You'll get back $99.99.",
+      "Cancelling now costs $12.34 (15% of the job price). We'll send back $99.99.",
     );
   });
 
@@ -379,7 +379,7 @@ describe("CancelJobScreen", () => {
       1_234,
       [
         "Cancelling cost $12.34.",
-        "$99.99 hasn't gone back to your payment method yet. Our team is looking into it and will contact you in the app.",
+        "We couldn't send $99.99 back automatically. Talk to John about it.",
       ],
     ],
     ["none", 0, ["There was nothing to give back."]],
@@ -529,7 +529,7 @@ describe("CancelJobScreen", () => {
     expect(screen.getByTestId("cancel-note").props.value).toBe("Running two hours late.");
     expect(screen.getByRole("radio", { name: "The pro is late" })).toBeChecked();
     expect(screen.getByTestId("cancel-cost-statement")).toHaveTextContent(
-      "Cancelling is free: you'll get back the full $180.50.",
+      "Cancelling is free: we'll send back the full $180.50.",
     );
     expect(previewReads()).toBe(reads);
     await confirm();
@@ -634,7 +634,7 @@ describe("CancelJobScreen", () => {
     expect(screen.getByText("¿Cancelar este trabajo?")).toBeTruthy();
     expect(screen.getByRole("radio", { name: "El profesional llega tarde" })).toBeTruthy();
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
-      /^Cancelar ahora cuesta .*12,34.* \(15\s?%.* del precio del trabajo\)\. Recibes de vuelta .*99,99.*\.$/,
+      /^Cancelar ahora cuesta .*12,34.* \(15\s?%.* del precio del trabajo\)\. Te enviaremos de vuelta .*99,99.*\.$/,
     );
   });
 });

@@ -121,7 +121,7 @@ describe("ReportStatus", () => {
   });
 
   it.each([
-    ["released", "Our team reviewed the report and the payment for this job was completed."],
+    ["released", "Our team reviewed the report and decided to pay the pro for this job."],
     [
       "partial_release",
       "Our team reviewed the report, and we sent part of your payment back to your payment method.",

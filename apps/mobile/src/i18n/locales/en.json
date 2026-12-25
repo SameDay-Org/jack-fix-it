@@ -2190,8 +2190,8 @@
     "tooLong_other": "This is {{count}} characters too long.",
     "costTitle": "What it costs",
     "cost": {
-      "free": "Cancelling is free: you'll get back the full {{amount}}.",
-      "fee": "Cancelling now costs {{fee}} ({{rate}} of the job price). You'll get back {{amount}}."
+      "free": "Cancelling is free: we'll send back the full {{amount}}.",
+      "fee": "Cancelling now costs {{fee}} ({{rate}} of the job price). We'll send back {{amount}}."
     },
     "confirm": "Cancel the job",
     "keep": "Keep the job",
@@ -2207,7 +2207,7 @@
       "none": "There was nothing to give back.",
       "pending": "{{amount}} still has to go back to your payment method. We're working on it.",
       "succeeded": "We sent {{amount}} back to your payment method.",
-      "failed": "{{amount}} hasn't gone back to your payment method yet. Our team is looking into it and will contact you in the app."
+      "failed": "We couldn't send {{amount}} back automatically. Talk to John about it."
     },
     "closed": {
       "title": "This job can't be cancelled now",
@@ -2304,7 +2304,7 @@
       "label": "{{reason}}, {{day}}, {{status}}",
       "openBody": "Our team is reviewing it and will contact you in the app.",
       "resolution": {
-        "released": "Our team reviewed the report and the payment for this job was completed.",
+        "released": "Our team reviewed the report and decided to pay the pro for this job.",
         "partial_release": "Our team reviewed the report, and we sent part of your payment back to your payment method.",
         "refunded": "Our team reviewed the report, and we sent your payment for this job back to your payment method."
       },
@@ -2397,8 +2397,8 @@
         "body": "Sent to your payout account."
       },
       "on_the_way": {
-        "label": "On its way",
-        "body": "Confirmed jobs. Your payment is the next step."
+        "label": "Not paid out yet",
+        "body": "Jobs we haven't paid you for yet."
       },
       "awaiting_confirmation": {
         "label": "Awaiting customer confirmation",
@@ -2411,7 +2411,7 @@
     },
     "status": {
       "paid": "Paid",
-      "on_the_way": "On its way",
+      "on_the_way": "Not paid out yet",
       "awaiting_confirmation": "Awaiting confirmation",
       "on_hold": "Under review"
     },

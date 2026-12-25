@@ -56,6 +56,31 @@ const SENTENCES: Record<string, readonly [en: string, es: string]> = {
     "{{amount}} still has to go back to your payment method. We're working on it.",
     "{{amount}} todavía tiene que volver a tu método de pago. Estamos en ello.",
   ],
+  // Staff can give the money back by hand afterwards, which the app never learns.
+  "cancellation.money.failed": [
+    "We couldn't send {{amount}} back automatically. Talk to John about it.",
+    "No pudimos enviar {{amount}} de vuelta automáticamente. Habla con John al respecto.",
+  ],
+  "cancellation.cost.free": [
+    "Cancelling is free: we'll send back the full {{amount}}.",
+    "Cancelar no tiene costo: te enviaremos de vuelta el total de {{amount}}.",
+  ],
+  "cancellation.cost.fee": [
+    "Cancelling now costs {{fee}} ({{rate}} of the job price). We'll send back {{amount}}.",
+    "Cancelar ahora cuesta {{fee}} ({{rate}} del precio del trabajo). Te enviaremos de vuelta {{amount}}.",
+  ],
+  // The decision on record: the payout can still wait, and money may have moved outside the app.
+  "disputes.status.resolution.released": [
+    "Our team reviewed the report and decided to pay the pro for this job.",
+    "Nuestro equipo revisó el reporte y decidió pagarle al profesional por este trabajo.",
+  ],
+  // Also payouts that failed, wait for the pro's setup or follow a reported problem.
+  "earnings.figure.on_the_way.label": ["Not paid out yet", "Aún no te pagamos"],
+  "earnings.figure.on_the_way.body": [
+    "Jobs we haven't paid you for yet.",
+    "Trabajos que aún no te hemos pagado.",
+  ],
+  "earnings.status.on_the_way": ["Not paid out yet", "Aún no te pagamos"],
   "receipt.returned": ["Sent back to your payment method", "Enviado de vuelta a tu método de pago"],
   "receipt.status.returned": ["Sent back", "Enviado de vuelta"],
   "receipt.status.partly_returned": ["Partly sent back", "Enviado en parte"],
