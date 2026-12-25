@@ -708,7 +708,7 @@ describe("a request that got no answer", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("has it read later when there is no network as the step is left (#887)", async () => {
+  it("has it read as the next step is left when there was no network for this one (#887)", async () => {
     await read(PERSON);
     await open("deactivate");
     actions.deactivate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
@@ -717,8 +717,9 @@ describe("a request that got no answer", () => {
     await press(buttonIn(host, "cancel"));
     expect(refresh).not.toHaveBeenCalled();
     online.mockReturnValue(true);
-    for (let times = 0; times < 2; times += 1) {
+    for (const before of [0, 1]) {
       await open("setPassword");
+      expect(refresh).toHaveBeenCalledTimes(before);
       await press(buttonIn(host, "cancel"));
       expect(refresh).toHaveBeenCalledTimes(1);
     }

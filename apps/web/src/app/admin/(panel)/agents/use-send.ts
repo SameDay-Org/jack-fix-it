@@ -37,7 +37,7 @@ export function useSend(step: string): { pending: boolean; send: Send } {
   const sending = useRef(false);
   /** The steps with a request that may have gone through, and no answer from the API since. */
   const unsure = useRef<readonly string[]>([]);
-  /** A request never came back, and since then none went through and the list was not read. */
+  /** A request never came back and none went through since: the list is to be read again. */
   const lost = useRef(false);
   // From the press to the answer. The transition lasts longer: until the page that an answer brings
   // is drawn, and until every other row's request has ended.
@@ -48,7 +48,7 @@ export function useSend(step: string): { pending: boolean; send: Send } {
   useEffect(
     () => () => {
       // With no network it would not be read: that is left for the next thing that is closed.
-      if (!lost.current || !navigator.onLine) return;
+      if (!open || !lost.current || !navigator.onLine) return;
       lost.current = false;
       readAgain();
     },
