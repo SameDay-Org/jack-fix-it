@@ -1,0 +1,87 @@
+"""The addresses of a support ticket's email thread (#878): the Reply-To a staff reply carries
+while email answers are taken, and the reply tokens found among a received mail's recipients.
+
+The token is the ticket's (`support_tickets.reply_token`): 128 random bits in lower-case hex, a
+secret. It rides in the local part after a plus, `<local>+<token>@<domain>` of SUPPORT_REPLY_TO,
+which is how a mailbox is given a tag. Nothing here logs."""
+
+import re
+from collections.abc import Iterable
+from typing import Final
+
+from app.config import SUPPORT_REPLY_TOKEN_LENGTH
+
+_TOKEN: Final = re.compile(rf"[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}")
+# What never reaches the table or the panel: NUL (Postgres refuses it) and the other C0 and C1
+# controls but tab and line feed, a lone surrogate (JSON can carry one, UTF-8 cannot), the
+# direction overrides and isolates (they reorder what a reader sees) and the byte order mark.
+UNSAFE_CHARACTERS: Final = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\u202a-\u202e\u2066-\u2069\ufeff]"
+)
+# An address, whole: one "@", no space and no bracket.
+_ADDRESS: Final = re.compile(r"[^\s<>@]+@[^\s<>@]+")
+# A plus as it is written in an address, or in a link to one.
+_PLUS: Final = r"(?:\+|%2b)"
+# What may stand between two characters of an address that a mail app broke: a line break with the
+# marks of a quote, a soft break of quoted-printable, or a character that does not show.
+_BROKEN: Final = "[\\s>=\u00ad\u200b-\u200f\u2060]*"
+
+
+def reply_address(reply_to: str, token: str) -> str:
+    """The Reply-To of a ticket's replies: SUPPORT_REPLY_TO with the token added to its local
+    part after a plus (a local part that has a plus already keeps it)."""
+    local, _, domain = reply_to.rpartition("@")
+    return f"{local}+{token}@{domain}"
+
+
+def reply_tokens(recipients: Iterable[str], reply_to: str) -> set[str]:
+    """The reply tokens among `recipients`: of each address on SUPPORT_REPLY_TO's domain whose
+    local part is SUPPORT_REPLY_TO's, a plus and a token. Letter case is ignored (a mail app may
+    change it); anything else about the address must be exact."""
+    local, _, domain = reply_to.lower().rpartition("@")
+    prefix = f"{local}+"
+    found: set[str] = set()
+    for recipient in recipients:
+        address = address_of(recipient)
+        if address is None:
+            continue
+        name, _, host = address.lower().rpartition("@")
+        if host == domain and name.startswith(prefix) and _TOKEN.fullmatch(name[len(prefix) :]):
+            found.add(name[len(prefix) :])
+    return found
+
+
+def address_of(value: str) -> str | None:
+    """The address alone in `value` ("a@b.c", "Name <a@b.c>" or the old "a@b.c (Name)"), as
+    written; None without one. The display name, all that stands before the last "<", is dropped
+    here and goes nowhere: it is a stranger's free text, whatever it holds (a line break, a comma,
+    another address)."""
+    line = clean_line(value, max_chars=len(value))
+    if "<" in line:
+        address = line.rpartition("<")[2].partition(">")[0].strip()
+    else:
+        address = line.partition(" (")[0]
+    return address if _ADDRESS.fullmatch(address) else None
+
+
+def without_tokens(text: str, reply_to: str, token: str) -> str:
+    """`text` without the reply tokens a mail app copies into it (a quoted mail's "To:" line):
+    of any ticket, after SUPPORT_REPLY_TO's local part, which stays, whatever comes next (some
+    apps show that part alone, as the name); and `token`, the ticket's own, wherever it is and
+    however `_BROKEN` breaks it. Letter case is ignored."""
+    local = _PLUS.join(re.escape(part) for part in reply_to.rpartition("@")[0].split("+"))
+    text = re.sub(
+        rf"({local}){_PLUS}[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}(?![0-9a-f])",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+    own = re.compile(_BROKEN.join(token), re.IGNORECASE)
+    # Again, with a mark in its place: one typed around another closed up when that one went.
+    return own.sub("\ufffd", own.sub("", text))
+
+
+def clean_line(value: str, *, max_chars: int) -> str:
+    """`value` as one inert line: no control character, line break or direction override, its
+    spaces collapsed, cut to `max_chars`."""
+    return " ".join(UNSAFE_CHARACTERS.sub("", value).split())[:max_chars]

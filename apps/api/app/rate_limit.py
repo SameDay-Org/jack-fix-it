@@ -4,6 +4,10 @@ A limit is checked in a FastAPI dependency, so a limited request never reaches t
 Keys are `rl:<scope>:<identifier>:<window index>`. Identifiers that are PII (an email, a phone)
 arrive as an HMAC-SHA-256 under RATE_LIMIT_KEY_SECRET (#137): emails and phone numbers are few
 enough that a plain hash could be reversed by enumeration if Redis contents leaked.
+
+Where the same thing may ask again and must count once (an event that its sender delivers again
+after a 503), a counter is the wrong tool: `admit` keeps who was let in, in one sorted set at
+`rl:<scope>:<identifier>`, over a rolling window (#878).
 """
 
 import asyncio
@@ -43,6 +47,20 @@ end
 return count
 """
 
+# KEYS[1]: who has a place, a sorted set scored by when each place ends (ms). ARGV: now (ms), a
+# place's lifetime (ms), how many places there are, who asks. Returns 1 with a place from now on,
+# the one it had or a free one; 0, with nothing written, when there is none.
+_ADMIT_SCRIPT: Final = """
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+if not redis.call('ZSCORE', KEYS[1], ARGV[4])
+    and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], tonumber(ARGV[1]) + tonumber(ARGV[2]), ARGV[4])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 1
+"""
+
 
 class RateLimitedError(AppError):
     """One body for every limit, so a 429 never tells which limit (or whose email) was hit."""
@@ -70,6 +88,18 @@ class RateLimiter(Protocol):
         ...
 
 
+class AdmittingRateLimiter(RateLimiter, Protocol):
+    """A RateLimiter for what may come again: it counts who asks, not how often."""
+
+    async def admit(
+        self, scope: str, identifier: str, member: str, *, limit: int, window_seconds: int
+    ) -> bool:
+        """Whether `member` is one of the `limit` members `identifier` admits in a rolling window.
+        One admitted keeps its place, for `window_seconds` from the last time it asked, however
+        full it is by then. One refused leaves no trace: it is new again the next time."""
+        ...
+
+
 def window_position(now: float, window_seconds: int) -> tuple[int, int]:
     """The fixed window `now` falls in, and the seconds left in it (at least 1)."""
     index = int(now // window_seconds)
@@ -81,6 +111,7 @@ class RedisRateLimiter:
         self, redis: Redis, *, prefix: str = KEY_PREFIX, clock: Callable[[], float] = time.time
     ) -> None:
         self._increment = redis.register_script(_INCREMENT_SCRIPT)
+        self._admit = redis.register_script(_ADMIT_SCRIPT)
         self._prefix = prefix
         self._clock = clock
 
@@ -91,6 +122,17 @@ class RedisRateLimiter:
         key = f"{self._prefix}:{scope}:{identifier}:{index}"
         count = int(await self._increment(keys=[key], args=[window_seconds]))
         return RateLimitResult(allowed=count <= limit, retry_after_seconds=retry_after)
+
+    async def admit(
+        self, scope: str, identifier: str, member: str, *, limit: int, window_seconds: int
+    ) -> bool:
+        now = int(self._clock() * 1000)
+        return bool(
+            await self._admit(
+                keys=[f"{self._prefix}:{scope}:{identifier}"],
+                args=[now, window_seconds * 1000, limit, member],
+            )
+        )
 
 
 def hashed_identifier(value: str, secret: str) -> str:
@@ -123,7 +165,7 @@ def get_identifier_hasher(
     return IdentifierHasher.from_settings(settings)
 
 
-def get_rate_limiter(request: Request) -> RateLimiter:
+def get_rate_limiter(request: Request) -> AdmittingRateLimiter:
     redis: Redis = request.app.state.redis
     return RedisRateLimiter(redis)
 
@@ -149,6 +191,28 @@ async def hit_closed(
     try:
         async with asyncio.timeout(timeout_seconds):
             return await limiter.hit(scope, identifier, limit=limit, window_seconds=window_seconds)
+    except (RedisError, OSError):  # OSError includes TimeoutError
+        logger.error("rate_limit_unavailable", extra={"scope": scope, "fail": "closed"})
+        raise RateLimitUnavailableError from None
+
+
+async def admit_closed(
+    limiter: AdmittingRateLimiter,
+    scope: str,
+    identifier: str,
+    member: str,
+    *,
+    limit: int,
+    window_seconds: int,
+    timeout_seconds: float,
+) -> bool:
+    """`limiter.admit`, failing CLOSED as hit_closed does. Never logs the identifier or the
+    member."""
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            return await limiter.admit(
+                scope, identifier, member, limit=limit, window_seconds=window_seconds
+            )
     except (RedisError, OSError):  # OSError includes TimeoutError
         logger.error("rate_limit_unavailable", extra={"scope": scope, "fail": "closed"})
         raise RateLimitUnavailableError from None

@@ -622,7 +622,9 @@ export interface paths {
          *     change: a quote already made keeps the rate it was created with. Each role has its own
          *     range, and an agent changes or clears only an override inside theirs. The same value again
          *     changes nothing. Each change is recorded in the audit log with the staff member, the old
-         *     and the new rate and the reason. The pro is not told.
+         *     and the new rate and the reason. Nobody is notified, and no answer to the pro says that
+         *     staff changed their fee: a quote sent with the rate they were shown before is refused with
+         *     the new one (409 `fee_rate_changed`).
          */
         post: operations["staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post"];
         delete?: never;
@@ -733,7 +735,9 @@ export interface paths {
          * @description A fixed-price quote: the price in cents, what it includes, optionally how the pro will
          *     do the job, the estimated duration and a proposed start. It expires after the platform's
          *     quote lifetime. The first quote on a request makes it Quote Ready for the customer. The
-         *     response shows the pro what they will receive: the price minus the platform's fee.
+         *     response shows the pro what they will receive: the price minus the platform's fee. Send the
+         *     rate the form showed them (`fee_rate_bps`), so a fee that changed meanwhile is theirs to
+         *     review before the quote is stored.
          */
         post: operations["submit_quote_v1_pros_me_opportunities__dispatch_id__quote_post"];
         delete?: never;
@@ -1525,6 +1529,34 @@ export interface paths {
          *     handled; any other type is stored as ignored. Otherwise as the platform route.
          */
         post: operations["receive_stripe_connect_event_v1_webhooks_stripe_connect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/resend/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a Resend received-email event
+         * @description A person's email answer to a staff reply (#878, support.inbound). No access token: the
+         *     Svix signature over the raw body (SUPPORT_INBOUND_WEBHOOK_SECRET) is the credential. A
+         *     person's mail to a ticket's reply address is stored on that ticket, once per received email.
+         *     A mail that is not (no ticket's address, an automatic one, an empty one, one over a cap on
+         *     stored answers or over its ticket's reads of the day) is acknowledged and stored nowhere, with
+         *     the same 200: it never tells what happened to a mail. A 503 stores nothing either and asks for
+         *     the event again: the mail could not be read now.
+         *     Limited per caller address before the signature is looked at; any non-2xx makes Resend deliver
+         *     the event again.
+         */
+        post: operations["receive_resend_inbound_event_v1_webhooks_resend_inbound_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5522,7 +5554,7 @@ export interface components {
             media_pending: number;
             /**
              * Take Rate Bps
-             * @description The rate this pro's quote would be charged at now, in basis points (1500 = 15%), for the quote form's live 'you'll receive' preview only: the quote's response carries the amounts that count.
+             * @description The rate this pro's quote would be charged at now, in basis points (1500 = 15%), for the quote form's live 'you'll receive' preview: the quote's response carries the amounts that count. Send it back with the quote (`fee_rate_bps`): one that changed meanwhile is then refused, never stored.
              * @example 1500
              */
             take_rate_bps: number;
@@ -6680,6 +6712,28 @@ export interface components {
             first_contact_sla_minutes: number;
         };
         /**
+         * QuoteConflictDetail
+         * @description The `error` of a 409 when a pro sends a quote: the code, the message and, with
+         *     `fee_rate_changed` alone, the rate now. With any other code the rate is absent from the
+         *     body, never null: the schema says so too.
+         */
+        QuoteConflictDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /**
+             * Fee Rate Bps
+             * @description Only with `fee_rate_changed`: the platform's rate for the caller now, in basis points (1500 = 15%).
+             * @example 1500
+             */
+            fee_rate_bps?: number;
+        };
+        /** QuoteConflictResponse */
+        QuoteConflictResponse: {
+            error: components["schemas"]["QuoteConflictDetail"];
+        };
+        /**
          * QuoteCreate
          * @description A pro's fixed-price quote (#50). The server sets the status, the expiry, the pro and the
          *     request; a client sending any of them gets a 422.
@@ -6711,6 +6765,12 @@ export interface components {
              * @description When the pro proposes to start.
              */
             proposed_start_at: string;
+            /**
+             * Fee Rate Bps
+             * @description The platform's rate the app showed the pro with this price, in basis points (1500 = 15%): the opportunity's `take_rate_bps`, as the app read it. It only confirms the rate, and nothing is computed from it: when it is not the pro's rate now, nothing is stored (409 `fee_rate_changed`, with the rate now). Without it the quote is fixed at the rate now, unchecked: for apps built before #884.
+             * @example 1500
+             */
+            fee_rate_bps?: number;
         };
         /**
          * QuoteOut
@@ -8404,6 +8464,16 @@ export interface components {
              * @description How many replies staff sent on the ticket (#775): the panel shows it as answered when above zero.
              */
             reply_count: number;
+            /**
+             * Inbound Count
+             * @description How many email answers of the person are stored on the ticket (#878).
+             */
+            inbound_count: number;
+            /**
+             * Needs Reply
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878).
+             */
+            needs_reply: boolean;
         };
         /** StaffSupportTicketOut */
         StaffSupportTicketOut: {
@@ -8457,6 +8527,16 @@ export interface components {
              */
             reply_count: number;
             /**
+             * Inbound Count
+             * @description How many email answers of the person are stored on the ticket (#878).
+             */
+            inbound_count: number;
+            /**
+             * Needs Reply
+             * @description True while the person wrote last: the ticket is not closed and an email answer of theirs was stored no earlier than the latest staff reply, not counting a reply whose email the provider refused (#878).
+             */
+            needs_reply: boolean;
+            /**
              * Message
              * @description The writer's text, as typed: it may hold contact details.
              */
@@ -8494,6 +8574,11 @@ export interface components {
              * @description When the latest reply was written; null without one (#775).
              */
             last_reply_at: string | null;
+            /**
+             * Inbound Messages
+             * @description The person's email answers to the staff replies, oldest first; at most 100, the newest kept (#878). Each is as stored when it arrived (`created_at`): show them with `replies`, by time.
+             */
+            inbound_messages: components["schemas"]["SupportInboundMessageOut"][];
         };
         /** StaffSupportTicketPage */
         StaffSupportTicketPage: {
@@ -8859,6 +8944,50 @@ export interface components {
              * @description The team's messages after the caller's read position in this conversation (all of it, not only this page).
              */
             unread_count: number;
+        };
+        /**
+         * SupportInboundMessageOut
+         * @description One email answer of the person (#878). A stranger's text: show it as text, never as
+         *     markup, and its address as what the mail claims.
+         */
+        SupportInboundMessageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Body
+             * @description The mail's text alone, plain: never HTML, at most 10,000 characters. The quoted mail and the signature are taken off where they can be told; a ticket's reply address in it has lost its token. Null when the mail came with files and no text was found besides the quoted mail (a photo sent alone): say so in the reader's language, with `attachment_count`, which is then above 0, and that the whole mail is in the support mailbox. Never say that the person wrote nothing: they may have typed inside the quote.
+             */
+            body: string | null;
+            /**
+             * Truncated
+             * @description True when the mail's text was longer than what is kept: the whole mail is in the support mailbox.
+             */
+            truncated: boolean;
+            /**
+             * Sender Email
+             * @description The address the mail claims to come from. UNVERIFIED: the mail reached the ticket because it was sent to the ticket's reply address, which says nothing about who wrote it. Label it so.
+             */
+            sender_email: string;
+            /**
+             * Received At
+             * Format: date-time
+             * @description When the provider received the mail.
+             */
+            received_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             * @description When it was stored on the ticket.
+             */
+            created_at: string;
+            /**
+             * Attachment Count
+             * @description How many files came with the mail. None is stored or served: they are in the support mailbox.
+             */
+            attachment_count: number;
         };
         /** SupportReplyIn */
         SupportReplyIn: {
@@ -11633,16 +11762,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description quote_exists: the caller already quoted this request; not_quotable: the opportunity was declined or expired, or the request is no longer open for quotes. */
+            /** @description quote_exists: the caller already quoted this request; not_quotable: the opportunity was declined or expired, or the request is no longer open for quotes; fee_rate_changed: `fee_rate_bps` was sent and is not the caller's rate now, which this error alone carries. Nothing was stored: show the pro the new rate, and let them review the quote and send it again. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["QuoteConflictResponse"];
                 };
             };
-            /** @description validation_error: amount or duration not a positive integer or above the platform's cap, scope empty or too long, approach too long or with a NUL character, proposed_start_at not a future time with a time zone, or a field the server sets (status, expires_at, pro or request). */
+            /** @description validation_error: amount or duration not a positive integer or above the platform's cap, scope empty or too long, approach too long or with a NUL character, proposed_start_at not a future time with a time zone, fee_rate_bps not a whole number from 0 to 10000 (null included), or a field the server sets (status, expires_at, pro or request). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14022,6 +14151,98 @@ export interface operations {
                 };
             };
             /** @description not_configured: the signing secret is not set; Stripe delivers it again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    receive_resend_inbound_event_v1_webhooks_resend_inbound_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "svix-id"?: string | null;
+                "svix-timestamp"?: string | null;
+                "svix-signature"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The event exactly as Resend sent it; the signature covers these bytes. */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookReceived"];
+                };
+            };
+            /** @description invalid_payload: the signed body is not an event. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_signature: a svix-* header is missing or malformed, the signature does not match the body, or its timestamp is too old or too far ahead. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description not_found: email answers are not taken (the switch). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description payload_too_large: the body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description rate_limited: too many deliveries. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description inbound_unavailable: the mail could not be read now; Resend delivers it again. */
             503: {
                 headers: {
                     [name: string]: unknown;

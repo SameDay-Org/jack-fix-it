@@ -1,4 +1,7 @@
-from app.errors import AppError
+from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
+
+from app.errors import AppError, ErrorDetail
 
 
 class NotQuotableError(AppError):
@@ -16,6 +19,42 @@ class QuoteExistsError(AppError):
     status_code = 409
     code = "quote_exists"
     message = "You already sent a quote for this request."
+
+
+class QuoteConflictDetail(ErrorDetail):
+    """The `error` of a 409 when a pro sends a quote: the code, the message and, with
+    `fee_rate_changed` alone, the rate now. With any other code the rate is absent from the
+    body, never null: the schema says so too."""
+
+    fee_rate_bps: int | SkipJsonSchema[None] = Field(
+        default=None,
+        examples=[1500],
+        description="Only with `fee_rate_changed`: the platform's rate for the caller now, in "
+        "basis points (1500 = 15%).",
+    )
+
+
+class QuoteConflictResponse(BaseModel):
+    error: QuoteConflictDetail
+
+
+class FeeRateChangedError(AppError):
+    """The rate the app showed the pro (QuoteCreate.fee_rate_bps) is not the one their quote
+    would be fixed at now (#884): they review it first. The error carries the rate now, never
+    what changed it or who."""
+
+    status_code = 409
+    code = "fee_rate_changed"
+    message = "Your platform fee changed. Review your quote before sending it."
+
+    def __init__(self, fee_rate_bps: int) -> None:
+        super().__init__()
+        self.fee_rate_bps = fee_rate_bps
+
+    def detail(self) -> ErrorDetail:
+        return QuoteConflictDetail(
+            code=self.code, message=self.message, fee_rate_bps=self.fee_rate_bps
+        )
 
 
 class QuoteOutOfBoundsError(AppError):

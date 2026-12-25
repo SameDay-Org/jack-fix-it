@@ -132,6 +132,19 @@ const OPENING = {
   },
 } as const;
 
+/** When both quotes start, on this machine's clock: the one text here that a time zone changes. */
+const startsAt = (locale: string) =>
+  new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })
+    .format(new Date(ACCEPTED.proposed_start_at))
+    .replace(/\s+/gu, " ");
+const START: Record<Language, string> = { en: startsAt("en-US"), es: startsAt("es") };
+
 /**
  * Every other text of the screen while a payment has not started, drawn or read by a screen
  * reader: each one whole and written out, never read from the catalog. A text that is not here,
@@ -142,13 +155,13 @@ const SCREEN: Record<Language, readonly string[]> = {
     "Back",
     "Your quotes",
     "Compare them and accept the one that fits.",
-    "María P., Verified by John Got It, $180.50, Starts Fri, Oct 30, 11:00 AM, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Quote accepted.",
-    "Dan K., Verified by John Got It, $250, Starts Fri, Oct 30, 11:00 AM, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Expires in 6 h",
+    `María P., Verified by John Got It, $180.50, Starts ${START.en}, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Quote accepted.`,
+    `Dan K., Verified by John Got It, $250, Starts ${START.en}, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Expires in 6 h`,
     "$180.50",
     "$250",
     "Accepted",
     "Expires in 6 h",
-    "Starts Fri, Oct 30, 11:00 AM",
+    `Starts ${START.en}`,
     "About 2 h",
     "María P.",
     "Dan K.",
@@ -167,13 +180,13 @@ const SCREEN: Record<Language, readonly string[]> = {
     "Atrás",
     "Tus presupuestos",
     "Compáralos y acepta el que te convenga.",
-    "María P., Verificado por John Got It, 180,50 US$, Empieza el vie, 30 oct, 11:00, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Presupuesto aceptado.",
-    "Dan K., Verificado por John Got It, 250 US$, Empieza el vie, 30 oct, 11:00, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Vence en 6 h",
+    `María P., Verificado por John Got It, 180,50 US$, Empieza el ${START.es}, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Presupuesto aceptado.`,
+    `Dan K., Verificado por John Got It, 250 US$, Empieza el ${START.es}, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Vence en 6 h`,
     "180,50 US$",
     "250 US$",
     "Aceptado",
     "Vence en 6 h",
-    "Empieza el vie, 30 oct, 11:00",
+    `Empieza el ${START.es}`,
     "Aprox. 2 h",
     "María P.",
     "Dan K.",
