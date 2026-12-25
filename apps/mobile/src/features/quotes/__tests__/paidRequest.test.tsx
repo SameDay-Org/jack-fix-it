@@ -176,9 +176,7 @@ describe("a paid request says it is booked once (#324)", () => {
 
     await screen.findByRole("button", { name: PAY_NAME });
     expect(
-      card(ACCEPTED).getByText("Quote accepted. Payment comes next.", {
-        includeHiddenElements: true,
-      }),
+      card(ACCEPTED).getByText("Quote accepted.", { includeHiddenElements: true }),
     ).toBeTruthy();
     expect(screen.queryByTestId("job-booked")).toBeNull();
     expect(paidState()).toHaveLength(0);
@@ -480,39 +478,49 @@ describe("a paid request opened cold: the card's job fills a notice that has non
 describe("the accepted card's summary says where its payment stands (#373)", () => {
   const summary = (): string =>
     screen.getByTestId(`quote-${ACCEPTED.id}-summary`).props.accessibilityLabel;
-  const NEXT = "Payment comes next";
-  /** Neither that the payment comes next nor that it is paid: the quote was accepted, no more. */
+  /** Nothing about the payment, made or still to make: the quote was accepted, no more. */
   const claimsNothing = () => {
     expect(summary()).toContain("Quote accepted.");
-    expect(summary()).not.toContain(NEXT);
-    expect(summary()).not.toMatch(/paid/i);
+    expect(summary()).not.toMatch(/\bpa(y|id)/i);
   };
 
-  it("before the payment, or when the job could not be looked up: the payment comes next", async () => {
+  // No job is not "unpaid" (#903): Stripe may have the payment already, not booked yet.
+  it("no job yet, or a job that could not be looked up: nothing about the payment", async () => {
     api.job = () => Promise.reject(notFound());
     const first = await renderWithQuery(<App />);
     await screen.findByRole("button", { name: PAY_NAME });
-    expect(summary()).toContain("Quote accepted. Payment comes next.");
+    claimsNothing();
     await first.unmount();
 
     api.job = () => Promise.reject(new ApiError(503, "unavailable"));
     await renderWithQuery(<App />, newQueryClient());
     await screen.findByRole("button", { name: PAY_NAME });
-    expect(summary()).toContain("Quote accepted. Payment comes next.");
+    claimsNothing();
   });
 
-  it("paid: it says so, and no longer that the payment comes next, in English and Spanish", async () => {
+  it("no job yet, in Spanish: the note and the summary say the quote was accepted, no more", async () => {
+    api.job = () => Promise.reject(notFound());
+    await act(() => i18n.changeLanguage("es"));
+    await renderWithQuery(<App />);
+    const pay = await screen.findByTestId(`${payTestId(ACCEPTED)}-pay`);
+    expect(pay).toBeTruthy();
+    expect(
+      card(ACCEPTED).getByText("Presupuesto aceptado.", { includeHiddenElements: true }),
+    ).toBeTruthy();
+    expect(summary()).toContain("Presupuesto aceptado.");
+    expect(summary()).not.toMatch(/\bpag/i);
+  });
+
+  it("paid: it says so, in English and Spanish", async () => {
     const first = await renderWithQuery(<App />);
     await screen.findByTestId(`${payTestId(ACCEPTED)}-paid`);
     expect(summary()).toContain("Quote accepted and paid.");
-    expect(summary()).not.toContain(NEXT);
     await first.unmount();
 
     await act(() => i18n.changeLanguage("es"));
     await renderWithQuery(<App />, newQueryClient());
     await screen.findByTestId(`${payTestId(ACCEPTED)}-paid`);
     expect(summary()).toContain("Presupuesto aceptado y pagado.");
-    expect(summary()).not.toContain("Lo siguiente es el pago");
   });
 
   it.each(["cancelled", "refunded"] as const)(
