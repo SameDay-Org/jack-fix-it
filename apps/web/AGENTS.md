@@ -75,8 +75,11 @@ apply.
   failure, and `unstable_rethrow` so the session's redirects still leave. No token in any
   answer. It has no rate limit of its own: that reader is its only caller, and another caller
   needs the Vault.
-  Support tickets (#274) live in `src/app/admin/(panel)/support/`, pro approval (#41) in
-  `src/app/admin/(panel)/pros/`. A pro's documents (IDs) and photo open in a new tab through
+  Support tickets (#274) live in `src/app/admin/(panel)/support/`. An answer that came by email
+  (#878) is a stranger's: its entry names no author, its address is said to be the email's claim
+  and "Not verified", and its box holds the stranger's words alone (what the panel says of the
+  email is outside it). Nothing promises the whole email past `MAILBOX_DAYS`. Pro approval (#41)
+  is in `src/app/admin/(panel)/pros/`. A pro's documents (IDs) and photo open in a new tab through
   the panel's `pros/[proId]/files/[fileId]` route: it reads the pro through the audited API
   detail and passes the file on, never cached, so the storage's signed address never reaches
   the browser (its history, the page's HTML) and never goes into a log or an error.

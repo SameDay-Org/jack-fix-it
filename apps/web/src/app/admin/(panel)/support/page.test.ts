@@ -258,6 +258,9 @@ describe("support list page", () => {
       expect(below).toContain("md:hidden");
       // It waits on the team, so it is drawn in ink, not in the grey of the other.
       for (const classes of [beside, below]) expect(classes).toContain("text-navy-900");
+      // Its words are never out of sight, as the other's are on the narrowest phone.
+      expect(below).not.toContain("overflow-hidden");
+      expect(below).not.toContain("h-[1lh]");
       expect(rows[1]).not.toContain("text-xs font-semibold text-navy-900");
     },
   );

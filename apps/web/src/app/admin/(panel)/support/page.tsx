@@ -25,11 +25,11 @@ import {
 type TicketPage = { items: TicketItem[]; next_cursor: string | null };
 
 // One row: who, what about, when, status. Stacked on a phone, columns from md up; the header
-// row uses the same columns. The last one holds the status and the "Answered" marker side by
-// side, in both languages, so an answered ticket's row is as tall as the others (#776).
+// row uses the same columns. The last one holds the status and the marker (`Turn`) side by
+// side, in both languages, so a ticket's row is as tall with it as without (#776).
 // On a phone the marker is on the date's line, so the first line's room stays the name's.
 const COLUMNS =
-  "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_--spacing(48)] md:items-center md:gap-4";
+  "md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_--spacing(52)] md:items-center md:gap-4";
 const PILL_LINK =
   "inline-flex h-9 items-center rounded-pill bg-white px-4 text-sm font-semibold text-navy-900 shadow-sm outline-none hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
@@ -65,24 +65,29 @@ function Turn({
   if (!ticket.needs_reply && ticket.reply_count === 0) return null;
   const Icon = ticket.needs_reply ? Reply : Check;
   const word = t(ticket.needs_reply ? "admin.support.needsReply" : "admin.support.answered");
-  const ink = ticket.needs_reply ? "text-navy-900" : "text-gray-500";
   if (!phone) {
     return (
       <span
-        className={cn("inline-flex items-center gap-1 text-xs font-semibold max-md:hidden", ink)}
+        className={cn(
+          "inline-flex items-center gap-1 text-xs font-semibold max-md:hidden",
+          ticket.needs_reply ? "text-navy-900" : "text-gray-500",
+        )}
       >
         <Icon aria-hidden className="size-3.5 shrink-0" />
         {word}
       </span>
     );
   }
-  // One line high whatever the width: where the date leaves no room for the word (320 px), the
-  // word wraps out of sight and the icon stays; a screen reader still reads it.
+  // Where the date leaves no room for the words (320 px), the ones that ask for a reply take a
+  // second line. "Answered" is one line high whatever the width: it wraps out of sight and the
+  // check stays; a screen reader still reads it.
   return (
     <span
       className={cn(
-        "flex h-[1lh] min-w-0 flex-wrap content-start justify-end gap-x-1 overflow-hidden text-xs font-semibold md:hidden",
-        ink,
+        "flex min-w-0 justify-end gap-x-1 text-xs font-semibold md:hidden",
+        ticket.needs_reply
+          ? "text-navy-900"
+          : "h-[1lh] flex-wrap content-start overflow-hidden text-gray-500",
       )}
     >
       <Icon aria-hidden className="h-[1lh] w-3.5 shrink-0" />
