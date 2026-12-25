@@ -432,7 +432,7 @@ them idempotent: they can run twice.
   email is the one email with a link (`email_layout.Link`); Resend click tracking must stay off.
   Admins are still made only by `scripts/create_staff_user.py`.
 - **Staff deactivation (#722).** `POST /v1/admin/agents/{id}/deactivate` and `/reactivate`
-  (`AdminUser`, body optional: `{reason}` up to 500 characters, kept in `audit_log.reason`
+  (`AdminUser`, `{reason}` optional, up to 500 characters, kept in `audit_log.reason`
   only): the target must be an agent (an admin, a customer or an unknown id is 404). One
   transaction: the admin is checked active, the agent's users row is locked FOR NO KEY UPDATE
   (`UserService.get_for_status_change`, not `get_for_update`: a token refresh in flight holds
@@ -442,15 +442,16 @@ them idempotent: they can run twice.
   (`revoke_all_sessions`: the access token fails at the next request, the refresh token at
   once, a login is 403 `account_suspended`) and the open invite is revoked (the link is a 400
   `invalid_invite`), audited `staff.deactivate`; already suspended is 409
-  `agent_already_inactive`. A reactivation sets suspended to active, restores no session, audited
+  `agent_already_inactive`. A reactivation sets suspended to active with a new temporary password
+  (`temporary_password`, required, #885: see "Temporary passwords"), restores no session, audited
   `staff.reactivate`; already active is 409 `agent_already_active`. The answer is the agent's
   `TeamMemberOut`. An invited agent who never accepted (`StaffInviteRepository.never_accepted`:
   has an invite row and none accepted) is not a team member yet: the password reset serves them
   as an unknown email (`forgot` sends nothing and stores no code; a code that exists is refused
   at the reset), and `GET /v1/admin/staff` (the assignee pickers) leaves them out; the
   follow-up's `assigned_to`, the one write that names another agent by id, is refused for them
-  too (409 `assignee_invite_not_accepted`, nothing written). A
-  reactivated agent who never accepted gets a new link from the invite re-send, which accepts a
+  too (409 `assignee_invite_not_accepted`, nothing written). An agent who never accepted and was
+  reactivated before #885 gets a new link from the invite re-send, which accepts a
   revoked latest invite for that reason.
 - **Agent permissions (#723).** Seven permissions (`staff/types.py::Permission`): `approve_pros`,
   `review_documents`, `resolve_disputes`, `financial_actions`, `edit_pro_fee`,
@@ -478,13 +479,21 @@ them idempotent: they can run twice.
   `invite_email_sent` false: nothing is emailed and `PANEL_INVITE_URL` is not needed. `PUT
 /v1/admin/agents/{id}/temporary-password` (`AdminUser`, 204) sets a new one for an agent (an
   admin, the caller included, a customer, a pro or an unknown id is 404; a suspended agent gets
-  it and stays suspended): under the agent's users row FOR NO KEY UPDATE it writes the hash,
+  it and stays suspended, and the reactivation then takes another one): under the agent's users
+  row FOR NO KEY UPDATE it writes the hash,
   revokes every session and DELETES the agent's invites when none was accepted, so the link
   dies, the agent stops being "invited, never accepted" (#722) and a re-send is 409
   `invite_not_pending`; an accepted invite keeps its rows.
+  - **A reactivation takes one too (#885).** The password the account had does not come back:
+    whoever knew it would be in again. `POST /v1/admin/agents/{id}/reactivate` without
+    `temporary_password` is a 422, and with it does what the reset above does, in the transaction
+    that turns the account on. The account's own password typed again is 422 `same_password`:
+    compared for a suspended agent only, under the row's lock, so no answer tells what an active
+    agent's is. Nothing remembers the replaced one: the agent may choose it at the change.
   - **Who is named is decided before their row is asked for.** The caller holds their own
-    users row FOR SHARE from the admin check on, so the reset refuses an account that is not
-    an agent on a plain read, with no lock (`staff.service._takes_temporary_password`), and
+    users row FOR SHARE from the admin check on, so the reset, a deactivation and a reactivation
+    refuse an account that is not an agent on a plain read, with no lock
+    (`StaffInviteService._lock_agent`), and
     only an agent's row is then taken FOR NO KEY UPDATE and read again: an agent promoted or
     deleted meanwhile is the same 404. Taking the row of whoever was named first made two
     admins naming each other (or one admin naming themselves twice) wait on each other's
@@ -519,12 +528,12 @@ them idempotent: they can run twice.
   - **The emailed reset** does not serve an account whose password is still temporary: `forgot`
     sends nothing and `reset` refuses a code that exists, as for an unknown email (the mailbox
     would get in without the temporary password, and past its expiry).
-  - **Audit and logs.** `staff.create_with_temporary_password` and
-    `staff.set_temporary_password` (`record`: the admin), `user.change_password` (the account):
+  - **Audit and logs.** `staff.create_with_temporary_password`, `staff.set_temporary_password`
+    and `staff.reactivate` (`record`: the admin), `user.change_password` (the account):
     the role, the password's state, its expiry and the removed invites' count and open id.
     Never a password or a hash, in a row, a log, a response or an error.
-  - **A password outside the length rule says the limit, on these three routes only.** The
-    change's `new_password` and the two `temporary_password` fields are checked by the service
+  - **A password outside the length rule says the limit, on these four routes only.** The
+    change's `new_password` and the three `temporary_password` fields are checked by the service
     (`auth.errors.check_new_password_length`), not the schema: the 422 keeps `validation_error`
     and its message and adds `error.min_length` (the `PASSWORD_MIN_LENGTH` in force) or
     `error.max_length` (128), one and never both, absent from every other 422

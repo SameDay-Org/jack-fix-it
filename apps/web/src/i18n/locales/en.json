@@ -1664,11 +1664,12 @@
         "action": "Set a new temporary password",
         "title": "New temporary password for {{name}}",
         "effect": "{{name}} is signed out everywhere and must choose a new password at the next login.",
-        "staysDeactivated": "The account stays deactivated.",
         "submit": "Set password",
         "done": "{{name}} has a new temporary password",
         "share": "Share it with the agent safely. They must choose their own password at the next login.",
-        "stillDeactivated": "{{name}} is still deactivated. When you are done here, reactivate the account so they can sign in."
+        "off": "{{name}} is deactivated: this password won't sign them in. Reactivate the account with a different one.",
+        "over": "This password no longer works: {{name}} chose their own, or it expired.",
+        "maybeOver": "This password may not be the one that works for {{name}}. To share one, set a new temporary password."
       },
       "deactivate": {
         "action": "Deactivate",
@@ -1680,18 +1681,10 @@
       "reactivate": {
         "action": "Reactivate",
         "title": "Reactivate {{name}}?",
-        "effect": {
-          "own": "{{name}} can sign in again with the password from before, until you set a new temporary one. Their old sessions don't come back.",
-          "temporary": "{{name}} can sign in again with the last temporary password that was set. Their old sessions don't come back.",
-          "none": "{{name}} has no password that works: you'll need to set a temporary one."
-        },
+        "effect": "{{name}} will sign in with the temporary password you set here, then must choose their own. Any password from before stops working, and their old sessions don't come back.",
         "submit": "Yes, reactivate",
         "done": "{{name}} is active again",
-        "now": {
-          "own": "They can sign in with the password from before. Set a new temporary password now, so the old one stops working.",
-          "temporary": "They can sign in with the last temporary password that was set. If that was before the account was deactivated, set a new one now.",
-          "none": "They have no password that works. Set a temporary password so they can sign in."
-        },
+        "already": "The password you typed may not be the one that works. To share one, set a new temporary password.",
         "later": "Not now"
       },
       "reason": {
@@ -1709,6 +1702,7 @@
         "maybe_made": "This email already has an account. If this form created it, the password below is the right one. If you aren't sure, cancel and set a new one from the list.",
         "too_short": "Use at least {{amount}} characters.",
         "too_long": "Use up to {{amount}} characters.",
+        "same_password": "The account already has this password. Use a different one.",
         "not_accepted": "One of these fields wasn't accepted. Check them and try again.",
         "forbidden": "Only an admin can do this.",
         "not_found": "This person is no longer an agent. Nothing was changed.",

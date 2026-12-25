@@ -2116,7 +2116,8 @@ export interface paths {
          *     session of the agent ends at once (access and refresh tokens), and at their next sign-in
          *     they can only choose their own password. An invite the agent never accepted is removed:
          *     its link stops working and it cannot be sent again (409 invite_not_pending). A suspended
-         *     agent gets the password and stays suspended. Audited (`staff.set_temporary_password`).
+         *     agent gets the password and stays suspended, and the reactivation then takes another one.
+         *     Audited (`staff.set_temporary_password`).
          */
         put: operations["set_agent_temporary_password_v1_admin_agents__user_id__temporary_password_put"];
         post?: never;
@@ -2160,7 +2161,7 @@ export interface paths {
          * Deactivate an agent
          * @description Suspends the agent: every session of theirs ends at once (access and refresh tokens),
          *     they cannot sign in, and an open invite link stops working. Audited with the optional
-         *     reason. The agent can be activated again.
+         *     reason. The agent can be activated again, with a new temporary password.
          */
         post: operations["deactivate_agent_v1_admin_agents__user_id__deactivate_post"];
         delete?: never;
@@ -2179,10 +2180,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Reactivate an agent
-         * @description Makes a suspended agent active again, audited with the optional reason. No session is
-         *     restored: the agent signs in again. An agent who never accepted an invite needs a new one
-         *     (POST /v1/admin/agents/{id}/invite).
+         * Reactivate an agent with a new temporary password
+         * @description Makes a suspended agent active again with the temporary password the admin typed (#885),
+         *     valid 7 days: the agent signs in with it and can only choose their own. The password the
+         *     account had stops working, and typed here again it is refused. No session is restored, and
+         *     an invite the agent never accepted is removed, as when a new temporary password is set (PUT
+         *     /v1/admin/agents/{id}/temporary-password). An active agent is a 409 and keeps the password
+         *     they have. Audited (`staff.reactivate`) with the optional reason.
          */
         post: operations["reactivate_agent_v1_admin_agents__user_id__reactivate_post"];
         delete?: never;
@@ -3312,8 +3316,25 @@ export interface components {
             locale: "en" | "es";
         };
         /**
+         * AgentReactivateIn
+         * @description The body of a reactivation (#885): the password the account had does not come back, so a
+         *     new temporary one is required.
+         */
+        AgentReactivateIn: {
+            /**
+             * Reason
+             * @description Why, in the staff's own words, up to 500 characters: kept in the audit log only, never shown to the agent.
+             */
+            reason?: string | null;
+            /**
+             * Temporary Password
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
+             */
+            temporary_password: string;
+        };
+        /**
          * AgentStatusChangeIn
-         * @description The body of a deactivation or a reactivation (#722); the whole body is optional.
+         * @description The body of a deactivation (#722); the whole body is optional.
          */
         AgentStatusChangeIn: {
             /**
@@ -9139,7 +9160,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** @description The latest invite, or null for an account that never had one. */
+            /** @description The latest invite. Null for an account with none: it never had one, or an admin set a temporary password, which removes the invites that were never accepted. */
             invite: components["schemas"]["InviteOut"] | null;
             /** @description `temporary`: an admin typed the password and it still works; the agent must replace it at their next sign-in. `temporary_expired`: its 7 days passed and it no longer signs in; set a new one (PUT /v1/admin/agents/{id}/temporary-password). `own`: any other account (#856). */
             password_state: components["schemas"]["PasswordState"];
@@ -16379,9 +16400,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentStatusChangeIn"] | null;
+                "application/json": components["schemas"]["AgentReactivateIn"];
             };
         };
         responses: {
@@ -16430,13 +16451,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description validation_error: a reason that is empty or longer than 500 characters, or any other field. */
+            /** @description validation_error: no body or no temporary password, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, a reason that is empty or longer than 500 characters, or any other field. For the password's length alone the error also says the limit: `min_length` or `max_length`. same_password: it is the password the account already has. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
                 };
             };
         };

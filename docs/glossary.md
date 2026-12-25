@@ -183,7 +183,8 @@ default schedule. There is no withdraw button, and the app never stores bank det
 active at a time. Its states are under "Support chat states".
 
 **Temporary password** (senha temporária): the password an admin types when creating a BDC
-agent in the panel, or when setting a new one for an agent (#856). Nothing is emailed: the admin
+agent in the panel, when setting a new one for an agent (#856), or when reactivating one (#885:
+the password the account had stops working). Nothing is emailed: the admin
 hands it over. It signs the agent in for 7 days, and until the agent chooses their own password
 the account can do nothing else in the panel. The team list shows each account's password
 state: `temporary`, `temporary_expired` (set a new one) or `own`. The agent's login has to be a
