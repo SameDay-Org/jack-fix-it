@@ -255,10 +255,11 @@ async def staff_release_request(
     },
 )
 async def staff_release_unattended(admin: AdminUser, queue: Queue) -> ReleasedOut:
-    """Unassigns every open request held by an agent without manage_requests or a deactivated
-    one: what the home card requests_unattended counts, so anyone may claim them. One someone
-    is acting on at that moment is left, and so is the end of a very long list: call again
-    while the card counts any. Each is recorded in the audit log."""
+    """Unassigns every open request held by an agent without manage_requests or by a deactivated
+    one, so anyone may claim them: the ones the home card requests_unattended counts. One that
+    someone is acting on at that moment is skipped, and a very long list takes more than one
+    call: call again while the card still counts some. Each release is recorded in the audit
+    log."""
     return await queue.release_unattended(admin)
 
 
@@ -267,8 +268,8 @@ async def staff_release_unattended(admin: AdminUser, queue: Queue) -> ReleasedOu
 _ACTION_ERRORS: dict[int | str, dict[str, Any]] = {
     **_STAFF_ACCESS,
     status.HTTP_403_FORBIDDEN: _error(
-        "forbidden: only active agents and admins (checked again as the action is written). "
-        f"{_NEEDS}"
+        f"forbidden: only active agents and admins. {_NEEDS} Both are checked again as the "
+        "action is written."
     ),
     status.HTTP_404_NOT_FOUND: _NOT_FOUND,
     status.HTTP_409_CONFLICT: _error(

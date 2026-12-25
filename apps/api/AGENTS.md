@@ -109,6 +109,13 @@ rules apply.
 - **Claim / release** change `assigned_agent_id` only, under the request's row lock, each with
   its `audit_log` row (`record_staff_action`). They never set `first_contact_at` and never
   touch the status (`RequestStateMachine`).
+- **Unattended (#909).** A request stays its holder's when an admin turns their
+  `manage_requests` off or deactivates them, and then nobody works it. The open ones
+  (`CLAIMED_OPEN_STATUSES`) held by someone outside `AgentPermissions.attending_ids` are on the
+  admins' home (`requests_unattended`), and `POST /v1/admin/requests/release-unattended`
+  (`AdminUser`) lets go of them, each audited as a release, at most `UNATTENDED_BATCH` a call. It
+  takes the rows in one statement with SKIP LOCKED: it never waits for a request, so it cannot
+  deadlock with an account deletion, which locks several.
 - **Hold (#82).** Asking the customer for more information parks the request in `reviewing`
   with `info_requested_at` set; the re-dispatch (#478, the sweep and the kick) leaves a held
   request alone, and `DispatchService.dispatch` reads the hold under the request's row lock,
@@ -152,9 +159,11 @@ panel's home: each card is one statement in the module that owns its table (`app
 read through that module's service, and a request stays within 12 statements (a test counts
 them). A new card is a `Board` read in its module plus a source in `AdminHomeService`, never
 a join from `adminhome`, and its line in `CARD_PERMISSIONS` (#724): the permissions of the
-route its rows open, or none. A card an agent cannot open is neither listed nor read;
+route its rows open, or none; one that is an admin's work is in `ADMIN_CARDS` too (#909). A
+card an agent cannot open is neither listed nor read;
 `me.claimed_open` and `me.followups_due` are null without `manage_requests`, and
-`me.resolved_today`, what they closed themselves, stays. Rows carry safe facts (`label`), never
+`me.resolved_today`, what they closed themselves, stays. Every staff member reads the board, so
+it holds counts and never an amount of money (#909). Rows carry safe facts (`label`), never
 a sentence, a contact or text someone typed; a source that fails answers `available: false`
 alone; the urgent targets are the `HOME_*` settings (1 to 30 days each: outside that the API
 does not start).
@@ -251,10 +260,10 @@ actions (#736), and the BDC's email and the pro's push (#737).
   in the caller's counts, and a staff message is never news. `GET .../summary` answers
   `requested` (every chat waiting) and `unread_chats` (the caller's own open chats, assigned to
   them, with news) in one statement: the panel's badge and tab title. An admin's
-  `unread_chats` also counts the open chats whose assignee cannot attend them (#736): no
-  longer an active agent or admin, an agent without `support_chat` (#724,
-  `AgentPermissions.holder_ids`), or an invitee who never accepted the invite
-  (`InviteAcceptanceService.never_accepted`). A deactivated agent (#722), and one whose
+  `unread_chats` also counts the open chats whose assignee cannot attend them (#736,
+  `AgentPermissions.attending_ids`): no longer an active agent or admin, an agent without
+  `support_chat` (#724), or an invitee who never accepted the invite. A deactivated agent
+  (#722), and one whose
   permission is turned off, keep their chats, and only an admin hands them over, so the pro's
   next message reaches every admin's badge, not nobody's.
 - **The team's thread and read position (#735).** `GET .../{id}/messages` pages and polls as
@@ -275,12 +284,13 @@ actions (#736), and the BDC's email and the pro's push (#737).
   an admin, while open (requested: 409 `support_chat_not_accepted`, so the pro always gets an
   answer); records `closed_by_id` and `closed_at`; a closed chat answers as it is and nothing
   is written. `PATCH .../{id}/assignee {agent_id}`: admins only, while open, to an active agent
-  or admin (422 `invalid_assignee`); to the current assignee nothing is written. An invitee who
+  or admin (422 `invalid_assignee`) who may attend it (an agent without `support_chat`: 422
+  `assignee_lacks_permission`, #909); to the current assignee nothing is written. An invitee who
   never accepted the invite is not a team member yet (#722): never an assignee, so the
   hand-over to them and their own accept are 422 `invalid_assignee`, the same rule as the
   badge's.
-- **Who acts, and the lock order (#736).** The caller's role and status are read as last
-  committed and share-locked first (`AuditService.current_staff`), never the token's; then a
+- **Who acts, and the lock order (#736).** The caller's role, status and permission are read as
+  last committed, their row share-locked first (`AgentPermissions.current_holder`); then a
   new assignee's row (FOR SHARE); then the pro's FOR KEY SHARE; then the chat FOR NO KEY UPDATE
   (`SupportChatRepository.get(lock=True)`), and the clock is read under it. A status is written
   with its columns in one UPDATE (`SupportChatRepository.accept`, `close`). A deactivation locks the
@@ -289,8 +299,7 @@ actions (#736), and the BDC's email and the pro's push (#737).
   (`support_chat.accept|message_sent|close|reassign`, entity `support_chat`: ids and statuses,
   never a subject or a body) in its own transaction, so an audit failure leaves nothing of it.
   Logs carry ids and a body's length. All of it asks for `support_chat` (#724), but the
-  hand-over, which is for admins; who may be an assignee does not look at permissions (a chat
-  given to an agent without this one is on the admins' badge).
+  hand-over, which is for admins.
 - **What it announces (#737)** (`support_chat/notify.py`), each after the commit and never failing
   the request. A create emails the BDC once: `BDC_ALERT_EMAIL` in `BDC_ALERT_LOCALE`, fixed words
   (`support_chat/email_copy.py`, never the subject), Resend key `support-chat-requested:<chat id>`;
@@ -457,9 +466,9 @@ them idempotent: they can run twice.
   `TeamMemberOut`. An invited agent who never accepted (`StaffInviteRepository.never_accepted`:
   has an invite row and none accepted) is not a team member yet: the password reset serves them
   as an unknown email (`forgot` sends nothing and stores no code; a code that exists is refused
-  at the reset), and `GET /v1/admin/staff` (the assignee pickers) leaves them out; the
-  follow-up's `assigned_to`, the one write that names another agent by id, is refused for them
-  too (409 `assignee_invite_not_accepted`, nothing written). A
+  at the reset), and `GET /v1/admin/staff` (the assignee pickers) leaves them out; a
+  follow-up's `assigned_to` is refused for them too (409 `assignee_invite_not_accepted`, nothing
+  written). A
   reactivated agent who never accepted gets a new link from the invite re-send, which accepts a
   revoked latest invite for that reason.
 - **Agent permissions (#723).** Seven permissions (`staff/types.py::Permission`): `approve_pros`,
@@ -473,7 +482,9 @@ them idempotent: they can run twice.
   and the migration, which backfilled every agent that existed (any status; it keeps its own
   copy of both lists, and a test pins them to the code's). Always read from the database,
   never cached or put in the token. Other modules read them through `AgentPermissions` alone:
-  `of(account)`, or `holder_ids(permission)` inside a query. `PUT /v1/admin/agents/{id}/permissions/{perm}`
+  `of(account)`; `current_holder(user_id, *any_of)` for the caller of a write;
+  `attending_ids(permission)` inside a query, for who can do the work it opens (the admins, the
+  agents who hold it, never an invitee). `PUT /v1/admin/agents/{id}/permissions/{perm}`
   (`AdminUser`, body `{granted}`): the target must be an agent (404 otherwise), an unknown
   permission is 422, the agent's users row is locked FOR NO KEY UPDATE first (as a status change:
   two toggles, and a toggle and a deactivation, run one after the other), a request for the
@@ -499,9 +510,23 @@ them idempotent: they can run twice.
   email, no push, no slot of a limit. So a limit in front of a route takes the route's
   alias. The permissions are read from the database on every request, after the account's own
   checks (401; 403 `password_change_required`; 403 `forbidden`) and before the route runs:
-  one taken away is refused at the next request, one already past the check finishes. A
-  refusal logs `staff_permission_refused` (the staff id and the permission names).
+  one taken away is refused at the next request. A refusal logs `staff_permission_refused` (the
+  staff id and the permission names).
 
+- **A write asks again (#909).** The route's check comes before the write waits on a row, and an
+  admin can turn the permission off meanwhile. So a write that a permission opens calls
+  `AgentPermissions.current_holder(user_id, *any_of)`, with its route's permissions, under its
+  row's lock and before it decides or writes anything. That share-locks the caller's users row
+  and then reads the permission; a change of one locks that row first, so it is seen, or it waits
+  for the commit. Decide with the account it returns, never the token's. The same test file
+  runs every write of `ROUTES` against a permission lost after the check; the one exception is a
+  chat's read marker, the caller's own.
+- **Work is given to who can do it (#909).** Naming another agent, a write share-locks their users
+  row, then reads their permissions: 422 `assignee_lacks_permission` for a support chat without
+  `support_chat` and a follow-up without `manage_requests`. An admin always can. The pickers ask
+  `GET /v1/admin/staff?permission=` for either. What an agent already has stays theirs when they
+  lose the permission: the admins see their chats on the badge and their open requests on the
+  home.
 - **Their own pro profile (#724).** A pro who became staff keeps their pro profile, and someone
   else on the team acts on it. The decision on it, the review of its documents and its fee
   override answer its owner 403 `own_pro_profile_not_allowed`, an admin too, whatever they ask,
@@ -736,9 +761,10 @@ them idempotent: they can run twice.
   the resend path too (#829): a resend that only checked the shared cap let one member spend the
   day's whole cap on resends while their own count stood at 1. Per reply, `SUPPORT_REPLY_MAX_ATTEMPTS`
   (3, the first send included): the next resend is 409 `reply_attempt_limit`, nothing sent. Both
-  are exact under concurrency (the ticket's or the reply's row lock, then a per-staff advisory lock
-  held to the commit, so one staff member's sends and resends count and claim one at a time across
-  tickets). A refused (certain) attempt still takes its slot in both counts: Resend's pages do not
+  are exact under concurrency (the ticket's or the reply's row lock, the staff member's users row
+  FOR SHARE (#909), then a per-staff advisory lock held to the commit, so one staff member's sends
+  and resends count and claim one at a time across tickets). A refused (certain) attempt still
+  takes its slot in both counts: Resend's pages do not
   say that refused requests are not counted against the quota, so none is assumed. The public form
   refuses an address whose part before the @ is not ASCII (new tickets only), the rule
   `SUPPORT_REPLY_TO` follows. All staff
@@ -788,9 +814,10 @@ in code and never the column's CHECK (0 to 10000): an agent 500 to 1500, and onl
 that is empty or already in that range; an admin 0 to 2500, over any; every value a multiple
 of 10. The maximum is the policy's, for every role: at 10000 a payout is 0 and the job can neither
 be transferred nor have its dispute resolved. One transaction: the profile FOR UPDATE, then the
-caller's account as last committed (`AuditService.current_staff`: the role decided with is that
-read's, never the token's), their own pro profile (403 `own_pro_profile_not_allowed`, an admin
-too, #724), the role rule (403 `fee_override_not_allowed`), a deleted pro (409 `pro_deleted`),
+caller's account and permission as last committed (`AgentPermissions.current_holder`: the role
+decided with is that read's, never the token's), their own pro profile (403
+`own_pro_profile_not_allowed`, an admin too, #724), the role rule (403
+`fee_override_not_allowed`), a deleted pro (409 `pro_deleted`),
 then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old and the new
 rate, the reason) together. The same value again writes nothing. It applies to quotes
 created after its commit; a quote without a stored rate still reads the base, never the override.
