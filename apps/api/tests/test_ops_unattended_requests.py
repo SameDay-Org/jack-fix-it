@@ -272,6 +272,20 @@ async def scene(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> AsyncI
             await session.commit()
 
 
+async def test_a_request_something_is_being_added_to_is_let_go_of(scene: Scene) -> None:
+    """A row that refers to it (a quote, a note) holds its key alone, which this never touches."""
+    async with scene.sessions() as other:
+        await other.execute(
+            select(ServiceRequest.id)
+            .where(ServiceRequest.id == scene.older)
+            .with_for_update(key_share=True, read=True)
+        )
+        response = await release(scene.client, scene.admin)
+        await other.rollback()
+
+    assert (response.status_code, response.json()) == (200, {"released": 2})
+
+
 async def test_a_request_someone_is_acting_on_is_left_and_not_waited_for(scene: Scene) -> None:
     """Another transaction holds the older one, as an action on it or its customer's account
     deletion would. The call answers while it is still held, so it can never be part of a

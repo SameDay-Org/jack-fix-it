@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import delete, event, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.integrations.email import get_email_sender
@@ -30,8 +30,9 @@ from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import UserRole
 from tests.audit_helpers import AuditRow, audit_rows, make_staff
-from tests.conftest import Committed, make_settings
+from tests.conftest import Committed, backend_pid, make_settings
 from tests.job_world import headers_for
+from tests.test_devices_api import wait_until_blocking
 from tests.test_staff_invites_api import (
     ADMIN_EMAIL,
     EMAIL,
@@ -86,6 +87,26 @@ async def put(
     return await client.put(
         permission_path(agent_id, permission), headers=headers, json={"granted": granted}
     )
+
+
+def stop_the_change_at_the_agents_row(
+    monkeypatch: pytest.MonkeyPatch, sessions: async_sessionmaker[AsyncSession]
+) -> asyncio.Event:
+    """On real commits: a permission's change (a deactivation too) stops once it holds the
+    agent's users row, with nothing changed yet, and goes on when another backend waits for it,
+    as Postgres reports. The event says that it holds the row."""
+    lock = UserService.get_for_status_change
+    holds_the_row = asyncio.Event()
+
+    async def lock_then_wait(self: UserService, user_id: uuid.UUID) -> Any:
+        account = await lock(self, user_id)
+        holder = await backend_pid(self._session)
+        holds_the_row.set()
+        await wait_until_blocking(sessions, holder=holder)
+        return account
+
+    monkeypatch.setattr(UserService, "get_for_status_change", lock_then_wait)
+    return holds_the_row
 
 
 async def new_agent(

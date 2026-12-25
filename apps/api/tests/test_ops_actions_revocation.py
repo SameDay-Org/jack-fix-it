@@ -29,7 +29,6 @@ from app.modules.ops.models import RequestFollowup, RequestNote
 from app.modules.ops.repository import FollowupRepository
 from app.modules.requests.models import RequestOrigin, ServiceRequest
 from app.modules.users.models import User
-from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole
 from tests.conftest import LOCK_WAIT_DEADLINE_SECONDS, Committed, backend_pid
 from tests.job_world import JobWorld, Party, headers_for, record_pushes
@@ -38,6 +37,7 @@ from tests.test_devices_api import wait_until_blocking
 from tests.test_ops_actions_api import FOLLOWUPS, NOW, Clock, _followup, clock, staff
 from tests.test_ops_queue_api import BASE, FORBIDDEN, HELD, make_request, storage, world
 from tests.test_staff_permissions_api import put as set_permission
+from tests.test_staff_permissions_api import stop_the_change_at_the_agents_row
 
 __all__ = ["clock", "storage", "world"]  # fixtures, used by name
 
@@ -379,17 +379,7 @@ async def test_a_followup_that_waited_for_the_permission_turned_off_is_refused(
 ) -> None:
     """The change holds the assignee's row; the follow-up waits for it (as Postgres reports),
     then reads them without manage_requests: 422, and nothing is written."""
-    lock_for_change = UserService.get_for_status_change
-    locked = asyncio.Event()
-
-    async def changing(self: UserService, user_id: uuid.UUID) -> Any:
-        account = await lock_for_change(self, user_id)
-        holder = await backend_pid(self._session)
-        locked.set()
-        await wait_until_blocking(team.sessions, holder=holder)
-        return account
-
-    monkeypatch.setattr(UserService, "get_for_status_change", changing)
+    locked = stop_the_change_at_the_agents_row(monkeypatch, team.sessions)
 
     given, changed = await give_and_turn_off(team, locked, change_first=True)
 

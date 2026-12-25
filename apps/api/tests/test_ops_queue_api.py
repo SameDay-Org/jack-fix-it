@@ -32,6 +32,7 @@ from app.modules.requests.models import (
     RequestStatus,
     ServiceRequest,
 )
+from app.modules.requests.queue import RequestQueueReader
 from app.modules.support.models import SupportTicket, TicketRole, TicketStatus, TicketTopic
 from app.modules.users.models import User
 from app.modules.users.types import UserRole
@@ -829,6 +830,39 @@ async def test_a_release_by_the_holder_or_an_admin(
     # One row per change, whatever their order (they share the transaction's clock).
     assert len(written) == len(expected)
     assert all(change in written for change in expected)
+
+
+async def test_an_admin_made_an_agent_since_the_route_lets_go_of_their_own_alone(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The role is read again with the permission, under the locks: another's request is held
+    for them too now. They hold the permission, so nothing else refuses them."""
+    theirs = await make_request(db_session, world, assigned_agent_id=world.agent.id)
+    own = await make_request(db_session, world, assigned_agent_id=world.admin.id)
+    await grant(db_session, world.admin.id)
+    lock = RequestQueueReader.lock
+
+    async def demote_then_lock(self: RequestQueueReader, request_id: uuid.UUID) -> Any:
+        await db_session.execute(
+            update(User).where(User.id == world.admin.id).values(role=UserRole.AGENT)
+        )
+        return await lock(self, request_id)
+
+    monkeypatch.setattr(RequestQueueReader, "lock", demote_then_lock)
+
+    refused = await db_client.post(f"{one(theirs)}/release", headers=world.admin.headers)
+    await db_session.execute(
+        update(User).where(User.id == world.admin.id).values(role=UserRole.ADMIN)
+    )
+    released = await db_client.post(f"{one(own)}/release", headers=world.admin.headers)
+
+    assert (refused.status_code, refused.json()) == (409, HELD)
+    assert (await request_row(db_session, theirs.id)).assigned_agent_id == world.agent.id
+    assert (released.status_code, released.json()["assigned_agent"]) == (200, None)
+    assert [row.entity_id for row in await audit_rows(db_session)] == [own.id]
 
 
 @pytest.mark.parametrize("failure", ["audit_write_fails", "audit_refuses_the_actor"])

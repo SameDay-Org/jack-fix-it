@@ -515,12 +515,13 @@ them idempotent: they can run twice.
 
 - **A write asks again (#909).** The route's check comes before the write waits on a row, and an
   admin can turn the permission off meanwhile. So a write that a permission opens calls
-  `AgentPermissions.current_holder(user_id, *any_of)`, with its route's permissions, under its
-  row's lock and before it decides or writes anything. That share-locks the caller's users row
-  and then reads the permission; a change of one locks that row first, so it is seen, or it waits
-  for the commit. Decide with the account it returns, never the token's. The same test file
-  runs every write of `ROUTES` against a permission lost after the check; the one exception is a
-  chat's read marker, the caller's own.
+  `AgentPermissions.current_holder(user_id, *any_of)`, with its route's permissions, in its own
+  transaction and before it decides or writes anything. That share-locks the caller's users row
+  until the commit and then reads the permission; a change of one locks that row first, so it is
+  seen, or it waits, whether the write waits for its own row before this or after. Decide with
+  the account it returns, never the token's. The same test file runs every write of `ROUTES`
+  against a permission lost after the check, and pins that order; the one exception is a chat's
+  read marker, the caller's own.
 - **Work is given to who can do it (#909).** Naming another agent, a write share-locks their users
   row, then reads their permissions: 422 `assignee_lacks_permission` for a support chat without
   `support_chat` and a follow-up without `manage_requests`. An admin always can. The pickers ask

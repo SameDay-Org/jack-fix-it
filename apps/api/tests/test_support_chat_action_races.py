@@ -34,6 +34,7 @@ from tests.test_account_deletion import World, delete_account, world
 from tests.test_devices_api import wait_until_blocking
 from tests.test_staff_deactivation_api import deactivate
 from tests.test_staff_permissions_api import put as set_permission
+from tests.test_staff_permissions_api import stop_the_change_at_the_agents_row
 from tests.test_support_chat_actions_api import ALREADY_ACCEPTED, LACKS_PERMISSION, ROUTES, act
 from tests.test_support_chat_api import FORBIDDEN, SUBJECT
 from tests.test_support_chat_thread_api import CHAT_CLOSED
@@ -553,17 +554,7 @@ async def test_a_hand_over_that_waited_for_the_permission_turned_off_is_refused(
     reports), then reads them without support_chat: 422 and the chat stays where it was."""
     chat_id = await open_chat(world)
     admin, target = await staff(world, UserRole.ADMIN), await staff(world)
-    lock_for_change = UserService.get_for_status_change
-    locked = asyncio.Event()
-
-    async def changing(self: UserService, user_id: uuid.UUID) -> Any:
-        account = await lock_for_change(self, user_id)
-        holder = await backend_pid(self._session)
-        locked.set()
-        await wait_until_blocking(world.sessions, holder=holder)
-        return account
-
-    monkeypatch.setattr(UserService, "get_for_status_change", changing)
+    locked = stop_the_change_at_the_agents_row(monkeypatch, world.sessions)
     turning_off = asyncio.create_task(
         set_permission(world.client, admin.headers, target.id, "support_chat", False)
     )

@@ -33,7 +33,7 @@ import httpx
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
 from fastapi.routing import APIRoute, iter_route_contexts
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route as PlainRoute
@@ -1058,6 +1058,56 @@ async def test_a_write_asks_again_after_the_routes_check(
     only = {"staff_permissions"} if lost == "permission" else {"users"}
     assert changed(rows, await fingerprint(db_session)) == only
     assert changed(others, outside.seen()) <= {LIMIT}
+
+
+@dataclass
+class Steps:
+    """What a request does, in order: "caller" share-locks the caller's own users row,
+    "permission" reads a staff member's, "write" changes a row."""
+
+    caller: uuid.UUID
+    taken: list[str] = field(default_factory=list)
+
+    def shares_the_callers_row(self, sql: str, parameters: object) -> bool:
+        return (
+            "FROM users" in sql
+            and sql.endswith("FOR SHARE")
+            and str(self.caller) in str(parameters)
+        )
+
+    def record(self, _: object, __: object, sql: str, parameters: object, *___: object) -> None:
+        text = " ".join(sql.split())
+        if text.startswith(("INSERT", "UPDATE", "DELETE")):
+            self.taken.append("write")
+        elif "FROM staff_permissions" in text:
+            self.taken.append("permission")
+        elif self.shares_the_callers_row(text, parameters):
+            self.taken.append("caller")
+
+
+@pytest.mark.parametrize("route", ASKS_AGAIN, ids=str)
+async def test_a_write_asks_again_under_the_lock_that_keeps_the_answer_true(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, outside: Outside, route: Route
+) -> None:
+    """The caller's own row, which a change of their permissions locks first, then the
+    permission, and only then the first change. Read before that lock, the answer could be the
+    one a change is about to replace. Wherever the write waits for its own row, the caller's
+    stays locked until the commit."""
+    assert not isinstance(route.needs, Who)
+    scene = await seed(db_session)
+    headers = await become(db_session, scene, agent_with(route.needs, "what it needs"))
+    steps = Steps(scene.world.agent.id)
+    connection = (await db_session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", steps.record)
+    try:
+        response = await route.call(db_client, scene, headers)
+    finally:
+        event.remove(connection, "before_cursor_execute", steps.record)
+
+    assert response.status_code == route.status, response.text
+    first_change = steps.taken.index("write") if route.writes else len(steps.taken)
+    # The first is the route's own check.
+    assert steps.taken[:first_change] == ["permission", "caller", "permission"], steps.taken
 
 
 # --- their own pro profile ---------------------------------------------------------------------

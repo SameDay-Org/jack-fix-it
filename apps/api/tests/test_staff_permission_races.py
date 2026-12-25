@@ -3,9 +3,10 @@ separate connections.
 
 The route reads the caller's permissions before the write waits for its row. A write that was
 still waiting when an admin turned the permission off is refused and writes nothing (the Vault's
-probe on #907); one that has asked again first makes the change wait for its commit. The three
-writes on a pro are here. That every other write asks again too, and for the right permission,
-is in tests/test_staff_route_permissions.py, and who may be given work in
+probe on #907), whether it waited for its own row or for the change itself; one that has asked
+again first makes the change wait for its commit. The three writes on a pro are here. That every
+other write asks again too, for the right permission and in the same order, is in
+tests/test_staff_route_permissions.py, and who may be given work in
 tests/test_support_chat_action_races.py and tests/test_ops_actions_revocation.py.
 """
 
@@ -37,6 +38,7 @@ from tests.staff_helpers import grant, revoke_all
 from tests.test_devices_api import wait_until_blocking
 from tests.test_pros_profile_api import FakeStorage
 from tests.test_staff_permissions_api import put as set_permission
+from tests.test_staff_permissions_api import stop_the_change_at_the_agents_row
 
 PERMISSION_REQUIRED: Final = {
     "error": {
@@ -229,6 +231,29 @@ async def test_a_write_that_waited_while_its_permission_was_turned_off_is_refuse
     assert scene.audited == []
     # That one was taken away, and no other.
     assert await scene.permissions() == ALL_PERMISSIONS - {write.permission}
+
+
+@pytest.mark.parametrize("name", WRITES)
+async def test_a_write_that_waited_for_the_change_itself_is_refused(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The change holds the agent's row and has not taken the permission away yet: the write
+    waits for it (as Postgres reports), and what it reads is what the change left. Read before
+    that wait, the permission would still be there."""
+    write = WRITES[name]
+    before = await scene.pro()
+    locked = stop_the_change_at_the_agents_row(monkeypatch, scene.sessions)
+    turning_off = asyncio.create_task(scene.turn_off(write.permission))
+    try:
+        await within(locked.wait())
+        response, turned_off = await within(asyncio.gather(scene.send(write), turning_off))
+    finally:
+        await finish(turning_off)
+
+    assert turned_off.status_code == 200, turned_off.text
+    assert (response.status_code, response.json()) == (403, PERMISSION_REQUIRED)
+    assert await scene.pro() == before
+    assert scene.audited == []
 
 
 @pytest.mark.parametrize("name", WRITES)

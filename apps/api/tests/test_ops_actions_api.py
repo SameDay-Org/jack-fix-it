@@ -758,6 +758,28 @@ async def test_the_staff_list_names_active_agents_and_admins_only(
     assert [response.status_code for response in refused] == [403, 403]
 
 
+async def test_the_staff_list_is_for_who_is_staff_now(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Suspended after the route let them in: no name."""
+    still_staff = AuditService.active_staff
+
+    async def suspended_first(self: AuditService, user_id: uuid.UUID) -> bool:
+        await db_session.execute(
+            update(User).where(User.id == world.agent.id).values(status=UserStatus.SUSPENDED)
+        )
+        return await still_staff(self, user_id)
+
+    monkeypatch.setattr(AuditService, "active_staff", suspended_first)
+
+    response = await db_client.get("/v1/admin/staff", headers=world.agent.headers)
+
+    assert (response.status_code, response.json()["error"]["code"]) == (403, "forbidden")
+
+
 async def test_the_pickers_list_only_who_can_be_given_the_work(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
