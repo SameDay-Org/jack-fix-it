@@ -31,6 +31,7 @@ from app.modules.users.types import UserRole
 from tests.audit_helpers import AuditRow, audit_rows, make_staff
 from tests.conftest import Committed, make_settings
 from tests.job_world import headers_for
+from tests.test_staff_deactivation_api import reactivate
 from tests.test_staff_invites_api import (
     ADMIN_EMAIL,
     EMAIL,
@@ -525,7 +526,7 @@ async def test_a_suspended_agents_permissions_can_be_set_and_are_kept(
     ).status_code == 200
 
     toggled = await put(db_client, headers, agent_id, "financial_actions", True)
-    reactivated = await db_client.post(f"{PATH}/{agent_id}/reactivate", headers=headers)
+    reactivated = await reactivate(db_client, headers, agent_id)
 
     assert toggled.status_code == 200
     assert toggled.json()["status"] == "suspended"
@@ -726,7 +727,7 @@ async def test_a_toggle_and_a_deactivation_at_once_both_finish(
         put(committed.client, headers, agent_id, "financial_actions", True),
         committed.client.post(f"{PATH}/{agent_id}/deactivate", headers=headers),
         put(committed.client, headers, agent_id, "support_chat", False),
-        committed.client.post(f"{PATH}/{agent_id}/reactivate", headers=headers),
+        reactivate(committed.client, headers, agent_id),
     )
 
     assert {r.status_code for r in responses} <= {200, 409}

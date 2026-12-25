@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { type AgentError, type Answer, fill, type PasswordShown, type Person } from "./agents";
 import { FACT_BADGE, FACTS, LINE, MANAGE, NAMED, WHO } from "./frame";
 import { ErrorLine, takeFocus } from "./parts";
-import { PasswordStep, ReactivatedStep, StatusStep } from "./steps";
+import { AlreadyActiveStep, DeactivateStep, PasswordStep } from "./steps";
 import type { AgentRowText } from "./text";
 import { useSend } from "./use-send";
 
@@ -32,44 +32,54 @@ const PASSWORD_TONE: Record<Exclude<PasswordShown, "own">, BadgeTone> = {
 
 /**
  * What is open under someone's line, one thing at a time: what may be done, then the step that was
- * chosen, then what it leads to: a new password to hand over (`given`), or the question that comes
- * after a reactivation (`already`: the account was active before the press, maybe thanks to an
- * earlier one whose answer was lost).
+ * chosen, then what it leads to: a new password to hand over (`given`, or `reactivated` with the
+ * account on again), or the question that comes when the account was on before the press
+ * (`already`).
  */
 type Open =
   "actions" | "password" | "given" | "deactivate" | "reactivate" | "reactivated" | "already";
+
+/** What an answer of the API says of an account. */
+type Facts = Partial<Pick<Person, "active" | "password">>;
 
 /**
  * One person of the team's list (#857): who they are, their facts, and for an agent one button that
  * opens what an admin may do. Each step says what it does and asks again. The button, Cancel or
  * Escape closes it, and the focus goes back to the button.
  *
- * A reactivation brings the agent's old password back (#725), so the row asks for a new one at
- * once. While a new password is on screen no press or key here but its own Done takes it away.
+ * All there is to do for an account that is off is to turn it on, with a new password (#885). While
+ * a new password is on screen no press or key here but its own Done takes it away.
  */
 export function AgentRow({
   person: read,
+  readAt,
   actions,
   text,
 }: {
   /** As the list was last read. */
   person: Person;
+  /** When that was, by the clock of `Answer.at`: the list has all that was done before it. */
+  readAt: number;
   actions: AgentActions;
   text: AgentRowText;
 }) {
   const id = useId();
-  // With what the API has answered since. The row says it at once, and goes on saying it when the
-  // list cannot be read again; the next one that is read has the last word.
-  const [since, setSince] = useState({ read, person: read });
-  const person = since.read === read ? since.person : read;
-  const { name, email, role, own, active, manageable } = person;
-  const learn = (facts: Partial<Pick<Person, "active" | "password">>) =>
-    setSince({ read, person: { ...person, ...facts } });
+  // What the API has answered to a press here. The row says it at once, and goes on saying it until
+  // a list that was read after it: one that was read before can be drawn later, since another row's
+  // answer brings it. The newest has the last word whatever is open, and a password on screen is no
+  // exception: someone else may have turned the account off, or the agent chosen their own.
+  const [answers, setAnswers] = useState<readonly { at: number; facts: Facts }[]>([]);
+  const person = answers.reduce<Person>(
+    (known, { at, facts }) => (at > readAt ? { ...known, ...facts } : known),
+    read,
+  );
+  const { name, email, role, own, manageable, active, password } = person;
+  const learn = (facts: Facts, at: number) => setAnswers((before) => [...before, { at, facts }]);
 
   const [open, setOpen] = useState<Open | null>(null);
-  const given = open === "given";
-  // Whatever a list says that was read before this one was set, and drawn after.
-  const password = given ? "temporary" : person.password;
+  const given = open === "given" || open === "reactivated";
+  /** Which of the two that set a password. */
+  const step = open === "reactivate" || open === "reactivated" ? "reactivate" : "setPassword";
   // What the last step came to, once it is gone: what was asked, or why not.
   const [done, setDone] = useState("");
   const [refusal, setRefusal] = useState("");
@@ -85,16 +95,22 @@ export function AgentRow({
   const close = () => {
     if (!pending) show(null);
   };
-  const over = (error: AgentError) => {
+  const over = (error: AgentError, at: number) => {
     if (error === "already_active") {
-      learn({ active: true });
+      learn({ active: true }, at);
       show("already");
       return;
     }
-    if (error === "already_inactive") learn({ active: false });
+    if (error === "already_inactive") learn({ active: false }, at);
     show(null);
     setRefusal(fill(text.errors[error], name));
   };
+  // It was on already when it was to be turned on, and someone has turned it off since: there is no
+  // password to set any more, only an account to turn on.
+  if (open === "already" && !active) {
+    setOpen(null);
+    setDone(fill(text.deactivate.done, name));
+  }
 
   // What closed gives the focus to why, when it was refused, or else back to the button.
   const was = useRef<Open | null>(null);
@@ -155,62 +171,72 @@ export function AgentRow({
           </div>
         ) : null}
       </div>
-      {manageable && open !== null ? (
+      {/* Whatever their role is by now, a password that is on its way is shown, until Done. */}
+      {(manageable || pending || given) && open !== null ? (
         <div id={id} data-part="open" className="mt-3 border-t border-panel-line pt-4">
           {open === "actions" ? (
             <div role="group" aria-label={name} className="flex flex-wrap gap-2">
-              <Button type="button" onClick={() => show("password")}>
-                {text.setPassword.action}
-              </Button>
-              <Button type="button" onClick={() => show(active ? "deactivate" : "reactivate")}>
-                {active ? text.deactivate.action : text.reactivate.action}
-              </Button>
+              {active ? (
+                <>
+                  <Button type="button" onClick={() => show("password")}>
+                    {text.setPassword.action}
+                  </Button>
+                  <Button type="button" onClick={() => show("deactivate")}>
+                    {text.deactivate.action}
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" onClick={() => show("reactivate")}>
+                  {text.reactivate.action}
+                </Button>
+              )}
             </div>
-          ) : open === "password" || given ? (
-            <PasswordStep
+          ) : open === "deactivate" ? (
+            <DeactivateStep
               person={person}
-              action={actions.setPassword}
+              action={actions.deactivate}
               pending={pending}
               send={send}
-              onGiven={() => show("given")}
-              onDone={() => {
-                learn({ password: "temporary" });
+              onDone={(at) => {
+                learn({ active: false }, at);
                 show(null);
+                setDone(fill(text.deactivate.done, name));
               }}
               onOver={over}
               onCancel={close}
               text={text}
             />
-          ) : open === "deactivate" || open === "reactivate" ? (
-            <StatusStep
-              person={person}
-              to={open}
-              action={actions[open]}
-              pending={pending}
-              send={send}
-              onDone={() => {
-                learn({ active: open === "reactivate" });
-                show(open === "reactivate" ? "reactivated" : null);
-                if (open === "deactivate") setDone(fill(text.deactivate.done, name));
-              }}
-              onOver={over}
-              onCancel={close}
+          ) : open === "already" ? (
+            <AlreadyActiveStep
+              name={name}
+              onSetPassword={() => show("password")}
+              onLater={close}
               text={text}
             />
           ) : (
-            <ReactivatedStep
+            <PasswordStep
               person={person}
-              already={open === "already"}
-              onSetPassword={() => show("password")}
-              onLater={close}
+              to={step}
+              action={actions[step]}
+              pending={pending}
+              send={send}
+              onGiven={(at) => {
+                const on: Facts = step === "reactivate" ? { active: true } : {};
+                learn({ ...on, password: "temporary" }, at);
+                show(step === "reactivate" ? "reactivated" : "given");
+              }}
+              onDone={() => show(null)}
+              onOver={over}
+              onCancel={close}
               text={text}
             />
           )}
         </div>
       ) : null}
-      {/* Always there, so what it says is announced; to the eye, the row's own badge says it. */}
+      {/* Always there, so what it says is announced; to the eye, the row's own badge says it, and
+          no longer than that does. */}
       <p role="status" className="sr-only">
-        {done}
+        {active ? "" : done}
       </p>
       {refusal !== "" ? (
         <ErrorLine ref={alert} tabIndex={-1} className="mt-3">

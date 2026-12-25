@@ -18,6 +18,7 @@ function errors(t: TFunction, asked: "create" | "password" | "status"): Record<A
     email_taken: t("admin.agents.errors.email_taken"),
     too_short: t("admin.agents.errors.too_short", { amount: AMOUNT }),
     too_long: t("admin.agents.errors.too_long", { amount: AMOUNT }),
+    same_password: t("admin.agents.errors.same_password"),
     not_accepted: t("admin.agents.errors.not_accepted"),
     forbidden: t("admin.agents.errors.forbidden"),
     not_found: t("admin.agents.errors.not_found"),
@@ -92,6 +93,7 @@ export const columnsText = (t: TFunction) => ({
 
 export function rowText(t: TFunction) {
   const about = { name: NAME };
+  const statusErrors = errors(t, "status");
   return {
     columns: columnsText(t),
     you: t("admin.agents.you"),
@@ -112,14 +114,19 @@ export function rowText(t: TFunction) {
       action: t("admin.agents.setPassword.action"),
       title: t("admin.agents.setPassword.title", about),
       effect: t("admin.agents.setPassword.effect", about),
-      staysDeactivated: t("admin.agents.setPassword.staysDeactivated"),
       submit: t("admin.agents.setPassword.submit"),
       done: t("admin.agents.setPassword.done", about),
-      share: t("admin.agents.setPassword.share"),
-      stillDeactivated: t("admin.agents.setPassword.stillDeactivated", about),
+      /** In place of what the password is good for, when someone has turned the account off. */
+      off: t("admin.agents.setPassword.off", about),
+      /** The same, when the password itself is over: the agent has their own, or it expired. */
+      over: t("admin.agents.setPassword.over", about),
+      /** The same, when it was, and they have a temporary one again: whose is not known here. */
+      maybeOver: t("admin.agents.setPassword.maybeOver", about),
       errors: errors(t, "password"),
     },
     handover: handover(t),
+    /** What to do with the password on screen. */
+    share: t("admin.agents.setPassword.share"),
     deactivate: {
       action: t("admin.agents.deactivate.action"),
       title: t("admin.agents.deactivate.title", about),
@@ -130,20 +137,12 @@ export function rowText(t: TFunction) {
     reactivate: {
       action: t("admin.agents.reactivate.action"),
       title: t("admin.agents.reactivate.title", about),
-      /** Before the press, by what works again with it (`passwordBack`). */
-      effect: {
-        own: t("admin.agents.reactivate.effect.own", about),
-        temporary: t("admin.agents.reactivate.effect.temporary", about),
-        none: t("admin.agents.reactivate.effect.none", about),
-      },
+      effect: t("admin.agents.reactivate.effect", about),
       submit: t("admin.agents.reactivate.submit"),
       done: t("admin.agents.reactivate.done", about),
-      /** After it: what works now, and what to do about it. */
-      now: {
-        own: t("admin.agents.reactivate.now.own"),
-        temporary: t("admin.agents.reactivate.now.temporary"),
-        none: t("admin.agents.reactivate.now.none"),
-      },
+      errors: statusErrors,
+      /** The account was on already: which password works now is not known here. */
+      already: t("admin.agents.reactivate.already"),
       later: t("admin.agents.reactivate.later"),
     },
     reason: {
@@ -152,7 +151,7 @@ export function rowText(t: TFunction) {
     },
     saving: t("admin.agents.saving"),
     cancel: t("admin.agents.cancel"),
-    errors: errors(t, "status"),
+    errors: statusErrors,
   };
 }
 export type AgentRowText = ReturnType<typeof rowText>;

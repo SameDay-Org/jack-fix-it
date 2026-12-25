@@ -80,8 +80,8 @@ async def accepted_agent(
     return uuid.UUID(created.json()["id"])
 
 
-async def sign_in(committed: Committed, email: str) -> dict[str, Any]:
-    signed_in = await login(committed.client, email, PASSWORD)
+async def sign_in(committed: Committed, email: str, password: str = PASSWORD) -> dict[str, Any]:
+    signed_in = await login(committed.client, email, password)
     assert signed_in.status_code == 200, signed_in.text
     session: dict[str, Any] = signed_in.json()
     return session
@@ -179,9 +179,10 @@ async def test_a_refresh_started_with_the_deactivation_never_keeps_a_session(
     # first, neither answers 500 and the agent ends suspended with no session.
     email = "together.722.concurrent@example.com"
     agent_id = await accepted_agent(committed, committed_admin, sender, email)
+    password = PASSWORD
 
-    for _ in range(ROUNDS):
-        session = await sign_in(committed, email)
+    for number in range(ROUNDS):
+        session = await sign_in(committed, email, password)
 
         async with asyncio.timeout(LOCK_WAIT_DEADLINE_SECONDS):
             rotated, deactivated = await asyncio.gather(
@@ -198,7 +199,10 @@ async def test_a_refresh_started_with_the_deactivation_never_keeps_a_session(
         else:
             assert rotated.json()["error"]["code"] == "invalid_refresh_token"
         await assert_refused(committed, session)
-        back = await reactivate(committed.client, committed_admin, agent_id)
+        password = f"temporary phrase {number} 885"  # each round's own: the last one is refused
+        back = await reactivate(
+            committed.client, committed_admin, agent_id, temporary_password=password
+        )
         assert back.status_code == 200, back.text
         assert await state(committed, agent_id) == (UserStatus.ACTIVE, 0)
 
