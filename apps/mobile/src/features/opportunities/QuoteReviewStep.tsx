@@ -51,14 +51,10 @@ export function QuoteReviewStep({
   useEffect(() => {
     if (feeChange === null) return undefined;
     feeJustChanged.current = true;
-    const settle = () => {
+    const timer = setTimeout(() => {
       feeJustChanged.current = false;
-    };
-    const timer = setTimeout(settle, FEE_READ_MS);
-    return () => {
-      clearTimeout(timer);
-      settle();
-    };
+    }, FEE_READ_MS);
+    return () => clearTimeout(timer);
   }, [feeChange]);
   const send = () => {
     if (!feeJustChanged.current) onSend();

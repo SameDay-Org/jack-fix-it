@@ -111,11 +111,18 @@ describe("useSendQuote", () => {
   });
 
   it("refused for the fee (#884), sends nothing more and leaves the opportunity with the fee now", async () => {
-    jest.mocked(apiPost).mockRejectedValueOnce(feeChanged({ fee_rate_bps: 2500 }));
+    let refuse: (error: unknown) => void = () => undefined;
+    jest.mocked(apiPost).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    );
     const client = seededClient();
     const key = opportunityQueryKey(DISPATCH_ID);
     client.setQueryData(key, detail(), { updatedAt: NOW });
-    // A read already out, asked before the fee changed, answers with the old one after the refusal.
+    // Another screen reads it while the quote is out, before the fee changed: that read answers with
+    // the old fee after the refusal.
     let answerOld: (value: unknown) => void = () => undefined;
     jest.mocked(apiGet).mockImplementationOnce(
       () =>
@@ -123,11 +130,12 @@ describe("useSendQuote", () => {
           answerOld = resolve as (value: unknown) => void;
         }),
     );
-    const oldRead = client.fetchQuery(opportunityQueryOptions(DISPATCH_ID)).catch(() => undefined);
     const onFailed = jest.fn();
     const { result } = await renderSend(client);
 
     await act(async () => result.current.send(BODY, { onSent: jest.fn(), onFailed }));
+    const oldRead = client.fetchQuery(opportunityQueryOptions(DISPATCH_ID)).catch(() => undefined);
+    await act(async () => refuse(feeChanged({ fee_rate_bps: 2500 })));
     await waitFor(() => expect(onFailed).toHaveBeenCalledWith("feeChanged"));
     await act(async () => {
       answerOld(detail());

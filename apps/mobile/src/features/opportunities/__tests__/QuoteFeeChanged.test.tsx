@@ -428,6 +428,23 @@ describe("an opportunity read again with another fee during the review (#884)", 
     expect(sentBodies()).toEqual([expect.objectContaining({ fee_rate_bps: 3000 })]);
   });
 
+  it("gives a second fee its whole second when it lands inside the first one's", async () => {
+    const client = await openReview();
+    await readAgain(client, NEW);
+    await elapse(600);
+    await readAgain(client, 3000);
+
+    // The first fee's second ends here.
+    await elapse(FEE_READ_MS - 600);
+    await press("quote-send");
+    await elapse(599);
+    await press("quote-send");
+    expect(apiPost).not.toHaveBeenCalled();
+    await elapse(1);
+    await press("quote-send");
+    expect(sentBodies()).toEqual([expect.objectContaining({ fee_rate_bps: 3000 })]);
+  });
+
   it("says nothing when the fee is the same", async () => {
     const client = await openReview();
     await readAgain(client, OLD);
