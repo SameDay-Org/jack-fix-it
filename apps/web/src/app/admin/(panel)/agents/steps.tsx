@@ -35,8 +35,9 @@ type StepProps = {
   action: (agentId: string, typed: FormData) => Promise<Answer<true>>;
   pending: boolean;
   send: Send;
-  onDone: () => void;
-  onOver: (error: AgentError) => void;
+  /** `at`, here and below: when the API had answered. */
+  onDone: (at: number) => void;
+  onOver: (error: AgentError, at: number) => void;
   onCancel: () => void;
   text: AgentRowText;
 };
@@ -69,7 +70,7 @@ function ReasonField({ pending, text }: { pending: boolean; text: AgentRowText["
  * leave the page's memory too, and React keeps what a component that stays has held.
  */
 export function PasswordStep({
-  person: { id: agentId, name, email, active },
+  person: { id: agentId, name, email, active, password: kind },
   to,
   action,
   pending,
@@ -79,12 +80,17 @@ export function PasswordStep({
   onOver,
   onCancel,
   text,
-}: StepProps & { to: "setPassword" | "reactivate"; onGiven: () => void }) {
+}: Omit<StepProps, "onDone"> & {
+  to: "setPassword" | "reactivate";
+  onGiven: (at: number) => void;
+  onDone: () => void;
+}) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [press, setPress] = useState(0); // the one `problem` answers
   const [given, setGiven] = useState<string | null>(null);
+  const [spent, setSpent] = useState(false); // `given` is not one to share any more
   const onField = problem !== null && FIELD_OF[problem.error] !== undefined;
   // Once the sentence is on screen, so the field is read out with it.
   useEffect(() => {
@@ -106,27 +112,35 @@ export function PasswordStep({
     send(
       typed,
       (form) => action(agentId, form),
-      ({ problem: refusal }) => {
+      ({ problem: refusal, at }) => {
         if (refusal === null) {
           setGiven(password);
-          onGiven();
-        } else if (OVER.includes(refusal.error)) onOver(refusal.error);
+          onGiven(at);
+        } else if (OVER.includes(refusal.error)) onOver(refusal.error, at);
         else setProblem(refusal);
       },
     );
   };
 
+  // The account is off, or the agent has their own password by now, or this one ran out. No later
+  // list undoes that: the temporary password it tells of can be another one, set by someone else.
+  if (given !== null && !spent && (!active || kind !== "temporary")) setSpent(true);
+
   const words = text[to];
-  // Someone else has turned the account off since this step was opened. The API sets the password
-  // all the same, and then the reactivation refuses that very one.
-  const off = to === "setPassword" && !active ? fill(text.setPassword.off, name) : null;
+  // Someone else has turned the account off since this step was opened, or since it was done. The
+  // API sets the password all the same, and then the reactivation refuses that very one. The form
+  // to turn it on, whose account is off to begin with, does not say it.
+  const off = active ? null : fill(text.setPassword.off, name);
   if (given !== null) {
+    // Spent, it is not one to share, and the title says no more than what is on screen.
+    const over = fill(text.setPassword[kind === "temporary" ? "maybeOver" : "over"], name);
+    const useless = spent ? (off ?? over) : null;
     return (
       <Handover
-        title={fill(words.done, name)}
+        title={fill(useless === null ? words.done : text.setPassword.title, name)}
         login={email}
         password={given}
-        lines={[off ?? text.share]}
+        lines={[useless ?? text.share]}
         onDone={onDone}
         text={text.handover}
       />
@@ -150,7 +164,7 @@ export function PasswordStep({
         {fill(words.title, name)}
       </OpenedTitle>
       <p id={`${id}-effect`} className={SENTENCES}>
-        {off ?? fill(words.effect, name)}
+        {(to === "setPassword" ? off : null) ?? fill(words.effect, name)}
       </p>
       <div className={SENTENCES}>
         <p>
@@ -203,9 +217,9 @@ export function DeactivateStep({
         send(
           new FormData(event.currentTarget),
           (typed) => action(agentId, typed),
-          ({ problem: refusal }) => {
-            if (refusal === null) onDone();
-            else if (OVER.includes(refusal.error)) onOver(refusal.error);
+          ({ problem: refusal, at }) => {
+            if (refusal === null) onDone(at);
+            else if (OVER.includes(refusal.error)) onOver(refusal.error, at);
             else setProblem(refusal);
           },
         );

@@ -90,8 +90,13 @@ export type AgentError =
  */
 export type Problem = { error: AgentError; amount: number | null };
 
-/** All a server action answers: what came of it, or what is wrong. Never a password. */
-export type Answer<Done> = { done: Done; problem: null } | { done: null; problem: Problem };
+/**
+ * All a server action answers: what came of it, or what is wrong, and when that was known (`at`),
+ * by the same clock as the time a list was read (`AgentRow`). Never a password.
+ */
+export type Answer<Done> = { at: number } & (
+  { done: Done; problem: null } | { done: null; problem: Problem }
+);
 
 /** The field an error is about, which shows it and takes the focus; none for the whole form. */
 export const FIELD_OF: Readonly<Partial<Record<AgentError, AgentField>>> = {

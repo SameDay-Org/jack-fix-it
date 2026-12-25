@@ -1655,7 +1655,9 @@
         "submit": "Guardar contraseña",
         "done": "{{name}} ya tiene una nueva contraseña temporal",
         "share": "Compártela con el agente de forma segura. Tendrá que elegir su propia contraseña la próxima vez que ingrese.",
-        "off": "La cuenta de {{name}} está desactivada: esta contraseña no le servirá para ingresar. Reactiva la cuenta con otra."
+        "off": "La cuenta de {{name}} está desactivada: esta contraseña no le servirá para ingresar. Reactiva la cuenta con otra.",
+        "over": "Esta contraseña ya no sirve: {{name}} eligió la suya, o esta venció.",
+        "maybeOver": "Puede que esta contraseña no sea la que le sirve a {{name}}. Para compartir una, pon una nueva contraseña temporal."
       },
       "deactivate": {
         "action": "Desactivar",

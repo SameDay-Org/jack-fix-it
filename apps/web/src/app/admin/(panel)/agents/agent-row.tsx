@@ -39,6 +39,9 @@ const PASSWORD_TONE: Record<Exclude<PasswordShown, "own">, BadgeTone> = {
 type Open =
   "actions" | "password" | "given" | "deactivate" | "reactivate" | "reactivated" | "already";
 
+/** What an answer of the API says of an account. */
+type Facts = Partial<Pick<Person, "active" | "password">>;
+
 /**
  * One person of the team's list (#857): who they are, their facts, and for an agent one button that
  * opens what an admin may do. Each step says what it does and asks again. The button, Cancel or
@@ -49,28 +52,32 @@ type Open =
  */
 export function AgentRow({
   person: read,
+  readAt,
   actions,
   text,
 }: {
   /** As the list was last read. */
   person: Person;
+  /** When that was, by the clock of `Answer.at`: the list has all that was done before it. */
+  readAt: number;
   actions: AgentActions;
   text: AgentRowText;
 }) {
   const id = useId();
-  // With what the API has answered since. The row says it at once, and goes on saying it when the
-  // list cannot be read again; the next one that is read has the last word.
-  const [since, setSince] = useState({ read, person: read });
-  const person = since.read === read ? since.person : read;
-  const { name, email, role, own, manageable } = person;
-  const learn = (facts: Partial<Pick<Person, "active" | "password">>) =>
-    setSince({ read, person: { ...person, ...facts } });
+  // What the API has answered to a press here. The row says it at once, and goes on saying it until
+  // a list that was read after it: one that was read before can be drawn later, since another row's
+  // answer brings it. The newest has the last word whatever is open, and a password on screen is no
+  // exception: someone else may have turned the account off, or the agent chosen their own.
+  const [answers, setAnswers] = useState<readonly { at: number; facts: Facts }[]>([]);
+  const person = answers.reduce<Person>(
+    (known, { at, facts }) => (at > readAt ? { ...known, ...facts } : known),
+    read,
+  );
+  const { name, email, role, own, manageable, active, password } = person;
+  const learn = (facts: Facts, at: number) => setAnswers((before) => [...before, { at, facts }]);
 
   const [open, setOpen] = useState<Open | null>(null);
   const given = open === "given" || open === "reactivated";
-  // Whatever a list says that was read before the answer, and drawn after.
-  const active = person.active || open === "reactivated";
-  const password = given ? "temporary" : person.password;
   /** Which of the two that set a password. */
   const step = open === "reactivate" || open === "reactivated" ? "reactivate" : "setPassword";
   // What the last step came to, once it is gone: what was asked, or why not.
@@ -88,16 +95,22 @@ export function AgentRow({
   const close = () => {
     if (!pending) show(null);
   };
-  const over = (error: AgentError) => {
+  const over = (error: AgentError, at: number) => {
     if (error === "already_active") {
-      learn({ active: true });
+      learn({ active: true }, at);
       show("already");
       return;
     }
-    if (error === "already_inactive") learn({ active: false });
+    if (error === "already_inactive") learn({ active: false }, at);
     show(null);
     setRefusal(fill(text.errors[error], name));
   };
+  // It was on already when it was to be turned on, and someone has turned it off since: there is no
+  // password to set any more, only an account to turn on.
+  if (open === "already" && !active) {
+    setOpen(null);
+    setDone(fill(text.deactivate.done, name));
+  }
 
   // What closed gives the focus to why, when it was refused, or else back to the button.
   const was = useRef<Open | null>(null);
@@ -158,7 +171,8 @@ export function AgentRow({
           </div>
         ) : null}
       </div>
-      {manageable && open !== null ? (
+      {/* Whatever their role is by now, a password that is on its way is shown, until Done. */}
+      {(manageable || pending || given) && open !== null ? (
         <div id={id} data-part="open" className="mt-3 border-t border-panel-line pt-4">
           {open === "actions" ? (
             <div role="group" aria-label={name} className="flex flex-wrap gap-2">
@@ -183,8 +197,8 @@ export function AgentRow({
               action={actions.deactivate}
               pending={pending}
               send={send}
-              onDone={() => {
-                learn({ active: false });
+              onDone={(at) => {
+                learn({ active: false }, at);
                 show(null);
                 setDone(fill(text.deactivate.done, name));
               }}
@@ -206,11 +220,12 @@ export function AgentRow({
               action={actions[step]}
               pending={pending}
               send={send}
-              onGiven={() => show(step === "reactivate" ? "reactivated" : "given")}
-              onDone={() => {
-                learn({ active, password });
-                show(null);
+              onGiven={(at) => {
+                const on: Facts = step === "reactivate" ? { active: true } : {};
+                learn({ ...on, password: "temporary" }, at);
+                show(step === "reactivate" ? "reactivated" : "given");
               }}
+              onDone={() => show(null)}
               onOver={over}
               onCancel={close}
               text={text}
@@ -218,9 +233,10 @@ export function AgentRow({
           )}
         </div>
       ) : null}
-      {/* Always there, so what it says is announced; to the eye, the row's own badge says it. */}
+      {/* Always there, so what it says is announced; to the eye, the row's own badge says it, and
+          no longer than that does. */}
       <p role="status" className="sr-only">
-        {done}
+        {active ? "" : done}
       </p>
       {refusal !== "" ? (
         <ErrorLine ref={alert} tabIndex={-1} className="mt-3">

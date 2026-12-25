@@ -66,7 +66,12 @@ export function Handover({
           </dd>
         </div>
       </dl>
-      <div id={`${id}-lines`} className={cn(WORDS, "flex max-w-prose flex-col gap-1")}>
+      {/* Read out when it changes: the password may stop working while it is on screen. */}
+      <div
+        id={`${id}-lines`}
+        aria-live="polite"
+        className={cn(WORDS, "flex max-w-prose flex-col gap-1")}
+      >
         {[text.once, ...lines].map((line) => (
           <p key={line}>{line}</p>
         ))}

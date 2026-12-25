@@ -118,6 +118,10 @@ export function rowText(t: TFunction) {
       done: t("admin.agents.setPassword.done", about),
       /** In place of what the password is good for, when someone has turned the account off. */
       off: t("admin.agents.setPassword.off", about),
+      /** The same, when the password itself is over: the agent has their own, or it expired. */
+      over: t("admin.agents.setPassword.over", about),
+      /** The same, when it was, and they have a temporary one again: whose is not known here. */
+      maybeOver: t("admin.agents.setPassword.maybeOver", about),
       errors: errors(t, "password"),
     },
     handover: handover(t),

@@ -13,6 +13,7 @@ import { type AgentError, AGENTS_PATH, type Answer, newAgentIn } from "./agents"
 const refused = (error: AgentError, amount: number | null = null): Answer<never> => ({
   done: null,
   problem: { error, amount },
+  at: Date.now(),
 });
 
 /** The 409s, by the API's code. */
@@ -64,7 +65,8 @@ async function send<Done>(call: (auth: RequestInit) => Promise<Done>): Promise<A
     return refused("unavailable"); // the API did not say whose session it is: nothing was sent
   }
   try {
-    return { done: await call(auth), problem: null };
+    const done = await call(auth);
+    return { done, problem: null, at: Date.now() };
   } catch (failure) {
     const refusal = refusalOf(failure);
     if (refusal.problem && LIST_IS_OLD.includes(refusal.problem.error)) {

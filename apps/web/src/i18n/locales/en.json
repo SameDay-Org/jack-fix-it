@@ -1655,7 +1655,9 @@
         "submit": "Set password",
         "done": "{{name}} has a new temporary password",
         "share": "Share it with the agent safely. They must choose their own password at the next login.",
-        "off": "{{name}} is deactivated: this password won't sign them in. Reactivate the account with a different one."
+        "off": "{{name}} is deactivated: this password won't sign them in. Reactivate the account with a different one.",
+        "over": "This password no longer works: {{name}} chose their own, or it expired.",
+        "maybeOver": "This password may not be the one that works for {{name}}. To share one, set a new temporary password."
       },
       "deactivate": {
         "action": "Deactivate",

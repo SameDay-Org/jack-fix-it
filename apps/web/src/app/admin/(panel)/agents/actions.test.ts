@@ -63,6 +63,10 @@ const refusal =
 const nothing: Reply = () => new Response(null, { status: 204 });
 const silence: Reply = () => Promise.reject(new TypeError("fetch failed"));
 
+/** The server's clock stands still, and moves on when the API answers a change. */
+const NOW = Date.parse("2026-12-01T10:00:00Z");
+const ANSWERED = NOW + 40;
+
 const fetchMock = vi.fn<typeof fetch>();
 const printed = () =>
   [console.log, console.info, console.warn, console.error, console.debug].flatMap(
@@ -70,6 +74,7 @@ const printed = () =>
   );
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   const cookies = new FakeCookieJar();
   signIn(cookies);
   jar.current = cookies;
@@ -82,6 +87,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -91,7 +97,12 @@ afterEach(() => {
 
 /** The API: who is signed in, and what it answers to the one call an action makes. */
 function api(path: string, reply: Reply, who: Reply = () => me("admin")): void {
-  fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": who, [path]: reply }));
+  const answers: Reply = async () => {
+    await null; // it has been asked, and has not answered yet
+    vi.setSystemTime(ANSWERED);
+    return reply();
+  };
+  fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": who, [path]: answers }));
 }
 
 function form(fields: Record<string, string>): FormData {
@@ -136,6 +147,7 @@ describe("creating an agent (#857)", () => {
     expect(await createAgent(form(NEW))).toEqual({
       done: { login: "stored.probe@example.com" },
       problem: null,
+      at: ANSWERED,
     });
 
     const { method, search, init } = change();
@@ -157,6 +169,7 @@ describe("creating an agent (#857)", () => {
     expect(await createAgent(new FormData())).toEqual({
       done: null,
       problem: { error: "not_accepted", amount: null },
+      at: NOW,
     });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
@@ -170,7 +183,8 @@ describe.each([
   it("is put on the agent's account, exactly as typed", async () => {
     api(path, accepted);
 
-    expect(await act(AGENT_ID, password())).toEqual({ done: true, problem: null });
+    // As it was once the API had answered: a list that was asked for before may not have it (#885).
+    expect(await act(AGENT_ID, password())).toEqual({ done: true, problem: null, at: ANSWERED });
 
     const call = change();
     expect(call).toMatchObject({ method, search: "" });
@@ -186,6 +200,7 @@ describe.each([
       expect(await act(AGENT_ID, none)).toEqual({
         done: null,
         problem: { error: "temporary_password", amount: null },
+        at: NOW,
       });
     }
     expect(fetchMock).not.toHaveBeenCalled();
@@ -203,7 +218,7 @@ describe("turning an account off and on", () => {
       api(path, member());
       // A form sends a line break as two characters; the API's limit counts one.
       const typed = form({ ...also, reason: "  Left the team.\r\nAsked by Sam.  " });
-      expect(await act(AGENT_ID, typed)).toEqual({ done: true, problem: null });
+      expect(await act(AGENT_ID, typed)).toEqual({ done: true, problem: null, at: ANSWERED });
       const { method, init } = change();
       expect(method).toBe("POST");
       expect(JSON.parse(String(init?.body))).toEqual({
@@ -235,6 +250,7 @@ describe("turning an account off and on", () => {
     expect(await deactivateAgent(AGENT_ID, form({ reason: long }))).toEqual({
       done: null,
       problem: { error: "not_accepted", amount: null },
+      at: ANSWERED,
     });
     expect(JSON.parse(String(change().init?.body))).toEqual({ reason: long });
   });
@@ -262,9 +278,10 @@ describe("what every action does when it is not done", () => {
     for (const [, path, act] of ACTIONS) {
       fetchMock.mockReset();
       revalidatePath.mockReset();
+      vi.setSystemTime(NOW);
       api(path, reply);
 
-      expect(await act()).toEqual({ done: null, problem: { error, amount } });
+      expect(await act()).toEqual({ done: null, problem: { error, amount }, at: ANSWERED });
 
       // Once: a change that may have gone through is never sent again from here.
       expect(calls().filter((call) => call.path === path)).toHaveLength(1);
@@ -276,7 +293,8 @@ describe("what every action does when it is not done", () => {
     "%s: nothing is sent when the API cannot say who asks",
     async (_, path, act, ok) => {
       api(path, ok, silence);
-      expect(await act()).toEqual({ done: null, problem: { error: "unavailable", amount: null } });
+      const problem = { error: "unavailable", amount: null };
+      expect(await act()).toEqual({ done: null, problem, at: NOW });
       expect(calls().map((call) => call.path)).not.toContain(path);
       expect(revalidatePath).not.toHaveBeenCalled();
     },
@@ -299,7 +317,8 @@ describe("what every action does when it is not done", () => {
   ])("%s: an id that is not one never becomes part of an address", async (_, act) => {
     fetchMock.mockImplementation(() => Promise.reject(new Error("nothing may be asked")));
     for (const id of ["", "../auth/me", `${AGENT_ID}/../..`, `${AGENT_ID}?x=1`]) {
-      expect(await act(id)).toEqual({ done: null, problem: { error: "not_found", amount: null } });
+      const problem = { error: "not_found", amount: null };
+      expect(await act(id)).toEqual({ done: null, problem, at: NOW });
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
