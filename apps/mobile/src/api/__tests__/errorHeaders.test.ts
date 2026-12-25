@@ -53,6 +53,52 @@ describe("ApiError.header", () => {
   });
 });
 
+describe("ApiError.integer", () => {
+  const send = (error: unknown) => {
+    installFetchMock().mockResolvedValue(jsonResponse(409, { error }));
+    return rejection(sendRequest("POST", CHECK_IN, { params: { job_id: JOB_ID }, body: BODY }));
+  };
+
+  it("reads a whole number the error's body carries beside its code", async () => {
+    const error = asApiError(
+      await send({ code: "fee_rate_changed", message: "It changed.", fee_rate_bps: 2500 }),
+    );
+
+    expect(error.code).toBe("fee_rate_changed");
+    expect(error.integer("fee_rate_bps")).toBe(2500);
+    expect(error.integer("message")).toBeNull();
+    expect(error.integer("other")).toBeNull();
+  });
+
+  it("reads zero as zero, not as missing", async () => {
+    const error = asApiError(await send({ code: "fee_rate_changed", fee_rate_bps: 0 }));
+
+    expect(error.integer("fee_rate_bps")).toBe(0);
+  });
+
+  it.each([["2500"], [25.5], [null], [true], [[2500]]])(
+    "takes %j for no number, and keeps the code",
+    async (value) => {
+      const error = asApiError(await send({ code: "fee_rate_changed", fee_rate_bps: value }));
+
+      expect(error.code).toBe("fee_rate_changed");
+      expect(error.integer("fee_rate_bps")).toBeNull();
+    },
+  );
+
+  it.each([[null], [undefined], ["down"]])("takes an error of %j for none", async (value) => {
+    const error = asApiError(await send(value));
+
+    expect(error.status).toBe(409);
+    expect(error.code).toBeUndefined();
+    expect(error.integer("fee_rate_bps")).toBeNull();
+  });
+
+  it("answers null on an error made without a body", () => {
+    expect(new ApiError(409, "quote_exists").integer("fee_rate_bps")).toBeNull();
+  });
+});
+
 describe("sendRequest error headers", () => {
   let fetchMock: FetchMock;
 

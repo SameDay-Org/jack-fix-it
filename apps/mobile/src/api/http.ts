@@ -148,12 +148,21 @@ export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw abortError(signal);
 }
 
-async function readErrorCode(response: Response): Promise<string | undefined> {
+type ErrorBody = { code?: string; numbers?: Record<string, number> };
+
+/** The contract's `error`: its code and its whole numbers. No text of it is kept on the error. */
+async function readErrorBody(response: Response): Promise<ErrorBody> {
   try {
-    const body = (await response.json()) as { error?: { code?: unknown } };
-    return typeof body.error?.code === "string" ? body.error.code : undefined;
+    const { error = {} } = (await response.json()) as { error?: Record<string, unknown> };
+    const numbers = Object.entries(error).filter((entry): entry is [string, number] =>
+      Number.isInteger(entry[1]),
+    );
+    return {
+      code: typeof error.code === "string" ? error.code : undefined,
+      numbers: Object.fromEntries(numbers),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -204,7 +213,8 @@ export async function sendRequest<T>(
 
   if (response.status === 204) return undefined as T;
   if (!response.ok) {
-    throw new ApiError(response.status, await readErrorCode(response), response.headers);
+    const { code, numbers } = await readErrorBody(response);
+    throw new ApiError(response.status, code, response.headers, numbers);
   }
   // An accepted request answers 202 with an empty body (the contract types it `undefined`). A 202
   // that carries anything else must be JSON like any other answer: a malformed body is an error,
