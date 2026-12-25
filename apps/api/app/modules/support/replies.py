@@ -71,6 +71,18 @@
   ticket, the reply and the attempt, never the text; a reply that moves the ticket writes the
   status change's row too.
 
+- The writer reads the replies in the app too (#783), from the commit on and whatever became of
+  the email: `for_writer` gives them the text, the staff member's first name and the time, and
+  nothing of the email. A new reply sends them one push (`support_reply`: fixed words, never the
+  text), after the email's one try has ended, its outcome known or not, so a slow Redis never uses
+  up the time the email has to start in. It goes even when recording that outcome fails. Only the
+  request that wrote the reply queues it, never a replay: the worker forgets a message id after
+  PUSH_TICKET_TTL_SECONDS, and would then push the same reply again. So a request killed between
+  its commit and its push loses that push; the reply is in the app all the same. A resend pushes
+  nothing. A visitor has no app.
+- A reply's `created_at` is the database's clock at its insert, under the ticket's row lock: a
+  ticket's replies commit in that order, which the writer's read position relies on.
+
 Never logged: the body, the address. Logs carry the ids and the email status.
 """
 
@@ -84,6 +96,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Final
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -100,6 +113,7 @@ from app.modules.audit.types import (
     AuditEntity,
     AuditEntityType,
 )
+from app.modules.notifications.events import push_support_reply
 from app.modules.support.addresses import reply_address
 from app.modules.support.email_copy import TICKET_REPLY, ticket_reply_email
 from app.modules.support.errors import (
@@ -123,8 +137,14 @@ from app.modules.support.models import (
     TicketStatus,
     TicketTopic,
 )
-from app.modules.support.repository import Claim, SupportReplyRepository, SupportTicketRepository
+from app.modules.support.repository import (
+    Claim,
+    ReplyStats,
+    SupportReplyRepository,
+    SupportTicketRepository,
+)
 from app.modules.support.schemas import (
+    MySupportReplyOut,
     SupportReplyIn,
     SupportReplyOut,
     SupportReplyResendIn,
@@ -132,6 +152,7 @@ from app.modules.support.schemas import (
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
+from app.queue import JobQueue
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +174,7 @@ class ReplyConfig:
     sending_timeout: timedelta  # how long an unknown outcome waits before a resend
     dispatch_start_limit: timedelta  # a dispatch must start this soon after its request began
     sender: SenderIdentity  # the email's footer
+    push_enqueue_timeout_seconds: float  # how long queueing the writer's push may take (#783)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ReplyConfig":
@@ -168,6 +190,7 @@ class ReplyConfig:
                 seconds=settings.support_reply_dispatch_start_limit_seconds
             ),
             sender=SenderIdentity.from_settings(settings),
+            push_enqueue_timeout_seconds=settings.job_enqueue_timeout_seconds,
         )
 
 
@@ -222,8 +245,10 @@ class SupportReplyService:
         data: SupportReplyIn,
         idempotency_key: uuid.UUID | None,
         email: EmailSender,
+        queue: JobQueue,
     ) -> Replied:
-        """Stores the reply, audited, commits, then sends it; see the module doc."""
+        """Stores the reply, audited, commits, sends it, then tells the writer's app; see the
+        module doc."""
         started = self._monotonic()  # before the claim's first statement: see `_deliver`
         ticket = await self._tickets.get_for_update(ticket_id)
         if ticket is None:
@@ -247,6 +272,9 @@ class SupportReplyService:
                     claim_seq=1,
                     idempotency_key=idempotency_key,
                     idempotency_fingerprint=None if idempotency_key is None else fingerprint,
+                    # The clock now, not the transaction's start: a reply that waited for the
+                    # ticket's lock comes after the one it waited for (#783).
+                    created_at=func.clock_timestamp(),
                 )
             )
         except IntegrityError as error:
@@ -290,19 +318,24 @@ class SupportReplyService:
         except ActorNotStaffError:
             await self._session.rollback()
             raise ForbiddenError from None
-        reply_id, topic = reply.id, ticket.topic
+        reply_id, topic, writer_id = reply.id, ticket.topic, ticket.user_id
         await self._session.commit()
         # Only now, with the reply committed and claimed (`sending`), does the email go.
         ticket_id = ticket.id
-        await self._send_and_record(
-            reply_id,
-            topic,
-            data.body,
-            recipient,
-            claim=Claim(attempt=1, seq=1),
-            email=email,
-            started=started,
-        )
+        try:
+            await self._send_and_record(
+                reply_id,
+                topic,
+                data.body,
+                recipient,
+                claim=Claim(attempt=1, seq=1),
+                email=email,
+                started=started,
+            )
+        finally:
+            # The reply is in the writer's app since the commit, also when recording what became
+            # of its email fails.
+            await self._tell_writer(queue, writer_id, reply_id, ticket_id)
         out = await self._sent_out(ticket_id, reply_id)
         logger.info(
             "support_reply_created",
@@ -428,6 +461,31 @@ class SupportReplyService:
             await self._replies.newest_for_ticket(ticket_id, DETAIL_REPLIES_MAX)
         )
 
+    async def for_writer(self, ticket_id: uuid.UUID) -> list[MySupportReplyOut]:
+        """The ticket's latest DETAIL_REPLIES_MAX replies as its writer reads them in the app
+        (#783), oldest first. The caller checks whose ticket it is. Nothing of the email, and
+        nothing of the staff member but their first name."""
+        replies = await self._replies.newest_for_ticket(ticket_id, DETAIL_REPLIES_MAX)
+        names = await self._users.first_names({reply.staff_user_id for reply in replies})
+        return [
+            MySupportReplyOut(
+                id=reply.id,
+                body=reply.body,
+                staff_first_name=names.get(reply.staff_user_id),
+                created_at=reply.created_at,
+            )
+            for reply in replies
+        ]
+
+    async def stats_of(self, ticket_ids: set[uuid.UUID]) -> dict[uuid.UUID, ReplyStats]:
+        """Each ticket's replies, counted, and when the newest was written, whatever became of
+        its email (#783); a ticket with none is not in it."""
+        return await self._replies.stats_for_tickets(ticket_ids)
+
+    async def written_at(self, ticket_id: uuid.UUID, reply_id: uuid.UUID) -> datetime | None:
+        """When the reply was written; None when it is not on the ticket (#783)."""
+        return await self._replies.written_at(ticket_id, reply_id)
+
     async def count_of(self, ticket_id: uuid.UUID) -> int:
         return await self._replies.count_for_ticket(ticket_id)
 
@@ -450,7 +508,8 @@ class SupportReplyService:
         fingerprint: str,
     ) -> Replied:
         """The reply an earlier send with the same key wrote, when the text and the ticket are
-        the same; 409 when they are not. Nothing is written or sent. Logs never carry the key."""
+        the same; 409 when they are not. Nothing is written or sent, neither the email nor the
+        push. Logs never carry the key."""
         if earlier.ticket_id != ticket.id or not same_body(
             earlier.idempotency_fingerprint, fingerprint
         ):
@@ -463,6 +522,24 @@ class SupportReplyService:
             extra={"ticket_id": str(ticket.id), "reply_id": str(earlier.id)},
         )
         return Replied(reply=await self._sent_out(ticket.id, earlier.id), created=False)
+
+    async def _tell_writer(
+        self,
+        queue: JobQueue,
+        writer_id: uuid.UUID | None,
+        reply_id: uuid.UUID,
+        ticket_id: uuid.UUID,
+    ) -> None:
+        """The push to the app of who wrote the ticket; a visitor has none. Never raises. Only
+        for the request that wrote the reply (the module doc says why)."""
+        if writer_id is not None:
+            await push_support_reply(
+                queue,
+                writer_id=writer_id,
+                reply_id=reply_id,
+                ticket_id=ticket_id,
+                timeout_seconds=self._config.push_enqueue_timeout_seconds,
+            )
 
     async def _recipient(self, ticket: SupportTicket) -> _Recipient:
         """Who the email goes to, and in what language. NoRecipientError (the transaction rolled

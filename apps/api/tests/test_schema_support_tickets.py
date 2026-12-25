@@ -29,8 +29,10 @@ IDEMPOTENCY_MIGRATION = VERSIONS / "20261113_3f4b8f6a2cd8_support_ticket_idempot
 PUBLIC_FORM_MIGRATION = VERSIONS / "20261217_ef346a743863_support_tickets_public_form.py"
 # And the replies' (#775): its table points at this one and its column sits on it.
 REPLIES_MIGRATION = VERSIONS / "20261220_5b2e9c71a4d8_support_ticket_replies.py"
-# And the email answers' (#878), on top of them all: off first, on last.
+# And the email answers' (#878).
 INBOUND_MIGRATION = VERSIONS / "20261223_e4b7a92d6c15_support_inbound_email.py"
+# And the writer's read position (#783), on top of them all: off first, on last.
+READ_POSITION_MIGRATION = VERSIONS / ("20261224_b8d41f6a7c90_support_ticket_read_position.py")
 TABLE = "support_tickets"
 COLUMNS = (
     "user_id, role, topic, message, job_id, status, closed_at, app_version, platform, created_at"
@@ -239,12 +241,14 @@ async def test_the_round_trip_touches_only_the_new_table(db_session: AsyncSessio
     audited = await audit_rows(db_session)
     connection = await db_session.connection()
     at_head = await connection.run_sync(schema)
+    await step(db_session, "downgrade", READ_POSITION_MIGRATION)
     await step(db_session, "downgrade", INBOUND_MIGRATION)
     await step(db_session, "downgrade", REPLIES_MIGRATION)
     others = {
         name: shape for name, shape in (await connection.run_sync(schema)).items() if name != TABLE
     }
-    # The table as this migration makes it, without what #380, #643, #775 and #878 added later.
+    # The table as this migration makes it, without what #380, #643, #775, #878 and #783
+    # added later.
     await step(db_session, "downgrade", PUBLIC_FORM_MIGRATION)
     await step(db_session, "downgrade", IDEMPOTENCY_MIGRATION)
     as_made = await connection.run_sync(schema)
@@ -265,4 +269,5 @@ async def test_the_round_trip_touches_only_the_new_table(db_session: AsyncSessio
     await step(db_session, "upgrade", PUBLIC_FORM_MIGRATION)
     await step(db_session, "upgrade", REPLIES_MIGRATION)
     await step(db_session, "upgrade", INBOUND_MIGRATION)
+    await step(db_session, "upgrade", READ_POSITION_MIGRATION)
     assert await connection.run_sync(schema) == at_head

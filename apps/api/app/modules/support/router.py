@@ -10,12 +10,14 @@ from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.email import EmailSender, get_email_sender
+from app.middleware import NoStoreRoute
 from app.modules.auth.permissions import AppUser
 from app.modules.staff.permissions import SupportStaff
 from app.modules.support.errors import SupportUnavailableError
 from app.modules.support.models import MESSAGE_MAX_LENGTH, TicketStatus
 from app.modules.support.replies import ReplyConfig, SupportReplyService
 from app.modules.support.schemas import (
+    MySupportTicketDetailOut,
     MySupportTicketPage,
     PublicSupportTicketIn,
     StaffSupportTicketOut,
@@ -25,6 +27,8 @@ from app.modules.support.schemas import (
     SupportReplySentOut,
     SupportTicketCreatedOut,
     SupportTicketIn,
+    SupportTicketReadIn,
+    SupportTicketReadOut,
     SupportTicketStatusIn,
 )
 from app.modules.support.service import (
@@ -35,6 +39,7 @@ from app.modules.support.service import (
     SupportConfig,
     SupportTicketService,
 )
+from app.queue import JobQueue, get_job_queue
 from app.rate_limit import (
     IdentifierHasher,
     RateLimiter,
@@ -46,8 +51,9 @@ from app.rate_limit import (
 )
 from app.web_service import caller_ip
 
-# The app's users write to the team and read their own tickets back (#274).
-router = APIRouter(prefix="/support/tickets", tags=["support"])
+# The app's users write to the team and read their own tickets back (#274), with the team's
+# answers (#783): private text, so no answer of these routes may be stored by a cache.
+router = APIRouter(prefix="/support/tickets", tags=["support"], route_class=NoStoreRoute)
 # Someone with no account, or who cannot sign in, writes to the team from the web (#643).
 public_router = APIRouter(prefix="/support", tags=["support"])
 # The BDC and admins work the tickets in the panel (#274).
@@ -190,6 +196,9 @@ _STAFF_ACCESS: dict[int | str, dict[str, Any]] = {
     ),
 }
 _TICKET_NOT_FOUND = _error("ticket_not_found: no support ticket with this id.")
+_MY_TICKET_NOT_FOUND = _error(
+    "ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same."
+)
 IdempotencyKey = Annotated[
     uuid.UUID | None,
     Header(
@@ -241,8 +250,9 @@ async def create_ticket(
     response: Response,
     idempotency_key: IdempotencyKey = None,
 ) -> SupportTicketCreatedOut:
-    """Opens a support ticket for the team. The message is kept as typed and read by the team
-    only. `job_id` ties the ticket to one of the caller's jobs."""
+    """Opens a support ticket for the team. The message is kept as typed and read by the team,
+    and by the caller in GET /v1/support/tickets/{ticket_id}. `job_id` ties the ticket to one of
+    the caller's jobs."""
     created = await tickets.create(user, data, idempotency_key)
     if not created.created:
         response.status_code = status.HTTP_200_OK
@@ -293,8 +303,46 @@ async def list_my_tickets(
     user: AppUser, tickets: Tickets, limit: Limit = None, cursor: Cursor = None
 ) -> MySupportTicketPage:
     """The caller's own tickets, newest first: the topic, the job, the status and the dates,
-    what the app shows after a ticket was sent. Never the message, and never anyone else's."""
+    how many times the team answered and whether an answer is unread. Never the message or an
+    answer's text (the ticket's own read has them), and never anyone else's."""
     return await tickets.mine(user, limit=limit, cursor=cursor)
+
+
+@router.get(
+    "/{ticket_id}",
+    response_model=MySupportTicketDetailOut,
+    summary="Read one of my support tickets, with the team's answers",
+    responses={**_APP_ACCESS, status.HTTP_404_NOT_FOUND: _MY_TICKET_NOT_FOUND},
+)
+async def read_my_ticket(
+    ticket_id: uuid.UUID, user: AppUser, tickets: Tickets
+) -> MySupportTicketDetailOut:
+    """One ticket the caller wrote: their own message and the team's answers, oldest first,
+    each with the first name of who wrote it. An answer is here as soon as the team sends it,
+    whether or not its email arrived. What the caller answered by email is not listed. Reading
+    marks nothing read: POST .../read does."""
+    return await tickets.my_ticket(user, ticket_id)
+
+
+@router.post(
+    "/{ticket_id}/read",
+    response_model=SupportTicketReadOut,
+    summary="Mark one of my tickets read up to an answer",
+    responses={
+        **_APP_ACCESS,
+        status.HTTP_404_NOT_FOUND: _MY_TICKET_NOT_FOUND,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
+            "invalid_reply: up_to is not an answer on this ticket; validation_error: a bad body."
+        ),
+    },
+)
+async def mark_my_ticket_read(
+    ticket_id: uuid.UUID, data: SupportTicketReadIn, user: AppUser, tickets: Tickets
+) -> SupportTicketReadOut:
+    """Moves the caller's read position on their ticket to the answer, only forward: an older
+    one, or the same again, changes nothing. Send the newest answer the app has shown: one that
+    came meanwhile stays unread. Allowed in every status."""
+    return await tickets.mark_read(user, ticket_id, data.up_to)
 
 
 @staff_router.get(
@@ -423,6 +471,7 @@ async def staff_reply_to_ticket(
     user: SupportStaff,
     replies: Replies,
     email: Annotated[EmailSender, Depends(get_email_sender)],
+    queue: Annotated[JobQueue, Depends(get_job_queue)],
     response: Response,
     idempotency_key: ReplyIdempotencyKey = None,
 ) -> SupportReplySentOut:
@@ -431,9 +480,10 @@ async def staff_reply_to_ticket(
     mailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.
     The reply is committed (`sending`) before the email goes. If the provider refuses it the
     reply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if
-    the answer is lost it stays `sending`. Each reply is recorded in the audit log, without its
+    the answer is lost it stays `sending`. An app user reads the reply in the app as well, and
+    gets a push that never shows its text. Each reply is recorded in the audit log, without its
     text."""
-    replied = await replies.reply(user, ticket_id, data, idempotency_key, email)
+    replied = await replies.reply(user, ticket_id, data, idempotency_key, email, queue)
     if not replied.created:
         response.status_code = status.HTTP_200_OK
     return replied.reply
