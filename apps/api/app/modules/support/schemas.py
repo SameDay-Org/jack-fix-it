@@ -1,9 +1,9 @@
 """Support tickets as their writer and staff see them ("Talk to Jack", #274), and the public
 form's (#643).
 
-The message is the writer's own text, stored as typed. Only the staff ticket detail returns it:
-no list carries it, not even the writer's own, and no other user ever reads it. A visitor's
-contact (name, email) is in the staff detail only too.
+The message is the writer's own text, stored as typed. Only a ticket's detail returns it, the
+staff's and its writer's own (#783): no list carries it, and no other user ever reads it. A
+visitor's contact (name, email) is in the staff detail only.
 """
 
 import uuid
@@ -135,7 +135,8 @@ class SupportTicketCreatedOut(_Out):
 
 
 class MySupportTicketOut(_Out):
-    """One of the caller's tickets in their list: no free text, so never the message."""
+    """One of the caller's tickets in their list: no free text, so never the message or an
+    answer of the team."""
 
     id: uuid.UUID
     topic: TicketTopic
@@ -143,11 +144,56 @@ class MySupportTicketOut(_Out):
     status: TicketStatus
     created_at: datetime
     closed_at: datetime | None = Field(description="Set while the ticket is closed.")
+    reply_count: int = Field(description="How many answers the team wrote on the ticket (#783).")
+    last_reply_at: datetime | None = Field(
+        description="When the team's newest answer was written; null without one (#783)."
+    )
+    has_unread_reply: bool = Field(
+        description="True while an answer of the team is newer than the caller's read position "
+        "on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list "
+        "(#783)."
+    )
 
 
 class MySupportTicketPage(_Out):
     items: list[MySupportTicketOut] = Field(description="Newest first.")
     next_cursor: str | None = Field(description="Pass as `cursor` for older tickets.")
+
+
+class MySupportReplyOut(_Out):
+    """One answer of the team, as the ticket's writer reads it in the app (#783)."""
+
+    id: uuid.UUID
+    body: str = Field(description="The answer as written, plain text: never markup.")
+    staff_first_name: str | None = Field(
+        description="The first name alone of who wrote it; null when they have none or it shows "
+        "a contact detail."
+    )
+    created_at: datetime
+
+
+class MySupportTicketDetailOut(MySupportTicketOut):
+    """One of the caller's tickets, with what they wrote and what the team answered (#783)."""
+
+    message: str = Field(description="The caller's own message, as they typed it.")
+    replies: list[MySupportReplyOut] = Field(
+        description="The team's answers, oldest first; at most 100, the newest kept."
+    )
+
+
+class SupportTicketReadIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    up_to: uuid.UUID = Field(
+        description="The newest answer on this ticket the caller has seen. The read position "
+        "only moves forward: an older answer changes nothing."
+    )
+
+
+class SupportTicketReadOut(_Out):
+    has_unread_reply: bool = Field(
+        description="Whether the team wrote a newer answer, once the position moved."
+    )
 
 
 class StaffSupportTicketItem(_Out):

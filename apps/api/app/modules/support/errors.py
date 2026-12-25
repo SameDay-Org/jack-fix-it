@@ -2,7 +2,8 @@ from app.errors import AppError, ConflictError, NotFoundError
 
 
 class TicketNotFoundError(NotFoundError):
-    """No support ticket with this id (the staff routes)."""
+    """No support ticket with this id: for staff, none at all; for an app user, none of theirs
+    (#783), in the same words, so the answer never tells whether another one exists."""
 
     code = "ticket_not_found"
     message = "Support ticket not found."
@@ -57,6 +58,14 @@ class ReplyNotFoundError(NotFoundError):
 
     code = "reply_not_found"
     message = "Reply not found."
+
+
+class InvalidSupportReplyError(AppError):
+    """A read position on a reply that is not on this ticket (#783)."""
+
+    status_code = 422
+    code = "invalid_reply"
+    message = "The reply is not on this ticket."
 
 
 class ReplyAlreadySentError(ConflictError):
