@@ -40,11 +40,29 @@ type EmailText = {
 const BODY = "overflow-hidden rounded-md p-4 whitespace-pre-wrap wrap-anywhere xl:max-w-prose";
 const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
 /**
- * A stranger's name or address in a row (`flex`) of the panel's words: one unbroken word shrinks and
- * wraps anywhere (#743), and nothing is drawn outside its box (#921). The room that its margin takes
- * back is for whole letters that reach out of their line: Burmese ones, the hook of a first "j".
+ * A stranger's name or address next to words of the panel's. Nothing is drawn outside its box, where
+ * stacked accents would cover them (#921). Letters have room in it: a line is as high as the font of
+ * their script asks for (Javanese: 32 px) and no less than the panel's, and the margin takes back 4 px
+ * for what still reaches out of it (stacked Devanagari, the hook of a first "j"); a few rare signs
+ * would need more.
+ * It has to be a block or the item of a row (`flex`), since an inline box cuts nothing, with 4 px free
+ * on every side: words of the panel's that are nearer would lie in it.
  */
-export const NAME = "-m-1 min-w-0 overflow-hidden p-1 wrap-anywhere";
+export function Boxed({
+  as: Box = "span",
+  className,
+  children,
+}: {
+  as?: "span" | "bdi";
+  className: string;
+  children: string;
+}) {
+  return (
+    <Box className={`-m-1 overflow-hidden p-1 ${className}`}>
+      <span className="leading-[normal]">{children}</span>
+    </Box>
+  );
+}
 
 /**
  * A time of the API as text that sorts as the instants do: it is in UTC, with six digits after
@@ -93,7 +111,7 @@ export function Conversation({
       <ol aria-labelledby="ticket-conversation" className="flex flex-col gap-4">
         <li aria-labelledby="ticket-message" className="flex flex-col gap-2">
           <p id="ticket-message" className={WHO}>
-            <span className={`${NAME} font-semibold`}>{writer}</span>
+            <Boxed className="min-w-0 font-semibold wrap-anywhere">{writer}</Boxed>
             <span className="text-gray-500">
               <LocalTime iso={ticket.created_at} locale={locale} />
             </span>
@@ -199,7 +217,9 @@ function EmailAnswer({
         <p className={`${WHO} text-gray-500`}>
           {text.from}
           {/* In a box of its own, as the body is: its accents would cross the words that shared it. */}
-          <bdi className={NAME}>{email.sender_email}</bdi>
+          <Boxed as="bdi" className="min-w-0 wrap-anywhere">
+            {email.sender_email}
+          </Boxed>
           <Badge variant="muted" className="shrink-0">
             {text.unverified}
           </Badge>

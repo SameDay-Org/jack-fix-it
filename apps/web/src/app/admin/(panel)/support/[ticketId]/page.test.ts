@@ -249,7 +249,9 @@ describe("support ticket page", () => {
 
     const page = await render();
     const classes = (text: string) =>
-      new RegExp(`class="([^"]*)"[^>]*>${text}<`).exec(page)?.[1].split(" ") ?? [];
+      new RegExp(`class="([^"]*)"[^>]*>(?:<span class="leading-[^"]*">)?${text}<`)
+        .exec(page)?.[1]
+        .split(" ") ?? [];
 
     // A flex item does not shrink below its longest word unless it may break anywhere.
     expect(classes(name)).toEqual(expect.arrayContaining(["min-w-0", "wrap-anywhere"]));
@@ -260,19 +262,32 @@ describe("support ticket page", () => {
   it.each([
     ["a link", "rosa"],
     ["plain text, with nothing before its @", ""],
-  ])("keeps the accents of a visitor's email off the line on it: %s (#921)", async (_, name) => {
+  ])("cuts a visitor's email off the line on it, its letters whole: %s", async (_, name) => {
     // The public form takes accents after the @, stacked too: they would cross that nobody
-    // verified the address, right under it.
+    // verified the address, right under it. It takes any script as well, and letters that reach out
+    // of the panel's line (Burmese ones 3 px, Javanese ones 11) stay whole.
     const email = `${name}@e${"\u0333".repeat(40)}xample.com`;
     api(() => Response.json(visitorTicket({ contact_email: email })));
 
-    const box = new RegExp(
-      `<(a|dd) [^>]*><span class="([^"]*)">${email}</span>(?:</a>)?<span class="block [^"]*">Address typed by the visitor, not verified\\.<`,
-    ).exec(await markup());
+    const [, holder, around, box, letters, line] =
+      new RegExp(
+        `<(a|dd) [^>]*class="([^"]*)"[^>]*><span class="([^"]*)"><span class="([^"]*)">${email}</span></span>(?:</a>)?<span class="([^"]*)">Address typed by the visitor, not verified\\.<`,
+      )
+        .exec(await markup())
+        ?.map((classes) => classes.split(" ")) ?? [];
 
-    expect(box?.[1]).toBe(name === "" ? "dd" : "a");
-    // An inline box would cut nothing.
-    expect(box?.[2]?.split(" ")).toEqual(expect.arrayContaining(["block", "overflow-hidden"]));
+    expect(holder).toEqual([name === "" ? "dd" : "a"]);
+    // An inline box would cut nothing. Its margin takes back the room that it has on every side: these
+    // classes and no other, since a "py-0" more would cut the feet of those letters again.
+    expect(box).toEqual(["-m-1", "overflow-hidden", "p-1", "block", "break-all"]);
+    // Its lines are as high as the font of its script asks for,
+    expect(letters).toEqual(["leading-[normal]"]);
+    // and the panel's line begins where that room ends.
+    expect(line).toEqual(expect.arrayContaining(["block", "mt-1"]));
+    // The room is not the link's, whose focus ring would be drawn over that line, and nothing around
+    // the box cuts it.
+    expect(around?.includes("flow-root")).toBe(name !== "");
+    expect(around?.join(" ")).not.toContain("overflow");
   });
 
   it("names no contact on a customer's ticket, even if the API sent one (#710)", async () => {
@@ -545,7 +560,7 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
     expect(
       html.match(
         new RegExp(
-          `<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">N{80}</span>`,
+          `<span class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*"><span [^>]*>N{80}</span></span>`,
           "g",
         ),
       ),
@@ -649,7 +664,7 @@ describe("support ticket page: the answers that came by email (#878)", () => {
       expect(answer).not.toContain("Ana");
       expect(html.split(`id="inbound-${INBOUND_ID}"`)).toHaveLength(2);
       // The address stands apart from the words around it, whatever way its letters run.
-      expect(html).toMatch(/<bdi [^>]*>ana@example\.com<\/bdi>/);
+      expect(html).toMatch(/<bdi [^>]*><span [^>]*>ana@example\.com<\/span><\/bdi>/);
     },
   );
 
@@ -681,8 +696,13 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     // that cuts them: in one shared with a word of the panel's, they would cross that word (#921).
     const accents = "\u0333\u0305".repeat(35);
     const cut = '(?:[^" ]+ )*overflow-hidden(?: [^" ]+)*';
-    // In a row each is a box; as words among words it would be none, and cut nothing.
-    const row = 'class="(?:[^" ]+ )*flex(?: [^" ]+)*"';
+    // With room for whole letters: these classes and no other, which could take that room away.
+    const boxed = (own: string) =>
+      `class="-m-1 overflow-hidden p-1 ${own}"><span class="leading-\\[normal\\]">`;
+    // In a row each is a box; as words among words it would be none, and cut nothing. The gaps keep
+    // the panel's words out of that room, 4 px, on that line and on the next.
+    const row = 'class="(?:[^" ]+ )*flex (?:[^" ]+ )*gap-(?:2|x-2 gap-y-1)(?: [^" ]+)*"';
+    const rowAbove = `<div class="flex flex-col gap-1"><p id="inbound-[^>]*>(?:(?!</p>).)*</p>`;
     const answer = inbound({ body: `N${accents}o`, sender_email: `a${accents}na@example.com` });
     const visitor = { role: "visitor", user_id: null, contact_email: "rosa@example.com" } as const;
     api(() =>
@@ -696,11 +716,14 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     expect(html).toMatch(new RegExp(`<blockquote [^>]*class="${cut}">N${accents}o</blockquote>`));
     expect(html).toMatch(
       new RegExp(
-        `<p ${row}>From \\(as the email says\\):<bdi class="${cut}">a${accents}na@example\\.com</bdi><span [^>]*>Not verified</span></p>`,
+        `${rowAbove}<p ${row}>From \\(as the email says\\):<bdi ${boxed("min-w-0 wrap-anywhere")}a${accents}na@example\\.com</span></bdi><span [^>]*>Not verified</span></p>`,
       ),
     );
     // The name, in the card and in the thread, and the message are a stranger's too.
-    const name = new RegExp(`<(p|dd)[^>]* ${row}><span class="${cut}">R${accents}osa</span>`, "g");
+    const name = new RegExp(
+      `<(p|dd)[^>]* ${row}><span ${boxed("min-w-0 font-semibold wrap-anywhere")}R${accents}osa</span></span>`,
+      "g",
+    );
     expect([...html.matchAll(name)].map(([, tag]) => tag)).toEqual(["dd", "p"]);
     expect(html).toMatch(new RegExp(`<p class="${cut}">The app froze`));
   });
@@ -779,7 +802,9 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
     expect(html).toMatch(/<blockquote [^>]*\bwrap-anywhere\b[^>]*>x{10000}<\/blockquote>/);
     expect(html).toMatch(
-      new RegExp(`<bdi class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*">${email}</bdi>`),
+      new RegExp(
+        `<bdi class="[^"]*\\bmin-w-0\\b[^"]*\\bwrap-anywhere\\b[^"]*"><span [^>]*>${email}</span></bdi>`,
+      ),
     );
   });
 });

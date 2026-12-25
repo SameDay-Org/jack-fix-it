@@ -16,20 +16,16 @@ import { LocalTime } from "../../local-time";
 import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
-import { Conversation, NAME } from "./conversation";
+import { Boxed, Conversation } from "./conversation";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
 const REQUEST_LINK =
   "rounded-sm font-mono font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+// `flow-root`: the room of the address's box stays out of the link's own, or its focus ring would be
+// drawn over the line under it. The link itself may not cut: a first "j" would lose its hook.
 const EMAIL_LINK =
-  "block w-fit rounded-sm font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
-/**
- * The visitor's address in the card: nothing is drawn outside its box, as in NAME, but its room is at
- * its sides alone, since the line that says that nobody verified it is right under it. Not the link's
- * own box: the round corners of its focus ring would cut the hook of a first "j".
- */
-const ADDRESS = "-mx-1 block overflow-hidden px-1 break-all";
+  "flow-root w-fit rounded-sm font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
 /** The ticket, or why there is none to show. */
 async function loadTicket(
@@ -112,8 +108,9 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
               <dt className="text-gray-500">{t("admin.support.detail.from")}</dt>
               <dd className="flex min-w-0 flex-wrap items-center gap-2">
-                {/* A visitor types up to 80 characters: the badge keeps its size (#743). */}
-                <span className={`${NAME} font-semibold`}>{writer}</span>
+                {/* A name may be one unbroken word (a visitor types up to 80 characters): it
+                    shrinks and wraps anywhere, and the badge keeps its size (#743). */}
+                <Boxed className="min-w-0 font-semibold wrap-anywhere">{writer}</Boxed>
                 <Badge variant="muted" className="shrink-0">
                   {t(`admin.support.role.${ticket.role}`)}
                 </Badge>
@@ -124,13 +121,14 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                   <dd className="min-w-0">
                     {mailto ? (
                       <a href={mailto} className={EMAIL_LINK}>
-                        <span className={ADDRESS}>{email}</span>
+                        <Boxed className="block break-all">{email}</Boxed>
                       </a>
                     ) : (
-                      <span className={ADDRESS}>{email}</span>
+                      <Boxed className="block break-all">{email}</Boxed>
                     )}
-                    {/* Anyone can type any address in the public form: it proves nothing. */}
-                    <span className="block text-xs text-gray-500">
+                    {/* Anyone can type any address in the public form: it proves nothing. This line
+                        begins where the room of that box ends. */}
+                    <span className="mt-1 block text-xs text-gray-500">
                       {t("admin.support.detail.unverified")}
                     </span>
                   </dd>
