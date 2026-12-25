@@ -42,12 +42,6 @@ type EmailText = {
 const BODY = "overflow-hidden rounded-md p-4 whitespace-pre-wrap wrap-anywhere xl:max-w-prose";
 const WHO = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm";
 /**
- * An email shows when it was received, but stands where it reached the ticket. When more than this
- * lies between the two (its delivery came late or was tried again), a reply the team sent meanwhile is
- * above it with a later time: a line says when it reached the ticket (#922).
- */
-const LATE_MS = 60_000;
-/**
  * A stranger's name or address next to words of the panel's. Nothing is drawn outside its box, where
  * stacked accents would cover them (#921). Letters have room in it: a line is as high as the font of
  * their script asks for (Javanese: 32 px) and no less than the panel's, and the margin takes back 4 px
@@ -73,13 +67,24 @@ export function Boxed({
 }
 
 /**
- * A time of the API as text that sorts as the instants do: it is in UTC, with six digits after
- * the point or none when all are zero. Not through a Date, which keeps three: a reply sent in the
- * same millisecond as an email would stand before it, while the API says that it is answered.
+ * A time of the API in whole microseconds: it is in UTC, with six digits after the point or none
+ * when all are zero. A Date keeps three of them: a reply sent in the same millisecond as an email
+ * would stand before it, while the API says that it is answered. A number holds all six until 2255.
  */
-function instant(time: string): string {
-  const [second = "", fraction = ""] = time.replace("Z", "").split(".");
-  return `${second}.${fraction.padEnd(6, "0")}`;
+function instant(time: string): number {
+  const [, second = "", fraction = ""] = /^([^.Z]+)(?:\.(\d+))?Z$/.exec(time) ?? [];
+  return Date.parse(`${second}Z`) * 1000 + Number(fraction.padEnd(6, "0"));
+}
+
+/** In the microseconds of `instant`. */
+const MINUTE = 60_000_000;
+/**
+ * An email shows when it was received, but stands where it reached the ticket. When more than a
+ * minute lies between the two (its delivery came late or was tried again), a reply the team sent
+ * meanwhile is above it with a later time: a line says when it reached the ticket (#922).
+ */
+function late(email: InboundMessage): boolean {
+  return instant(email.created_at) - instant(email.received_at) > MINUTE;
 }
 
 /**
@@ -108,10 +113,9 @@ export function Conversation({
 }) {
   // By the time each reached the ticket. At the same instant the email stays last, as for the API
   // when it says that a ticket needs a reply.
-  const thread = [...ticket.replies, ...ticket.inbound_messages].sort((one, other) => {
-    const [first, second] = [instant(one.created_at), instant(other.created_at)];
-    return first < second ? -1 : first > second ? 1 : 0;
-  });
+  const thread = [...ticket.replies, ...ticket.inbound_messages].sort(
+    (one, other) => instant(one.created_at) - instant(other.created_at),
+  );
 
   return (
     <Card className="flex flex-col gap-4">
@@ -242,8 +246,10 @@ function EmailAnswer({
         {email.body === null ? <p>{text.noText}</p> : null}
         {email.truncated ? <p>{text.cut}</p> : null}
         {email.attachment_count > 0 ? <p>{text.files(email.attachment_count)}</p> : null}
-        {Date.parse(email.created_at) - Date.parse(email.received_at) > LATE_MS ? (
-          <p className="text-xs text-gray-500">
+        {/* The browser puts the reader's own time where the server wrote UTC, and that may be longer.
+            On a phone it has a line to itself, so that the note under it stays where it is. */}
+        {late(email) ? (
+          <p className="flex flex-col text-xs text-gray-500 md:block">
             {text.reached} <LocalTime iso={email.created_at} locale={locale} />
           </p>
         ) : null}

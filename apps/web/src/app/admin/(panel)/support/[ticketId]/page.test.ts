@@ -671,16 +671,23 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     },
   );
 
-  // An email is received at 16:10:00 and stands where it reached the ticket.
+  // It counts every digit that the API gives, as the order of the entries does: a Date drops the last
+  // three, and an email a microsecond over the minute would say nothing.
   it.each([
-    ["seconds after it", "16:10:02.345678", false],
-    ["a minute after it", "16:11:00", false],
-    ["more than a minute after it", "16:11:01", true],
+    ["seconds after it", "10:00.345678Z", "10:02.345678Z", false],
+    ["a microsecond less than a minute after it", "10:00.345679Z", "11:00.345678Z", false],
+    ["a minute after it", "10:00Z", "11:00Z", false],
+    ["a minute after it, to the microsecond", "10:00.345678Z", "11:00.345678Z", false],
+    ["a minute and a microsecond after it", "10:00.345678Z", "11:00.345679Z", true],
+    ["the same, from a whole second", "10:00Z", "11:00.000001Z", true],
+    ["the same, to a whole second", "10:00.999999Z", "11:01Z", true],
+    ["61 seconds after it", "10:00Z", "11:01Z", true],
   ])(
     "says when an email reached the ticket only if that was late: %s (#922)",
-    async (_, at, says) => {
+    async (_, received, reached, says) => {
+      const [received_at, created_at] = [`2026-11-07T16:${received}`, `2026-11-07T16:${reached}`];
       api(() =>
-        Response.json(ticket({ inbound_messages: [inbound({ created_at: `2026-11-07T${at}Z` })] })),
+        Response.json(ticket({ inbound_messages: [inbound({ received_at, created_at })] })),
       );
 
       const [, answer] = entries(await markup());
@@ -691,8 +698,12 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
   it("says so of one with files alone too, in the reader's own time and outside its box", async () => {
     const created_at = "2026-11-08T09:00:00Z";
-    // The server writes UTC, and the browser puts the reader's own time in a LocalTime's <time>.
-    const line = new RegExp(`Reached this ticket: <time [^>]*"${created_at}"`);
+    // The server writes UTC, and the browser puts the reader's own time in a LocalTime's <time>. That
+    // may be longer ("GMT-3"): on a phone it has a line to itself, or the note under it would move down
+    // as the browser takes over.
+    const line = new RegExp(
+      `<p class="flex flex-col text-xs text-gray-500 md:block">Reached this ticket: <time [^>]*"${created_at}"`,
+    );
 
     const { html, quoted } = await told({ created_at });
     const files = await told({ created_at, body: null, attachment_count: 2 });
