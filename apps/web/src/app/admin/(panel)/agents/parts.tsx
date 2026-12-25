@@ -88,8 +88,9 @@ export function OpenedTitle({
       >
         {children}
       </h2>
+      {/* As it opened. A title that changes is no news of its own: the sentences below it are. */}
       <p role="status" className="sr-only">
-        {told}
+        {told === children ? told : ""}
       </p>
     </>
   );

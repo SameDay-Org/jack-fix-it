@@ -261,6 +261,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         Who.ADMINS,
         writes=frozenset({"users", AUDIT}),
         where={"user_id": "suspended_id"},
+        body=says(temporary_password="a-temporary-one-724"),
     ),
     Route(
         "PUT",

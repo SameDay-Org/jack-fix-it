@@ -1,4 +1,5 @@
-"""The users rows an admin's new temporary password asks for (#856, PR #877), on real commits.
+"""The users rows an admin's new temporary password asks for (#856, PR #877), and a deactivation and
+a reactivation (#722, #885), on real commits.
 
 The caller holds their own users row FOR SHARE from the admin check until the commit. An agent's
 row is then taken FOR NO KEY UPDATE, which waits for any share lock on it. Taken for whoever was
@@ -13,7 +14,7 @@ one meanwhile is refused too (the third) and the write still takes its turn (the
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -33,11 +34,28 @@ from app.modules.users.types import UserRole, UserStatus
 from tests.conftest import LOCK_WAIT_DEADLINE_SECONDS, Committed, backend_pid, make_settings
 from tests.job_world import headers_for
 from tests.test_devices_api import wait_until_blocking
+from tests.test_staff_deactivation_api import BACK_WITH, deactivate, reactivate
 from tests.test_staff_temporary_password_api import NEXT_TEMPORARY, NOT_FOUND, set_temporary
 
 # Every account of this file, so that a run removes its own, and a stopped run's, and no other.
 ADDRESSES: Final = "%.856.locks@example.com"
 STORED_HASH: Final = "x"  # no password: a hash that is still there was not replaced
+
+
+@dataclass(frozen=True)
+class Change:
+    """One of the changes an admin makes to an agent's account."""
+
+    send: Callable[[httpx.AsyncClient, dict[str, str], object], Awaitable[httpx.Response]]
+    starts_from: UserStatus = UserStatus.ACTIVE
+
+
+CHANGES: Final = {
+    "set_password": Change(set_temporary),
+    "deactivate": Change(deactivate),
+    "reactivate": Change(reactivate, starts_from=UserStatus.SUSPENDED),
+}
+EVERY_CHANGE: Final = pytest.mark.parametrize("change", CHANGES.values(), ids=list(CHANGES))
 
 
 @pytest.fixture
@@ -160,7 +178,7 @@ class Outcome:
 
 
 async def requested_while_share_locked(
-    committed: Committed, headers: dict[str, str], target_id: uuid.UUID
+    committed: Committed, change: Change, headers: dict[str, str], target_id: uuid.UUID
 ) -> Outcome:
     """The request made while another transaction holds the target's users row FOR SHARE: the
     lock an admin's own request in flight holds on their account, and the one FOR NO KEY UPDATE
@@ -171,7 +189,7 @@ async def requested_while_share_locked(
 
     async def request() -> httpx.Response:
         try:
-            return await set_temporary(committed.client, headers, target_id)
+            return await change.send(committed.client, headers, target_id)
         finally:
             answered.set()
 
@@ -188,9 +206,10 @@ async def requested_while_share_locked(
     return Outcome(response=response, waited=waited)
 
 
+@EVERY_CHANGE
 @pytest.mark.parametrize("target", ["self", "other_admin", "customer", "pro", "deleted_agent"])
 async def test_an_account_that_is_not_an_agent_is_refused_without_its_row_being_asked_for(
-    committed: Committed, staff: Staff, target: str
+    committed: Committed, staff: Staff, target: str, change: Change
 ) -> None:
     if target == "self":
         target_id = staff.admin_id
@@ -203,7 +222,7 @@ async def test_an_account_that_is_not_an_agent_is_refused_without_its_row_being_
         target_id = await an_account(committed, target, role)
     before = await stored(committed, target_id)
 
-    outcome = await requested_while_share_locked(committed, staff.admin, target_id)
+    outcome = await requested_while_share_locked(committed, change, staff.admin, target_id)
 
     # Taking the row FOR NO KEY UPDATE first and refusing after, the request waits here.
     assert not outcome.waited, "the request waited for the row of an account it then refused"
@@ -212,9 +231,10 @@ async def test_an_account_that_is_not_an_agent_is_refused_without_its_row_being_
     assert staff.audited == []
 
 
+@EVERY_CHANGE
 @pytest.mark.parametrize("named", ["each_other", "themselves_twice"])
 async def test_admins_who_each_hold_the_row_the_other_names_are_both_refused(
-    committed: Committed, staff: Staff, named: str
+    committed: Committed, staff: Staff, named: str, change: Change
 ) -> None:
     # The order that deadlocked: each request holds its caller's row FOR SHARE (the admin
     # check), then both go on. Asking for the named row FOR NO KEY UPDATE, each waits for the
@@ -239,7 +259,7 @@ async def test_admins_who_each_hold_the_row_the_other_names_are_both_refused(
         async with asyncio.timeout(LOCK_WAIT_DEADLINE_SECONDS):
             responses = await asyncio.gather(
                 *(
-                    set_temporary(committed.client, headers, target_id)
+                    change.send(committed.client, headers, target_id)
                     for headers, target_id in requests
                 )
             )
@@ -252,25 +272,26 @@ async def test_admins_who_each_hold_the_row_the_other_names_are_both_refused(
     assert staff.audited == []
 
 
-@pytest.mark.parametrize("change", ["promoted", "deleted"])
+@EVERY_CHANGE
+@pytest.mark.parametrize("became", ["promoted", "deleted"])
 async def test_an_agent_who_stops_being_one_while_the_request_waits_for_their_row_is_refused(
-    committed: Committed, staff: Staff, change: str
+    committed: Committed, staff: Staff, became: str, change: Change
 ) -> None:
     # The plain read sees an agent: the change is not committed yet. The request then waits
     # for the row, which the change holds, and reads it again once it has it: no longer an
     # agent, so the same 404, and nothing written. Decided on the plain read alone, or without
     # the lock, the request writes a temporary password on an admin's or a deleted account.
-    agent_id = await an_account(committed, "was-an-agent", UserRole.AGENT)
+    agent_id = await an_account(committed, "was-an-agent", UserRole.AGENT, change.starts_from)
     values: dict[str, Any] = (
         {"role": UserRole.ADMIN}
-        if change == "promoted"
+        if became == "promoted"
         else {"status": UserStatus.DELETED, "deleted_at": datetime.now(UTC)}
     )
     answered = asyncio.Event()
 
     async def request() -> httpx.Response:
         try:
-            return await set_temporary(committed.client, staff.admin, agent_id)
+            return await change.send(committed.client, staff.admin, agent_id)
         finally:
             answered.set()
 
@@ -290,8 +311,8 @@ async def test_an_agent_who_stops_being_one_while_the_request_waits_for_their_ro
     assert (response.status_code, response.json()) == (404, NOT_FOUND)
     after = await stored(committed, agent_id)
     assert (after.role, after.status) == (
-        (UserRole.ADMIN, UserStatus.ACTIVE)
-        if change == "promoted"
+        (UserRole.ADMIN, change.starts_from)
+        if became == "promoted"
         else (UserRole.AGENT, UserStatus.DELETED)
     )
     assert (after.password_hash, after.must_change_password) == (STORED_HASH, False)
@@ -300,19 +321,27 @@ async def test_an_agent_who_stops_being_one_while_the_request_waits_for_their_ro
     assert staff.audited == []
 
 
+@pytest.mark.parametrize(
+    ("change", "password", "audited"),
+    [
+        (CHANGES["set_password"], NEXT_TEMPORARY, AuditAction.STAFF_SET_TEMPORARY_PASSWORD),
+        (CHANGES["reactivate"], BACK_WITH, AuditAction.STAFF_REACTIVATE),
+    ],
+    ids=["set_password", "reactivate"],
+)
 async def test_an_agents_row_is_still_waited_for_and_the_password_then_set(
-    committed: Committed, staff: Staff
+    committed: Committed, staff: Staff, change: Change, password: str, audited: AuditAction
 ) -> None:
-    agent_id = await an_account(committed, "agent", UserRole.AGENT)
+    agent_id = await an_account(committed, "agent", UserRole.AGENT, change.starts_from)
 
-    outcome = await requested_while_share_locked(committed, staff.admin, agent_id)
+    outcome = await requested_while_share_locked(committed, change, staff.admin, agent_id)
 
     assert outcome.waited, "the agent's password was written without waiting for their row"
-    assert outcome.response.status_code == 204, outcome.response.text
+    assert outcome.response.is_success, outcome.response.text
     after = await stored(committed, agent_id)
-    assert security.verify_password(after.password_hash, NEXT_TEMPORARY)
+    assert security.verify_password(after.password_hash, password)
     assert after.must_change_password is True
     assert after.temp_password_expires_at is not None
     assert after.live_sessions == 0
     assert (after.role, after.status) == (UserRole.AGENT, UserStatus.ACTIVE)
-    assert staff.audited == [AuditAction.STAFF_SET_TEMPORARY_PASSWORD]
+    assert staff.audited == [audited]

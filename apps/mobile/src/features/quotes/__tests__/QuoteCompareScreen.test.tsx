@@ -66,20 +66,20 @@ jest.mock("../RequestPreferred", () => {
   };
 });
 // The accepted card's payment has its own suite (features/payments): here it is a stand-in that
-// shows the note and records what the list handed it, and the summary's payment line is the
-// unpaid one (what it says in each state is in paidRequest.test.tsx, #373).
+// shows the note and records what the list handed it, and the summary's payment line says nothing
+// of the payment (what it says in each state is in paidRequest.test.tsx, #373).
 jest.mock("@/features/payments", () => {
   const { Text } = jest.requireActual<typeof import("react-native")>("react-native");
   return {
     requestAutoPay: jest.fn(),
-    usePaymentLine: jest.fn(() => "next"),
+    usePaymentLine: jest.fn(() => "none"),
     PaymentPanel: jest.fn(({ testID }: { testID: string }) => (
       <Text
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         testID={testID}
       >
-        Quote accepted. Payment comes next.
+        Quote accepted.
       </Text>
     )),
   };
@@ -338,9 +338,7 @@ describe("QuoteCompareScreen", () => {
 
     expect(router.back).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("accept-quote-sheet")).toBeNull();
-    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
-      "Quote accepted. Payment comes next.",
-    );
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith("Quote accepted.");
     // The card pays next, in the session the confirm started in (#59).
     expect(requestAutoPay).toHaveBeenCalledTimes(1);
     expect(requestAutoPay).toHaveBeenCalledWith(WITHHELD.id, 1);
@@ -348,9 +346,7 @@ describe("QuoteCompareScreen", () => {
     expect(cardIds()).toEqual([WITHHELD, MARIA, DAN].map((item) => `quote-${item.id}`));
     expect(card(WITHHELD).getByText("Accepted")).toBeTruthy();
     expect(
-      card(WITHHELD).getByText("Quote accepted. Payment comes next.", {
-        includeHiddenElements: true,
-      }),
+      card(WITHHELD).getByText("Quote accepted.", { includeHiddenElements: true }),
     ).toBeTruthy();
     // Only the accepted card has a payment, with what Pay needs from the quote.
     expect(jest.mocked(PaymentPanel).mock.lastCall?.[0]).toEqual({
@@ -373,11 +369,9 @@ describe("QuoteCompareScreen", () => {
 
     expect(cardIds()).toEqual([DAN, MARIA, WITHHELD].map((item) => `quote-${item.id}`));
     expect(card(DAN).getByText("Accepted")).toBeTruthy();
-    expect(
-      card(DAN).getByText("Quote accepted. Payment comes next.", { includeHiddenElements: true }),
-    ).toBeTruthy();
+    expect(card(DAN).getByText("Quote accepted.", { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByTestId(`quote-${DAN.id}-summary`).props.accessibilityLabel).toMatch(
-      /, Quote accepted\. Payment comes next\.$/,
+      /, Quote accepted\.$/,
     );
     // The pending quotes stay listed, with their expiry, and nothing to accept.
     expect(
@@ -415,9 +409,7 @@ describe("QuoteCompareScreen", () => {
     await act(async () => answer.resolve({ ...MARIA, status: "accepted" }));
 
     expect(router.back).toHaveBeenCalledTimes(1);
-    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
-      "Quote accepted. Payment comes next.",
-    );
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith("Quote accepted.");
     await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(fetches + 1));
     await waitFor(() =>
       expect(client.getQueryState(quotesQueryKey(REQUEST_ID))?.status).toBe("error"),

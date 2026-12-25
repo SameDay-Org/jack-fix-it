@@ -102,7 +102,8 @@ class AuditAction(StrEnum):
     STAFF_INVITE_RESEND = "staff.invite_resend"
     STAFF_INVITE_ACCEPT = "staff.invite_accept"
     # An admin deactivated a BDC agent (status suspended, every session ended, the open invite
-    # revoked) or reactivated them (status active, no session restored) (#722).
+    # revoked) or reactivated them (status active, no session restored) (#722): since #885 with a
+    # new temporary password, and what STAFF_SET_TEMPORARY_PASSWORD says of one.
     STAFF_DEACTIVATE = "staff.deactivate"
     STAFF_REACTIVATE = "staff.reactivate"
     # An admin turned one of a BDC agent's permissions on or off (#723), or gave the defaults to

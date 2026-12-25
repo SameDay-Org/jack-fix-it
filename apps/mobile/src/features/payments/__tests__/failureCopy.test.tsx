@@ -8,14 +8,19 @@ import {
   resetPaymentSheetCustomer,
 } from "@stripe/stripe-react-native";
 import { act, fireEvent, screen } from "@testing-library/react-native";
-import { AccessibilityInfo, Alert, type AccessibilityValue } from "react-native";
+import {
+  AccessibilityInfo,
+  Alert,
+  type AccessibilityActionInfo,
+  type AccessibilityValue,
+} from "react-native";
 
 import { ApiError, NetworkError } from "@/api";
 import { dismissToast } from "@/components/ui/toast";
 
 import { toast, VISA } from "../../payment-methods/__tests__/helpers";
 import type { Wallet } from "../../payment-methods/cards";
-import { freezeClock, navigation, renderWithQuery } from "../../quotes/__tests__/helpers";
+import { fakeClock, navigation, renderWithQuery } from "../../quotes/__tests__/helpers";
 import type { PayFailure } from "../usePayQuote";
 import {
   ACCEPTED,
@@ -83,8 +88,8 @@ const NOTICES: Record<PayFailure, Record<Language, [title: string, body: string]
     es: ["No pudimos iniciar el pago", "Inténtalo de nuevo."],
   },
   sheetFailed: {
-    en: ["Your payment didn't go through", "Try again, or use another card or payment method."],
-    es: ["Tu pago no se completó", "Inténtalo de nuevo o usa otra tarjeta u otro método de pago."],
+    en: ["We couldn't confirm your payment", "Please try again."],
+    es: ["No pudimos confirmar tu pago", "Inténtalo de nuevo."],
   },
   sheetTimeout: {
     en: ["The payment took too long", "Please try again."],
@@ -155,7 +160,7 @@ const SCREEN: Record<Language, readonly string[]> = {
     "Back",
     "Your quotes",
     "Compare them and accept the one that fits.",
-    `María P., Verified by John Got It, $180.50, Starts ${START.en}, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Quote accepted. Payment comes next.`,
+    `María P., Verified by John Got It, $180.50, Starts ${START.en}, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Quote accepted.`,
     `Dan K., Verified by John Got It, $250, Starts ${START.en}, About 2 h, Rated 4.8, 12 jobs, 8 years of experience, Expires in 6 h`,
     "$180.50",
     "$250",
@@ -171,7 +176,7 @@ const SCREEN: Record<Language, readonly string[]> = {
     "View Dan K.'s profile",
     "What's included",
     "Replace the kitchen faucet and check the supply lines.",
-    "Quote accepted. Payment comes next.",
+    "Quote accepted.",
     "Total $180.50",
     "Pay $180.50",
     "Pay $180.50 for the quote from María P.",
@@ -180,7 +185,7 @@ const SCREEN: Record<Language, readonly string[]> = {
     "Atrás",
     "Tus presupuestos",
     "Compáralos y acepta el que te convenga.",
-    `María P., Verificado por John Got It, 180,50 US$, Empieza el ${START.es}, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Presupuesto aceptado. Lo siguiente es el pago.`,
+    `María P., Verificado por John Got It, 180,50 US$, Empieza el ${START.es}, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Presupuesto aceptado.`,
     `Dan K., Verificado por John Got It, 250 US$, Empieza el ${START.es}, Aprox. 2 h, Calificación 4,8, 12 trabajos, 8 años de experiencia, Vence en 6 h`,
     "180,50 US$",
     "250 US$",
@@ -196,7 +201,7 @@ const SCREEN: Record<Language, readonly string[]> = {
     "Ver el perfil de Dan K.",
     "Qué incluye",
     "Replace the kitchen faucet and check the supply lines.",
-    "Presupuesto aceptado. Lo siguiente es el pago.",
+    "Presupuesto aceptado.",
     "Total 180,50 US$",
     "Pagar 180,50 US$",
     "Pagar 180,50 US$ por el presupuesto de María P.",
@@ -261,21 +266,30 @@ const CASES = (["en", "es"] as const).flatMap((language) =>
 );
 
 type Drawn = { props?: Record<string, unknown>; children?: unknown } | string | null | undefined;
+/** How long after the failure a late toast, announcement or dialog still counts. */
+const LATE_SECONDS = 5;
 const SPOKEN_PROPS = [
+  "alt",
+  "aria-valuetext",
   "accessibilityLabel",
   "accessibilityHint",
   "aria-label",
   "placeholder",
   "title",
 ];
-/** Every text under a node, and every label, hint or value a screen reader takes from it. */
+/** Every text under a node, and every label, hint, value or action a screen reader takes from it. */
 function words(node: unknown): string[] {
   if (Array.isArray(node)) return node.flatMap(words);
   const drawn = node as Drawn;
   if (typeof drawn === "string") return [drawn];
   if (!drawn) return [];
   const value = drawn.props?.accessibilityValue as AccessibilityValue | undefined;
-  const spoken = [...SPOKEN_PROPS.map((name) => drawn.props?.[name]), value?.text];
+  const actions = (drawn.props?.accessibilityActions ?? []) as AccessibilityActionInfo[];
+  const spoken = [
+    ...SPOKEN_PROPS.map((name) => drawn.props?.[name]),
+    value?.text,
+    ...actions.map((action) => action.label),
+  ];
   return [...spoken.filter((text) => typeof text === "string"), ...words(drawn.children)];
 }
 
@@ -286,7 +300,7 @@ const queued = () =>
 const said = () => jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.flat();
 
 beforeEach(() => {
-  freezeClock();
+  fakeClock();
   navigation.reset();
   resetPayments();
   api.quotes = () => Promise.resolve(list([ACCEPTED, OTHER]));
@@ -325,17 +339,24 @@ describe("a payment that did not start, on the quote's screen (#908)", () => {
       // Drawn: its title, its body and at most Try again. Spoken: the same two, once.
       const [title, body] = NOTICES[why][lang];
       expect(unique(words(notice))).toEqual(noticeTexts(lang, why));
-      expect(queued()).toEqual([`${title}. ${body}`]);
       const { opens } = REACHED[why];
-      expect(said()).toEqual(opens ? [expect.stringMatching(OPENING[opens][lang])] : []);
-
-      // Around it: the screen's own texts, whole, and no other text, label, toast or dialog.
-      const around = [
-        ...words(screen.toJSON()),
-        toast()?.message ?? "",
-        ...alert.mock.calls.flat(),
-      ];
-      expect(strangers(around.map(String), lang, why)).toEqual([]);
+      const look = () => {
+        expect(queued()).toEqual([`${title}. ${body}`]);
+        expect(said()).toEqual(opens ? [expect.stringMatching(OPENING[opens][lang])] : []);
+        // Around it: the screen's own texts, whole, and no other text, label, toast or dialog.
+        const around = [
+          ...words(screen.toJSON()),
+          toast()?.message ?? "",
+          ...alert.mock.calls.flat(),
+        ];
+        expect(strangers(around.map(String), lang, why)).toEqual([]);
+      };
+      look();
+      // A sentence that comes a little later counts too.
+      for (let second = 1; second <= LATE_SECONDS; second++) {
+        await act(() => jest.advanceTimersByTimeAsync(1_000));
+        look();
+      }
     },
   );
 
@@ -348,6 +369,11 @@ describe("a payment that did not start, on the quote's screen (#908)", () => {
     ["es", "No se hizo ningún pago."],
     ["es", "No se cobró nada."],
     ["es", "No se cargó nada a tu tarjeta."],
+    // What this screen said before #903: a payment to come, and one that did not go through.
+    ["en", "Payment comes next."],
+    ["es", "Lo siguiente es el pago."],
+    ["en", "Your payment didn't go through"],
+    ["es", "Tu pago no se completó"],
   ] as const)("%s takes %s for a stranger wherever it stands", (language, claim) => {
     const own = [...SCREEN[language], ...noticeTexts(language, "offline")];
     expect(strangers(own, language, "offline")).toEqual([]);

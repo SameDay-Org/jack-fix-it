@@ -9134,7 +9134,7 @@
           "staff"
         ],
         "summary": "Set a new temporary password for an agent",
-        "description": "Replaces the agent's password with the one the admin typed (#856), valid 7 days. Every\nsession of the agent ends at once (access and refresh tokens), and at their next sign-in\nthey can only choose their own password. An invite the agent never accepted is removed:\nits link stops working and it cannot be sent again (409 invite_not_pending). A suspended\nagent gets the password and stays suspended. Audited (`staff.set_temporary_password`).",
+        "description": "Replaces the agent's password with the one the admin typed (#856), valid 7 days. Every\nsession of the agent ends at once (access and refresh tokens), and at their next sign-in\nthey can only choose their own password. An invite the agent never accepted is removed:\nits link stops working and it cannot be sent again (409 invite_not_pending). A suspended\nagent gets the password and stays suspended, and the reactivation then takes another one.\nAudited (`staff.set_temporary_password`).",
         "operationId": "set_agent_temporary_password_v1_admin_agents__user_id__temporary_password_put",
         "security": [
           {
@@ -9325,7 +9325,7 @@
           "staff"
         ],
         "summary": "Deactivate an agent",
-        "description": "Suspends the agent: every session of theirs ends at once (access and refresh tokens),\nthey cannot sign in, and an open invite link stops working. Audited with the optional\nreason. The agent can be activated again.",
+        "description": "Suspends the agent: every session of theirs ends at once (access and refresh tokens),\nthey cannot sign in, and an open invite link stops working. Audited with the optional\nreason. The agent can be activated again, with a new temporary password.",
         "operationId": "deactivate_agent_v1_admin_agents__user_id__deactivate_post",
         "security": [
           {
@@ -9430,8 +9430,8 @@
         "tags": [
           "staff"
         ],
-        "summary": "Reactivate an agent",
-        "description": "Makes a suspended agent active again, audited with the optional reason. No session is\nrestored: the agent signs in again. An agent who never accepted an invite needs a new one\n(POST /v1/admin/agents/{id}/invite).",
+        "summary": "Reactivate an agent with a new temporary password",
+        "description": "Makes a suspended agent active again with the temporary password the admin typed (#885),\nvalid 7 days: the agent signs in with it and can only choose their own. The password the\naccount had stops working, and typed here again it is refused. No session is restored, and\nan invite the agent never accepted is removed, as when a new temporary password is set (PUT\n/v1/admin/agents/{id}/temporary-password). An active agent is a 409 and keeps the password\nthey have. Audited (`staff.reactivate`) with the optional reason.",
         "operationId": "reactivate_agent_v1_admin_agents__user_id__reactivate_post",
         "security": [
           {
@@ -9451,18 +9451,11 @@
           }
         ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/AgentStatusChangeIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Data"
+                "$ref": "#/components/schemas/AgentReactivateIn"
               }
             }
           }
@@ -9479,11 +9472,11 @@
             }
           },
           "422": {
-            "description": "validation_error: a reason that is empty or longer than 500 characters, or any other field.",
+            "description": "validation_error: no body or no temporary password, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, a reason that is empty or longer than 500 characters, or any other field. For the password's length alone the error also says the limit: `min_length` or `max_length`. same_password: it is the password the account already has.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/PasswordLengthErrorResponse"
                 }
               }
             }
@@ -14160,6 +14153,38 @@
         "title": "AgentIn",
         "description": "The only thing this route can create is an agent: the role is not a field."
       },
+      "AgentReactivateIn": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1,
+                "pattern": "^[^\\x00]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why, in the staff's own words, up to 500 characters: kept in the audit log only, never shown to the agent."
+          },
+          "temporary_password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Temporary Password",
+            "description": "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "temporary_password"
+        ],
+        "title": "AgentReactivateIn",
+        "description": "The body of a reactivation (#885): the password the account had does not come back, so a\nnew temporary one is required."
+      },
       "AgentStatusChangeIn": {
         "properties": {
           "reason": {
@@ -14181,7 +14206,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AgentStatusChangeIn",
-        "description": "The body of a deactivation or a reactivation (#722); the whole body is optional."
+        "description": "The body of a deactivation (#722); the whole body is optional."
       },
       "AmountMetric": {
         "properties": {
@@ -26357,7 +26382,7 @@
                 "type": "null"
               }
             ],
-            "description": "The latest invite, or null for an account that never had one."
+            "description": "The latest invite. Null for an account with none: it never had one, or an admin set a temporary password, which removes the invites that were never accepted."
           },
           "password_state": {
             "$ref": "#/components/schemas/PasswordState",

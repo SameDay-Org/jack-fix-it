@@ -249,7 +249,9 @@ async def wait_until_blocking(
                 while not (or_until is not None and or_until.is_set()) and not (
                     await monitor.scalar(query, {"holder": holder})
                 ):
-                    pass
+                    # Postgres shows one transaction one list of backends: whoever connected
+                    # after the first look would never be in it.
+                    await monitor.rollback()
         except TimeoutError:
             pytest.fail(
                 f"no backend waited on backend {holder} within {LOCK_WAIT_DEADLINE_SECONDS} s"

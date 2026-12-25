@@ -63,6 +63,10 @@ const refusal =
 const nothing: Reply = () => new Response(null, { status: 204 });
 const silence: Reply = () => Promise.reject(new TypeError("fetch failed"));
 
+/** The server's clock stands still, and moves on when the API answers a change. */
+const NOW = Date.parse("2026-12-01T10:00:00Z");
+const ANSWERED = NOW + 40;
+
 const fetchMock = vi.fn<typeof fetch>();
 const printed = () =>
   [console.log, console.info, console.warn, console.error, console.debug].flatMap(
@@ -70,6 +74,7 @@ const printed = () =>
   );
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   const cookies = new FakeCookieJar();
   signIn(cookies);
   jar.current = cookies;
@@ -82,6 +87,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -91,7 +97,12 @@ afterEach(() => {
 
 /** The API: who is signed in, and what it answers to the one call an action makes. */
 function api(path: string, reply: Reply, who: Reply = () => me("admin")): void {
-  fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": who, [path]: reply }));
+  const answers: Reply = async () => {
+    await null; // it has been asked, and has not answered yet
+    vi.setSystemTime(ANSWERED);
+    return reply();
+  };
+  fetchMock.mockImplementation(routeFetch({ "/v1/auth/me": who, [path]: answers }));
 }
 
 function form(fields: Record<string, string>): FormData {
@@ -125,7 +136,7 @@ const ACTIONS: readonly [string, string, () => Promise<Answer<unknown>>, Reply][
   ["create", CREATE, () => createAgent(form(NEW)), member({}, 201)],
   ["set a password", PASSWORD, () => setTemporaryPassword(AGENT_ID, password()), nothing],
   ["deactivate", DEACTIVATE, () => deactivateAgent(AGENT_ID, form({ reason: "" })), member()],
-  ["reactivate", REACTIVATE, () => reactivateAgent(AGENT_ID, form({ reason: "" })), member()],
+  ["reactivate", REACTIVATE, () => reactivateAgent(AGENT_ID, password()), member()],
 ];
 
 describe("creating an agent (#857)", () => {
@@ -136,6 +147,7 @@ describe("creating an agent (#857)", () => {
     expect(await createAgent(form(NEW))).toEqual({
       done: { login: "stored.probe@example.com" },
       problem: null,
+      at: ANSWERED,
     });
 
     const { method, search, init } = change();
@@ -157,67 +169,80 @@ describe("creating an agent (#857)", () => {
     expect(await createAgent(new FormData())).toEqual({
       done: null,
       problem: { error: "not_accepted", amount: null },
+      at: NOW,
     });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 });
 
-describe("a new temporary password", () => {
+describe.each([
+  ["on an account that is on", PASSWORD, "PUT", setTemporaryPassword, nothing],
+  ["with an account turned on again (#885)", REACTIVATE, "POST", reactivateAgent, member()],
+] as const)("a new temporary password, %s", (_, path, method, act, accepted) => {
   it("is put on the agent's account, exactly as typed", async () => {
-    api(PASSWORD, nothing);
+    api(path, accepted);
 
-    expect(await setTemporaryPassword(AGENT_ID, password())).toEqual({ done: true, problem: null });
+    // As it was once the API had answered: a list that was asked for before may not have it (#885).
+    expect(await act(AGENT_ID, password())).toEqual({ done: true, problem: null, at: ANSWERED });
 
-    const { method, search, init } = change();
-    expect({ method, search }).toEqual({ method: "PUT", search: "" });
-    expect(JSON.parse(String(init?.body))).toEqual({ temporary_password: TYPED });
-    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
+    const call = change();
+    expect(call).toMatchObject({ method, search: "" });
+    expect(JSON.parse(String(call.init?.body))).toEqual({ temporary_password: TYPED });
+    expect(new Headers(call.init?.headers).get("authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
     // The answer would bring the page with it, and the password is still on the one in the browser.
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it("is asked for before anything is sent", async () => {
-    api(PASSWORD, nothing);
-    expect(await setTemporaryPassword(AGENT_ID, password(""))).toEqual({
-      done: null,
-      problem: { error: "temporary_password", amount: null },
-    });
+    api(path, accepted);
+    for (const none of [password(""), form({ reason: "Back in the team." })]) {
+      expect(await act(AGENT_ID, none)).toEqual({
+        done: null,
+        problem: { error: "temporary_password", amount: null },
+        at: NOW,
+      });
+    }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
 describe("turning an account off and on", () => {
   it.each([
-    ["deactivate", DEACTIVATE, deactivateAgent],
-    ["reactivate", REACTIVATE, reactivateAgent],
-  ] as const)("%s: a reason is sent as typed, less the spaces around it", async (_, path, act) => {
-    api(path, member());
-    // A form sends a line break as two characters; the API's limit counts one.
-    expect(await act(AGENT_ID, form({ reason: "  Left the team.\r\nAsked by Sam.  " }))).toEqual({
-      done: true,
-      problem: null,
-    });
-    const { method, init } = change();
-    expect(method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({ reason: "Left the team.\nAsked by Sam." });
-    expect(revalidatePath.mock.calls).toEqual([["/admin/agents"]]);
-  });
-
-  it.each([
-    ["deactivate", DEACTIVATE, deactivateAgent],
-    ["reactivate", REACTIVATE, reactivateAgent],
+    ["deactivate", DEACTIVATE, deactivateAgent, {}, [["/admin/agents"]]],
+    // The new password is on the page in the browser: see above.
+    ["reactivate", REACTIVATE, reactivateAgent, { temporary_password: TYPED }, []],
   ] as const)(
-    "%s: no reason is no body, since the API takes no empty one",
-    async (_, path, act) => {
-      for (const none of [form({ reason: " \r\n " }), form({})]) {
-        fetchMock.mockClear();
-        api(path, member());
-        await act(AGENT_ID, none);
-        expect(change().init?.body).toBeUndefined();
-      }
+    "%s: a reason is sent as typed, less the spaces around it",
+    async (_, path, act, also, readAgain) => {
+      api(path, member());
+      // A form sends a line break as two characters; the API's limit counts one.
+      const typed = form({ ...also, reason: "  Left the team.\r\nAsked by Sam.  " });
+      expect(await act(AGENT_ID, typed)).toEqual({ done: true, problem: null, at: ANSWERED });
+      const { method, init } = change();
+      expect(method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        ...also,
+        reason: "Left the team.\nAsked by Sam.",
+      });
+      expect(revalidatePath.mock.calls).toEqual(readAgain);
     },
   );
+
+  it("sends no reason when there is none, since the API takes no empty one", async () => {
+    const NONE: Record<string, string>[] = [{ reason: " \r\n " }, {}];
+    for (const none of NONE) {
+      fetchMock.mockClear();
+      api(DEACTIVATE, member());
+      await deactivateAgent(AGENT_ID, form(none));
+      expect(change().init?.body).toBeUndefined();
+
+      fetchMock.mockClear();
+      api(REACTIVATE, member());
+      await reactivateAgent(AGENT_ID, form({ ...none, temporary_password: TYPED }));
+      expect(JSON.parse(String(change().init?.body))).toEqual({ temporary_password: TYPED });
+    }
+  });
 
   it("never cuts a reason short: the API says no to one that is too long", async () => {
     api(DEACTIVATE, refusal(422, { code: "validation_error" }));
@@ -225,6 +250,7 @@ describe("turning an account off and on", () => {
     expect(await deactivateAgent(AGENT_ID, form({ reason: long }))).toEqual({
       done: null,
       problem: { error: "not_accepted", amount: null },
+      at: ANSWERED,
     });
     expect(JSON.parse(String(change().init?.body))).toEqual({ reason: long });
   });
@@ -241,6 +267,7 @@ describe("what every action does when it is not done", () => {
     ["409 of another kind", refusal(409, { code: "other" }), "unavailable", null, false],
     ["422 short", refusal(422, { code: "validation_error", min_length: 9 }), "too_short", 9, false],
     ["422 long", refusal(422, { code: "validation_error", max_length: 77 }), "too_long", 77, false],
+    ["422 same", refusal(422, { code: "same_password" }), "same_password", null, false],
     ["422", refusal(422, { code: "validation_error" }), "not_accepted", null, false],
     ["429", refusal(429, { code: "rate_limited" }), "unavailable", null, false],
     ["500", refusal(500), "unavailable", null, false],
@@ -251,9 +278,10 @@ describe("what every action does when it is not done", () => {
     for (const [, path, act] of ACTIONS) {
       fetchMock.mockReset();
       revalidatePath.mockReset();
+      vi.setSystemTime(NOW);
       api(path, reply);
 
-      expect(await act()).toEqual({ done: null, problem: { error, amount } });
+      expect(await act()).toEqual({ done: null, problem: { error, amount }, at: ANSWERED });
 
       // Once: a change that may have gone through is never sent again from here.
       expect(calls().filter((call) => call.path === path)).toHaveLength(1);
@@ -265,7 +293,8 @@ describe("what every action does when it is not done", () => {
     "%s: nothing is sent when the API cannot say who asks",
     async (_, path, act, ok) => {
       api(path, ok, silence);
-      expect(await act()).toEqual({ done: null, problem: { error: "unavailable", amount: null } });
+      const problem = { error: "unavailable", amount: null };
+      expect(await act()).toEqual({ done: null, problem, at: NOW });
       expect(calls().map((call) => call.path)).not.toContain(path);
       expect(revalidatePath).not.toHaveBeenCalled();
     },
@@ -284,11 +313,12 @@ describe("what every action does when it is not done", () => {
   it.each([
     ["set a password", (id: string) => setTemporaryPassword(id, password())],
     ["deactivate", (id: string) => deactivateAgent(id, form({}))],
-    ["reactivate", (id: string) => reactivateAgent(id, form({}))],
+    ["reactivate", (id: string) => reactivateAgent(id, password())],
   ])("%s: an id that is not one never becomes part of an address", async (_, act) => {
     fetchMock.mockImplementation(() => Promise.reject(new Error("nothing may be asked")));
     for (const id of ["", "../auth/me", `${AGENT_ID}/../..`, `${AGENT_ID}?x=1`]) {
-      expect(await act(id)).toEqual({ done: null, problem: { error: "not_found", amount: null } });
+      const problem = { error: "not_found", amount: null };
+      expect(await act(id)).toEqual({ done: null, problem, at: NOW });
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -308,6 +338,7 @@ describe("where a temporary password goes", () => {
       for (const [path, act] of [
         [CREATE, () => createAgent(form(NEW))],
         [PASSWORD, () => setTemporaryPassword(AGENT_ID, password())],
+        [REACTIVATE, () => reactivateAgent(AGENT_ID, password())],
       ] as const) {
         fetchMock.mockReset();
         const cookies = new FakeCookieJar();

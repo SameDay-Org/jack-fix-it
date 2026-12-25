@@ -796,8 +796,12 @@ page carries none of them.
   password: `SELECT id, status FROM users WHERE must_change_password` lists them. The older build
   ignores the flag and the expiry, so that password, even an expired one, signs in with no forced
   change; and a new password that build writes leaves the flag on the row. If the rollback cannot
-  wait, deactivate those agents first and leave them deactivated until a build with #877 serves
-  again; then give each one a new temporary password before reactivating them.
+  wait, deactivate those agents first and leave them deactivated until a build with #885 serves
+  again: its reactivation takes a new temporary password for each one.
+- An api build without #885 turns an agent's account on with the password it had: while one
+  serves, reactivate nobody. The panel's Reactivate and that route changed together. With only one
+  of api and web on a build without #885, every reactivation is a 422 ("One of these fields wasn't
+  accepted") that changes nothing: bring both to the same side.
 
 ## Health signals
 

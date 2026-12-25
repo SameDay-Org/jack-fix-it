@@ -9,6 +9,7 @@ import { useReadAgain } from "./parts";
 const UNCONFIRMED: Answer<never> = {
   done: null,
   problem: { error: "unconfirmed", amount: null },
+  at: 0,
 };
 
 /** Sends what a form holds to a server action, and hands its answer on. */

@@ -7,9 +7,18 @@ export type Ticket = components["schemas"]["StaffSupportTicketOut"];
 /** A reply staff wrote on a ticket, and what became of its email (#776). */
 export type Reply = components["schemas"]["SupportReplyOut"];
 export type ReplyEmailStatus = components["schemas"]["ReplyEmailStatus"];
+/** An answer that came by email (#878): a stranger's text, from the address it claims. */
+export type InboundMessage = components["schemas"]["SupportInboundMessageOut"];
 
 /** The longest reply the API takes (SupportReplyIn.body, MESSAGE_MAX_LENGTH); it checks again. */
 export const REPLY_MAX_LENGTH = 2000;
+
+/**
+ * How many days the support mailbox is sure to keep an email that came in. The rule is the
+ * provider's, and no API gives it: Resend keeps email data for 30 days on its Free, Pro and Scale
+ * plans (resend.com/docs/knowledge-base/account-quotas-and-limits).
+ */
+export const MAILBOX_DAYS = 30;
 
 export const TICKET_STATUSES = [
   "open",

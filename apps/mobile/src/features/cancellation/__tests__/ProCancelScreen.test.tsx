@@ -169,7 +169,7 @@ afterEach(async () => {
 });
 
 describe("ProCancelScreen", () => {
-  it("lists the pro's four reasons as radios, and says the customer is never charged", async () => {
+  it("lists the pro's four reasons as radios, and says it costs the customer nothing", async () => {
     await renderScreen();
     expect(screen.getByText("Tell us why. We'll let Maria know.")).toBeTruthy();
     expect(screen.getAllByRole("radio").map((radio) => radio.props.accessibilityLabel)).toEqual([
@@ -283,9 +283,9 @@ describe("ProCancelScreen", () => {
     await act(settle);
     expect(screen.getByTestId("cancel-sent")).toBeTruthy();
     expect(screen.getByText("You cancelled this job")).toBeTruthy();
-    expect(screen.getByText("We told Maria. They won't be charged for it.")).toBeTruthy();
+    expect(screen.getByText("We told Maria. They won't pay a cancellation fee.")).toBeTruthy();
     expect(announce).toHaveBeenCalledWith(
-      "You cancelled this job. We told Maria. They won't be charged for it.",
+      "You cancelled this job. We told Maria. They won't pay a cancellation fee.",
       { queue: true },
     );
     await fireEvent.press(screen.getByTestId("cancel-back"));
@@ -314,7 +314,9 @@ describe("ProCancelScreen", () => {
     job = { ...cancelledJob(), customer_first_name: null };
     await renderScreen();
     expect(screen.getByText("You cancelled this job")).toBeTruthy();
-    expect(screen.getByText("We told your customer. They won't be charged for it.")).toBeTruthy();
+    expect(
+      screen.getByText("We told your customer. They won't pay a cancellation fee."),
+    ).toBeTruthy();
     expect(screen.queryByTestId("cancel-confirm")).toBeNull();
   });
 
@@ -427,5 +429,19 @@ describe("ProCancelScreen", () => {
     expect(screen.getByTestId("cancel-cost-statement")).toHaveTextContent(
       "Cancelar no le cuesta nada a Maria: todo su pago vuelve a su método de pago. No recibirás pago por este trabajo.",
     );
+  });
+
+  // The customer was charged at booking (#903): only the fee is theirs not to pay.
+  it("says in Spanish that the customer was told and pays no fee, drawn and spoken", async () => {
+    await i18n.changeLanguage("es");
+    const announce = announced();
+    await renderScreen();
+    await fireEvent.press(screen.getByRole("radio", { name: "No puedo ir" }));
+    await confirm();
+    await answer(0, jsonResponse(200, cancellation()));
+    expect(await screen.findByText("Cancelaste este trabajo")).toBeTruthy();
+    const body = "Le avisamos a Maria. No pagará ningún cargo por cancelación.";
+    expect(screen.getByText(body)).toBeTruthy();
+    expect(announce).toHaveBeenCalledWith(`Cancelaste este trabajo. ${body}`, { queue: true });
   });
 });

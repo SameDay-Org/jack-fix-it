@@ -7,8 +7,6 @@ import {
   newAgentIn,
   NAME,
   nameOf,
-  passwordBack,
-  type PasswordBack,
   passwordShown,
   type PasswordShown,
   personOf,
@@ -26,29 +24,20 @@ const invite = (state: InviteState): TeamMember["invite"] => ({
 
 describe("what the list says of a password (#857)", () => {
   // The API answers `own` for every account whose password is not a temporary one, and that
-  // includes an agent who was invited and never chose any. Last: what works again when the
-  // account is turned on again.
-  type Case = [
-    string,
-    TeamMember["password_state"],
-    TeamMember["invite"],
-    PasswordShown,
-    PasswordBack,
-  ];
+  // includes an agent who was invited and never chose any.
+  type Case = [string, TeamMember["password_state"], TeamMember["invite"], PasswordShown];
   it.each<Case>([
-    ["a password of their own", "own", null, "own", "own"],
-    ["an invite they accepted, so the password is theirs", "own", invite("accepted"), "own", "own"],
-    ["an invite still to be used", "own", invite("pending"), "invite_pending", "none"],
-    ["an invite that ran out", "own", invite("expired"), "invite_expired", "none"],
-    ["an invite an admin took back: no password", "own", invite("revoked"), "none", "none"],
-    ["a temporary password", "temporary", null, "temporary", "temporary"],
-    ["one that ran out", "temporary_expired", null, "temporary_expired", "none"],
+    ["a password of their own", "own", null, "own"],
+    ["an invite they accepted, so the password is theirs", "own", invite("accepted"), "own"],
+    ["an invite still to be used", "own", invite("pending"), "invite_pending"],
+    ["an invite that ran out", "own", invite("expired"), "invite_expired"],
+    ["an invite an admin took back: no password", "own", invite("revoked"), "none"],
+    ["a temporary password", "temporary", null, "temporary"],
+    ["one that ran out", "temporary_expired", null, "temporary_expired"],
     // A temporary password was set since: it is what counts, whatever is left of the invite.
-    ["one set over an old invite", "temporary", invite("pending"), "temporary", "temporary"],
-  ])("%s", (_, password_state, sent, shown, back) => {
-    const password = passwordShown({ password_state, invite: sent });
-    expect(password).toBe(shown);
-    expect(passwordBack(password)).toBe(back);
+    ["one set over an old invite", "temporary", invite("pending"), "temporary"],
+  ])("%s", (_, password_state, sent, shown) => {
+    expect(passwordShown({ password_state, invite: sent })).toBe(shown);
   });
 });
 
