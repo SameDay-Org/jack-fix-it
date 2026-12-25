@@ -53,6 +53,13 @@ describe("safeReturnPath (#464)", () => {
     "/admin/session/refresh?next=/admin",
     "/admin/change-password",
     "/admin/change-password?x=1",
+    // An escape in the path stands for what it decodes to, and no panel address has one (#887).
+    "/admin/change%2dpassword",
+    "/admin/change%2Dpassword?x=1",
+    "/admin/%71ueue",
+    "/admin/queue%20",
+    "/admin/caf%C3%A9",
+    "/admin/50%",
     `/admin/${"a".repeat(600)}`,
     "",
   ])("ignores %j", (probe) => {
@@ -77,6 +84,7 @@ describe("safeReturnPath (#464)", () => {
     ["/admin/queue?tab=urgent&_rsc=1x2y", "/admin/queue?tab=urgent"],
     ["/admin/loginx", "/admin/loginx"],
     ["/admin/change-passwords", "/admin/change-passwords"],
+    ["/admin/support?q=50%25-off", "/admin/support?q=50%25-off"],
   ])("keeps the panel path %j", (raw, expected) => {
     expect(safeReturnPath(raw)).toBe(expected);
   });
@@ -85,6 +93,19 @@ describe("safeReturnPath (#464)", () => {
     expect(PANEL_PATH).toBe("/admin");
     for (const route of [LOGIN_PATH, REFRESH_PATH, END_PATH, CHANGE_PATH, `${PANEL_PATH}/logout`]) {
       expect(safeReturnPath(route), route).toBeNull();
+    }
+  });
+
+  it("and whichever of their characters is written as an escape: a server reads the same page", () => {
+    for (const route of [LOGIN_PATH, REFRESH_PATH, END_PATH, CHANGE_PATH, `${PANEL_PATH}/logout`]) {
+      for (let at = 1; at < route.length; at += 1) {
+        const code = route.charCodeAt(at).toString(16);
+        for (const escape of [`%${code}`, `%${code.toUpperCase()}`]) {
+          const written = `${route.slice(0, at)}${escape}${route.slice(at + 1)}`;
+          expect(decodeURIComponent(written)).toBe(route);
+          expect(safeReturnPath(written), written).toBeNull();
+        }
+      }
     }
   });
 });

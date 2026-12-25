@@ -40,6 +40,7 @@ from tests.conftest import (
     InMemoryRateLimiter,
     make_settings,
 )
+from tests.staff_helpers import grant
 from tests.test_interest_api import VISITOR, RecordingLimiter, web
 from tests.test_me_card_fields import FakeStorage
 from tests.test_requests_api import ADDRESS, DESCRIPTION, RecordingQueue, make_caller, make_category
@@ -349,6 +350,7 @@ async def test_staff_read_the_contact_origin_and_utm_and_nobody_else_does(
     assert (await send(db_client)).status_code == 201
     [request] = await web_requests(db_session)
     agent = await make_caller(db_session, UserRole.AGENT)
+    await grant(db_session, agent.id)
     customer = await make_caller(db_session)
     pro = await make_caller(db_session, UserRole.PRO)
 

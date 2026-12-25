@@ -70,7 +70,7 @@ class UserRepository:
         statement = select(User.id, User.email, User.phone).where(User.id.in_(user_ids))
         return [(row[0], row[1], row[2]) for row in (await self._session.execute(statement)).all()]
 
-    async def staff_accounts(self, limit: int) -> list[User]:
+    async def staff_accounts(self, limit: int | None) -> list[User]:
         """Every agent and admin account, any status, oldest first (#721)."""
         statement = (
             select(User)

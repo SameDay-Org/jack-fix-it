@@ -42,6 +42,7 @@ from app.modules.ops.schemas import (
 )
 from app.modules.ops.service import OpsConfig, OpsQueueService
 from app.modules.requests.queue import RequestStatus
+from app.modules.staff.permissions import RequestsStaff
 from app.queue import JobQueue, get_job_queue
 from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 
@@ -83,11 +84,12 @@ def get_ops_actions(
 
 
 async def limit_ops_actions(
-    user: PanelUser,
+    user: RequestsStaff,
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
-    """OPS_ACTION_LIMIT actions per staff member per OPS_ACTION_WINDOW_SECONDS (#82)."""
+    """OPS_ACTION_LIMIT actions per staff member per OPS_ACTION_WINDOW_SECONDS (#82). An
+    agent the route refuses (#724) spends none."""
     await enforce_limit(
         limiter,
         "ops_action",
@@ -99,9 +101,15 @@ async def limit_ops_actions(
 
 
 Actions = Annotated[OpsActions, Depends(get_ops_actions)]
-_STAFF_ACCESS: dict[int | str, dict[str, Any]] = {
+# Any active staff member (the team's names).
+_PANEL_ACCESS: dict[int | str, dict[str, Any]] = {
     status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
     status.HTTP_403_FORBIDDEN: _error("forbidden: only agents and admins."),
+}
+_NEEDS = "permission_required: an agent without manage_requests."
+_STAFF_ACCESS: dict[int | str, dict[str, Any]] = {
+    **_PANEL_ACCESS,
+    status.HTTP_403_FORBIDDEN: _error(f"forbidden: only agents and admins. {_NEEDS}"),
 }
 _NOT_FOUND = _error("request_not_found: no request with this id.")
 _BAD_ID = _error("validation_error: a request_id that is not a UUID.")
@@ -124,7 +132,7 @@ _LIMITED = _error(
     },
 )
 async def staff_list_requests(
-    user: PanelUser,
+    user: RequestsStaff,
     queue: Queue,
     bucket: Annotated[
         BucketFilter, Query(description="One bucket of the queue, or every request.")
@@ -149,10 +157,10 @@ async def staff_list_requests(
     limit: Annotated[int | None, Query(gt=0, description="Page size; capped.")] = None,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> QueuePage:
-    """The requests for the BDC and admins. Each is in one bucket, by precedence: problems,
-    urgent, new, waiting_customer, waiting_pro, quote_ready, scheduled_today. Inside a bucket
-    the request waiting longest comes first; `all` lists every request, newest first. Never a
-    phone, an email, a last name or a street."""
+    """The requests, for admins and the agents with manage_requests. Each is in one bucket, by
+    precedence: problems, urgent, new, waiting_customer, waiting_pro, quote_ready,
+    scheduled_today. Inside a bucket the request waiting longest comes first; `all` lists every
+    request, newest first. Never a phone, an email, a last name or a street."""
     return await queue.page(
         user,
         bucket=bucket,
@@ -172,7 +180,7 @@ async def staff_list_requests(
     summary="How many requests each bucket holds (staff)",
     responses=_STAFF_ACCESS,
 )
-async def staff_requests_summary(user: PanelUser, queue: Queue) -> QueueSummary:
+async def staff_requests_summary(user: RequestsStaff, queue: Queue) -> QueueSummary:
     """The count of each bucket and of every request, in one query: light enough to poll."""
     return await queue.summary()
 
@@ -187,7 +195,9 @@ async def staff_requests_summary(user: PanelUser, queue: Queue) -> QueueSummary:
         status.HTTP_422_UNPROCESSABLE_CONTENT: _BAD_ID,
     },
 )
-async def staff_get_request(request_id: uuid.UUID, user: PanelUser, queue: Queue) -> RequestCard:
+async def staff_get_request(
+    request_id: uuid.UUID, user: RequestsStaff, queue: Queue
+) -> RequestCard:
     """One request for the BDC: the customer's name, phone, email and address, what was
     asked, the privacy-safe media, the quotes, the job and its history. Every read is recorded
     in the audit log with the staff member who made it."""
@@ -205,7 +215,7 @@ async def staff_get_request(request_id: uuid.UUID, user: PanelUser, queue: Queue
         status.HTTP_422_UNPROCESSABLE_CONTENT: _BAD_ID,
     },
 )
-async def staff_claim_request(request_id: uuid.UUID, user: PanelUser, queue: Queue) -> ClaimOut:
+async def staff_claim_request(request_id: uuid.UUID, user: RequestsStaff, queue: Queue) -> ClaimOut:
     """Assigns the request to the caller when nobody holds it. The caller's own claim again
     changes nothing. Taking a request is not the first contact: first_contact_at stays as it
     is. Recorded in the audit log."""
@@ -225,7 +235,9 @@ async def staff_claim_request(request_id: uuid.UUID, user: PanelUser, queue: Que
         status.HTTP_422_UNPROCESSABLE_CONTENT: _BAD_ID,
     },
 )
-async def staff_release_request(request_id: uuid.UUID, user: PanelUser, queue: Queue) -> ClaimOut:
+async def staff_release_request(
+    request_id: uuid.UUID, user: RequestsStaff, queue: Queue
+) -> ClaimOut:
     """Unassigns a request the caller holds; an admin may release anyone's. Releasing a
     request nobody holds changes nothing. Recorded in the audit log."""
     return await queue.release(user, request_id)
@@ -236,7 +248,8 @@ async def staff_release_request(request_id: uuid.UUID, user: PanelUser, queue: Q
 _ACTION_ERRORS: dict[int | str, dict[str, Any]] = {
     **_STAFF_ACCESS,
     status.HTTP_403_FORBIDDEN: _error(
-        "forbidden: only active agents and admins (checked again as the action is written)."
+        "forbidden: only active agents and admins (checked again as the action is written). "
+        f"{_NEEDS}"
     ),
     status.HTTP_404_NOT_FOUND: _NOT_FOUND,
     status.HTTP_409_CONFLICT: _error(
@@ -260,7 +273,7 @@ _ACTION_ERRORS: dict[int | str, dict[str, Any]] = {
     },
 )
 async def staff_add_note(
-    request_id: uuid.UUID, data: NoteIn, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, data: NoteIn, user: RequestsStaff, actions: Actions
 ) -> NoteOut:
     """Plain text for the team, kept as written: never shown to the customer or the pro.
     Notes are only added. Recorded in the audit log (without the text)."""
@@ -275,7 +288,7 @@ async def staff_add_note(
     responses={**_ACTION_ERRORS, status.HTTP_422_UNPROCESSABLE_CONTENT: _BAD_ID},
 )
 async def staff_mark_contacted(
-    request_id: uuid.UUID, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, user: RequestsStaff, actions: Actions
 ) -> ContactedOut:
     """Sets the first contact time once: the queue's timer stops. Again keeps the first time
     (no error). Recorded in the audit log."""
@@ -299,7 +312,7 @@ async def staff_mark_contacted(
     },
 )
 async def staff_classify_request(
-    request_id: uuid.UUID, data: ClassifyIn, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, data: ClassifyIn, user: RequestsStaff, actions: Actions
 ) -> ClassifyOut:
     """Only while the request is received or reviewing, to an active category. Runs nothing
     else. Recorded in the audit log."""
@@ -320,7 +333,7 @@ _INVALID_TRANSITION = (
     responses={**_ACTION_ERRORS, status.HTTP_409_CONFLICT: _error(_INVALID_TRANSITION)},
 )
 async def staff_request_more_info(
-    request_id: uuid.UUID, data: MoreInfoIn, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, data: MoreInfoIn, user: RequestsStaff, actions: Actions
 ) -> MoreInfoOut:
     """Keeps the question as an internal note, moves the request to reviewing (the state
     machine's staff edge) and holds it there: no re-dispatch takes it until staff resume it,
@@ -337,7 +350,7 @@ async def staff_request_more_info(
     responses=_ACTION_ERRORS,
 )
 async def staff_resume_request(
-    request_id: uuid.UUID, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, user: RequestsStaff, actions: Actions
 ) -> ResumeOut:
     """Clears the hold; the next re-dispatch sweep takes the request when it can (received or
     reviewing, a category, no offer yet). A request not on hold: nothing changes. Recorded in
@@ -353,7 +366,7 @@ async def staff_resume_request(
     responses={**_ACTION_ERRORS, status.HTTP_409_CONFLICT: _error(_INVALID_TRANSITION)},
 )
 async def staff_change_request_status(
-    request_id: uuid.UUID, data: StatusChangeIn, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, data: StatusChangeIn, user: RequestsStaff, actions: Actions
 ) -> StatusChangeOut:
     """Only to one of the card's allowed_status_changes, through the request state machine,
     with the reason kept as an internal note. Releases a hold. Recorded in the audit log."""
@@ -371,7 +384,7 @@ async def staff_change_request_status(
     },
 )
 async def staff_eligible_pros(
-    request_id: uuid.UUID, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, user: RequestsStaff, actions: Actions
 ) -> EligiblePros:
     """The approved pros in the request's category and area, best ranked first (as dispatch
     ranks them), each with whether payouts are enabled and whether they have the request
@@ -405,7 +418,7 @@ async def staff_eligible_pros(
 async def staff_assign_pro(
     request_id: uuid.UUID,
     data: AssignIn,
-    user: PanelUser,
+    user: RequestsStaff,
     actions: Actions,
     queue: Annotated[JobQueue, Depends(get_job_queue)],
 ) -> AssignOut:
@@ -427,7 +440,7 @@ async def staff_assign_pro(
         **_ACTION_ERRORS,
         status.HTTP_403_FORBIDDEN: _error(
             "forbidden: only active agents and admins; only an admin gives a follow-up to "
-            "someone else."
+            f"someone else. {_NEEDS}"
         ),
         status.HTTP_409_CONFLICT: _error(
             "assignee_invite_not_accepted: the assignee is an invited agent who has not "
@@ -441,7 +454,7 @@ async def staff_assign_pro(
     },
 )
 async def staff_schedule_followup(
-    request_id: uuid.UUID, data: FollowupIn, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, data: FollowupIn, user: RequestsStaff, actions: Actions
 ) -> FollowupOut:
     """The caller's by default. Recorded in the audit log (without the note)."""
     return await actions.schedule_followup(user, request_id, data)
@@ -455,7 +468,7 @@ async def staff_schedule_followup(
     responses={
         **_STAFF_ACCESS,
         status.HTTP_403_FORBIDDEN: _error(
-            "forbidden: only its assignee or an admin, an active one."
+            f"forbidden: only its assignee or an admin, an active one. {_NEEDS}"
         ),
         status.HTTP_404_NOT_FOUND: _error("followup_not_found: none with this id here."),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _BAD_ID,
@@ -463,7 +476,7 @@ async def staff_schedule_followup(
     },
 )
 async def staff_followup_done(
-    request_id: uuid.UUID, followup_id: uuid.UUID, user: PanelUser, actions: Actions
+    request_id: uuid.UUID, followup_id: uuid.UUID, user: RequestsStaff, actions: Actions
 ) -> FollowupOut:
     """Done once: again changes nothing. Recorded in the audit log."""
     return await actions.followup_done(user, request_id, followup_id)
@@ -477,13 +490,13 @@ async def staff_followup_done(
         **_STAFF_ACCESS,
         status.HTTP_403_FORBIDDEN: _error(
             "forbidden: only active agents and admins; only an admin names an assignee "
-            "(their own id included)."
+            f"(their own id included). {_NEEDS}"
         ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error("validation_error: a bad cursor or limit."),
     },
 )
 async def staff_list_followups(
-    user: PanelUser,
+    user: RequestsStaff,
     actions: Actions,
     due: Annotated[
         FollowupDue,
@@ -507,7 +520,7 @@ async def staff_list_followups(
     summary="How many of my follow-ups are due today (staff)",
     responses={**_STAFF_ACCESS},
 )
-async def staff_followups_summary(user: PanelUser, actions: Actions) -> FollowupsSummary:
+async def staff_followups_summary(user: RequestsStaff, actions: Actions) -> FollowupsSummary:
     """The caller's open follow-ups due by the end of today in the business time zone, overdue
     ones included: the nav badge, equal to the default follow-ups list's length."""
     return await actions.followups_summary(user)
@@ -517,7 +530,7 @@ async def staff_followups_summary(user: PanelUser, actions: Actions) -> Followup
     "",
     response_model=StaffList,
     summary="The active agents and admins (staff)",
-    responses={**_STAFF_ACCESS},
+    responses={**_PANEL_ACCESS},
 )
 async def staff_members(user: PanelUser, actions: Actions) -> StaffList:
     """Id, first name and role of every active agent and admin, for assigning a follow-up and

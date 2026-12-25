@@ -55,6 +55,7 @@ from app.observability import JsonFormatter
 from tests.audit_helpers import make_staff
 from tests.conftest import TEST_WEB_SERVICE_SETTINGS, Committed, make_settings
 from tests.job_world import JobWorld, Party, build_world, headers_for
+from tests.staff_helpers import revoke_all
 from tests.test_support_public_tickets_api import body as public_body
 from tests.test_support_public_tickets_api import visitor
 
@@ -946,6 +947,7 @@ async def committed_world(
                 delete(SupportTicket).where(SupportTicket.contact_email == VISITOR_EMAIL)
             )
             await session.execute(delete(RefreshToken).where(RefreshToken.user_id == staff_id))
+            await revoke_all(session, staff_id)
             await session.execute(delete(User).where(User.id == staff_id))
             await session.commit()
 

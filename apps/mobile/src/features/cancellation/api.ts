@@ -12,7 +12,8 @@ import {
   useSessionGeneration,
 } from "@/api";
 import { invalidateMyRequests } from "@/features/history/useMyRequests";
-import { refreshCustomerJob } from "@/features/jobs/api";
+import { customerJobQueryKey, refreshCustomerJob } from "@/features/jobs/api";
+import type { CustomerJob } from "@/features/jobs/phase";
 import { refreshJob } from "@/features/pro-jobs/api";
 import { myRequestQueryKey, myRequestQueryOptions } from "@/features/quotes/useMyRequest";
 import { quotesQueryKey } from "@/features/quotes/useRequestQuotes";
@@ -54,7 +55,7 @@ export const mayCancel = (status: string): boolean => CANCELLABLE.has(status);
 
 /**
  * The request's statuses its customer may cancel with `POST /v1/requests/{id}/cancel` (#652): sent,
- * no quote accepted yet. Free: nothing was paid. Once a quote is accepted, the job's own cancel
+ * no quote accepted yet. Free: it has no fee. Once a quote is accepted, the job's own cancel
  * (and its fee rule) takes over.
  */
 const REQUEST_CANCELLABLE: ReadonlySet<RequestStatus> = new Set<RequestStatus>([
@@ -244,12 +245,52 @@ export const isRateLimited = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 429;
 
 /**
+ * Which of two refund states stays when nothing says which is newer, in the order the API stores
+ * Stripe's own (`stripe_status_rank`): Stripe can fail a refund that it had sent. The API's "failed"
+ * also covers a refund whose answer from Stripe got lost, and that one can still turn out sent. The
+ * job then says failed until a read works, which sends the customer to John: the safe side.
+ */
+const REFUND_RANK: Record<Cancellation["refund_status"], number> = {
+  none: 0,
+  pending: 1,
+  succeeded: 2,
+  failed: 3,
+};
+
+/**
+ * What the cancel's answer knows of the refund, kept on the job every screen shows. The API commits
+ * the cancel before it answers, so a read of the job on its way meanwhile (the app came back to the
+ * front) can land first, and either can be the older of the two: the state further on
+ * (`REFUND_RANK`) stays, so the cancel's answer never turns a refund known to have failed into sent.
+ * A read still in flight is cancelled first, as a confirmation does (`confirmJob`), so every read
+ * that lands from here on started after the answer and wins, whatever it says. A sign-out took the
+ * session's job with it.
+ */
+async function keepRefundOutcome(
+  client: QueryClient,
+  requestId: string,
+  generation: number,
+  outcome: Cancellation["refund_status"],
+): Promise<void> {
+  const queryKey = customerJobQueryKey(requestId, generation);
+  await client.cancelQueries({ queryKey, exact: true });
+  const job = client.getQueryData<CustomerJob>(queryKey);
+  if (!job?.cancellation) return;
+  if (REFUND_RANK[outcome] <= REFUND_RANK[job.cancellation.refund_status]) return;
+  client.setQueryData<CustomerJob>(queryKey, {
+    ...job,
+    cancellation: { ...job.cancellation, refund_status: outcome },
+  });
+}
+
+/**
  * Cancels the job: one Idempotency-Key per screen, sent again with every retry, so a double tap or
  * a retry after a lost answer cancels once (the API answers with the cancellation as it is). The
  * preview's fee goes along as `expected_fee_cents`: if the cost changed since (the pro set off),
  * nothing happens and the API says so. Never an amount the phone made. A plain call, not a
- * mutation: a mutation keeps its variables, the note here, in the app-wide MutationCache. The job,
- * its preview and the lists that show it are read again. Pinned to the session it was asked in.
+ * mutation: a mutation keeps its variables, the note here, in the app-wide MutationCache. The job
+ * takes the refund's outcome (`keepRefundOutcome`), then it, its preview and the lists that show it
+ * are read again. Pinned to the session it was asked in.
  */
 export async function cancelJob(
   client: QueryClient,
@@ -262,6 +303,7 @@ export async function cancelJob(
     idempotencyKey: cancel.idempotencyKey,
     params: { job_id: cancel.jobId },
   });
+  await keepRefundOutcome(client, cancel.requestId, generation, answer.refund_status);
   if (!isCurrentGeneration(generation)) return answer;
   void client.invalidateQueries({ queryKey: cancelPreviewKey(cancel.jobId, generation) });
   refreshCustomerJob(client, cancel.requestId, generation);
@@ -290,7 +332,7 @@ export function cancelFailureOf(error: unknown): CancelFailure | null {
 }
 
 /**
- * The pro cancels their job (`POST /v1/pros/me/jobs/{id}/cancel`): the customer is never charged,
+ * The pro cancels their job (`POST /v1/pros/me/jobs/{id}/cancel`): the customer never pays a fee,
  * whatever the job's step (the API refunds the whole payment). One Idempotency-Key per screen,
  * sent again with every retry, as for the customer. The answer is the cancellation, not the job:
  * the job and the pro's lists are read again. Pinned to the session it was asked in.

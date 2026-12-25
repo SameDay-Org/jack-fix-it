@@ -15,15 +15,26 @@ import { requireStaff, staffAuth } from "@/lib/session";
 import { LocalTime } from "../../local-time";
 import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
-import { isUuid, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
-import { Conversation } from "./conversation";
+import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
+import { Boxed, Conversation } from "./conversation";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
 const REQUEST_LINK =
   "rounded-sm font-mono font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+// `flow-root`: the room of the address's box stays out of the link's own, or its focus ring would be
+// drawn over the line under it. The link itself may not cut: a first "j" would lose its hook.
 const EMAIL_LINK =
-  "rounded-sm font-semibold break-all text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+  "flow-root w-fit rounded-sm font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+/**
+ * The box of a visitor's address in the middle of a sentence (#924). Like `Boxed` it draws nothing
+ * outside itself, but it is a word of its line: an inline box cuts nothing, and an `inline-block` that
+ * cuts is drawn higher than the words beside it. So the sentence is still one text, to copy and to a
+ * screen reader. Its room is the line's own above and below (4 px, the line is higher) and 2 px of the
+ * space on each side.
+ */
+const ADDRESS_IN_LINE =
+  "-mx-0.5 inline-flex max-w-full overflow-hidden px-0.5 py-1 leading-[normal]";
 
 /** The ticket, or why there is none to show. */
 async function loadTicket(
@@ -42,10 +53,11 @@ async function loadTicket(
 
 /**
  * One support ticket: who wrote it and about what, the conversation (their message, then the
- * replies the team sent by email, #776) with the form that answers them, and the status
- * control. A visitor's ticket (the public form, #643) has no account: it names the contact the
- * visitor gave, with an email link to answer at (no phone: the form asks for none), and says
- * that nobody verified that address. An id that is not a UUID never reaches the API.
+ * replies the team sent by email, #776, and the answers that came back by email, #878) with the
+ * form that answers them, and the status control. A visitor's ticket (the public form, #643) has
+ * no account: it names the contact the visitor gave, with an email link to answer at (no phone:
+ * the form asks for none), and says that nobody verified that address. An id that is not a UUID
+ * never reaches the API.
  */
 export default async function TicketPage({ params }: { params: Promise<{ ticketId: string }> }) {
   // Cached per request: the layout already asked the API who this is.
@@ -59,6 +71,10 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   const visitor = ticket !== "error" && ticket.role === "visitor";
   const email = visitor ? ticket.contact_email : null;
   const mailto = email ? contactLinks({ phone: null, email }).mailto : null;
+  // Both languages end with the address: the full stop goes in its box with it, and no word may.
+  const [before = "", after = ""] = t("admin.support.reply.toVisitor", {
+    email: "{{email}}",
+  }).split("{{email}}");
   const writer =
     ticket === "error"
       ? ""
@@ -67,8 +83,9 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         : ticket.user_deleted
           ? t("admin.deletedUser")
           : (ticket.user_first_name ?? t("admin.support.noName"));
-  // An account's reply goes to its own email, which the panel never prints; a visitor's goes
-  // to the address they typed. With neither there is nobody to answer.
+  // An account's reply goes to its own email, which the ticket does not give (an answer by email
+  // claims an address, and nobody verified it); a visitor's goes to the address they typed. With
+  // neither there is nobody to answer.
   const noReply =
     ticket === "error"
       ? null
@@ -106,7 +123,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
               <dd className="flex min-w-0 flex-wrap items-center gap-2">
                 {/* A name may be one unbroken word (a visitor types up to 80 characters): it
                     shrinks and wraps anywhere, and the badge keeps its size (#743). */}
-                <span className="min-w-0 font-semibold wrap-anywhere">{writer}</span>
+                <Boxed className="min-w-0 font-semibold wrap-anywhere">{writer}</Boxed>
                 <Badge variant="muted" className="shrink-0">
                   {t(`admin.support.role.${ticket.role}`)}
                 </Badge>
@@ -117,13 +134,14 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                   <dd className="min-w-0">
                     {mailto ? (
                       <a href={mailto} className={EMAIL_LINK}>
-                        {email}
+                        <Boxed className="block break-all">{email}</Boxed>
                       </a>
                     ) : (
-                      <span className="break-all">{email}</span>
+                      <Boxed className="block break-all">{email}</Boxed>
                     )}
-                    {/* Anyone can type any address in the public form: it proves nothing. */}
-                    <span className="block text-xs text-gray-500">
+                    {/* Anyone can type any address in the public form: it proves nothing. This line
+                        begins where the room of that box ends. */}
+                    <span className="mt-1 block text-xs text-gray-500">
                       {t("admin.support.detail.unverified")}
                     </span>
                   </dd>
@@ -200,6 +218,16 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                   unavailable: t("admin.support.conversation.errors.unavailable"),
                 },
               },
+              email: {
+                received: t("admin.support.conversation.email.received"),
+                from: t("admin.support.conversation.email.from"),
+                unverified: t("admin.support.conversation.email.unverified"),
+                noText: t("admin.support.conversation.email.noText"),
+                cut: t("admin.support.conversation.email.cut"),
+                files: (count) => t("admin.support.conversation.email.files", { count }),
+                reached: t("admin.support.conversation.email.reached"),
+                note: t("admin.support.conversation.email.note", { days: MAILBOX_DAYS }),
+              },
             }}
           >
             {noReply ? (
@@ -211,9 +239,14 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 thread={ticket.replies.map(({ id, email_status }) => ({ id, email_status }))}
                 text={{
                   label: t("admin.support.reply.label"),
-                  to: email
-                    ? t("admin.support.reply.toVisitor", { email })
-                    : t("admin.support.reply.toAccount"),
+                  to: email ? (
+                    <>
+                      {before}
+                      <span className={ADDRESS_IN_LINE}>{`${email}${after}`}</span>
+                    </>
+                  ) : (
+                    t("admin.support.reply.toAccount")
+                  ),
                   unverified: email ? t("admin.support.detail.unverified") : null,
                   characters: t("admin.support.reply.characters"),
                   send: t("admin.support.reply.send"),

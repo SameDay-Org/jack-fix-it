@@ -126,7 +126,7 @@ function useAnnounceStep(job: ProJob | undefined): void {
  * full address with a way into the maps app, the job itself, and the before and after photos. One
  * primary action per step, under the scrolling page: On my way, I've arrived, Start job, Job's
  * done. Asked again on focus and on foreground, so a screen left open never acts on an old step.
- * Until the work starts the pro may cancel it (`ProCancelEntry`, #69): the customer is never charged.
+ * Until the work starts the pro may cancel it (`ProCancelEntry`, #69): the customer pays no fee.
  */
 export function ProJobScreen() {
   const { t } = useTranslation();

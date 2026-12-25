@@ -14,6 +14,7 @@ from app.modules.auth.permissions import AdminUser, PanelUser
 from app.modules.staff.schemas import (
     AgentCreatedOut,
     AgentIn,
+    AgentReactivateIn,
     AgentStatusChangeIn,
     InviteAcceptIn,
     InviteResentOut,
@@ -146,7 +147,8 @@ async def set_agent_temporary_password(
     session of the agent ends at once (access and refresh tokens), and at their next sign-in
     they can only choose their own password. An invite the agent never accepted is removed:
     its link stops working and it cannot be sent again (409 invite_not_pending). A suspended
-    agent gets the password and stays suspended. Audited (`staff.set_temporary_password`)."""
+    agent gets the password and stays suspended, and the reactivation then takes another one.
+    Audited (`staff.set_temporary_password`)."""
     await invites.set_temporary_password(admin, user_id, data.temporary_password)
 
 
@@ -199,26 +201,39 @@ async def deactivate_agent(
 ) -> TeamMemberOut:
     """Suspends the agent: every session of theirs ends at once (access and refresh tokens),
     they cannot sign in, and an open invite link stops working. Audited with the optional
-    reason. The agent can be activated again."""
+    reason. The agent can be activated again, with a new temporary password."""
     return await invites.deactivate(admin, user_id, data.reason if data else None)
 
 
 @router.post(
     "/{user_id}/reactivate",
     response_model=TeamMemberOut,
-    summary="Reactivate an agent",
+    summary="Reactivate an agent with a new temporary password",
     responses={
         **_STATUS_RESPONSES,
         status.HTTP_409_CONFLICT: _error("agent_already_active: the account is active."),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": PasswordLengthErrorResponse,
+            "description": (
+                "validation_error: no body or no temporary password, a password shorter than "
+                "PASSWORD_MIN_LENGTH or longer than 128 characters, a reason that is empty or "
+                "longer than 500 characters, or any other field. For the password's length alone "
+                "the error also says the limit: `min_length` or `max_length`. same_password: it "
+                "is the password the account already has."
+            ),
+        },
     },
 )
 async def reactivate_agent(
-    user_id: uuid.UUID, admin: AdminUser, invites: Invites, data: AgentStatusChangeIn | None = None
+    user_id: uuid.UUID, data: AgentReactivateIn, admin: AdminUser, invites: Invites
 ) -> TeamMemberOut:
-    """Makes a suspended agent active again, audited with the optional reason. No session is
-    restored: the agent signs in again. An agent who never accepted an invite needs a new one
-    (POST /v1/admin/agents/{id}/invite)."""
-    return await invites.reactivate(admin, user_id, data.reason if data else None)
+    """Makes a suspended agent active again with the temporary password the admin typed (#885),
+    valid 7 days: the agent signs in with it and can only choose their own. The password the
+    account had stops working, and typed here again it is refused. No session is restored, and
+    an invite the agent never accepted is removed, as when a new temporary password is set (PUT
+    /v1/admin/agents/{id}/temporary-password). An active agent is a 409 and keeps the password
+    they have. Audited (`staff.reactivate`) with the optional reason."""
+    return await invites.reactivate(admin, user_id, data)
 
 
 @router.put(

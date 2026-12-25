@@ -155,23 +155,33 @@ describe("firstProblem", () => {
 
 describe("quoteBody", () => {
   it("builds the exact QuoteCreate, trimmed, without a blank approach", () => {
-    expect(quoteBody(filled({ approach: "  \n " }))).toEqual({
+    expect(quoteBody(filled({ approach: "  \n " }), 1250)).toEqual({
       amount_cents: 10_050,
       scope: "Paint the hallway and two bedrooms.",
       duration_minutes: 150,
       proposed_start_at: new Date(local(10, 30, 9)).toISOString(),
+      fee_rate_bps: 1250,
     });
-    expect(quoteBody(filled({ approach: "  \n " }))).not.toHaveProperty("approach");
+    expect(quoteBody(filled({ approach: "  \n " }), 1250)).not.toHaveProperty("approach");
   });
 
   it("sends the approach trimmed when there is one", () => {
-    expect(quoteBody(filled({ approach: " Two coats, low-VOC paint. " })).approach).toBe(
+    expect(quoteBody(filled({ approach: " Two coats, low-VOC paint. " }), 1500).approach).toBe(
       "Two coats, low-VOC paint.",
     );
   });
 
   it("refuses a draft whose price is not valid", () => {
-    expect(() => quoteBody(filled({ price: "abc" }))).toThrow(RangeError);
+    expect(() => quoteBody(filled({ price: "abc" }), 1500)).toThrow(RangeError);
+  });
+});
+
+describe("QuoteCreate", () => {
+  it("cannot be written without the fee the pro was shown (#884)", () => {
+    const { fee_rate_bps: _fee, ...withoutFee } = quoteBody(filled({}), 1500);
+    // @ts-expect-error the contract leaves the fee out for older apps; this one may not
+    const body: QuoteCreate = withoutFee;
+    expect(body).not.toHaveProperty("fee_rate_bps");
   });
 });
 

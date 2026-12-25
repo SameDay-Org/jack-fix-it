@@ -219,10 +219,14 @@ describe("Cancel request on the request's screen (item 1, #652)", () => {
 
   it("asks first, says it is free, and cancels once on confirm", async () => {
     await renderEntry();
+    expect(screen.getByTestId("request-cancel").props.accessibilityHint).toBeUndefined();
     await tapAndAnswer("Cancel request");
     await answerCancel(jsonResponse(200, CANCELLED));
     expect(alert.mock.calls[0][0]).toBe("Cancel this request?");
-    expect(alert.mock.calls[0][1]).toMatch(/^It's free: nothing was charged\./);
+    // The rule, never what happened to the money (#903): another phone may have paid meanwhile.
+    expect(alert.mock.calls[0][1]).toBe(
+      "Cancelling a request is free. Pros won't be able to send you quotes for it anymore.",
+    );
     expect(calls(CANCEL_PATH)).toHaveLength(1);
     expect(calls(CANCEL_PATH)[0][1]?.method).toBe("POST");
     expect(toast()).toMatchObject({ message: "Your request was cancelled.", tone: "success" });
@@ -266,7 +270,9 @@ describe("Cancel request on the request's screen (item 1, #652)", () => {
     expect(entry).toHaveTextContent("Cancelar solicitud");
     await fireEvent.press(entry);
     expect(alert.mock.calls[0][0]).toBe("¿Cancelar esta solicitud?");
-    expect(alert.mock.calls[0][1]).toMatch(/^Es gratis/);
+    expect(alert.mock.calls[0][1]).toBe(
+      "Cancelar una solicitud es gratis. Los profesionales ya no podrán enviarte presupuestos para ella.",
+    );
   });
 });
 

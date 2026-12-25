@@ -15,10 +15,15 @@ team from the app's Help page, and the team works the tickets in the panel.
   racing with one key write one ticket: the unique index makes the second wait for the first,
   then answer its ticket. Keys are per user. The body's fingerprint is a hash: the message is
   never stored a second time in clear.
-- The message is stored as typed, not redacted: only staff read it, and the writer may need to
-  give a phone or an email to be reached. It leaves the API in the staff ticket detail alone:
-  no list carries it, not even the writer's own, which shows the topic, the job, the status
-  and the dates. No other user ever sees a ticket.
+- The message is stored as typed, not redacted: the writer may need to give a phone or an email
+  to be reached. It leaves the API in a ticket's detail alone, the staff's and the writer's own
+  (#783): no list carries it, and no other user ever sees a ticket.
+- The writer reads the team's answers in the app (#783): their list says how many there are,
+  when the newest came and whether one is unread; the detail carries them. Their read position
+  is the time of the newest answer they marked (`user_last_read_reply_at`), moved forward only.
+  A mark names the answer the app showed last, never "now", so one that commits meanwhile
+  stays unread. Another user's ticket is a 404, as one that does not exist. The person's own
+  answers by email (#878) are not in it: nothing proves who wrote them.
 - `job_id`: only a job the writer takes part in (its customer or its pro, JobPartiesReader).
   Any other job, and an unknown one, is a 422 with one body, so the answer never tells whether
   a job exists.
@@ -71,6 +76,7 @@ from app.modules.requests.service import CustomerRequestReader
 from app.modules.support.email_copy import TICKET_RECEIVED, ticket_received_email
 from app.modules.support.errors import (
     IdempotencyKeyReusedError,
+    InvalidSupportReplyError,
     InvalidTicketInputError,
     InvalidTicketJobError,
     TicketNotFoundError,
@@ -87,12 +93,14 @@ from app.modules.support.repository import (
     Before,
     InboundStats,
     JobRequest,
+    ReplyStats,
     SupportInboundRepository,
     SupportTicketRepository,
 )
 from app.modules.support.repository import OpenTicket as OpenTicket
 from app.modules.support.repository import TicketSubject as TicketSubject
 from app.modules.support.schemas import (
+    MySupportTicketDetailOut,
     MySupportTicketOut,
     MySupportTicketPage,
     PublicSupportTicketIn,
@@ -102,6 +110,7 @@ from app.modules.support.schemas import (
     SupportInboundMessageOut,
     SupportTicketCreatedOut,
     SupportTicketIn,
+    SupportTicketReadOut,
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import PartyNames, UserAccount, UserRole
@@ -357,24 +366,54 @@ class SupportTicketService:
     async def mine(
         self, user: UserAccount, *, limit: int | None, cursor: str | None
     ) -> MySupportTicketPage:
-        """The caller's own tickets, newest first. Never the message: no list carries it."""
+        """The caller's own tickets, newest first, each with its answers counted and whether
+        one is unread. Never the message or an answer: no list carries them."""
         before = _decode_cursor(cursor) if cursor else None
         size = self._size(limit)
         rows = await self._tickets.page_of_user(user.id, limit=size + 1, before=before)
         page, more = rows[:size], len(rows) > size
+        replies = await self._replies.stats_of({ticket.id for ticket in page})
         return MySupportTicketPage(
-            items=[
-                MySupportTicketOut(
-                    id=ticket.id,
-                    topic=ticket.topic,
-                    job_id=ticket.job_id,
-                    status=ticket.status,
-                    created_at=ticket.created_at,
-                    closed_at=ticket.closed_at,
-                )
-                for ticket in page
-            ],
+            items=[_my_item(ticket, replies.get(ticket.id)) for ticket in page],
             next_cursor=_encode_cursor(page[-1]) if more and page else None,
+        )
+
+    async def my_ticket(self, user: UserAccount, ticket_id: uuid.UUID) -> MySupportTicketDetailOut:
+        """One of the caller's own tickets, with their message and the team's answers (#783).
+        404 for anybody else's, as for one that does not exist."""
+        ticket = await self._tickets.get_of_user(ticket_id, user.id)
+        if ticket is None:
+            raise TicketNotFoundError
+        # The answers, then their count: one that commits in between is counted and unread but
+        # not listed, so the app reads again. The other way round it would show it as read.
+        answers = await self._replies.for_writer(ticket.id)
+        replies = await self._replies.stats_of({ticket.id})
+        return MySupportTicketDetailOut(
+            **_my_item(ticket, replies.get(ticket.id)).model_dump(),
+            message=ticket.message,
+            replies=answers,
+        )
+
+    async def mark_read(
+        self, user: UserAccount, ticket_id: uuid.UUID, up_to: uuid.UUID
+    ) -> SupportTicketReadOut:
+        """Moves the caller's read position on their ticket to the reply `up_to` when it is
+        newer, and commits; whether an answer is unread after that (#783). 404 for a ticket that
+        is not theirs, 422 for a reply that is not on it."""
+        if await self._tickets.get_of_user(ticket_id, user.id) is None:
+            raise TicketNotFoundError
+        read_at = await self._replies.written_at(ticket_id, up_to)
+        if read_at is None:
+            raise InvalidSupportReplyError
+        await self._tickets.move_read(ticket_id, user.id, read_at)
+        await self._session.commit()
+        # Read again: another device may have moved it further, and the team may have answered.
+        ticket = await self._tickets.get_of_user(ticket_id, user.id)
+        if ticket is None:  # pragma: no cover - a ticket is never deleted
+            raise TicketNotFoundError
+        replies = await self._replies.stats_of({ticket_id})
+        return SupportTicketReadOut(
+            has_unread_reply=_has_unread_reply(ticket, replies.get(ticket_id))
         )
 
     async def staff_list(
@@ -531,6 +570,29 @@ def _writers(tickets: list[SupportTicket]) -> set[uuid.UUID]:
 
 def _request_of(ticket: SupportTicket, requests: dict[uuid.UUID, JobRequest]) -> JobRequest | None:
     return None if ticket.job_id is None else requests.get(ticket.job_id)
+
+
+def _has_unread_reply(ticket: SupportTicket, replies: ReplyStats | None) -> bool:
+    """Whether the team answered after the writer's read position (#783): any answer counts
+    until the first mark."""
+    if replies is None:
+        return False
+    read_at = ticket.user_last_read_reply_at
+    return read_at is None or replies.latest_at > read_at
+
+
+def _my_item(ticket: SupportTicket, replies: ReplyStats | None) -> MySupportTicketOut:
+    return MySupportTicketOut(
+        id=ticket.id,
+        topic=ticket.topic,
+        job_id=ticket.job_id,
+        status=ticket.status,
+        created_at=ticket.created_at,
+        closed_at=ticket.closed_at,
+        reply_count=0 if replies is None else replies.count,
+        last_reply_at=None if replies is None else replies.latest_at,
+        has_unread_reply=_has_unread_reply(ticket, replies),
+    )
 
 
 def _needs_reply(

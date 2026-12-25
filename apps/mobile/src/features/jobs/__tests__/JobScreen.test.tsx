@@ -36,7 +36,7 @@ import { JobScreen } from "../JobScreen";
 import { jobRouteQueryKey, type JobRoute } from "../map/api";
 import { formatMoment, type CustomerJob, type JobStatus, type JobTimelineEntry } from "../phase";
 
-import { afterPhoto } from "./helpers";
+import { afterPhoto, said } from "./helpers";
 
 type MockStatus = "signedIn" | "signedOut";
 /** The session the mocked `@/api` hooks read; a test signs out by changing it and notifying. */
@@ -416,6 +416,10 @@ describe("JobScreen", () => {
 
     expect(await screen.findByTestId("job-booking")).toBeTruthy();
     expect(screen.getByRole("header", { name: "Your job isn't ready yet" })).toBeTruthy();
+    expect(said(screen.getByTestId("job-booking").toJSON()).slice(-2)).toEqual([
+      "Your job isn't ready yet",
+      "Once your payment is confirmed, your pro and their progress show up here. This page updates on its own.",
+    ]);
     expect(jobCalls()).toBe(1);
 
     answerJob(ON_THE_WAY);
@@ -628,6 +632,17 @@ describe("JobScreen", () => {
     expect(screen.queryByTestId("job-cancel-check-failed")).toBeNull();
   });
 
+  it("a refunded job says we sent the payment back, and nothing beside it (#903)", async () => {
+    answerJob(
+      job({ status: "refunded", timeline: [CREATED, LEFT, CHECKED_IN, STARTED, FINISHED] }),
+    );
+    await renderWithQuery(<JobScreen />);
+    await screen.findByTestId("job-support");
+    expect(said(screen.getByTestId("job-support").toJSON())).toEqual([
+      "We sent your payment for this job back to your payment method.",
+    ]);
+  });
+
   it("shows a cancelled job's money, and asks it for no preview (#69)", async () => {
     answerJob({
       ...CANCELLED,
@@ -643,11 +658,11 @@ describe("JobScreen", () => {
     });
     await renderWithQuery(<JobScreen />);
     await loaded("This job was cancelled");
-    expect(screen.getByTestId("job-cancellation")).toBeTruthy();
-    expect(screen.getByText("Cancelling cost $27.08.")).toBeTruthy();
-    expect(
-      screen.getByText("$153.42 is going back to your payment method. It's being processed."),
-    ).toBeTruthy();
+    expect(said(screen.getByTestId("job-cancellation").toJSON())).toEqual([
+      "Cancellation",
+      "Cancelling cost $27.08.",
+      "$153.42 still has to go back to your payment method. We're working on it.",
+    ]);
     expect(previewCalls()).toBe(0);
     // The customer called it off: no new request offered.
     expect(screen.queryByTestId("job-new-request")).toBeNull();
@@ -669,12 +684,14 @@ describe("JobScreen", () => {
     await renderWithQuery(<JobScreen />);
     await loaded("Dan cancelled this job");
     expect(
-      screen.getByText("This costs you nothing. You can start a new request to find another pro."),
+      screen.getByText(
+        "You don't pay a cancellation fee. You can start a new request to find another pro.",
+      ),
     ).toBeTruthy();
-    expect(
-      screen.getByText("$180.50 is going back to your payment method. It's being processed."),
-    ).toBeTruthy();
-    expect(screen.queryByText(/Cancelling cost/)).toBeNull();
+    expect(said(screen.getByTestId("job-cancellation").toJSON())).toEqual([
+      "Cancellation",
+      "$180.50 still has to go back to your payment method. We're working on it.",
+    ]);
     await act(async () => fireEvent.press(screen.getByRole("button", { name: "New request" })));
     expect(router.dismissTo).toHaveBeenCalledWith("/");
   });

@@ -2,8 +2,10 @@
 
 `PlatformFeeService.rate_for(pro_id)` is the one answer to "what rate does this pro pay now":
 the opportunity preview and the quote both ask it, and the quote stores the answer when it is
-created, so a later change (a tier, a setting) never changes a fee the pro was shown. The
-payment uses the quote's stored rate; only a legacy quote without one reads the setting.
+created, so a later change (a tier, a setting, staff) never changes the fee of a quote. One
+between the preview and the quote refuses it when the app sent the rate it showed (#884,
+quotes/service.py). The payment uses the quote's stored rate; only a legacy quote without one
+reads the setting.
 
 - The pro's fee override (`pro_profiles.fee_override_bps`, set by staff, NULL for none) comes
   FIRST: when there is one it is the rate, whatever the switch and the tiers say, and it is

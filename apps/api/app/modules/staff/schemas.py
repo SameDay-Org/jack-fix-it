@@ -107,7 +107,8 @@ class TeamMemberOut(BaseModel):
     status: UserStatus
     created_at: datetime
     invite: InviteOut | None = Field(
-        description="The latest invite, or null for an account that never had one."
+        description="The latest invite. Null for an account with none: it never had one, or an "
+        "admin set a temporary password, which removes the invites that were never accepted."
     )
     password_state: PasswordState = Field(
         description="`temporary`: an admin typed the password and it still works; the agent "
@@ -139,7 +140,7 @@ class InviteAcceptIn(BaseModel):
 
 
 class AgentStatusChangeIn(BaseModel):
-    """The body of a deactivation or a reactivation (#722); the whole body is optional."""
+    """The body of a deactivation (#722); the whole body is optional."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -159,6 +160,13 @@ class AgentStatusChangeIn(BaseModel):
         description=f"Why, in the staff's own words, up to {REASON_MAX_LENGTH} characters: "
         "kept in the audit log only, never shown to the agent.",
     )
+
+
+class AgentReactivateIn(AgentStatusChangeIn):
+    """The body of a reactivation (#885): the password the account had does not come back, so a
+    new temporary one is required."""
+
+    temporary_password: TemporaryPassword
 
 
 class PermissionSetIn(BaseModel):

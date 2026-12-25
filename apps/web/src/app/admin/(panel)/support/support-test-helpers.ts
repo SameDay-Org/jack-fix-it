@@ -2,7 +2,7 @@
 import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 import { bound, type FakeCookieJar, MARKER, user } from "@/lib/test-helpers";
 
-import type { Reply, Ticket, TicketItem } from "./tickets";
+import type { InboundMessage, Reply, Ticket, TicketItem } from "./tickets";
 
 export const ACCESS_TOKEN = "at-support-probe";
 export const TICKET_ID = "0f3a5c1e-1111-4222-8333-944455556666";
@@ -53,6 +53,22 @@ export function reply(extra: Partial<Reply> = {}): Reply {
     staff_role: "agent",
     created_at: "2026-11-07T15:00:00Z",
     email_status: "sent",
+    ...extra,
+  };
+}
+
+export const INBOUND_ID = "4d5e6f7a-1111-4222-8333-944455556666";
+
+/** An answer that came by email (#878), as the ticket carries it. */
+export function inbound(extra: Partial<InboundMessage> = {}): InboundMessage {
+  return {
+    id: INBOUND_ID,
+    body: "It works now.\nThank you!",
+    truncated: false,
+    sender_email: "ana@example.com",
+    received_at: "2026-11-07T16:10:00Z",
+    created_at: "2026-11-07T16:10:02.345678Z",
+    attachment_count: 0,
     ...extra,
   };
 }

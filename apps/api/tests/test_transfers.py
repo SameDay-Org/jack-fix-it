@@ -62,6 +62,7 @@ from app.modules.payments.transfers import (
 from app.modules.pros.models import ProProfile, ProVerificationStatus
 from app.modules.quotes.models import Quote, QuoteStatus
 from app.modules.requests.models import RequestOrigin, RequestStatus, ServiceRequest
+from app.modules.staff.types import Permission
 from app.modules.users.models import User
 from app.modules.users.types import UserRole
 from app.modules.webhooks.events import AfterCommit, StripeEvent
@@ -79,6 +80,7 @@ from tests.job_world import (
     job_row,
     make_job,
 )
+from tests.staff_helpers import grant
 from tests.test_quotes_api import set_setting
 from tests.test_requests_api import RecordingQueue
 
@@ -1472,6 +1474,7 @@ async def test_staff_read_the_transfer_and_each_read_is_audited(
 ) -> None:
     job = await confirmed_job(db_session, world)
 
+    await grant(db_session, world.agent.id, permissions=[Permission.FINANCIAL_ACTIONS])
     empty = await db_client.get(staff_path(job.id), headers=world.agent.headers)
     assert empty.status_code == 200
     assert empty.json() == {"transfer": None}
@@ -1517,6 +1520,7 @@ async def test_only_staff_read_a_transfer(
         response = await db_client.get(staff_path(job.id), headers=party.headers)
         assert response.status_code == 403
     assert (await db_client.get(staff_path(job.id))).status_code == 401
+    await grant(db_session, world.agent.id, permissions=[Permission.FINANCIAL_ACTIONS])
     unknown = await db_client.get(staff_path(uuid.uuid4()), headers=world.agent.headers)
     assert unknown.status_code == 404
     audits = await db_session.scalars(

@@ -131,6 +131,13 @@ CALLERS = (
         "support_chat_message:{chat_message_id}",
         "/support/chats/{chat_id}",
     ),
+    # The team's answer to a support ticket (#783): one push per answer, no code.
+    Caller(
+        "push_support_reply",
+        "writer_id",
+        "support_reply:{reply_id}",
+        "/support/tickets/{ticket_id}",
+    ),
 )
 
 

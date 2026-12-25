@@ -44,10 +44,10 @@ const cancelledCopy = (cancellation: Pick<ProCancellation, "cancelled_by">) =>
 /**
  * The pro's "Cancel job" (`/jobs/[id]/cancel`, #69 part 2): one full screen over their job, for a
  * scheduled or on-the-way job (arrived included). Why (one of four reasons, required), an optional
- * note for the team, and what happens, as the API's rule has it: the customer is never charged
- * (their whole payment goes back) and the pro is not paid for the job. "Cancel the job" sends;
- * "Keep the job" goes back. A job that cannot be cancelled now says so and points to Talk to
- * Jack; a cancelled job, here or before, says who cancelled it.
+ * note for the team, and what happens, as the API's rule has it: the customer pays no
+ * cancellation fee and the pro is not paid for the job. "Cancel the job" sends; "Keep the job"
+ * goes back. A job that cannot be cancelled now says so and points to Talk to Jack; a cancelled
+ * job, here or before, says who cancelled it.
  */
 export function ProCancelScreen() {
   const { t } = useTranslation();

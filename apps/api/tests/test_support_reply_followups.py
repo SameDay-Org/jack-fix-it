@@ -29,6 +29,7 @@ from app.modules.users.types import UserRole
 from tests.audit_helpers import make_staff
 from tests.conftest import TEST_WEB_SERVICE_SETTINGS, Committed, make_settings
 from tests.job_world import JobWorld, Party, headers_for
+from tests.staff_helpers import revoke_all
 from tests.test_support_replies_api import (
     REPLY,
     FakeSender,
@@ -590,6 +591,7 @@ async def _temporary_staff(committed: Committed) -> AsyncIterator[Party]:
                 delete(SupportTicketReply).where(SupportTicketReply.staff_user_id == staff_id)
             )
             await session.execute(delete(RefreshToken).where(RefreshToken.user_id == staff_id))
+            await revoke_all(session, staff_id)
             await session.execute(delete(User).where(User.id == staff_id))
             await session.commit()
 

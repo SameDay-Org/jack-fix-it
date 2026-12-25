@@ -148,13 +148,10 @@ describe("DeleteAccountScreen", () => {
       "You have a job in progress, waiting for confirmation or for its payout. Finish it, then try again.",
     ],
     ["open_dispute", "A dispute is still open. Once it is settled, you can delete your account."],
-    ["refund_pending", "A payment back to your card hasn't arrived yet. Try again once it has."],
-    ["payment_in_progress", "A payment is still being made. Try again in a few minutes."],
-    ["payout_pending", "A payout is still on its way. Try again once it has arrived."],
-    [
-      "active_quote",
-      "You have a quote that is still open or being paid. Try again once it has closed.",
-    ],
+    ["refund_pending", "A payment back to you hasn't closed yet. Try again later."],
+    ["payment_in_progress", "One of your payments hasn't closed yet. Try again later."],
+    ["payout_pending", "A payout or a tip for you hasn't closed yet. Try again later."],
+    ["active_quote", "You have a quote that hasn't closed yet. Try again once it has."],
   ])(
     "explains the 409 %s in words, never the code, and deletes nothing",
     async (code, sentence) => {
@@ -375,10 +372,10 @@ describe("DeleteAccountScreen in Spanish", () => {
       "Tienes un trabajo en curso, esperando confirmación o su pago. Termínalo e inténtalo de nuevo.",
     ],
     ["open_dispute", "Hay una disputa abierta. Cuando se resuelva, podrás eliminar tu cuenta."],
-    ["refund_pending", "Un abono a tu tarjeta aún no ha llegado. Inténtalo cuando llegue."],
-    ["payment_in_progress", "Un pago aún se está haciendo. Inténtalo en unos minutos."],
-    ["payout_pending", "Un pago a ti aún va en camino. Inténtalo cuando llegue."],
-    ["active_quote", "Tienes un presupuesto abierto o en cobro. Inténtalo cuando se cierre."],
+    ["refund_pending", "Un abono a tu favor aún no se ha cerrado. Inténtalo más tarde."],
+    ["payment_in_progress", "Uno de tus pagos aún no se ha cerrado. Inténtalo más tarde."],
+    ["payout_pending", "Un cobro o una propina para ti aún no se ha cerrado. Inténtalo más tarde."],
+    ["active_quote", "Tienes un presupuesto que aún no se ha cerrado. Inténtalo cuando se cierre."],
   ])(
     "explains the 409 %s in Spanish, never the code, and deletes nothing",
     async (code, sentence) => {

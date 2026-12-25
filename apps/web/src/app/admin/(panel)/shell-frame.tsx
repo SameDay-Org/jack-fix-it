@@ -44,7 +44,7 @@ export function useShell(): Shell {
 }
 
 /** A preference of this browser for the panel: no secret, read by the layout on the server. */
-function remember(cookie: string, value: string): void {
+export function remember(cookie: string, value: string): void {
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${cookie}=${value}; Path=/admin; Max-Age=${PREFERENCE_MAX_AGE}; SameSite=Lax${secure}`;
 }

@@ -1319,6 +1319,40 @@ async def test_a_code_sent_before_an_admins_temporary_password_does_not_replace_
     assert signed_in.json()["user"]["password_change_required"] is True
 
 
+async def test_neither_a_code_from_before_a_deactivation_nor_a_new_one_opens_a_reactivated_account(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    """Whoever reads the mailbox asked for a code before the agent was turned off. Turned on
+    again (#885), the agent has a temporary password: the code is refused, another is not sent, and
+    only the password the admin typed signs in."""
+    admin_id = await make_staff(db_session, email="admin.reset.885@example.com")
+    agent = User(
+        email=TEMPORARY_EMAIL, password_hash=security.hash_password("old"), role=UserRole.AGENT
+    )
+    db_session.add(agent)
+    await db_session.commit()
+    agent_id = agent.id
+    headers = headers_for(admin_id, UserRole.ADMIN)
+    await forgot(db_client, TEMPORARY_EMAIL)
+    [email] = sender.sent
+    off = await db_client.post(f"/v1/admin/agents/{agent_id}/deactivate", headers=headers)
+    assert off.status_code == 200, off.text
+    on = await db_client.post(
+        f"/v1/admin/agents/{agent_id}/reactivate",
+        json={"temporary_password": TEMPORARY_PASSWORD},
+        headers=headers,
+    )
+    assert on.status_code == 200, on.text
+
+    response = await reset(db_client, email.code, email=TEMPORARY_EMAIL)
+    await forgot(db_client, TEMPORARY_EMAIL)
+
+    assert (response.status_code, response.json()) == (400, INVALID_CODE)
+    assert sender.sent == [email]
+    assert (await login(db_client, TEMPORARY_EMAIL, NEW_PASSWORD)).status_code == 401
+    assert (await login(db_client, TEMPORARY_EMAIL, TEMPORARY_PASSWORD)).status_code == 200
+
+
 async def test_once_the_agent_chose_a_password_the_reset_serves_them(
     db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
 ) -> None:

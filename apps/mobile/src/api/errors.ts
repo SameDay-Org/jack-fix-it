@@ -7,6 +7,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string | undefined,
     private readonly headers?: ErrorHeaders,
+    private readonly numbers?: Readonly<Record<string, number>>,
   ) {
     super(`API request failed with status ${status}${code ? ` (${code})` : ""}`);
     this.name = "ApiError";
@@ -18,6 +19,14 @@ export class ApiError extends Error {
    */
   header(name: string): string | null {
     return this.headers?.get(name) ?? null;
+  }
+
+  /**
+   * One whole number of the error's body, null when it has none: what the contract puts beside
+   * the code there, such as the pro's fee now when a quote was refused for the old one (#884).
+   */
+  integer(name: string): number | null {
+    return this.numbers?.[name] ?? null;
   }
 }
 

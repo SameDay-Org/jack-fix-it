@@ -237,8 +237,9 @@ class SupportChatInboxSummary(_Out):
     unread_chats: int = Field(
         description="The caller's own open conversations (assigned to them) with a message of "
         "the pro after the caller's read position: the panel's badge and tab title. For an "
-        "admin, also the open conversations whose assignee is no longer an active agent or "
-        "admin, which only an admin can hand over."
+        "admin, also the open conversations whose assignee cannot attend them (no longer an "
+        "active agent or admin, or an agent without support_chat), which only an admin can "
+        "hand over."
     )
 
 

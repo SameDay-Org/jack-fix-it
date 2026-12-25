@@ -34,11 +34,13 @@ import { NavBadge } from "./nav-badge";
 import { LiveNavBadge } from "./nav-counts";
 import { NavLink } from "./nav-link";
 import { KEYS_COOKIE, KEYS_OFF } from "./keys";
+import { ReaderZone } from "./local-time";
 import { NavProgress } from "./nav-progress";
 import { RAIL_COOKIE, RAIL_ON } from "./rail";
 import { ShellBody, ShellFrame } from "./shell-frame";
 import { HelpButton, Shortcuts, ShortcutSwitch } from "./shortcuts";
 import { DrawerButton, DrawerClose, RailToggle, Sidebar } from "./sidebar";
+import { toZone, ZONE_COOKIE } from "./time-zone";
 import { LanguageSwitch, UserMenu } from "./user-menu";
 
 const ICONS: Record<SectionId, LucideIcon> = {
@@ -78,6 +80,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
   const rail = jar.get(RAIL_COOKIE)?.value === RAIL_ON;
   // The single-key shortcuts are on unless the reader turned them off (WCAG 2.1.4).
   const keys = jar.get(KEYS_COOKIE)?.value !== KEYS_OFF;
+  const zone = toZone(jar.get(ZONE_COOKIE)?.value);
   const due = await dueToday();
   // A section's live count. Follow-ups has its own on every page: the reader's, due now. The
   // others' come from the home board while it is open (`LiveNavBadge`), and from nothing else.
@@ -219,7 +222,9 @@ export default async function PanelLayout({ children }: { children: ReactNode })
           {/* Every page in one centred width (`PAGE_WIDTH`), bigger on a wide screen. */}
           <div data-panel-page className={PAGE_WIDTH}>
             {/* A page that fails keeps the frame and speaks the staff member's language (#462). */}
-            <ErrorCopyProvider copy={panelErrorCopy(t)}>{children}</ErrorCopyProvider>
+            <ErrorCopyProvider copy={panelErrorCopy(t)}>
+              <ReaderZone zone={zone}>{children}</ReaderZone>
+            </ErrorCopyProvider>
           </div>
         </main>
       </ShellBody>

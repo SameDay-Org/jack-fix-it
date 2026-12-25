@@ -1,5 +1,6 @@
 """Staff set, change or clear one pro's fee override (#716, fee override part 2): the only
-writer of `pro_profiles.fee_override_bps`. What each role may set is pros/fee_override.py.
+writer of `pro_profiles.fee_override_bps`. What each role may set is pros/fee_override.py; the
+route takes an admin, or an agent with edit_pro_fee (#724).
 
 One transaction, in this order:
 1. the profile's row, FOR UPDATE (404 without one): two changes of one pro take turns, and
@@ -8,16 +9,21 @@ One transaction, in this order:
    (AuditService.current_staff): one suspended or demoted since they were authenticated gets
    403 and nothing is written, and the role decided with is that read's, never the token's
    (an admin demoted to agent since is an agent);
-3. the role rule (403 `fee_override_not_allowed`), on the new value and on the stored one;
-4. a deleted pro (#97) is never changed again: 409 `pro_deleted`, the same value included.
+3. nobody changes their own fee (#724): a pro who became staff keeps their pro profile, and
+   on that one they get 403 `own_pro_profile_not_allowed`, whatever the value and whatever
+   their role, an admin's too (as in pros/review.py);
+4. the role rule (403 `fee_override_not_allowed`), on the new value and on the stored one;
+5. a deleted pro (#97) is never changed again: 409 `pro_deleted`, the same value included.
    Their override stays as it was (pros/erasure.py);
-5. the same value again changes and writes nothing: 200, no audit row;
-6. otherwise the column and one audit_log row (the actor, the old and the new rate, the reason
+6. the same value again changes and writes nothing: 200, no audit row;
+7. otherwise the column and one audit_log row (the actor, the old and the new rate, the reason
    with its contact details masked), flushed together: a failed audit write changes nothing.
 
 The change applies to quotes created after its commit: a quote stores its rate when it is
-created (PlatformFeeService.rate_for) and the payment uses the quote's. Nobody is notified;
-no answer to the pro says that staff changed their fee, or who did.
+created (PlatformFeeService.rate_for) and the payment uses the quote's. One being sent at that
+moment keeps the rate it read. Nobody is notified. A quote sent with a rate the app read before
+the change is refused with the new one (409 fee_rate_changed, #884); an opportunity read after it
+just shows the new rate. No answer to the pro says that staff changed their fee, or who did.
 
 Logs carry ids only: never a rate next to a pro, and never the reason.
 """
@@ -37,6 +43,7 @@ from app.modules.audit.types import (
 )
 from app.modules.pros.errors import (
     FeeOverrideNotAllowedError,
+    OwnProProfileError,
     ProDeletedError,
     ProNotFoundError,
 )
@@ -71,6 +78,13 @@ class ProFeeOverrideService:
         if actor is None:
             await self._session.rollback()
             raise ForbiddenError
+        if profile.user_id == actor.id:
+            await self._session.rollback()
+            logger.info(
+                "pro_fee_override_refused",
+                extra={"pro_id": str(pro_id), "staff_id": str(actor.id), "why": "own_profile"},
+            )
+            raise OwnProProfileError
         current, new = profile.fee_override_bps, data.fee_override_bps
         if not may_change(actor.role, current, new):
             await self._session.rollback()

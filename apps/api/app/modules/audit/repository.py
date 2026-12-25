@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, Select, and_, any_, func, literal, or_, select, tuple_
@@ -7,7 +7,14 @@ from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
-from app.modules.audit.types import AuditAction, AuditEntry, AuditMatch, AuditRows, AuditState
+from app.modules.audit.types import (
+    AuditAction,
+    AuditEntityType,
+    AuditEntry,
+    AuditMatch,
+    AuditRows,
+    AuditState,
+)
 
 # Where a page starts: strictly before this (created_at, id).
 Before = tuple[datetime, uuid.UUID]
@@ -133,6 +140,23 @@ class AuditRepository:
             select(AuditLog.action, func.count()).where(*_taken_by(rows)).group_by(AuditLog.action)
         )
         return {action: count for action, count in await self._session.execute(statement)}
+
+    async def entities_with(
+        self,
+        action: AuditAction,
+        entity_type: AuditEntityType,
+        entity_ids: Collection[uuid.UUID],
+    ) -> set[uuid.UUID]:
+        """The ids among `entity_ids` with at least one row of `action`: ids, never a row
+        (ix_audit_log_entity)."""
+        if not entity_ids:
+            return set()
+        statement = select(AuditLog.entity_id).where(
+            AuditLog.entity_type == entity_type.value,
+            AuditLog.entity_id.in_(entity_ids),
+            AuditLog.action == action.value,
+        )
+        return set((await self._session.scalars(statement.distinct())).all())
 
     @staticmethod
     def count_for_entity_since(

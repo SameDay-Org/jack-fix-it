@@ -181,12 +181,13 @@ async def test_the_push_names_the_job_never_the_text(
 
 
 def test_the_push_has_its_own_preference_group() -> None:
-    """The messages group mutes the chats, a job's and the live support chat's (#737), and
-    nothing else (tests/test_push_tasks.py sends)."""
+    """The messages group mutes the chats, a job's and the live support chat's (#737), and the
+    team's answers to a ticket (#783), and nothing else (tests/test_push_tasks.py sends)."""
     assert KIND_GROUP["chat_message"] is PreferenceGroup.MESSAGES
     assert [kind for kind, group in KIND_GROUP.items() if group is PreferenceGroup.MESSAGES] == [
         "chat_message",
         "support_chat_message",
+        "support_reply",
     ]
     assert catalog.CATALOG["en"]["push.chat_message.title"] == "New message"
     assert catalog.CATALOG["es"]["push.chat_message.title"] == "Nuevo mensaje"

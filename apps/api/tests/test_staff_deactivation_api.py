@@ -1,8 +1,10 @@
 """Staff deactivation (#722): an admin deactivates and reactivates a BDC agent
 (POST /v1/admin/agents/{id}/deactivate and /reactivate), and a pending invitee is left out of the
-assignee list (GET /v1/admin/staff)."""
+assignee list (GET /v1/admin/staff). The new password a reactivation takes (#885) is in
+tests/test_staff_reactivation_api.py."""
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -11,7 +13,7 @@ from typing import Any, Final
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -49,6 +51,8 @@ from tests.test_staff_invites_api import (
 
 REASON: Final = "Left the team, wrong address on the invite."
 PANEL_ROUTE: Final = "/v1/admin/staff"  # any route an agent may call
+# A fixture value only: what the admin types when an agent is reactivated.
+BACK_WITH: Final = "temporary phrase back 885"
 
 
 @pytest.fixture
@@ -73,7 +77,15 @@ async def deactivate(
 async def reactivate(
     client: httpx.AsyncClient, headers: dict[str, str], agent_id: object, **body: Any
 ) -> httpx.Response:
-    return await client.post(f"{PATH}/{agent_id}/reactivate", headers=headers, json=body or None)
+    """With BACK_WITH as the new password, unless `temporary_password` is another value; `...`
+    leaves a member out."""
+    values = {"temporary_password": BACK_WITH, **body}
+    return await client.post(
+        f"{PATH}/{agent_id}/reactivate",
+        # Serialized here: httpx refuses lone surrogates, a raw client does not.
+        content=json.dumps({key: value for key, value in values.items() if value is not ...}),
+        headers={**headers, "Content-Type": "application/json"},
+    )
 
 
 async def signed_in_agent(
@@ -96,6 +108,16 @@ async def admin_id(session: AsyncSession) -> uuid.UUID:
 
 def bearer(login_body: dict[str, Any]) -> dict[str, str]:
     return {"Authorization": f"Bearer {login_body['access_token']}"}
+
+
+async def deactivated_then_active_as_before_885(
+    client: httpx.AsyncClient, session: AsyncSession, headers: dict[str, str], agent_id: object
+) -> None:
+    """Deactivated, then active again as a reactivation left an account before #885: with the
+    status changed and nothing else."""
+    assert (await deactivate(client, headers, agent_id)).status_code == 200
+    await session.execute(update(User).where(User.id == agent_id).values(status=UserStatus.ACTIVE))
+    await session.commit()
 
 
 async def status_of(session: AsyncSession, user_id: uuid.UUID) -> UserStatus:
@@ -129,15 +151,7 @@ async def test_deactivating_an_agent_ends_everything_they_had(
     assert (member["first_name"], member["last_name"]) == (FIRST, LAST)
     assert member["invite"]["state"] == "accepted"
     assert await status_of(db_session, agent_id) is UserStatus.SUSPENDED
-    # The access token fails at the next request, the refresh token at once, the login says why.
-    stale = await db_client.get(PANEL_ROUTE, headers=bearer(session_body))
-    assert (stale.status_code, stale.json()["error"]["code"]) == (401, "invalid_token")
-    refreshed = await db_client.post(
-        "/v1/auth/refresh", json={"refresh_token": session_body["refresh_token"]}
-    )
-    assert refreshed.status_code == 401
-    blocked = await login(db_client, EMAIL, PASSWORD)
-    assert (blocked.status_code, blocked.json()["error"]["code"]) == (403, "account_suspended")
+    # Read before the refresh below: one that finds a suspended account ends its session too.
     tokens = (
         await db_session.scalars(
             select(RefreshToken)
@@ -147,6 +161,15 @@ async def test_deactivating_an_agent_ends_everything_they_had(
     ).all()
     assert tokens
     assert all(token.revoked_at is not None for token in tokens)
+    # The access token fails at the next request, the refresh token at once, the login says why.
+    stale = await db_client.get(PANEL_ROUTE, headers=bearer(session_body))
+    assert (stale.status_code, stale.json()["error"]["code"]) == (401, "invalid_token")
+    refreshed = await db_client.post(
+        "/v1/auth/refresh", json={"refresh_token": session_body["refresh_token"]}
+    )
+    assert refreshed.status_code == 401
+    blocked = await login(db_client, EMAIL, PASSWORD)
+    assert (blocked.status_code, blocked.json()["error"]["code"]) == (403, "account_suspended")
     [row] = [r for r in await audit_rows(db_session) if r.action == "staff.deactivate"]
     assert (row.actor_user_id, row.entity_type, row.entity_id) == (
         await admin_id(db_session),
@@ -215,7 +238,7 @@ async def test_reactivating_restores_the_account_and_no_session(
     headers, agent_id, session_body = await signed_in_agent(db_client, db_session, sender)
     assert (await deactivate(db_client, headers, agent_id)).status_code == 200
 
-    response = await reactivate(db_client, headers, agent_id, reason=REASON)
+    response = await reactivate(db_client, headers, agent_id)
 
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "active"
@@ -228,13 +251,7 @@ async def test_reactivating_restores_the_account_and_no_session(
             "/v1/auth/refresh", json={"refresh_token": session_body["refresh_token"]}
         )
     ).status_code == 401
-    again = await login(db_client, EMAIL, PASSWORD)
-    assert again.status_code == 200
-    assert (await db_client.get(PANEL_ROUTE, headers=bearer(again.json()))).status_code == 200
-    [row] = [r for r in await audit_rows(db_session) if r.action == "staff.reactivate"]
-    assert (row.entity_type, row.entity_id, row.reason) == ("user", agent_id, REASON)
-    assert row.before == {"status": "suspended"}
-    assert row.after == {"status": "active"}
+    assert (await login(db_client, EMAIL, BACK_WITH)).status_code == 200
 
 
 async def test_reactivating_an_active_agent_is_409_and_writes_nothing(
@@ -249,14 +266,37 @@ async def test_reactivating_an_active_agent_is_409_and_writes_nothing(
     assert len(await audit_rows(db_session)) == written
 
 
-async def test_a_reactivated_agent_who_never_accepted_gets_a_new_link(
+async def test_a_reactivated_agent_who_never_accepted_signs_in_with_the_new_password(
     db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
 ) -> None:
-    headers, created, old_token = await invite_and_token(db_client, db_session, sender)
+    headers, created, token = await invite_and_token(db_client, db_session, sender)
     agent_id = uuid.UUID(created["id"])
     assert (await deactivate(db_client, headers, agent_id)).status_code == 200
+
     reactivated = await reactivate(db_client, headers, agent_id)
-    assert reactivated.status_code == 200
+
+    # An account with a password now, as when an admin sets one (#856): the invite is gone, so
+    # its link is dead and it is not sent again, and the agent is a member of the team.
+    assert reactivated.status_code == 200, reactivated.text
+    assert reactivated.json()["invite"] is None
+    assert await invites(db_session) == []
+    assert (await accept(db_client, token)).status_code == 400
+    resent = await db_client.post(f"{PATH}/{agent_id}/invite", headers=headers)
+    assert (resent.status_code, resent.json()["error"]["code"]) == (409, "invite_not_pending")
+    assert (await login(db_client, EMAIL, BACK_WITH)).status_code == 200
+    listed = (await db_client.get(PANEL_ROUTE, headers=headers)).json()["staff"]
+    assert str(agent_id) in {member["id"] for member in listed}
+    [row] = [r for r in await audit_rows(db_session) if r.action == "staff.reactivate"]
+    assert (row.before["open_invite_id"], row.after["removed_invites"]) == (None, 1)
+
+
+async def test_an_agent_reactivated_before_885_who_never_accepted_gets_a_new_link(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, sender: FakeSender
+) -> None:
+    """Such a reactivation only made the account active: its dead invite is still there."""
+    headers, created, old_token = await invite_and_token(db_client, db_session, sender)
+    agent_id = uuid.UUID(created["id"])
+    await deactivated_then_active_as_before_885(db_client, db_session, headers, agent_id)
     # The old link is dead, and nobody can sign in yet.
     assert (await accept(db_client, old_token)).status_code == 400
     assert (await login(db_client, EMAIL, PASSWORD)).status_code == 401
@@ -291,8 +331,9 @@ async def test_the_target_must_be_an_agent(
         role = UserRole.ADMIN if target == "other_admin" else UserRole(target)
         target_id = await make_staff(db_session, email=f"{target}.722@example.com", role=role)
     written = len(await audit_rows(db_session))
+    change = deactivate if action == "deactivate" else reactivate
 
-    response = await db_client.post(f"{PATH}/{target_id}/{action}", headers=headers)
+    response = await change(db_client, headers, target_id)
 
     assert (response.status_code, response.json()["error"]["code"]) == (404, "not_found")
     assert len(await audit_rows(db_session)) == written
@@ -316,7 +357,9 @@ async def test_only_admins_change_an_agents_status(
         caller_id = await make_staff(db_session, email=f"{caller}.722@example.com", role=role)
         headers = headers_for(caller_id, role)
 
-    response = await db_client.post(f"{PATH}/{agent_id}/{action}", headers=headers)
+    change = deactivate if action == "deactivate" else reactivate
+
+    response = await change(db_client, headers, agent_id)
 
     expected = (401, "invalid_token") if caller == "nobody" else (403, "forbidden")
     assert (response.status_code, response.json()["error"]["code"]) == expected
@@ -421,7 +464,7 @@ async def test_logs_carry_ids_only(
     text_logged = JsonFormatter()
     lines = "\n".join(text_logged.format(record) for record in caplog.records).lower()
 
-    for secret in (EMAIL, FIRST, LAST, PASSWORD, REASON, ADMIN_EMAIL):
+    for secret in (EMAIL, FIRST, LAST, PASSWORD, BACK_WITH, REASON, ADMIN_EMAIL):
         assert secret.lower() not in lines, secret
     assert {"staff_deactivated", "staff_reactivated"} <= {r.message for r in caplog.records}
 
@@ -445,8 +488,9 @@ async def test_the_assignee_list_leaves_out_pending_invitees(
         {"u": expired.json()["id"]},
     )
     revoked = await invite_agent(db_client, headers, email="revoked.722@example.com")
-    assert (await deactivate(db_client, headers, revoked.json()["id"])).status_code == 200
-    assert (await reactivate(db_client, headers, revoked.json()["id"])).status_code == 200
+    await deactivated_then_active_as_before_885(
+        db_client, db_session, headers, revoked.json()["id"]
+    )
     cli_agent = await make_staff(db_session, email="cli.722@example.com", role=UserRole.AGENT)
     await db_session.commit()
 

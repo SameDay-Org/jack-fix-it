@@ -16,8 +16,11 @@ rules apply.
 - Access (`app/modules/auth/permissions.py`): every new `/v1` route picks exactly one of public
   (added to `PUBLIC_ROUTES` with a reason), `CurrentUser`, `AppUser` (customer, pro),
   `PanelUser` (agent, admin), `CustomerUser`, `ProUser`, `AdminUser` or `require_roles(...)`. A
-  wrong role is 403. Resources addressed by id call `ensure_owner` (404 for anyone else) or a
-  feature rule, and carry a test proving user A cannot read or change user B's.
+  wrong role is 403. A `/v1/admin` route an agent may call asks for a permission instead, or
+  is listed as open to any staff member with its reason (#724, `staff/permissions.py`,
+  "Permissions on the routes" below). Resources addressed by id call `ensure_owner` (404 for
+  anyone else) or a feature rule, and carry a test proving user A cannot read or change user
+  B's.
   `tests/test_route_permissions.py` fails CI on a route with no decision. Never
   `AuthenticatedUser` on a new route: it lets in an account that must change its password
   (#856, below), and `tests/test_password_change_gate.py` fails on it.
@@ -92,7 +95,8 @@ rules apply.
 
 ## Operations queue (#81)
 
-`/v1/admin/requests` (`app/modules/ops`, staff only, `NoStoreRoute`) is the BDC's queue.
+`/v1/admin/requests` (`app/modules/ops`, `RequestsStaff`: `manage_requests`, #724;
+`NoStoreRoute`) is the BDC's queue.
 
 - **Buckets.** A request is in one bucket, computed in SQL by
   `requests/queue_repository.py::bucket_of`, in this precedence: `problems`, `urgent`, `new`,
@@ -145,13 +149,17 @@ rules apply.
 
 ## Home board (#777)
 
-`GET /v1/admin/home` (`app/modules/adminhome`, staff only, `NoStoreRoute`) is the panel's
-home: each card is one statement in the module that owns its table (`app/board.py`), read
-through that module's service, and a request stays within 12 statements (a test counts
+`GET /v1/admin/home` (`app/modules/adminhome`, any active staff member, `NoStoreRoute`) is the
+panel's home: each card is one statement in the module that owns its table (`app/board.py`),
+read through that module's service, and a request stays within 12 statements (a test counts
 them). A new card is a `Board` read in its module plus a source in `AdminHomeService`, never
-a join from `adminhome`. Rows carry safe facts (`label`), never a sentence, a contact or
-text someone typed; a source that fails answers `available: false` alone; the urgent
-targets are the `HOME_*` settings (1 to 30 days each: outside that the API does not start).
+a join from `adminhome`, and its line in `CARD_PERMISSIONS` (#724): the permissions of the
+route its rows open, or none. A card an agent cannot open is neither listed nor read;
+`me.claimed_open` and `me.followups_due` are null without `manage_requests`, and
+`me.resolved_today`, what they closed themselves, stays. Rows carry safe facts (`label`), never
+a sentence, a contact or text someone typed; a source that fails answers `available: false`
+alone; the urgent targets are the `HOME_*` settings (1 to 30 days each: outside that the API
+does not start).
 
 ## Live support chat (#732)
 
@@ -180,7 +188,7 @@ actions (#736), and the BDC's email and the pro's push (#737).
 - **PII.** A subject and a body are stored as typed and never redacted: only the pro and the
   team read them. They are never logged; logs and the audit log carry ids and counts.
 - **Whose chat.** `support_chats.pro_user_id` alone says whose a chat is: every statement of the
-  pro's routes names the caller there, and the team reaches a chat by role. A
+  pro's routes names the caller there, and the team reaches a chat by `support_chat` (#724). A
   `support_chat_reads` or `support_chat_messages` row never proves access (the tables accept
   any user as a reader or a sender).
 - **The pro's routes (#733).** `GET /v1/support/chats` and `POST /v1/support/chats`, `ProUser`
@@ -231,10 +239,10 @@ actions (#736), and the BDC's email and the pro's push (#737).
   closed. It is idempotent, and the worker's second pass erases a chat or a message that landed
   after the commit.
 - **The team's inbox (#735)** (`support_chat/inbox.py`, `staff_router` under
-  `/v1/admin/support/chats`, `PanelUser`: pros and customers get 403, before any chat is looked
-  up; `NoStoreRoute`). Every staff member reads every chat, in every status: by role, until
-  #724's permissions land. `GET ?group=requested|open|closed` lists one group in its index's
-  order (`repository.INBOX_ORDER`): requested oldest first by `(created_at, id)`, open by
+  `/v1/admin/support/chats`, `SupportStaff`: pros, customers and the agents without
+  `support_chat` get 403, before any chat is looked up, #724; `NoStoreRoute`). The others
+  read every chat, in every status. `GET ?group=requested|open|closed` lists one group in its
+  index's order (`repository.INBOX_ORDER`): requested oldest first by `(created_at, id)`, open by
   `(last_message_at, id)` and closed by `(closed_at, id)`, newest first. Its cursor names the
   group (`cursors.py`), so another group's cursor is a 422. An item names the pro, the
   assignee and the closer by first name alone (`UserService.first_names`, one statement for the
@@ -245,11 +253,12 @@ actions (#736), and the BDC's email and the pro's push (#737).
   in the caller's counts, and a staff message is never news. `GET .../summary` answers
   `requested` (every chat waiting) and `unread_chats` (the caller's own open chats, assigned to
   them, with news) in one statement: the panel's badge and tab title. An admin's
-  `unread_chats` also counts the open chats whose assignee does not attend them (#736): no
-  longer an active agent or admin, or an invitee who never accepted the invite
-  (`InviteAcceptanceService.never_accepted`). A deactivated agent (#722) keeps their chats, and
-  only an admin hands them over, so the pro's next message reaches every admin's badge, not
-  nobody's.
+  `unread_chats` also counts the open chats whose assignee cannot attend them (#736): no
+  longer an active agent or admin, an agent without `support_chat` (#724,
+  `AgentPermissions.holder_ids`), or an invitee who never accepted the invite
+  (`InviteAcceptanceService.never_accepted`). A deactivated agent (#722), and one whose
+  permission is turned off, keep their chats, and only an admin hands them over, so the pro's
+  next message reaches every admin's badge, not nobody's.
 - **The team's thread and read position (#735).** `GET .../{id}/messages` pages and polls as
   the pro's thread (`cursor`, `after`, `newest_cursor`, `more_after`); each message is `pro` or
   `staff`, a staff one with its writer's first name. `POST .../{id}/read {up_to}` moves the
@@ -257,7 +266,7 @@ actions (#736), and the BDC's email and the pro's push (#737).
   writes a chat or a message, so nothing takes a chat's row lock; reads are not audited, and
   logs carry ids only.
 - **The team's actions (#736)** (`support_chat/actions.py`, on `staff_router`, `NoStoreRoute`).
-  `POST .../{id}/accept {body}`: any agent or admin; the first message is required (422
+  `POST .../{id}/accept {body}`: anyone of the inbox's team; the first message is required (422
   without); a requested chat becomes open, assigned to the caller, with `accepted_at`, the
   message and `last_message_at` at one clock read; an open one is 409
   `support_chat_already_accepted` (the first accept wins), a closed one 409
@@ -281,8 +290,9 @@ actions (#736), and the BDC's email and the pro's push (#737).
   chat lock taken before a users row. Each action writes its audit row
   (`support_chat.accept|message_sent|close|reassign`, entity `support_chat`: ids and statuses,
   never a subject or a body) in its own transaction, so an audit failure leaves nothing of it.
-  Logs carry ids and a body's length. #724's `support_chat` permission, once it lands, goes in
-  front of these routes and the inbox's.
+  Logs carry ids and a body's length. All of it asks for `support_chat` (#724), but the
+  hand-over, which is for admins; who may be an assignee does not look at permissions (a chat
+  given to an agent without this one is on the admins' badge).
 - **What it announces (#737)** (`support_chat/notify.py`), each after the commit and never failing
   the request. A create emails the BDC once: `BDC_ALERT_EMAIL` in `BDC_ALERT_LOCALE`, fixed words
   (`support_chat/email_copy.py`, never the subject), Resend key `support-chat-requested:<chat id>`;
@@ -434,7 +444,7 @@ them idempotent: they can run twice.
   email is the one email with a link (`email_layout.Link`); Resend click tracking must stay off.
   Admins are still made only by `scripts/create_staff_user.py`.
 - **Staff deactivation (#722).** `POST /v1/admin/agents/{id}/deactivate` and `/reactivate`
-  (`AdminUser`, body optional: `{reason}` up to 500 characters, kept in `audit_log.reason`
+  (`AdminUser`, `{reason}` optional, up to 500 characters, kept in `audit_log.reason`
   only): the target must be an agent (an admin, a customer or an unknown id is 404). One
   transaction: the admin is checked active, the agent's users row is locked FOR NO KEY UPDATE
   (`UserService.get_for_status_change`, not `get_for_update`: a token refresh in flight holds
@@ -444,15 +454,16 @@ them idempotent: they can run twice.
   (`revoke_all_sessions`: the access token fails at the next request, the refresh token at
   once, a login is 403 `account_suspended`) and the open invite is revoked (the link is a 400
   `invalid_invite`), audited `staff.deactivate`; already suspended is 409
-  `agent_already_inactive`. A reactivation sets suspended to active, restores no session, audited
+  `agent_already_inactive`. A reactivation sets suspended to active with a new temporary password
+  (`temporary_password`, required, #885: see "Temporary passwords"), restores no session, audited
   `staff.reactivate`; already active is 409 `agent_already_active`. The answer is the agent's
   `TeamMemberOut`. An invited agent who never accepted (`StaffInviteRepository.never_accepted`:
   has an invite row and none accepted) is not a team member yet: the password reset serves them
   as an unknown email (`forgot` sends nothing and stores no code; a code that exists is refused
   at the reset), and `GET /v1/admin/staff` (the assignee pickers) leaves them out; the
   follow-up's `assigned_to`, the one write that names another agent by id, is refused for them
-  too (409 `assignee_invite_not_accepted`, nothing written). A
-  reactivated agent who never accepted gets a new link from the invite re-send, which accepts a
+  too (409 `assignee_invite_not_accepted`, nothing written). An agent who never accepted and was
+  reactivated before #885 gets a new link from the invite re-send, which accepts a
   revoked latest invite for that reason.
 - **Agent permissions (#723).** Seven permissions (`staff/types.py::Permission`): `approve_pros`,
   `review_documents`, `resolve_disputes`, `financial_actions`, `edit_pro_fee`,
@@ -464,8 +475,8 @@ them idempotent: they can run twice.
   (a new agent, or a customer or pro promoted to agent, through `AgentPermissions.grant_defaults`),
   and the migration, which backfilled every agent that existed (any status; it keeps its own
   copy of both lists, and a test pins them to the code's). Always read from the database,
-  never cached or put in the token: `AgentPermissions.of(account)` is the one reader other
-  modules use (enforcement on the routes is #724). `PUT /v1/admin/agents/{id}/permissions/{perm}`
+  never cached or put in the token. Other modules read them through `AgentPermissions` alone:
+  `of(account)`, or `holder_ids(permission)` inside a query. `PUT /v1/admin/agents/{id}/permissions/{perm}`
   (`AdminUser`, body `{granted}`): the target must be an agent (404 otherwise), an unknown
   permission is 422, the agent's users row is locked FOR NO KEY UPDATE first (as a status change:
   two toggles, and a toggle and a deactivation, run one after the other), a request for the
@@ -473,6 +484,40 @@ them idempotent: they can run twice.
   `staff.set_permission` whose before and after hold `permissions`, the sorted names joined by
   commas. `GET /v1/admin/agents` items carry `permissions`; `GET /v1/admin/me` (`PanelUser`)
   answers `{id, role, permissions}`.
+- **Permissions on the routes (#724, `staff/permissions.py`).** Every `/v1/admin` route makes
+  exactly one of three decisions, and `tests/test_staff_route_permissions.py` fails CI on one
+  that makes none or two:
+  - a permission, through an alias of `require_permission(*any_of)`: `RequestsStaff`
+    (`manage_requests`), `SupportStaff` (`support_chat`), `MoneyStaff` (`financial_actions`),
+    `ProFeeStaff` (`edit_pro_fee`), `ProDecisionStaff` (`approve_pros`), `ProDocumentStaff`
+    (`review_documents`), `ProReviewStaff` (either of the last two). An admin passes; an agent
+    passes with ANY of the ones listed, else 403 `permission_required`;
+  - `AdminUser`: the team (`/agents`), the resolution of a dispute, the hand-over of a chat;
+  - `PanelUser` for any active staff member, and then the route is in `OPEN_TO_ANY_STAFF` with
+    its reason: `me`, `home`, `staff`, `metrics`, the disputes' list and detail.
+
+  A new route also goes in that test's table (`ROUTES`), which calls it as an admin, as an
+  agent with one permission, as one with all the others, as a suspended one, a customer, a pro
+  and nobody, and proves a refused call leaves nothing: no row, no read marker, no audit row, no
+  email, no push, no slot of a limit. So a limit in front of a route takes the route's
+  alias. The permissions are read from the database on every request, after the account's own
+  checks (401; 403 `password_change_required`; 403 `forbidden`) and before the route runs:
+  one taken away is refused at the next request, one already past the check finishes. A
+  refusal logs `staff_permission_refused` (the staff id and the permission names).
+
+- **Their own pro profile (#724).** A pro who became staff keeps their pro profile, and someone
+  else on the team acts on it. The decision on it, the review of its documents and its fee
+  override answer its owner 403 `own_pro_profile_not_allowed`, an admin too, whatever they ask,
+  and write nothing (`pros/review.py`, `pros/fee_override_service.py`). They still read it. A
+  new staff route that changes a pro takes the same rule: that test calls, as the profile's
+  owner, every one of `ROUTES` that writes a `pro_*` table or is under `/pros/{pro_id}`, the
+  read apart.
+- **Agents with no permission stored (#724).** An agent the API of before #723 made while that
+  release was going out has no row, and is refused nearly the whole panel.
+  `scripts/agent_permissions.py` finds and repairs them (`staff/backfill.py`): `check` lists
+  them and writes nothing; `grant` gives one of them the defaults, audited, refuses an agent
+  whose permissions an admin turned off, and does nothing for one who holds any. No migration
+  does it: a person decides. When to run it: docs/railway.md, "Deploys".
 - **Temporary passwords (#856).** The panel's way to make an agent. `POST
 /v1/admin/agents/temporary` (`AdminUser`: the invite's body plus `temporary_password`) creates
   the account with the password the admin typed, hashed as every password, with the default
@@ -480,13 +525,21 @@ them idempotent: they can run twice.
   `invite_email_sent` false: nothing is emailed and `PANEL_INVITE_URL` is not needed. `PUT
 /v1/admin/agents/{id}/temporary-password` (`AdminUser`, 204) sets a new one for an agent (an
   admin, the caller included, a customer, a pro or an unknown id is 404; a suspended agent gets
-  it and stays suspended): under the agent's users row FOR NO KEY UPDATE it writes the hash,
+  it and stays suspended, and the reactivation then takes another one): under the agent's users
+  row FOR NO KEY UPDATE it writes the hash,
   revokes every session and DELETES the agent's invites when none was accepted, so the link
   dies, the agent stops being "invited, never accepted" (#722) and a re-send is 409
   `invite_not_pending`; an accepted invite keeps its rows.
+  - **A reactivation takes one too (#885).** The password the account had does not come back:
+    whoever knew it would be in again. `POST /v1/admin/agents/{id}/reactivate` without
+    `temporary_password` is a 422, and with it does what the reset above does, in the transaction
+    that turns the account on. The account's own password typed again is 422 `same_password`:
+    compared for a suspended agent only, under the row's lock, so no answer tells what an active
+    agent's is. Nothing remembers the replaced one: the agent may choose it at the change.
   - **Who is named is decided before their row is asked for.** The caller holds their own
-    users row FOR SHARE from the admin check on, so the reset refuses an account that is not
-    an agent on a plain read, with no lock (`staff.service._takes_temporary_password`), and
+    users row FOR SHARE from the admin check on, so the reset, a deactivation and a reactivation
+    refuse an account that is not an agent on a plain read, with no lock
+    (`StaffInviteService._lock_agent`), and
     only an agent's row is then taken FOR NO KEY UPDATE and read again: an agent promoted or
     deleted meanwhile is the same 404. Taking the row of whoever was named first made two
     admins naming each other (or one admin naming themselves twice) wait on each other's
@@ -521,12 +574,12 @@ them idempotent: they can run twice.
   - **The emailed reset** does not serve an account whose password is still temporary: `forgot`
     sends nothing and `reset` refuses a code that exists, as for an unknown email (the mailbox
     would get in without the temporary password, and past its expiry).
-  - **Audit and logs.** `staff.create_with_temporary_password` and
-    `staff.set_temporary_password` (`record`: the admin), `user.change_password` (the account):
+  - **Audit and logs.** `staff.create_with_temporary_password`, `staff.set_temporary_password`
+    and `staff.reactivate` (`record`: the admin), `user.change_password` (the account):
     the role, the password's state, its expiry and the removed invites' count and open id.
     Never a password or a hash, in a row, a log, a response or an error.
-  - **A password outside the length rule says the limit, on these three routes only.** The
-    change's `new_password` and the two `temporary_password` fields are checked by the service
+  - **A password outside the length rule says the limit, on these four routes only.** The
+    change's `new_password` and the three `temporary_password` fields are checked by the service
     (`auth.errors.check_new_password_length`), not the schema: the 422 keeps `validation_error`
     and its message and adds `error.min_length` (the `PASSWORD_MIN_LENGTH` in force) or
     `error.max_length` (128), one and never both, absent from every other 422
@@ -686,7 +739,7 @@ them idempotent: they can run twice.
   reset codes and the BDC alert: 20 replies + 15 confirmations leave ~65); raise both with the
   plan.
 - **Staff replies to a ticket (#775, `support/replies.py`).** `POST /v1/admin/support/tickets/{id}/replies`
-  (`PanelUser`, `{body}` 1 to 2000 characters, plain text) stores the reply and emails it to the
+  (`SupportStaff`, `{body}` 1 to 2000 characters, plain text) stores the reply and emails it to the
   ticket's writer (a visitor's `contact_email`, an app user's account email; a deleted account is
   409 `no_recipient`). The reply, the ticket's move from open to in_progress (a closed ticket stays
   closed) and the audit rows are **committed before** the email goes, the reply already `sending`
@@ -765,17 +818,19 @@ recompute); `split_amount` is still the only split. Other modules reach the fees
 service only.
 
 **Fee override (#716).** `POST /v1/admin/pros/{pro_id}/fee-override` (`pros/fee_override_service.py`,
-staff only, `NoStoreRoute`) is the only writer of `pro_profiles.fee_override_bps`: a rate in basis
-points, or null to clear, and a reason of 10 to 300 characters counted once its contact details are
-masked (only the masked text is kept). What each role may set is `pros/fee_override.py`, constants
+`ProFeeStaff`: an admin or an agent with `edit_pro_fee`, #724; `NoStoreRoute`) is the only
+writer of `pro_profiles.fee_override_bps`: a rate in basis points, or null to clear, and a
+reason of 10 to 300 characters counted once its contact details are masked (only the masked
+text is kept). What each role may set is `pros/fee_override.py`, constants
 in code and never the column's CHECK (0 to 10000): an agent 500 to 1500, and only over an override
 that is empty or already in that range; an admin 0 to 2500, over any; every value a multiple
 of 10. The maximum is the policy's, for every role: at 10000 a payout is 0 and the job can neither
 be transferred nor have its dispute resolved. One transaction: the profile FOR UPDATE, then the
 caller's account as last committed (`AuditService.current_staff`: the role decided with is that
-read's, never the token's), the role rule (403 `fee_override_not_allowed`), a deleted pro (409
-`pro_deleted`), then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old
-and the new rate, the reason) together. The same value again writes nothing. It applies to quotes
+read's, never the token's), their own pro profile (403 `own_pro_profile_not_allowed`, an admin
+too, #724), the role rule (403 `fee_override_not_allowed`), a deleted pro (409 `pro_deleted`),
+then the column and its `audit_log` row (`pro_profile.set_fee_override`: the old and the new
+rate, the reason) together. The same value again writes nothing. It applies to quotes
 created after its commit; a quote without a stored rate still reads the base, never the override.
 Logs carry ids only, never a rate or the reason; no answer to a pro or a customer carries the
 override. A rate above 1500 contradicts Terms 7.2 and Pro Agreement 4.3 until they are revised
@@ -841,6 +896,35 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   never says that the person wrote nothing. The names of a mail's files are never stored, served or
   logged, and what a mail app writes in the text in a file's place goes where it is known.
 
+## Support tickets in the app (#783)
+
+Whoever wrote a ticket reads it back in the app: `GET /v1/support/tickets/{id}` (their message and
+the team's answers), three fields in `GET /mine` (`reply_count`, `last_reply_at`,
+`has_unread_reply`) and `POST /{id}/read {up_to}`. `AppUser`: staff have the panel's routes.
+
+- **The writer only.** `SupportTicketRepository.get_of_user` names the user in the statement.
+  Somebody else's ticket, a visitor's and an unknown one are the same 404 `ticket_not_found`.
+- **What they read of an answer** is its text, its time and the first name of who wrote it. Never
+  the email's status, a staff id or address, or the reply token. The person's own email answers
+  (#878) are left out: a mail shows that its sender has the token, not who they are.
+- **The read position** (`user_last_read_reply_at`) is the time of an answer the app showed, named
+  by its id and never "now", so one that commits meanwhile stays unread. One UPDATE moves it,
+  forward only, and keeps `updated_at`, which staff read as the ticket's last change.
+- **An answer's `created_at` is `clock_timestamp()` at its insert, under the ticket's row lock**,
+  and so is a stored mail's: a thread's times follow the order of its commits. Never put either
+  back on the column's default, the start of the transaction. An answer that waited for the lock
+  would sort before one already read and never show as unread, and `needs_reply` would take the
+  wrong one for the last (`tests/test_support_ticket_answer_order.py`,
+  `tests/test_support_inbound_races.py`).
+- **The push** (`support_reply`, MESSAGES group, `/support/tickets/<id>`) goes for each new answer,
+  whatever became of its email, but after that one try has ended: before it, a slow Redis would use
+  up the time the email has to start in. It goes when recording the email's outcome fails too.
+  Only the request that wrote the answer queues it. **Never queue it on a replay** (the panel's
+  retry with the same key): the worker forgets a message id after `PUSH_TICKET_TTL_SECONDS`, so a
+  later retry would push the same answer again. A request killed between its commit and its push
+  loses that push; the answer is in the app all the same. None on a resend, none to a visitor.
+  Fixed words, never the text.
+
 ## Tests
 
 `pytest` with `asyncio_mode = auto`; `tests/conftest.py` builds the app from explicit settings
@@ -865,6 +949,7 @@ uv run python -m scripts.seed_categories          # inserts missing launch categ
 uv run python -m scripts.seed_service_areas       # inserts missing served ZIPs (service_areas/seed_data.json: South Florida, Broward active, #9); never updates a row
 uv run python -m scripts.backfill_address_geocodes # gives the addresses without a point theirs (#384): a dry run that counts; --apply asks Mapbox (billed, needs GEOCODE_ON_SAVE=true)
 uv run python -m scripts.create_staff_user        # creates an admin or agent (asks; password via getpass), or --promote an account; --help
+uv run python -m scripts.agent_permissions        # check: the agents with no permission stored (read-only); grant --agent <user id> --operator <admin email> [--reason ...] (asks; --yes): the defaults to one of them; --help
 uv run python -m scripts.resolve_payout_account   # staff settle a 409 payouts_needs_review: --pro <profile id> --adopt <acct_...> or --allow-new, --operator <admin email> [--reason ...] (asks; --yes); --help
 uv run python -m scripts.resolve_payment_intent   # staff settle a 409 payment_needs_review: --payment <payment id> --adopt <pi_...> or --allow-new, --operator <admin email> [--reason ...] (asks; --yes); --help
 uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest

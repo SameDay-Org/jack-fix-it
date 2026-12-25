@@ -39,7 +39,7 @@ describe("money", () => {
 describe("each status maps to its chip and its date", () => {
   it.each([
     ["paid", "success", "Paid", earning(1), ["Paid on Nov 12"]],
-    ["on_the_way", "info", "On its way", ON_THE_WAY, ["Completed Nov 10"]],
+    ["on_the_way", "info", "Not paid out yet", ON_THE_WAY, ["Completed Nov 10"]],
     [
       "awaiting_confirmation",
       "neutral",
@@ -70,7 +70,7 @@ describe("each status maps to its chip and its date", () => {
       "House cleaning, $120.00, Paid, Paid on Nov 12",
     );
     expect(earningLabel(t, { ...ON_THE_WAY, category: null }, "usd", NOW)).toBe(
-      "Job, $90.50, On its way, Completed Nov 10",
+      "Job, $90.50, Not paid out yet, Completed Nov 10",
     );
   });
 

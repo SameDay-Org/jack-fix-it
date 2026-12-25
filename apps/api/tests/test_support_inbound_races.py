@@ -79,6 +79,7 @@ from tests.test_support_reply_lock_order import (
     Erasable,
     answers_of,
     erasable,
+    hold_after_staff_count,
     other_staff,
     resend_by,
     send_by,
@@ -301,6 +302,24 @@ def hold_the_answer_once_inserted(
         return added
 
     monkeypatch.setattr(SupportInboundRepository, "add", held_add)
+    return holding, release
+
+
+def hold_the_mail_before_its_insert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """Pauses the first mail with its ticket's row locked, before the hourly cap's lock and its
+    insert. Returns (holding, release)."""
+    lock_cap = SupportInboundRepository.lock_cap
+    holding, release = asyncio.Event(), asyncio.Event()
+
+    async def held_lock(self: SupportInboundRepository) -> None:
+        if not holding.is_set():
+            holding.set()
+            await release.wait()
+        await lock_cap(self)
+
+    monkeypatch.setattr(SupportInboundRepository, "lock_cap", held_lock)
     return holding, release
 
 
@@ -682,6 +701,53 @@ async def test_a_staff_reply_that_waited_for_an_answer_keeps_both(
     assert (await ticket_now(committed, ticket_id)).status is TicketStatus.IN_PROGRESS
     # The ticket had a token already: the reply went out with that one.
     assert [message.reply_to for message in sender.sent] == [address]
+
+
+@pytest.mark.parametrize("last", ["mail", "reply"])
+async def test_who_wrote_last_is_who_committed_last(
+    committed: Committed,
+    visitor: tuple[Party, uuid.UUID],
+    sender: FakeSender,
+    reader: FakeReader,
+    monkeypatch: pytest.MonkeyPatch,
+    last: str,
+) -> None:
+    """Each is held with the ticket's row locked and its own row not written yet, while the
+    other's request begins and waits. Both take their time from the clock under that lock
+    (#783): were one of them to keep its transaction's start, the one that waited would look
+    older than the one it waited for, and `needs_reply` would be wrong."""
+    staff, ticket_id = visitor
+    address = await address_of_ticket(committed, ticket_id)
+    if last == "mail":
+        holding, release = hold_after_staff_count(monkeypatch, staff.id)
+    else:
+        holding, release = hold_the_mail_before_its_insert(monkeypatch)
+    backends = Backends.watching(monkeypatch)
+
+    def send() -> Coroutine[Any, Any, httpx.Response]:
+        return send_by(committed, staff, ticket_id)
+
+    def arrive() -> Coroutine[Any, Any, httpx.Response]:
+        return deliver(committed.client, event(address))
+
+    first, second = (send, arrive) if last == "mail" else (arrive, send)
+    requests = [asyncio.create_task(first())]
+    try:
+        await asyncio.wait_for(holding.wait(), WAIT)
+        requests.append(asyncio.create_task(second()))
+        await wait_until_blocked(
+            committed.sessions,
+            waiter=await backends.of(ticket_id, 1),
+            holder=await backends.of(ticket_id, 0),
+        )
+    finally:
+        release.set()
+    answers = await answers_of(*requests)
+
+    assert sorted(answer.status_code for answer in answers) == [200, 201]
+    shown = await committed.client.get(f"{STAFF}/{ticket_id}", headers=staff.headers)
+    assert (shown.json()["reply_count"], shown.json()["inbound_count"]) == (1, 1)
+    assert shown.json()["needs_reply"] is (last == "mail")
 
 
 async def test_two_first_replies_at_once_give_the_ticket_one_token(

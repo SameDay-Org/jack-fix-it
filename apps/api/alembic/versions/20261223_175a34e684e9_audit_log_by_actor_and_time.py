@@ -1,7 +1,7 @@
 """audit_log: indexes by actor and time, and by time (#727, #795)
 
 Revision ID: 175a34e684e9
-Revises: e4b7a92d6c15
+Revises: b8d41f6a7c90
 Create Date: 2026-12-23 23:30:00.000000
 
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "175a34e684e9"
-down_revision: str | Sequence[str] | None = "e4b7a92d6c15"
+down_revision: str | Sequence[str] | None = "b8d41f6a7c90"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

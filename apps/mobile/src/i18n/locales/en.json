@@ -226,10 +226,10 @@
         "title": "Your account can't be deleted yet",
         "activeJob": "You have a job in progress, waiting for confirmation or for its payout. Finish it, then try again.",
         "openDispute": "A dispute is still open. Once it is settled, you can delete your account.",
-        "refundPending": "A payment back to your card hasn't arrived yet. Try again once it has.",
-        "paymentInProgress": "A payment is still being made. Try again in a few minutes.",
-        "payoutPending": "A payout is still on its way. Try again once it has arrived.",
-        "activeQuote": "You have a quote that is still open or being paid. Try again once it has closed."
+        "refundPending": "A payment back to you hasn't closed yet. Try again later.",
+        "paymentInProgress": "One of your payments hasn't closed yet. Try again later.",
+        "payoutPending": "A payout or a tip for you hasn't closed yet. Try again later.",
+        "activeQuote": "You have a quote that hasn't closed yet. Try again once it has."
       }
     },
     "logOut": {
@@ -686,9 +686,8 @@
     "expiresOn": "Expires {{date}}",
     "expired": "Expired",
     "accepted": "Accepted",
-    "acceptedNote": "Quote accepted. Payment comes next.",
+    "acceptedNote": "Quote accepted.",
     "acceptedPaid": "Quote accepted and paid.",
-    "acceptedOnly": "Quote accepted.",
     "proFallback": "John pro",
     "verified": "Verified by John Got It",
     "nameVerified": "{{name}}, verified",
@@ -824,8 +823,8 @@
         "body": "Please try again."
       },
       "sheetFailed": {
-        "title": "Your payment didn't go through",
-        "body": "Try again, or use another card or payment method."
+        "title": "We couldn't confirm your payment",
+        "body": "Please try again."
       },
       "sheetTimeout": {
         "title": "The payment took too long",
@@ -1213,8 +1212,13 @@
       "start": "Start",
       "send": "Send quote",
       "edit": "Edit",
-      "failed": "We couldn't send your quote. Check your connection and try again.",
-      "retry": "Try again"
+      "unconfirmed": "We couldn't confirm that your quote was sent. Check it before you send it again.",
+      "retry": "Try again",
+      "feeChanged": {
+        "title": "John's fee is now {{rate}}",
+        "body": "Your quote hasn't been sent. With this fee you'll receive {{payout}}. Check it before you send it.",
+        "unconfirmedBody": "We couldn't confirm that your earlier try was sent. With this fee you'll receive {{payout}}. Check your quote before you send it again."
+      }
     },
     "sent": {
       "title": "Quote sent",
@@ -1226,6 +1230,7 @@
     "closed": {
       "goneTitle": "This request is no longer available",
       "goneBody": "It closed before your quote went out, so nothing was sent.",
+      "unconfirmedBody": "We couldn't confirm that your quote was sent. If it was, we'll let you know if the customer accepts.",
       "quotedTitle": "You already quoted this request",
       "quotedBody": "There is one quote per pro on each request. We'll let you know if the customer accepts.",
       "home": "See opportunities"
@@ -1326,7 +1331,7 @@
       },
       "cancel": {
         "question": "Can I cancel after I've booked?",
-        "answer": "Plans change. Write to us from Talk to John, at the end of this page. For now, the John Got It team reviews every cancellation individually, and what happens with your payment is decided case by case."
+        "answer": "Yes, until the work starts. On your job page, tap Cancel job. It's free until your pro is on the way. After that, a fee may apply: you see the exact cost before you confirm. If you can't cancel there, write to us from Talk to John, at the end of this page."
       },
       "whenPay": {
         "question": "When do I pay?",
@@ -1564,8 +1569,8 @@
       "done": "This job is complete.",
       "attention": "A problem was reported on this job.",
       "cancelled": "Nothing more is needed from you.",
-      "cancelledByPro": "This costs you nothing. You can start a new request to find another pro.",
-      "refunded": "Your payment for this job went back to your payment method."
+      "cancelledByPro": "You don't pay a cancellation fee. You can start a new request to find another pro.",
+      "refunded": "We sent your payment for this job back to your payment method."
     },
     "eta": {
       "close": "Arriving around {{time}} · {{countdown}}",
@@ -1630,7 +1635,7 @@
     },
     "booking": {
       "title": "Your job isn't ready yet",
-      "body": "Once your payment goes through, your pro and their progress show up here. This page updates on its own."
+      "body": "Once your payment is confirmed, your pro and their progress show up here. This page updates on its own."
     },
     "notFound": {
       "title": "We couldn't find this job",
@@ -2191,8 +2196,8 @@
     "tooLong_other": "This is {{count}} characters too long.",
     "costTitle": "What it costs",
     "cost": {
-      "free": "Cancelling is free: you'll get back the full {{amount}}.",
-      "fee": "Cancelling now costs {{fee}} ({{rate}} of the job price). You'll get back {{amount}}."
+      "free": "Cancelling is free: we'll send back the full {{amount}}.",
+      "fee": "Cancelling now costs {{fee}} ({{rate}} of the job price). We'll send back {{amount}}."
     },
     "confirm": "Cancel the job",
     "keep": "Keep the job",
@@ -2206,9 +2211,9 @@
       "title": "Cancellation",
       "fee": "Cancelling cost {{fee}}.",
       "none": "There was nothing to give back.",
-      "pending": "{{amount}} is going back to your payment method. It's being processed.",
-      "succeeded": "{{amount}} went back to your payment method.",
-      "failed": "{{amount}} hasn't gone back to your payment method yet. Our team is looking into it and will contact you in the app."
+      "pending": "{{amount}} still has to go back to your payment method. We're working on it.",
+      "succeeded": "We sent {{amount}} back to your payment method.",
+      "failed": "We couldn't send {{amount}} back automatically. Talk to John about it."
     },
     "closed": {
       "title": "This job can't be cancelled now",
@@ -2262,10 +2267,10 @@
         "other": "Something else"
       },
       "costTitle": "What happens",
-      "cost": "Cancelling costs {{name}} nothing: their whole payment goes back to their payment method. You won't be paid for this job.",
+      "cost": "There's no cancellation fee for {{name}}. You won't be paid for this job.",
       "byYou": {
         "title": "You cancelled this job",
-        "body": "We told {{name}}. They won't be charged for it."
+        "body": "We told {{name}}. They won't pay a cancellation fee."
       },
       "byCustomer": {
         "title": "This job was cancelled",
@@ -2276,7 +2281,7 @@
     "request": {
       "entry": "Cancel request",
       "title": "Cancel this request?",
-      "body": "It's free: nothing was charged. Pros won't be able to send you quotes for it anymore.",
+      "body": "Cancelling a request is free. Pros won't be able to send you quotes for it anymore.",
       "keep": "Keep it",
       "confirm": "Cancel request",
       "done": "Your request was cancelled.",
@@ -2305,9 +2310,9 @@
       "label": "{{reason}}, {{day}}, {{status}}",
       "openBody": "Our team is reviewing it and will contact you in the app.",
       "resolution": {
-        "released": "Our team reviewed the report and the payment for this job was completed.",
-        "partial_release": "Our team reviewed the report and part of your payment went back to your payment method.",
-        "refunded": "Our team reviewed the report and your payment for this job went back to your payment method."
+        "released": "Our team reviewed the report and decided to pay the pro for this job.",
+        "partial_release": "Our team reviewed the report, and we sent part of your payment back to your payment method.",
+        "refunded": "Our team reviewed the report, and we sent your payment for this job back to your payment method."
       },
       "loadFailed": "We couldn't load your report.",
       "updateFailed": "We couldn't update this report.",
@@ -2398,8 +2403,8 @@
         "body": "Sent to your payout account."
       },
       "on_the_way": {
-        "label": "On its way",
-        "body": "Confirmed jobs. Your payment is the next step."
+        "label": "Not paid out yet",
+        "body": "Jobs and tips we haven't paid you for yet."
       },
       "awaiting_confirmation": {
         "label": "Awaiting customer confirmation",
@@ -2412,7 +2417,7 @@
     },
     "status": {
       "paid": "Paid",
-      "on_the_way": "On its way",
+      "on_the_way": "Not paid out yet",
       "awaiting_confirmation": "Awaiting confirmation",
       "on_hold": "Under review"
     },
@@ -2470,12 +2475,12 @@
     "payNoAmount": "Tip",
     "done": "You tipped {{name}} {{amount}}. Thank you!",
     "skipped": "No tip added",
-    "failed": "The tip didn't go through. Your job is still confirmed.",
+    "failed": "We couldn't confirm your tip. Your job is still confirmed.",
     "offline": "You're offline. Your job is still confirmed; try the tip again when you're back online.",
     "generic": "Something went wrong with the tip. Your job is still confirmed.",
     "delayed": "We're still confirming your tip. It shows here soon.",
     "rateLimited": "Too many tries in a short time. Wait a moment, then try again. Your job is still confirmed.",
-    "inProgress": "This tip is already being processed. It shows here soon.",
+    "inProgress": "We can't change this tip right now. Try again in a moment.",
     "needsReview": "Our support team is checking this tip. Your job is still confirmed; you don't need to do anything."
   },
   "receipt": {
@@ -2487,7 +2492,7 @@
     "tax": "Tax",
     "tip": "Tip for {{name}}",
     "tipNoName": "Tip",
-    "returned": "Returned to your payment method",
+    "returned": "Sent back to your payment method",
     "total": "Total paid",
     "paidWith": "Paid with {{method}}",
     "paidByCard": "Paid by card",
@@ -2499,8 +2504,8 @@
     "status": {
       "paid": "Paid",
       "under_review": "Under review",
-      "partly_returned": "Partly returned",
-      "returned": "Returned"
+      "partly_returned": "Partly sent back",
+      "returned": "Sent back"
     },
     "see": "See receipt",
     "share": "Share",
@@ -2508,7 +2513,7 @@
     "shareFailed": "We couldn't share the receipt. Try again.",
     "addTip": "Add a tip",
     "loading": "Loading your receipt",
-    "notYet": "Your receipt shows here once the payment goes through.",
+    "notYet": "Your receipt shows here once your payment is confirmed.",
     "error": {
       "title": "We couldn't load your receipt",
       "retry": "Try again"

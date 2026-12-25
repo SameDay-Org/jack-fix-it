@@ -82,6 +82,9 @@ const ticket = (overrides: Partial<ServerTicket> = {}): ServerTicket => ({
   status: "open",
   created_at: new Date().toISOString(),
   closed_at: null,
+  reply_count: 0,
+  last_reply_at: null,
+  has_unread_reply: false,
   ...overrides,
 });
 

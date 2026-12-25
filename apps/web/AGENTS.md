@@ -51,7 +51,8 @@ apply.
   opens the actions, whose `staffActionAuth()` is held by `src/lib/session.test.ts`. The change
   page and its action use `requirePasswordChange()` and `passwordChangeAuth()`, which send every
   other account to the panel. What is typed there stays in the inputs: no action state, prop,
-  address or log carries a password.
+  address or log carries a password. Its presses leave one at a time in the whole browser
+  (`navigator.locks`, #887): the tabs share one session, which a change ends and replaces.
 - **A form with a password that can be shown says `autoComplete="off"` on the `<form>`.** Shown,
   the password is a text field, and a browser writes those in clear to a file of its profile, to
   restore the tab with (measured in Edge, #883). Each field keeps its own value
@@ -60,7 +61,7 @@ apply.
   gives an agent no link and no shortcut, and the segment's `layout.tsx` gives them a real 404.
   A temporary password is in its input, then in the handover until Done, and nowhere else. The
   component that Done removes is the one that holds it; `use-send.ts` takes it out of the form
-  that Next keeps after an action; the two actions that send one never revalidate once it is set:
+  that Next keeps after an action; the actions that send one never revalidate once it is set:
   their answer would redraw the page over the only place where the password still is (one that
   also renews the session does, since Next sends the page with every new cookie). The page says
   that the login has to be a real mailbox: once the agent has their own password, "forgot
@@ -75,7 +76,15 @@ apply.
   failure, and `unstable_rethrow` so the session's redirects still leave. No token in any
   answer. It has no rate limit of its own: that reader is its only caller, and another caller
   needs the Vault.
-  Support tickets (#274) live in `src/app/admin/(panel)/support/`, pro approval (#41) in
+  Support tickets (#274) live in `src/app/admin/(panel)/support/`. An answer that came by
+  email (#878) is a stranger's: its entry names no author, its address is said to be the
+  email's claim and "Not verified". Each text of a stranger's in the ticket's card, its
+  thread and the hint under the reply (name, address, message, email) has a box of its own
+  that cuts what is drawn outside it, with no word of the panel's in it: stacked accents would
+  cover that label. For a name or an address it is `Boxed` (`conversation.tsx`), with room for
+  the letters of other scripts; an inline box cuts nothing, so inside a sentence it is
+  `ADDRESS_IN_LINE` (the hint, `page.tsx`, #924). Nothing promises the whole email
+  past `MAILBOX_DAYS`, nor that every quote was taken off. Pro approval (#41) is in
   `src/app/admin/(panel)/pros/`. A pro's documents (IDs) and photo open in a new tab through
   the panel's `pros/[proId]/files/[fileId]` route: it reads the pro through the audited API
   detail and passes the file on, never cached, so the storage's signed address never reaches
@@ -110,6 +119,10 @@ apply.
     (`rail.ts`, `keys.ts`, `nav.ts`, `section.ts`), and `layout.test.ts` checks the layout's
     imports. A preference is a cookie the layout reads (`jfi_rail`, `jfi_keys`). Overlays
     stack: one that closes on Escape or on a click outside stands down under a `dialog[open]`.
+  - A moment is a `<LocalTime>`: the reader's own time. The browser leaves its zone in the
+    `jfi_zone` cookie on each load (`ReaderZone`), and from the next one on the server's HTML has
+    that time too, so no row changes its height as the browser takes over. A cookie can hold any
+    text: `toZone` checks it (UTC for what is no zone), and all it ever does is format times.
   - A record's page names itself in the top bar with `<PanelCrumb>`; a page that reads its data
     again by itself renders `<PanelUpdated>` (`src/components/panel/shell-slots.tsx`). A new
     section is one entry in `nav.ts` (its group, its `g` key), its icon in the layout and one

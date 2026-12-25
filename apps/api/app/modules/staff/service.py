@@ -15,14 +15,16 @@
 - deactivate / reactivate (#722): one transaction each. A deactivation suspends the agent, ends
   every session (the access tokens fail at the next request, the refresh tokens at once, the
   login answers 403 account_suspended) and revokes the open invite, so the link dies. A
-  reactivation only makes the account active again: no session comes back. Both are audited.
+  reactivation makes the account active again with a new temporary password (#885): neither the
+  password from before nor a session comes back. Both are audited.
 
 - temporary passwords (#856, Cesar 2026-12-23): the panel's way to make an agent. The admin
   types the agent's password; nothing is emailed and PANEL_INVITE_URL is not needed.
   create_with_temporary_password makes the account; set_temporary_password replaces an agent's
   password, ends every session of theirs and removes their unaccepted invites (the link dies,
   and the agent is from then on an account with a password, not one "invited, never accepted").
-  Either way the password works for TEMPORARY_PASSWORD_TTL, and until the agent chooses their
+  reactivate does what set_temporary_password does and turns the account on. In all three
+  the password works for TEMPORARY_PASSWORD_TTL, and until the agent chooses their
   own (POST /v1/auth/password/change) their sessions reach nothing else
   (auth.dependencies.get_current_user, from the account's row on every request).
 
@@ -42,7 +44,7 @@ import logging
 import math
 import secrets
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
@@ -59,12 +61,17 @@ from app.modules.audit.types import (
     AuditAction,
     AuditEntity,
     AuditEntityType,
+    AuditValue,
     Operator,
     OperatorNotAdminError,
     timestamp,
 )
 from app.modules.auth import security
-from app.modules.auth.errors import PasswordTooShortError, check_new_password_length
+from app.modules.auth.errors import (
+    PasswordTooShortError,
+    SamePasswordError,
+    check_new_password_length,
+)
 from app.modules.auth.service import revoke_all_sessions
 from app.modules.staff.email_copy import staff_invite_email
 from app.modules.staff.errors import (
@@ -80,6 +87,7 @@ from app.modules.staff.repository import StaffInviteRepository, StaffPermissionR
 from app.modules.staff.schemas import (
     AgentCreatedOut,
     AgentIn,
+    AgentReactivateIn,
     InviteOut,
     InviteResentOut,
     InviteState,
@@ -92,12 +100,14 @@ from app.modules.staff.types import (
     ALL_PERMISSIONS,
     DEFAULT_AGENT_PERMISSIONS,
     Permission,
+    audited_permissions,
     sorted_permissions,
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import (
     PasswordState,
     UserAccount,
+    UserCredentials,
     UserRole,
     UserStatus,
     password_state,
@@ -209,27 +219,41 @@ class AgentPermissions:
             return await self._permissions.granted(account.id)
         return frozenset()
 
+    @staticmethod
+    def holder_ids(permission: Permission) -> CompoundSelect[uuid.UUID]:
+        """Who holds this permission now, as a statement for another module's query (the
+        support chat's badge): every active admin, and the active agents it is stored
+        for."""
+        return UserService.active_ids_of_role(UserRole.ADMIN).union(
+            UserService.active_ids_of_role(UserRole.AGENT).intersect(
+                StaffPermissionRepository.ids_granted(permission)
+            )
+        )
+
     async def grant_defaults(self, user_id: uuid.UUID) -> None:
         """A new agent's starting permissions, in the caller's transaction (the invite that
         makes the account, the staff script). Ones the agent already has are left as they are."""
         await self._permissions.add_missing(user_id, DEFAULT_AGENT_PERMISSIONS, None)
 
 
-def _takes_temporary_password(account: UserAccount | None) -> bool:
-    """Whether an admin may set this account a temporary password (#856): an agent, active
-    or suspended. An admin, a customer, a pro, a deleted account and no account are all
-    the same "no"."""
+@dataclass(frozen=True)
+class _TemporaryPasswordGiven:
+    """The agent as stored with the new password, and what the audit row says of it."""
+
+    agent: UserAccount
+    before: dict[str, AuditValue]
+    after: dict[str, AuditValue]
+
+
+def _is_agent(account: UserAccount | None) -> bool:
+    """Whether an admin may set this account a temporary password (#856) or change its status
+    (#722): an agent, active or suspended. An admin, a customer, a pro, a deleted account and
+    no account are all the same "no"."""
     return (
         account is not None
         and account.role is UserRole.AGENT
         and account.status in (UserStatus.ACTIVE, UserStatus.SUSPENDED)
     )
-
-
-def _audited(permissions: frozenset[Permission]) -> str:
-    """The sorted set as the audit log keeps it: names only, joined by commas (a value of the
-    log is a scalar)."""
-    return ",".join(permission.value for permission in sorted_permissions(permissions))
 
 
 class StaffInviteService:
@@ -308,7 +332,8 @@ class StaffInviteService:
         latest = await self._invites.latest_for_user_for_update(agent.id)
         now = datetime.now(UTC)
         # A revoked latest invite is one a deactivation killed (a re-send makes the next one in
-        # the same transaction): the reactivated agent who never accepted needs a new link.
+        # the same transaction): an agent reactivated before #885, who never accepted, needs a
+        # new link. Since then a reactivation removes such invites and gives a password.
         if latest is None or invite_state(latest, now) is InviteState.ACCEPTED:
             raise InviteNotPendingError
         await self._enforce_daily_limit(agent.id, now)
@@ -431,56 +456,20 @@ class StaffInviteService:
     ) -> None:
         """Replaces an agent's password with a temporary one the admin typed, ends every
         session of theirs and removes their unaccepted invites, with one audit row, in one
-        transaction (#856).
-
-        Only an agent: an admin (the caller's own account included: the caller was just read
-        as an active admin, so their id is never an agent's), a customer, a pro and an unknown
-        id are the same 404. A suspended agent gets the password and stays suspended.
-
-        Who is named is decided twice. First on a plain read, with no lock: whoever is not
-        an agent is refused there, their row never asked for. The caller holds their own
-        users row FOR SHARE from the admin check on, so asking for another admin's row FOR
-        NO KEY UPDATE would wait for that admin's own share lock, and two admins naming each
-        other (or one admin naming themselves twice) would wait on each other until Postgres
-        ended one: a 500 where the 404 is promised (PR #877). Then, for an agent, under the
-        row's lock and read again: an agent promoted or deleted between the two reads is
-        refused the same way, and nothing was written.
-
-        The lock order of every writer of a staff account: the agent's users row FOR NO KEY
-        UPDATE, then their token families, then their invite rows. The agent's access tokens
-        stop at their next request (their session is revoked) and a login in flight on the old
-        password finds the hash changed and is refused."""
+        transaction (#856). Only an agent's (_lock_agent); a suspended one gets the password and
+        stays suspended."""
         check_new_password_length(temporary_password, self._config.password_min_length)
         # Hashed before any row is held.
         password_hash = await asyncio.to_thread(security.hash_password, temporary_password)
-        await self._require_active_admin(admin)
-        # No lock: an account that is not an agent is refused before its row is asked for.
-        if not _takes_temporary_password(await self._users.get_by_id(agent_id)):
-            raise NotFoundError
-        # The agent's row, held until the commit and read again as last committed.
-        credentials = await self._users.get_for_status_change(agent_id)
-        if credentials is None or not _takes_temporary_password(credentials.account):
-            raise NotFoundError
-        agent = credentials.account
-        now = datetime.now(UTC)
-        expires_at = now + TEMPORARY_PASSWORD_TTL
-        await self._users.set_temporary_password(agent.id, password_hash, expires_at)
-        await revoke_all_sessions(self._session, agent.id)
-        removed = await self._invites.remove_never_accepted(agent.id)
+        agent = (await self._lock_agent(admin, agent_id)).account
+        given = await self._give_temporary_password(agent, password_hash)
         try:
             await self._audit.record(
                 Operator(user_id=admin.id),
                 AuditAction.STAFF_SET_TEMPORARY_PASSWORD,
                 AuditEntity(AuditEntityType.USER, agent.id),
-                {
-                    "password_state": password_state(agent, now).value,
-                    "open_invite_id": None if removed.open_id is None else str(removed.open_id),
-                },
-                {
-                    "password_state": PasswordState.TEMPORARY.value,
-                    "password_expires_at": timestamp(expires_at),
-                    "removed_invites": removed.count,
-                },
+                given.before,
+                given.after,
             )
         except OperatorNotAdminError:
             raise ForbiddenError from None
@@ -495,14 +484,48 @@ class StaffInviteService:
     ) -> TeamMemberOut:
         """Suspends the agent, ends every session of theirs and kills their open invite link,
         with one audit row, in one transaction."""
-        return await self._change_status(admin, agent_id, reason, deactivate=True)
+        agent = (await self._lock_agent(admin, agent_id)).account
+        if agent.status is not UserStatus.ACTIVE:
+            raise AgentAlreadyInactiveError
+        await self._users.set_status(agent.id, UserStatus.SUSPENDED)
+        await revoke_all_sessions(self._session, agent.id)
+        revoked = await self._invites.revoke_open_for_user(agent.id, datetime.now(UTC))
+        after = {"revoked_invite_id": None if revoked is None else str(revoked)}
+        return await self._status_changed(admin, agent, UserStatus.SUSPENDED, reason, {}, after)
 
     async def reactivate(
-        self, admin: UserAccount, agent_id: uuid.UUID, reason: str | None
+        self, admin: UserAccount, agent_id: uuid.UUID, data: AgentReactivateIn
     ) -> TeamMemberOut:
-        """Makes a suspended agent active again, with one audit row. No session comes back: the
-        agent signs in again, and one who never accepted an invite needs a new one."""
-        return await self._change_status(admin, agent_id, reason, deactivate=False)
+        """Makes a suspended agent active again with a temporary password the admin typed, with
+        one audit row, in one transaction (#885). The password the account had does not come
+        back, or whoever knew it would be in again: a new one is required, and the same one
+        typed again is refused (SamePasswordError)."""
+        check_new_password_length(data.temporary_password, self._config.password_min_length)
+        # Hashed before any row is held.
+        password_hash = await asyncio.to_thread(security.hash_password, data.temporary_password)
+        credentials = await self._lock_agent(admin, agent_id)
+        if credentials.account.status is not UserStatus.SUSPENDED:
+            raise AgentAlreadyActiveError
+        # After every refusal above: no answer tells what the password of an active agent is,
+        # or of whoever is not one. And with the row held, for one Argon2: a wrong guess turns
+        # the agent on, so tries sent together are one wrong guess, not one each.
+        if await asyncio.to_thread(
+            security.verify_password, credentials.password_hash, data.temporary_password
+        ):
+            logger.info(
+                "staff_reactivation_refused",
+                extra={
+                    "user_id": str(agent_id),
+                    "admin_id": str(admin.id),
+                    "reason": "same_password",
+                },
+            )
+            raise SamePasswordError
+        await self._users.set_status(agent_id, UserStatus.ACTIVE)
+        given = await self._give_temporary_password(credentials.account, password_hash)
+        return await self._status_changed(
+            admin, given.agent, UserStatus.ACTIVE, data.reason, given.before, given.after
+        )
 
     async def team(self) -> TeamListOut:
         """Every agent and admin, oldest first, each with their latest invite."""
@@ -550,8 +573,8 @@ class StaffInviteService:
                     Operator(user_id=admin.id),
                     AuditAction.STAFF_SET_PERMISSION,
                     AuditEntity(AuditEntityType.USER, agent.id),
-                    {"permissions": _audited(before)},
-                    {"permissions": _audited(after)},
+                    {"permissions": audited_permissions(before)},
+                    {"permissions": audited_permissions(after)},
                 )
             except OperatorNotAdminError:
                 raise ForbiddenError from None
@@ -582,48 +605,91 @@ class StaffInviteService:
 
     # --- helpers ------------------------------------------------------------------------------
 
-    async def _change_status(
-        self, admin: UserAccount, agent_id: uuid.UUID, reason: str | None, *, deactivate: bool
-    ) -> TeamMemberOut:
+    async def _lock_agent(self, admin: UserAccount, agent_id: uuid.UUID) -> UserCredentials:
+        """Starts the transaction in which `admin` changes this agent's password or status: the
+        agent as last committed, their row held until the commit.
+
+        Only an agent: an admin (the caller's own account included: the caller was just read
+        as an active admin, so their id is never an agent's), a customer, a pro and an unknown
+        id are the same 404.
+
+        Who is named is decided twice. First on a plain read, with no lock: whoever is not
+        an agent is refused there, their row never asked for. The caller holds their own
+        users row FOR SHARE from the admin check on, so asking for another admin's row FOR
+        NO KEY UPDATE would wait for that admin's own share lock, and two admins naming each
+        other (or one admin naming themselves twice) would wait on each other until Postgres
+        ended one: a 500 where the 404 is promised (PR #877). Then, for an agent, under the
+        row's lock and read again: an agent promoted or deleted between the two reads is
+        refused the same way, and nothing was written.
+
+        The lock order of every writer of a staff account: the agent's users row, then their
+        token families, then their invite rows. FOR NO KEY UPDATE, not get_for_update: a token
+        refresh in flight holds its family and inserts a row that references this one, and
+        under FOR UPDATE the two deadlock (see get_for_status_change)."""
         await self._require_active_admin(admin)
-        # The users row first, then the token families and the invite rows. FOR NO KEY UPDATE,
-        # not get_for_update: a token refresh in flight holds its family and inserts a row that
-        # references this one, and under FOR UPDATE the two deadlock (see get_for_status_change).
-        credentials = await self._users.get_for_status_change(agent_id)
-        if credentials is None or credentials.account.role is not UserRole.AGENT:
+        # No lock: an account that is not an agent is refused before its row is asked for.
+        if not _is_agent(await self._users.get_by_id(agent_id)):
             raise NotFoundError
-        agent = credentials.account
-        before, after = (
-            (UserStatus.ACTIVE, UserStatus.SUSPENDED)
-            if deactivate
-            else (UserStatus.SUSPENDED, UserStatus.ACTIVE)
-        )
-        if agent.status is not before:
-            if agent.status not in (UserStatus.ACTIVE, UserStatus.SUSPENDED):
-                raise NotFoundError
-            raise AgentAlreadyInactiveError if deactivate else AgentAlreadyActiveError
+        # The agent's row, held until the commit and read again as last committed.
+        credentials = await self._users.get_for_status_change(agent_id)
+        if credentials is None or not _is_agent(credentials.account):
+            raise NotFoundError
+        return credentials
+
+    async def _give_temporary_password(
+        self, agent: UserAccount, password_hash: str
+    ) -> _TemporaryPasswordGiven:
+        """Stores the temporary password of an agent whose row is held (_lock_agent), ends every
+        session of theirs and removes the invites they never accepted. The agent's access tokens
+        stop at their next request (their session is revoked) and a login in flight on the old
+        password finds the hash changed and is refused."""
         now = datetime.now(UTC)
-        await self._users.set_status(agent.id, after)
-        audited: dict[str, str | None] = {"status": after.value}
-        if deactivate:
-            await revoke_all_sessions(self._session, agent.id)
-            revoked = await self._invites.revoke_open_for_user(agent.id, now)
-            audited["revoked_invite_id"] = None if revoked is None else str(revoked)
+        expires_at = now + TEMPORARY_PASSWORD_TTL
+        stored = await self._users.set_temporary_password(agent.id, password_hash, expires_at)
+        await revoke_all_sessions(self._session, agent.id)
+        removed = await self._invites.remove_never_accepted(agent.id)
+        return _TemporaryPasswordGiven(
+            agent=stored,
+            before={
+                "password_state": password_state(agent, now).value,
+                "open_invite_id": None if removed.open_id is None else str(removed.open_id),
+            },
+            after={
+                "password_state": PasswordState.TEMPORARY.value,
+                "password_expires_at": timestamp(expires_at),
+                "removed_invites": removed.count,
+            },
+        )
+
+    async def _status_changed(
+        self,
+        admin: UserAccount,
+        agent: UserAccount,
+        to: UserStatus,
+        reason: str | None,
+        before: Mapping[str, AuditValue],
+        after: Mapping[str, AuditValue],
+    ) -> TeamMemberOut:
+        """The end of a change of status whose writes are done: one audit row, the commit, and the
+        agent as the list shows them now. `before` and `after`: what else the row says."""
+        deactivated = to is UserStatus.SUSPENDED
+        was = UserStatus.ACTIVE if deactivated else UserStatus.SUSPENDED
         try:
             await self._audit.record(
                 Operator(user_id=admin.id, reason=reason),
-                AuditAction.STAFF_DEACTIVATE if deactivate else AuditAction.STAFF_REACTIVATE,
+                AuditAction.STAFF_DEACTIVATE if deactivated else AuditAction.STAFF_REACTIVATE,
                 AuditEntity(AuditEntityType.USER, agent.id),
-                {"status": before.value},
-                audited,
+                {"status": was.value, **before},
+                {"status": to.value, **after},
             )
         except OperatorNotAdminError:
             raise ForbiddenError from None
         latest = (await self._invites.latest_for_users([agent.id])).get(agent.id)
-        out = _member_out(agent, after, latest, now, await self._permissions.granted(agent.id))
+        granted = await self._permissions.granted(agent.id)
+        out = _member_out(agent, to, latest, datetime.now(UTC), granted)
         await self._session.commit()
         logger.info(
-            "staff_deactivated" if deactivate else "staff_reactivated",
+            "staff_deactivated" if deactivated else "staff_reactivated",
             extra={"user_id": str(agent.id), "admin_id": str(admin.id)},
         )
         return out
