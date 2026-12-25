@@ -15,8 +15,10 @@ import {
   callHeader,
   callPath,
   callsTo,
+  configMock,
   deferred,
   errorResponse,
+  heldBody,
   installFetchMock,
   jsonResponse,
   REFRESH_TOKEN_KEY,
@@ -322,6 +324,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   if (getItem) secureStoreMock.getItemAsync.mockImplementation(getItem);
   if (setItem) secureStoreMock.setItemAsync.mockImplementation(setItem);
   if (deleteItem) secureStoreMock.deleteItemAsync.mockImplementation(deleteItem);
@@ -619,6 +622,35 @@ describe("a session the device lets go of is revoked, across a kill (#798 r2 N2)
     expect(session.sessionStore.getState()).toMatchObject({ status: "signedIn", user });
     expect(revoked()).toEqual(bodies(list));
     expect(device().storedRevocations()).toEqual([]);
+  });
+
+  // Its status arrives, its body never does: the list waits for the timeout, then goes on as it
+  // does after that status.
+  it.each([
+    [503, "the others are sent, and it stays for the next start", 3, ["refresh-x1"]],
+    [404, "the others are sent, and it stays for the next start", 3, ["refresh-x1"]],
+    [422, "the others are sent, and it is off the list", 3, []],
+    [429, "no other is sent", 1, ["refresh-x1", "refresh-x2", "refresh-x3"]],
+  ])("a start's revoke answered %i whose body stalls: %s (#933)", async (status, _, sent, left) => {
+    jest.useFakeTimers();
+    await signedInAsA();
+    const list = ["refresh-x1", "refresh-x2", "refresh-x3"];
+    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(list));
+    const serveNow = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!serveNow) throw new Error("no server");
+      if (!String(init?.body).includes('"refresh-x1"')) return serveNow(url, init);
+      return heldBody(errorResponse(status, "unavailable"), init);
+    });
+    const session = freshProcess();
+    await session.restoreSession();
+    await jest.advanceTimersByTimeAsync(configMock.apiConfig.timeoutMs - 1);
+    expect(revoked()).toEqual(bodies(["refresh-x1"]));
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(session.sessionStore.getState()).toMatchObject({ status: "signedIn", user });
+    expect(revoked()).toEqual(bodies(list.slice(0, sent)));
+    expect(device().storedRevocations()).toEqual(left);
   });
 
   it("a revoke carries no bearer, with another account on screen (#880)", async () => {
