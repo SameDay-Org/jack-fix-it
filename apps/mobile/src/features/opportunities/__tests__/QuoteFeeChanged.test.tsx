@@ -812,6 +812,77 @@ describe("a form that the opportunity closed (#941)", () => {
   );
 });
 
+describe("a 409 whose reason the app can't read (#943)", () => {
+  const cases = (["en", "es"] as const).flatMap((language) => [
+    { language, body: "cut or empty", code: undefined },
+    { language, body: "with an unknown code", code: "other_conflict" },
+  ]);
+
+  /** The review whose next send gets that 409. */
+  async function openConflict(code: string | undefined) {
+    const client = await openReview();
+    jest.mocked(apiPost).mockRejectedValueOnce(new ApiError(409, code));
+    return client;
+  }
+  const listed = (client: QueryClient) =>
+    flattenOpportunities(client.getQueryData(OPPORTUNITIES_QUERY_KEY)).map((i) => i.dispatch_id);
+
+  it.each(cases)(
+    "body $body, still open: couldn't confirm it, reads it again, sends nothing more ($language)",
+    ({ language, code }) =>
+      inLanguage(language, async () => {
+        const client = await openConflict(code);
+        const reads = jest.mocked(apiGet).mock.calls.length;
+        await press("quote-send");
+
+        expect(screen.getByTestId("quote-send-failed")).toHaveTextContent(UNSURE[language]);
+        expect(everything()).not.toMatch(NOT_SENT);
+        expect(jest.mocked(apiGet).mock.calls.length).toBe(reads + 1);
+        expect(listed(client)).toContain(DISPATCH_ID);
+        expect(cachedDetail(client)).toBeDefined();
+        await elapse(60_000);
+        expect(apiPost).toHaveBeenCalledTimes(1);
+      }),
+  );
+
+  it.each(cases)(
+    "body $body, the reason being the fee: the read after it says the new one ($language)",
+    ({ language, code }) =>
+      inLanguage(language, async () => {
+        await openConflict(code);
+        answerReads(NEW);
+        await press("quote-send");
+
+        expect(notice()).toHaveTextContent(FEE_TITLE[language](25) + UNSURE_FEE[language]("75.00"));
+        expect(everything()).not.toMatch(NOT_SENT);
+        expect(apiPost).toHaveBeenCalledTimes(1);
+      }),
+  );
+
+  it.each(cases)(
+    "body $body, then a read's 404: still couldn't confirm it ($language)",
+    ({ language, code }) =>
+      inLanguage(language, async () => {
+        await openConflict(code);
+        gone();
+        await press("quote-send");
+
+        expect(said(screen.toJSON())).toEqual(UNSURE_CLOSED[language]);
+        expect(everything()).not.toMatch(NOT_SENT);
+        expect(apiPost).toHaveBeenCalledTimes(1);
+      }),
+  );
+
+  it("the pro sends it again, and the API's known answer ends the doubt", async () => {
+    await openConflict(undefined);
+    await press("quote-send");
+    jest.mocked(apiPost).mockRejectedValueOnce(new ApiError(409, "quote_exists"));
+    await press("quote-send");
+    expect(screen.getByTestId("quote-closed-alreadyQuoted")).toBeTruthy();
+    expect(apiPost).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("a send with no clear answer (#884)", () => {
   /** The review whose send got no answer; every read after it fails too, until the test says. */
   async function openUnsure() {
