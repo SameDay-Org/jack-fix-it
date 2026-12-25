@@ -34,16 +34,6 @@ export function passwordShown({
   return invite.state === "revoked" ? "none" : `invite_${invite.state}`;
 }
 
-/**
- * What works again when an account is turned on again: the API brings back the password it had. A
- * temporary one may be new, set while the account was off, so it is not spoken of as an old one.
- */
-export type PasswordBack = "own" | "temporary" | "none";
-
-export function passwordBack(password: PasswordShown): PasswordBack {
-  return password === "own" || password === "temporary" ? password : "none";
-}
-
 /** The fields of a new agent that can be wrong before anything is sent. */
 export type AgentField = "first_name" | "last_name" | "email" | "temporary_password";
 
@@ -82,6 +72,7 @@ export type AgentError =
   | "email_taken"
   | "too_short"
   | "too_long"
+  | "same_password"
   | "not_accepted"
   | "forbidden"
   | "not_found"
@@ -99,8 +90,13 @@ export type AgentError =
  */
 export type Problem = { error: AgentError; amount: number | null };
 
-/** All a server action answers: what came of it, or what is wrong. Never a password. */
-export type Answer<Done> = { done: Done; problem: null } | { done: null; problem: Problem };
+/**
+ * All a server action answers: what came of it, or what is wrong, and when that was known (`at`),
+ * by the same clock as the time a list was read (`AgentRow`). Never a password.
+ */
+export type Answer<Done> = { at: number } & (
+  { done: Done; problem: null } | { done: null; problem: Problem }
+);
 
 /** The field an error is about, which shows it and takes the focus; none for the whole form. */
 export const FIELD_OF: Readonly<Partial<Record<AgentError, AgentField>>> = {
@@ -112,6 +108,7 @@ export const FIELD_OF: Readonly<Partial<Record<AgentError, AgentField>>> = {
   temporary_password: "temporary_password",
   too_short: "temporary_password",
   too_long: "temporary_password",
+  same_password: "temporary_password",
 };
 
 /** Where a sentence the page hands to a control leaves room for a name (`AMOUNT`: for a number). */

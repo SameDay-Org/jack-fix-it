@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   fetchMock.mockReset();
@@ -167,6 +168,44 @@ describe("the team's page (#857)", () => {
     expect(actions.reactivate).toBe(reactivateAgent);
   });
 
+  it("says when the team was asked for: what is done while it is read may not be in it (#885)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const asked = Date.now();
+    api(TEAM);
+    const answers = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) => {
+      if (new URL(String(input)).pathname === TEAM_PATH) vi.setSystemTime(asked + 40);
+      return answers(input, init);
+    });
+    const { list } = elementOf(await AgentsPage(), KeptList).props;
+    expect(Date.now()).toBe(asked + 40);
+    expect(elementOf(list, AgentRow).props.readAt).toBe(asked);
+  });
+
+  it("draws the next list in the same rows: one may have a password on screen (#885)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    api(TEAM);
+    /** What React keeps a row by, and all that is around it: the kind and the key of each element. */
+    const places = async () => {
+      const found: [unknown, string | null][] = [];
+      const walk = (node: ReactNode): void => {
+        if (Array.isArray(node)) return (node as ReactNode[]).forEach(walk);
+        if (!isValidElement<{ children?: ReactNode; list?: ReactNode }>(node)) return;
+        found.push([node.type, node.key]);
+        walk(node.props.list);
+        walk(node.props.children);
+      };
+      walk(await AgentsPage());
+      return found;
+    };
+    const before = await places();
+    expect(before).toContainEqual(["li", TEAM[2]!.id]);
+    vi.setSystemTime(Date.now() + 1000);
+    const since = { status: "suspended", password_state: "temporary_expired" } as const;
+    api(TEAM.map((one) => ({ ...one, ...since })));
+    expect(await places()).toEqual(before);
+  });
+
   it("is no page to an agent, whichever way it is asked for, and the team is never read", async () => {
     api(TEAM, "agent");
     await expect(AgentsPage()).rejects.toThrow("not found");
@@ -241,18 +280,28 @@ describe("the words of the page", () => {
       en,
       "Share it with the agent safely. They must choose their own password at the first login.",
       "{{name}} is signed out everywhere and must choose a new password at the next login.",
+      "{{name}} is deactivated: this password won't sign them in. Reactivate the account with a different one.",
+      "This password no longer works: {{name}} chose their own, or it expired.",
+      "This password may not be the one that works for {{name}}. To share one, set a new temporary password.",
       "{{name}} is signed out everywhere and can't sign in until reactivated.",
+      "{{name}} will sign in with the temporary password you set here, then must choose their own. Any password from before stops working, and their old sessions don't come back.",
     ],
     [
       es,
       "Compártela con el agente de forma segura. Tendrá que elegir su propia contraseña la primera vez que ingrese.",
       "{{name}} saldrá de todas sus sesiones y tendrá que elegir una nueva contraseña la próxima vez que ingrese.",
+      "La cuenta de {{name}} está desactivada: esta contraseña no le servirá para ingresar. Reactiva la cuenta con otra.",
+      "Esta contraseña ya no sirve: {{name}} eligió la suya, o esta venció.",
+      "Puede que esta contraseña no sea la que le sirve a {{name}}. Para compartir una, pon una nueva contraseña temporal.",
       "{{name}} saldrá de todas sus sesiones y no podrá ingresar hasta que reactives la cuenta.",
+      "{{name}} ingresará con la contraseña temporal que pongas aquí y después tendrá que elegir la suya. Cualquier contraseña de antes deja de servir y sus sesiones anteriores no vuelven.",
     ],
-  ])("say what each press will do (#857's own sentences)", ({ admin }, share, reset, off) => {
-    expect(admin.agents.create.share).toBe(share);
-    expect(admin.agents.setPassword.effect).toBe(reset);
-    expect(admin.agents.deactivate.effect).toBe(off);
+  ])("say what each press will do (#857's sentences, and #885's)", ({ admin }, ...sentences) => {
+    const { create, setPassword, deactivate, reactivate } = admin.agents;
+    const { effect, off, over, maybeOver } = setPassword;
+    const handover = [off, over, maybeOver];
+    const effects = [create.share, effect, ...handover, deactivate.effect, reactivate.effect];
+    expect(effects).toEqual(sentences);
   });
 
   it.each(["en", "es"] as const)("leave no place unfilled (%s)", async (locale) => {

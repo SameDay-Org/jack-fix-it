@@ -61,7 +61,7 @@ apply.
   gives an agent no link and no shortcut, and the segment's `layout.tsx` gives them a real 404.
   A temporary password is in its input, then in the handover until Done, and nowhere else. The
   component that Done removes is the one that holds it; `use-send.ts` takes it out of the form
-  that Next keeps after an action; the two actions that send one never revalidate once it is set:
+  that Next keeps after an action; the actions that send one never revalidate once it is set:
   their answer would redraw the page over the only place where the password still is (one that
   also renews the session does, since Next sends the page with every new cookie). The page says
   that the login has to be a real mailbox: once the agent has their own password, "forgot

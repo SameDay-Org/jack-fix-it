@@ -17,11 +17,19 @@ import { LINE, PERSON } from "./frame";
 import { KeptList } from "./kept-list";
 import { columnsText, createText, rowText } from "./text";
 
-/** The team, oldest account first, or null when the API cannot be read (shown as the error state). */
-async function loadTeam(auth: RequestInit, viewer: string): Promise<Person[] | null> {
+/**
+ * The team, oldest account first, with when it was read; or null when the API cannot be read (shown
+ * as the error state).
+ */
+async function loadTeam(
+  auth: RequestInit,
+  viewer: string,
+): Promise<{ people: Person[]; readAt: number } | null> {
+  // Before the request: what was done by then is in the answer, and what is done later may not be.
+  const readAt = Date.now();
   try {
     const { staff } = await apiGet("/v1/admin/agents", auth);
-    return staff.map((member) => personOf(member, viewer));
+    return { people: staff.map((member) => personOf(member, viewer)), readAt };
   } catch {
     return null;
   }
@@ -47,7 +55,7 @@ export default async function AgentsPage() {
   const team = await loadTeam(await staffAuth(), user.id);
   const columns = columnsText(t);
   const text = rowText(t);
-  const noAgent = team !== null && !team.some(({ role }) => role === "agent");
+  const noAgent = team !== null && !team.people.some(({ role }) => role === "agent");
 
   return (
     <div className="flex flex-col gap-6">
@@ -79,9 +87,9 @@ export default async function AgentsPage() {
                 <span>{columns.password}</span>
               </div>
               <LiveRows className={ROWS}>
-                {team.map((person) => (
+                {team.people.map((person) => (
                   <li key={person.id} className={PERSON}>
-                    <AgentRow person={person} actions={ACTIONS} text={text} />
+                    <AgentRow person={person} readAt={team.readAt} actions={ACTIONS} text={text} />
                   </li>
                 ))}
               </LiveRows>

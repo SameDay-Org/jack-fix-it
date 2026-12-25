@@ -73,7 +73,8 @@ class PasswordLengthErrorResponse(BaseModel):
 
 class PasswordLengthError(AppError):
     """A new password shorter than the minimum or longer than the maximum, on the routes
-    of #856: the change of password, and an admin's temporary password (created or set).
+    of #856: the change of password, and an admin's temporary password (created, set, or
+    given with a reactivation, #885).
     The 422 validation_error of PasswordTooShortError, unchanged in its code and its
     message, with the broken limit beside them (`error.min_length` or
     `error.max_length`). Registration, the emailed reset and the invite keep the plain
@@ -107,7 +108,7 @@ class InvalidPasswordTextError(AppError):
 
 
 def check_new_password_length(password: str, min_length: int) -> None:
-    """The registration's length rule, for a new password on the routes of #856:
+    """The registration's length rule, for a new password on the routes of PasswordLengthError:
     `min_length` (the setting, read by the caller) to PASSWORD_MAX_LENGTH characters.
     Checked by the service, not the schema, so that the refusal can name the limit; it
     runs before the password is hashed or compared with anything. Text with no UTF-8 form is
@@ -134,7 +135,8 @@ class PasswordChangeRequiredError(ForbiddenError):
 
 
 class SamePasswordError(AppError):
-    """The new password is the current one: a change that changes nothing (#856)."""
+    """The new password is the current one: a change that changes nothing (#856), or a
+    reactivation that would bring the account's password back (#885)."""
 
     status_code = 422
     code = "same_password"
