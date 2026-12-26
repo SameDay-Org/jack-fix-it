@@ -32,7 +32,7 @@ Admins read the log itself (#727: a staff member's activity, the search of the w
 reads are NOT audited: a row per look would bury what was done under who looked at it, in the
 very log being read. They do show `reason`, staff's free text (a dispute's is its resolution
 note, shown elsewhere only by the dispute's own audited read), so the activity module logs who
-read whose rows, of which days and how many.
+read whose rows and of which days, and how many rows a list answered.
 
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
 (names, emails, phones, addresses) or secrets.
