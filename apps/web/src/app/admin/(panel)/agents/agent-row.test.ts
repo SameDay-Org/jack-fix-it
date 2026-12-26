@@ -571,11 +571,13 @@ describe("what an agent may do in the panel (#726)", () => {
     /** Anything that is not as the API has it is said to be in doubt. */
     const honest = (api: readonly Permission[], step: string) => {
       if (opened()) {
-        const wrong = PERMISSIONS.filter((one) => on().includes(one) !== api.includes(one));
-        const told = PERMISSIONS.filter((one) =>
-          toggle(one).closest("li")!.querySelector('[role="alert"]'),
+        const wrong = switches().flatMap((one, nth) =>
+          (one.getAttribute("aria-checked") === "true") !== api.includes(PERMISSIONS[nth]!) &&
+          !one.closest("li")!.querySelector('[role="alert"]')
+            ? [PERMISSIONS[nth]]
+            : [],
         );
-        expect(told, step).toEqual(expect.arrayContaining(wrong));
+        expect(wrong, step).toEqual([]);
       } else if (granted() !== `permissions.some ${api.length} 7`) {
         expect(host.querySelector('[data-part="doubt"]'), step).not.toBeNull();
       }
@@ -659,12 +661,13 @@ describe("what an agent may do in the panel (#726)", () => {
     const answer = held(actions.setPermission);
     await press(toggle("approve_pros"));
     await leave();
-    // One that ends once they are gone is in doubt all the same.
-    await answer(refusedWith("unconfirmed"));
     refresh.mockClear();
     await list();
     expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
     await press(manage());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    // One that was sent before they left, and ends now, is in doubt all the same.
+    await answer(refusedWith("unconfirmed"));
     expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
     await press(manage());
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -677,6 +680,47 @@ describe("what an agent may do in the panel (#726)", () => {
     await leave();
     await list();
     expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+  });
+
+  it("is told, and the list is read, when another one's answer closes the row over it", async () => {
+    await read(PERSON);
+    await press(manage());
+    // Pressed before the first one was lost.
+    const other = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    await other(refusedWith("not_found"));
+    expect(opened()).toBeNull();
+    expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays under its switch while the row is open, and is over in a row that is new", async () => {
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    // This list knows that it was not made. It does not take away what is being read.
+    await read(PERSON);
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+
+    await act(async () => root.render(null));
+    await read(PERSON);
+    expect(host.querySelector('[data-part="doubt"]')).toBeNull();
+    await press(manage());
+    expect(alerts(host)).toEqual([]);
+  });
+
+  it("is each one's own: the row under it has nothing to say", async () => {
+    await read(PERSON, OTHER);
+    await press(manage());
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    await press(manage());
+    const [first, second] = host.querySelectorAll("li");
+    expect(first!.querySelector('[data-part="doubt"]')).not.toBeNull();
+    expect(second!.querySelector('[data-part="doubt"]')).toBeNull();
   });
 
   it("is settled by its next try only if that goes through, and by no other one's", async () => {
