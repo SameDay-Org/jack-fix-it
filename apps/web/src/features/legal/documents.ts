@@ -14,9 +14,10 @@ export type LegalDocument = (typeof LEGAL_DOCUMENTS)[number];
 
 /**
  * The day the three documents take effect, as YYYY-MM-DD: the day the pages go live, set by the
- * owner (Cesar) to 2026-11-30 (#638). It is a legal fact the owner sets: no agent picks it.
+ * owner (Cesar). It is a legal fact the owner sets: no agent picks it.
+ * v2: 2026-11-30 (#638). v3: set by Cesar 2026-12-26 (#967).
  */
-const OWNER_SET_EFFECTIVE_DATE = "2026-11-30";
+const OWNER_SET_EFFECTIVE_DATE = "2026-12-26";
 
 export const TERMS_VERSION = "terms-v3";
 export const TERMS_EFFECTIVE_DATE: string = OWNER_SET_EFFECTIVE_DATE;
@@ -79,7 +80,7 @@ export function legalText(t: TFunction, document: LegalDocument): LegalText {
 }
 
 /**
- * The effective date in the page's language ("November 30, 2026", "30 de noviembre de 2026"),
+ * The effective date in the page's language ("December 26, 2026", "26 de diciembre de 2026"),
  * or the value as it is if it is not a valid date.
  */
 export function formatEffectiveDate(value: string, locale: Locale): string {

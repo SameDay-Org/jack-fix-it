@@ -89,8 +89,9 @@ describe("the published legal texts (#638)", () => {
     expect(PRIVACY_EFFECTIVE_DATE).toBe(TERMS_EFFECTIVE_DATE);
     expect(PRO_AGREEMENT_EFFECTIVE_DATE).toBe(TERMS_EFFECTIVE_DATE);
     // The date the owner set: a real day, which the pages spell out in each language.
-    expect(TERMS_EFFECTIVE_DATE).toBe("2026-11-30");
-    expect(formatEffectiveDate(TERMS_EFFECTIVE_DATE, "en")).toBe("November 30, 2026");
+    expect(TERMS_EFFECTIVE_DATE).toBe("2026-12-26");
+    expect(formatEffectiveDate(TERMS_EFFECTIVE_DATE, "en")).toBe("December 26, 2026");
+    expect(formatEffectiveDate(TERMS_EFFECTIVE_DATE, "es")).toBe("26 de diciembre de 2026");
   });
 });
 
