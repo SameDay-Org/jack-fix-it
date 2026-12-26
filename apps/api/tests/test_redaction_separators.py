@@ -580,11 +580,13 @@ def _hidden_positions(text: str) -> set[int]:
 
 @pytest.fixture
 def hidden_before(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], set[int]]:
-    """What the redactor hides of a text without the two rules."""
+    """What the redactor hides of a text without the rules on top of the older ones, these two and
+    those of #978."""
 
     def read(text: str) -> set[int]:
         with monkeypatch.context() as patch:
             patch.setattr(redaction, "_JOINED_STEPS", ())
+            patch.setattr(redaction, "_SPACED_STEPS", ())
             return _hidden_positions(text)
 
     return read
@@ -604,15 +606,16 @@ _PIECES: Final = (
     "(", ")", "#", "=", "/", ": ", "@", "_", "•", "analopez", "jdoe1", "insta", "gmail", ".com",
     "gmail.com", "at", "(a)", "call me at", "Ocean Dr", "Apt 4B", "calle 8", "sq ft", "https://",
     "www.", "wa.me/", "$", "dot com", "two", "oh", "é", TITLO, "305;555;0142", "245, 318, 7642",
-    "analopez#gmail.com", "ana_yahoo.com/", "1250 ",
+    "analopez#gmail.com", "ana_yahoo.com/", "1250 ", "-at-", "(@)", "%40", "-dot-", "dotcom",
+    "ana_lopez", " de ", "+58", "0414", "123", "4567", "B2 ", "10%", "one", "five",
 )  # fmt: skip
 
 
 def test_the_new_rules_never_show_what_was_hidden(
     hidden_before: Callable[[str], set[int]],
 ) -> None:
-    """On seeded sentences: every character the redactor hid without the two rules is hidden with
-    them."""
+    """On seeded sentences: every character the redactor hid without the rules on top is hidden
+    with them."""
     rng = random.Random(9620)  # noqa: S311 - reproducible test data, not secrets
     changed = 0
     for _ in range(2000):
