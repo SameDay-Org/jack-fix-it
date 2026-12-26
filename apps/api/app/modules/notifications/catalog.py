@@ -129,16 +129,16 @@ CATALOG: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
                 "push.test.title": "John Got It",
                 "push.test.body": "Esta es una notificación de prueba para {public_code}.",
                 "push.new_request.title": "Nueva solicitud",
-                "push.new_request.body": "La solicitud {public_code} espera tu presupuesto.",
-                "push.new_quote.title": "Tienes un nuevo presupuesto",
-                "push.new_quote.body": "Un profesional envió un presupuesto para {public_code}.",
+                "push.new_request.body": "La solicitud {public_code} espera tu cotización.",
+                "push.new_quote.title": "Tienes una nueva cotización",
+                "push.new_quote.body": "Un profesional envió una cotización para {public_code}.",
                 "push.request_cancelled.title": "Solicitud cancelada",
                 "push.request_cancelled.body": (
-                    "El cliente canceló la solicitud {public_code}. Ya no necesita presupuesto."
+                    "El cliente canceló la solicitud {public_code}. Ya no necesita cotización."
                 ),
-                "push.quote_accepted.title": "Aceptaron tu presupuesto",
+                "push.quote_accepted.title": "Aceptaron tu cotización",
                 "push.quote_accepted.body": (
-                    "El cliente aceptó tu presupuesto para {public_code}. "
+                    "El cliente aceptó tu cotización para {public_code}. "
                     "Confirmaremos el trabajo cuando se procese el pago."
                 ),
                 "push.job_booked.title": "Tu trabajo está reservado",
