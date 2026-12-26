@@ -1188,6 +1188,11 @@
         "approved": "Aprobados",
         "rejected": "Rechazados"
       },
+      "proStatus": {
+        "pending": "Pendiente",
+        "approved": "Aprobado",
+        "rejected": "Rechazado"
+      },
       "documentStatus": {
         "pending": "Pendiente",
         "approved": "Aprobado",

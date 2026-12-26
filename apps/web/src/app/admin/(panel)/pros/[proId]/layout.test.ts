@@ -290,6 +290,25 @@ describe("the pro's page (#781)", () => {
   });
 });
 
+describe("the badge of one pro (#955)", () => {
+  const STATUSES = ["pending", "approved", "rejected"] as const;
+  it.each([
+    ["en", ["Pending", "Approved", "Rejected"]],
+    ["es", ["Pendiente", "Aprobado", "Rechazado"]],
+  ] as const)("speaks of one, in %s, and its loading view too", async (locale, names) => {
+    const badge = (html: string) => /data-part="badges"[^>]*><span[^>]*>([^<]*)</.exec(html)?.[1];
+    for (const [nth, verification_status] of STATUSES.entries()) {
+      api(() => Response.json(pro({ verification_status })), locale);
+      expect(badge(await page())).toBe(names[nth]);
+    }
+    // The header's only: the place of each document below holds the same word.
+    const places = between(await loading(), "header", "facts").matchAll(
+      /data-skeleton="control"[^>]*><span class="invisible">([^<]*)</g,
+    );
+    expect([...places].map(([, name]) => name)).toEqual([names[0]]);
+  });
+});
+
 describe("the pro page's loading view (#781)", () => {
   it.each([
     ["en", en],
