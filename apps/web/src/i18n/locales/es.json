@@ -1265,9 +1265,11 @@
           "no_category": "El profesional no tiene categoría",
           "no_service_area": "El profesional no tiene zona de servicio"
         },
+        "cannotReview": "No puedes revisar documentos. Un administrador puede darte este permiso.",
         "decision": {
           "title": "Decisión",
           "hint": "Un profesional aprobado recibe solicitudes cuando sus pagos están configurados. El profesional puede leer el motivo de un rechazo.",
+          "cannot": "No puedes aprobar ni rechazar profesionales. Un administrador puede darte este permiso.",
           "approve": "Aprobar profesional",
           "reject": "Rechazar profesional",
           "approveQuestion": "¿Aprobar a este profesional?",
@@ -1784,6 +1786,10 @@
       "moved": "La lista cambió desde esta página: vuelve a la primera página.",
       "forbidden": "Tu cuenta no puede ver esta lista ahora.",
       "own": "Ver mis seguimientos"
+    },
+    "noAccess": {
+      "title": "No tienes acceso a esta página",
+      "body": "Un administrador puede darte acceso."
     },
     "error": {
       "title": "El panel no puede conectarse con el servidor ahora",

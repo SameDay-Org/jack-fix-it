@@ -133,6 +133,24 @@ describe("support ticket page", () => {
     expect(page).not.toContain(ACCESS_TOKEN);
   });
 
+  it.each([
+    [["support_chat"], false],
+    [["manage_requests", "support_chat"], true],
+  ])("with %j, the request's code is a link: %s (#726)", async (permissions, link) => {
+    const id = "5e9d0c1b-1111-4222-8333-944455556666";
+    fetchMock.mockImplementation(
+      routeFetch({
+        "/v1/auth/me": () => me("agent"),
+        "/v1/admin/me": () => Response.json({ id, role: "agent", permissions }),
+        [TICKET]: () =>
+          Response.json(ticket({ job_request_id: id, job_request_code: "JF-000102" })),
+      }),
+    );
+    const page = decoded(await markup());
+    expect(page).toContain("JF-000102");
+    expect(page.includes(`href="/admin/requests/${id}"`)).toBe(link);
+  });
+
   it("shows no job row when the API names no request for it (#503)", async () => {
     api(() =>
       Response.json(ticket({ job_id: JOB_ID, job_request_id: null, job_request_code: null })),

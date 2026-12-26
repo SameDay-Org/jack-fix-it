@@ -6,11 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { apiGet } from "@/lib/api";
+import { apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../local-time";
+import { NoAccess } from "../no-access";
 import { StatusBadge } from "./status-badge";
 import {
   listHref,
@@ -33,19 +34,19 @@ const COLUMNS =
 const PILL_LINK =
   "inline-flex h-9 items-center rounded-pill bg-white px-4 text-sm font-semibold text-navy-900 shadow-sm outline-none hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 
-/** One page of the list, or null when the API cannot be read (shown as the error state). */
+/** One page of the list, null when the API cannot be read, or that it is not the reader's to see. */
 async function loadTickets(
   auth: RequestInit,
   filter: TicketFilter,
   cursor: string | undefined,
-): Promise<TicketPage | null> {
+): Promise<TicketPage | "no_access" | null> {
   try {
     return await apiGet("/v1/admin/support/tickets", {
       ...auth,
       query: { status: filter === "all" ? undefined : filter, cursor },
     });
-  } catch {
-    return null;
+  } catch (failure) {
+    return lacksPermission(failure) ? "no_access" : null;
   }
 }
 
@@ -113,6 +114,7 @@ export default async function SupportPage({
   const filter = toFilter(query.status);
   const cursor = single(query.cursor);
   const page = await loadTickets(await staffAuth(), filter, cursor);
+  if (page === "no_access") return <NoAccess title={t("admin.support.title")} t={t} />;
 
   return (
     <div className="flex flex-col gap-6">

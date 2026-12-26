@@ -37,6 +37,7 @@ import { KEYS_COOKIE, KEYS_OFF } from "./keys";
 import { ReaderZone } from "./local-time";
 import { myPermissions } from "./my-permissions";
 import { NavProgress } from "./nav-progress";
+import type { Permission } from "./permissions";
 import { RAIL_COOKIE, RAIL_ON } from "./rail";
 import { ShellBody, ShellFrame } from "./shell-frame";
 import { HelpButton, Shortcuts, ShortcutSwitch } from "./shortcuts";
@@ -55,8 +56,12 @@ const ICONS: Record<SectionId, LucideIcon> = {
   kpis: ChartLine,
 };
 
-/** The reader's open follow-ups due by tonight, for the nav badge; none when the API cannot say. */
-async function dueToday(): Promise<number | null> {
+/**
+ * The reader's open follow-ups due by tonight, for the nav badge; none when the API cannot say, nor
+ * for an agent who may not read them (#726): asking would be refused, and logged, on every page.
+ */
+async function dueToday(permissions: readonly Permission[] | null): Promise<number | null> {
+  if (permissions?.includes("manage_requests") === false) return null;
   try {
     return (await apiGet("/v1/admin/followups/summary", await staffAuth())).due_today;
   } catch {
@@ -82,7 +87,8 @@ export default async function PanelLayout({ children }: { children: ReactNode })
   // The single-key shortcuts are on unless the reader turned them off (WCAG 2.1.4).
   const keys = jar.get(KEYS_COOKIE)?.value !== KEYS_OFF;
   const zone = toZone(jar.get(ZONE_COOKIE)?.value);
-  const [permissions, due] = await Promise.all([myPermissions(), dueToday()]);
+  const permissions = await myPermissions();
+  const due = await dueToday(permissions);
   // A section's live count. Follow-ups has its own on every page: the reader's, due now. The
   // others' come from the home board while it is open (`LiveNavBadge`), and from nothing else.
   const badges: Partial<Record<SectionId, ReactNode>> = {

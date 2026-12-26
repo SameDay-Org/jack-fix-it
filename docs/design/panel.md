@@ -441,6 +441,11 @@ the state and the words stay ink.
 <ErrorState title={t("admin.queue.loadError")} action={<Link href={href}>{retry}</Link>} />
 ```
 
+**No access** is neither (#726, `NoAccess` in `app/admin/(panel)/no-access.tsx`): the page's heading,
+an `EmptyState` with a padlock that says an admin can give access, and the way to the panel's home.
+No retry, no filter, nothing else of the page. A control that asks for another permission than its
+page is left out, and one sentence says why.
+
 ### Badge
 
 What a record is, in two or three words: a pill of caption type. `tone` says how to read it,

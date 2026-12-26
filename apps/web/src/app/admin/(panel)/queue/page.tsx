@@ -13,11 +13,12 @@ import { PanelUpdated } from "@/components/panel/shell-slots";
 import { ListFact, ListTabs } from "@/components/panel/work-list";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { apiGet } from "@/lib/api";
+import { apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../local-time";
+import { NoAccess } from "../no-access";
 import { AutoRefresh } from "./auto-refresh";
 import { ContactTimer } from "./contact-timer";
 import { FilterBar } from "./filter-bar";
@@ -71,6 +72,18 @@ async function attempt<T>(load: () => Promise<T>): Promise<T | null> {
   }
 }
 
+/** One page of the queue, null when the API cannot be read, or that it is not the reader's to see. */
+async function loadRequests(
+  auth: RequestInit,
+  query: ReturnType<typeof apiQuery>,
+): Promise<QueuePage | "no_access" | null> {
+  try {
+    return await apiGet("/v1/admin/requests", { ...auth, query });
+  } catch (failure) {
+    return lacksPermission(failure) ? "no_access" : null;
+  }
+}
+
 /**
  * The BDC's operations queue (D16.2, #81): the requests by bucket, each tab with its count,
  * the first-contact timer running on the ones nobody has contacted yet, filters and a search
@@ -97,12 +110,11 @@ export default async function QueuePage({
   const cursor = typeof query.cursor === "string" && query.cursor ? query.cursor : undefined;
   const auth = await staffAuth();
   const [page, summary, categories] = await Promise.all([
-    attempt<QueuePage>(() =>
-      apiGet("/v1/admin/requests", { ...auth, query: apiQuery(tab, filters, cursor) }),
-    ),
+    loadRequests(auth, apiQuery(tab, filters, cursor)),
     attempt<QueueSummary>(() => apiGet("/v1/admin/requests/summary", auth)),
     attempt<Category[]>(() => apiGet("/v1/categories", { cache: "no-store" })),
   ]);
+  if (page === "no_access") return <NoAccess title={t("admin.queue.title")} t={t} />;
   const now = new Date();
   const applied = Object.values(filters).filter(Boolean).length;
   const filtered = applied > 0;

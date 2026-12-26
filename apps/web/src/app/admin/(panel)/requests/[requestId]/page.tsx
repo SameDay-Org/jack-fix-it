@@ -11,11 +11,12 @@ import { PageHeader } from "@/components/panel/page-header";
 import { PanelCrumb } from "@/components/panel/shell-slots";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { ApiError, apiGet } from "@/lib/api";
+import { ApiError, apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../../local-time";
+import { NoAccess } from "../../no-access";
 import { ContactTimer } from "../../queue/contact-timer";
 import {
   awaitsFirstContact,
@@ -98,13 +99,14 @@ async function loadStaff(auth: RequestInit): Promise<{ id: string; name: string 
 async function loadCard(
   auth: RequestInit,
   requestId: string,
-): Promise<RequestCard | "not_found" | "error"> {
+): Promise<RequestCard | "not_found" | "no_access" | "error"> {
   try {
     return await apiGet("/v1/admin/requests/{request_id}", {
       ...auth,
       params: { request_id: requestId },
     });
   } catch (failure) {
+    if (lacksPermission(failure)) return "no_access";
     return failure instanceof ApiError && failure.status === 404 ? "not_found" : "error";
   }
 }
@@ -145,6 +147,7 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
   const card = isUuid(requestId) ? await loadCard(await staffAuth(), requestId) : "not_found";
   // A request that does not exist answers 404, with its own heading (not-found.tsx, #494).
   if (card === "not_found") notFound();
+  if (card === "no_access") return <NoAccess title={t("admin.queue.title")} t={t} />;
   const now = new Date();
 
   if (card === "error") {

@@ -1265,9 +1265,11 @@
           "no_category": "The pro has no category",
           "no_service_area": "The pro has no service area"
         },
+        "cannotReview": "You can't review documents. An admin can give you this permission.",
         "decision": {
           "title": "Decision",
           "hint": "An approved pro receives requests once their payouts are set up. The pro can read the reason of a rejection.",
+          "cannot": "You can't approve or reject pros. An admin can give you this permission.",
           "approve": "Approve pro",
           "reject": "Reject pro",
           "approveQuestion": "Approve this pro?",
@@ -1784,6 +1786,10 @@
       "moved": "The list changed since this page: back to the first page.",
       "forbidden": "Your account can't read this list now.",
       "own": "Show my follow-ups"
+    },
+    "noAccess": {
+      "title": "You don't have access to this page",
+      "body": "An admin can give you access."
     },
     "error": {
       "title": "The panel can't reach the server right now",
