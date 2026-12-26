@@ -6,12 +6,16 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 
 import { resendReply, type ResendError, type ResendState } from "../actions";
+import type { ReplyEmailStatus } from "../tickets";
+import { useNews, useTicketOnScreen } from "./keep-ticket";
 
 export type ResendText = {
   failed: string;
   retry: string;
   sending: string;
   stillFailed: string;
+  /** What the thread says of an email that is not `failed`. */
+  status: Record<Exclude<ReplyEmailStatus, "failed">, string>;
   errors: Record<ResendError, string>;
 };
 
@@ -25,6 +29,9 @@ const initialState: ResendState = { error: null, email: null };
  * failed): never after the reply has had its most attempts, a daily limit was reached, or
  * the reply went out, is being sent, may have arrived, is gone or has no address left. The
  * API tells none of this before a try, so the page reads it from the refusal.
+ *
+ * When the ticket cannot be read after a try that did not fail, its thread is an older one
+ * (`KeepTicket`): the line then says what became of the email, and offers no other try.
  */
 export function Resend({
   ticketId,
@@ -39,15 +46,20 @@ export function Resend({
     resendReply.bind(null, ticketId, replyId),
     initialState,
   );
-  const offered = state.error === null || state.error === "unavailable";
+  const { kept } = useTicketOnScreen();
+  const news = useNews(state) && kept;
+  const now = news && state.email !== null && state.email !== "failed" ? state.email : null;
+  const offered = now === null && (state.error === null || state.error === "unavailable");
 
   return (
     <form action={action} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <p className="flex items-center gap-1 text-sm font-semibold text-danger">
-          <TriangleAlert aria-hidden className="size-4 shrink-0" />
-          {text.failed}
-        </p>
+        {now === null ? (
+          <p className="flex items-center gap-1 text-sm font-semibold text-danger">
+            <TriangleAlert aria-hidden className="size-4 shrink-0" />
+            {text.failed}
+          </p>
+        ) : null}
         {offered ? (
           <Button
             type="submit"
@@ -61,7 +73,13 @@ export function Resend({
           </Button>
         ) : null}
         <p role="status" className="text-sm text-gray-500">
-          {pending ? text.sending : state.email === "failed" ? text.stillFailed : ""}
+          {pending
+            ? text.sending
+            : now
+              ? text.status[now]
+              : state.email === "failed"
+                ? text.stillFailed
+                : ""}
         </p>
       </div>
       {/* Not while a new try is on its way: the same refusal again is then said again. */}

@@ -897,6 +897,7 @@
         "errors": {
           "not_found": "Este ticket ya no existe.",
           "forbidden": "Tu cuenta no puede cambiar tickets.",
+          "unconfirmed": "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí.",
           "unavailable": "No pudimos guardar el estado. Vuelve a intentarlo en un momento."
         }
       }
@@ -1306,6 +1307,7 @@
           "already_reviewed": "Este documento ya fue revisado o reemplazado. Recarga la página.",
           "not_approvable": "Este profesional aún no puede aprobarse. Revisa lo que falta.",
           "forbidden": "Tu cuenta no puede revisar profesionales.",
+          "unconfirmed": "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí.",
           "unavailable": "No pudimos guardar la decisión. Vuelve a intentarlo en un momento."
         },
         "deleted": "Esta cuenta fue eliminada. No hay nada que revisar.",

@@ -897,6 +897,7 @@
         "errors": {
           "not_found": "This ticket no longer exists.",
           "forbidden": "Your account can't change tickets.",
+          "unconfirmed": "We couldn't confirm it. Try again: if it went through, you'll see it here.",
           "unavailable": "We couldn't save the status. Try again in a moment."
         }
       }
@@ -1306,6 +1307,7 @@
           "already_reviewed": "This document was already reviewed or replaced. Reload the page.",
           "not_approvable": "This pro can't be approved yet. See what is still needed.",
           "forbidden": "Your account can't review pros.",
+          "unconfirmed": "We couldn't confirm it. Try again: if it went through, you'll see it here.",
           "unavailable": "We couldn't save the decision. Try again in a moment."
         },
         "deleted": "This account was deleted. There is nothing to review.",

@@ -80,7 +80,7 @@ export type AgentError =
   | "already_inactive"
   | "already_active"
   | "unavailable"
-  // No answer came back: it may have gone through.
+  // No answer came back, or an error of the server's own (a 5xx): it may have gone through.
   | "unconfirmed"
   // And then the API says that the address has an account: that one, or one that was there before.
   | "maybe_made";

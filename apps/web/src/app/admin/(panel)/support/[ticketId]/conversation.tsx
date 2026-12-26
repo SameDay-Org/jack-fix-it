@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 
 import { LocalTime } from "../../local-time";
-import type { InboundMessage, Reply, ReplyEmailStatus, Ticket } from "../tickets";
+import type { InboundMessage, Reply, Ticket } from "../tickets";
 import { Resend, type ResendText } from "./resend";
 
 export type ConversationText = {
@@ -14,8 +14,8 @@ export type ConversationText = {
   team: string;
   /** A staff member with no first name to show. */
   staff: string;
-  status: Record<Exclude<ReplyEmailStatus, "failed">, string>;
-  resend: ResendText;
+  status: ResendText["status"];
+  resend: Omit<ResendText, "status">;
   email: EmailText;
 };
 
@@ -190,7 +190,11 @@ function TeamReply({
           {text.status[reply.email_status]}
         </p>
       ) : answerable ? (
-        <Resend ticketId={ticketId} replyId={reply.id} text={text.resend} />
+        <Resend
+          ticketId={ticketId}
+          replyId={reply.id}
+          text={{ ...text.resend, status: text.status }}
+        />
       ) : (
         <p className="flex items-center gap-1 text-sm font-semibold text-danger">
           <TriangleAlert aria-hidden className="size-4 shrink-0" />

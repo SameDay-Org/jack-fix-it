@@ -392,6 +392,24 @@ describe("pro page", () => {
     },
   );
 
+  it.each([
+    ["en", "We couldn't confirm it. Try again: if it went through, you'll see it here."],
+    ["es", "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí."],
+  ] as const)(
+    "never says that a decision was not saved when nobody knows (%s, #953)",
+    async (locale, unconfirmed) => {
+      api(() => Response.json(pro()), locale);
+
+      await render();
+
+      // The document's control and the pro's.
+      expect(controlTexts.map((text) => text.errors.unconfirmed)).toEqual([
+        unconfirmed,
+        unconfirmed,
+      ]);
+    },
+  );
+
   it("is in Spanish for a Spanish-speaking staff member", async () => {
     api(() => Response.json(pro()), "es");
 

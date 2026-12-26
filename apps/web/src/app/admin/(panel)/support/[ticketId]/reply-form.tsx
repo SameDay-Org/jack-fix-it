@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/input";
 
 import { type ReplyError, type ReplyState, sendReply } from "../actions";
 import { REPLY_MAX_LENGTH, type Reply, type ReplyEmailStatus } from "../tickets";
+import { useNews, useTicketOnScreen } from "./keep-ticket";
 
 export type ReplyFormText = {
   label: string;
@@ -18,7 +19,7 @@ export type ReplyFormText = {
   characters: string;
   send: string;
   sending: string;
-  /** Said on a closed ticket: replying keeps it closed. */
+  /** Said on a closed ticket: replying keeps it closed. Not when that could not be read again. */
   closedNote: string | null;
   done: Record<ReplyEmailStatus, string>;
   errors: Record<ReplyError, string>;
@@ -141,6 +142,13 @@ function ReplyFields({
   // that "was not delivered" may since have gone out (Try again), and one "being sent" ends.
   const shown = thread.find((reply) => reply.id === state.replyId)?.email_status ?? state.email;
   const done = state.email !== null && shown === state.email ? text.done[state.email] : "";
+  // A reply that was stored, or may have been, can have moved the ticket's status (`StatusControl`).
+  const { kept: older, replied } = useTicketOnScreen();
+  const news = useNews(state);
+  const moved = state.error === "unavailable" || (news && state.error === null);
+  useEffect(() => {
+    if (moved) replied();
+  }, [moved, state, replied]);
   const idle = pending || body.trim() === "";
   // Not while a new try is on its way: the same refusal again is then said again.
   const error = state.error && !pending ? text.errors[state.error] : null;
@@ -174,7 +182,9 @@ function ReplyFields({
           </p>
         </div>
       </div>
-      {text.closedNote ? <p className="text-sm text-gray-500">{text.closedNote}</p> : null}
+      {text.closedNote && !older ? (
+        <p className="text-sm text-gray-500">{text.closedNote}</p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Button
           type="submit"

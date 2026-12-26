@@ -93,6 +93,7 @@ function controlText(t: TFunction): Omit<DecisionControlText, "label" | "approve
       not_approvable: t("admin.pros.detail.errors.not_approvable"),
       pro_deleted: t("admin.pros.detail.deleted"),
       forbidden: t("admin.pros.detail.errors.forbidden"),
+      unconfirmed: t("admin.pros.detail.errors.unconfirmed"),
       unavailable: t("admin.pros.detail.errors.unavailable"),
     },
   };

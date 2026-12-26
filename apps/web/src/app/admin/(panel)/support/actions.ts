@@ -18,12 +18,13 @@ import {
 } from "./tickets";
 
 /** The outcomes the status control shows, each with its own i18n message. */
-export type StatusError = "not_found" | "forbidden" | "unavailable";
+export type StatusError = "not_found" | "forbidden" | "unconfirmed" | "unavailable";
 /** `saved` once a change went through, so the control can say so. */
 export type StatusState = { error: StatusError | null; saved: boolean };
 
 function errorOf(failure: unknown): StatusError {
-  if (!(failure instanceof ApiError)) return "unavailable"; // network or configuration
+  // No answer from the API, or an error that may have come after it was saved (#953).
+  if (!(failure instanceof ApiError) || failure.status >= 500) return "unconfirmed";
   if (failure.status === 404) return "not_found";
   if (failure.status === 403) return "forbidden";
   return "unavailable";
@@ -52,6 +53,9 @@ export async function setTicketStatus(
       { ...auth, params: { ticket_id: ticketId } },
     );
   } catch (failure) {
+    // Not even an `unconfirmed` one reads the page again: the same status can be set again, and that
+    // shows it. Next draws it again all the same when the session was renewed for this, and
+    // `KeepTicket` keeps the reply being written when that cannot read the ticket.
     return { error: errorOf(failure), saved: false };
   }
   // The page shows the ticket as the API has it now, and the list moves it to its new status.

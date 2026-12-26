@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FakeCookieJar, routeFetch, user } from "@/lib/test-helpers";
+import { elementOf, FakeCookieJar, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
 
@@ -36,6 +36,7 @@ import {
   REQUEST_ID,
 } from "../../queue/queue-test-helpers";
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../../support/support-test-helpers";
+import { ClaimControl } from "./claim-control";
 import RequestPage from "./page";
 
 const CARD = `/v1/admin/requests/${REQUEST_ID}`;
@@ -264,6 +265,20 @@ describe("request card page", () => {
       // The claim control stays on the card even without a button, so a take that lost the
       // race keeps its announcement after the refresh (Gatekeeper round 1 on #418).
       expect(page).toContain('role="status"');
+    },
+  );
+
+  it.each([
+    ["en", "We couldn't confirm it went through. Check the card before trying again."],
+    ["es", "No pudimos confirmar que se guardó. Revisa la ficha antes de volver a intentarlo."],
+  ] as const)(
+    "never says that a request was not taken or released when nobody knows (%s, #953)",
+    async (locale, unconfirmed) => {
+      api(() => Response.json(card()), "agent", locale);
+
+      const page = await RequestPage({ params: Promise.resolve({ requestId: REQUEST_ID }) });
+
+      expect(elementOf(page, ClaimControl).props.text.errors.unconfirmed).toBe(unconfirmed);
     },
   );
 

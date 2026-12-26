@@ -42,6 +42,14 @@ const initialState: ReviewState = { error: null, saved: false };
  * the keyboard focus: `focusAfter` names the element that takes it instead (the document's or
  * the pro's heading, #463). The page keeps this control mounted when nothing is left to offer,
  * so its announcement stays.
+ *
+ * After an answer that says nothing of whether the decision was saved (`unconfirmed`, #953) the
+ * page is read again. When only the other decision is offered then, the pro is as was asked: that
+ * is said, never "try again" beside a button that does the opposite. When none is, somebody else
+ * may have decided a document, so the message stays beside the document's own status.
+ *
+ * What went wrong is about the decision that was sent. It is not said under the question or the
+ * reason of the other one, where "try again" would do the opposite, nor while a new one is saved.
  */
 export function DecisionControl({
   action,
@@ -66,16 +74,20 @@ export function DecisionControl({
     setSent(decision === "approved" || decision === "rejected" ? decision : null);
     submit(form);
   };
+  // Nobody knows whether it was saved, and it is not offered any more since the page was read again.
+  const gone = state.error === "unconfirmed" && sent !== null && !offered.includes(sent);
+  const settled = gone && offered.length > 0;
   useEffect(() => {
-    if (state.saved && focusAfter) document.getElementById(focusAfter)?.focus();
-  }, [state, focusAfter]);
+    if ((state.saved || gone) && focusAfter) document.getElementById(focusAfter)?.focus();
+  }, [state, gone, focusAfter]);
   const [chosen, setChosen] = useState<Decision | null>(null);
   // The button that opened a step the user cancelled: it takes the focus back.
   const [returnTo, setReturnTo] = useState<Decision | null>(null);
   const reasonId = useId();
   // A decision that went through is no longer offered: back to the first step.
   const step = chosen !== null && offered.includes(chosen) ? chosen : null;
-  const error = state.error ? text.errors[state.error] : null;
+  const aboutThis = step === null || step === sent;
+  const error = state.error && !settled && aboutThis && !pending ? text.errors[state.error] : null;
   const ignoreWhilePending = pending
     ? (event: { preventDefault: () => void }) => event.preventDefault()
     : undefined;
@@ -162,7 +174,9 @@ export function DecisionControl({
           ? text.saving
           : state.saved
             ? `${sent ? `${text.decided[sent]} ` : ""}${text.saved}`
-            : ""}
+            : settled
+              ? text.decided[sent]
+              : ""}
       </p>
       {error ? (
         <p role="alert" className="mt-3 text-sm font-semibold text-panel-danger">

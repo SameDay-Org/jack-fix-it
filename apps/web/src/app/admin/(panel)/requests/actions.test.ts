@@ -68,6 +68,23 @@ function refreshed(): string[] {
   return revalidatePath.mock.calls.map(([path]) => path);
 }
 
+/** What says nothing of whether the change was saved: an error may come after it (#953). */
+const DOUBTS: ReadonlyArray<[string, () => Response]> = [
+  [
+    "no answer",
+    () => {
+      throw new TypeError("fetch failed");
+    },
+  ],
+  [
+    "500",
+    () => Response.json({ error: { code: "internal_error", message: "x" } }, { status: 500 }),
+  ],
+  // Not even the API's own answer.
+  ["502", () => new Response("<html>Bad gateway</html>", { status: 502 })],
+  ["503", () => Response.json({ error: { code: "forbidden", message: "x" } }, { status: 503 })],
+];
+
 const ACTIONS = [
   ["claimRequest", CLAIM, claimRequest],
   ["releaseRequest", RELEASE, releaseRequest],
@@ -118,7 +135,7 @@ describe.each(ACTIONS)("%s", (_, path, run) => {
     [403, "forbidden"],
     [401, "unavailable"],
     [422, "unavailable"],
-    [500, "unavailable"],
+    [429, "unavailable"],
   ] as const)("reports a refusal of the API (%i) and refreshes nothing", async (status, error) => {
     api(() => Response.json({ error: { code: "x", message: "x" } }, { status }));
 
@@ -126,13 +143,17 @@ describe.each(ACTIONS)("%s", (_, path, run) => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("reports a network failure", async () => {
-    api(() => {
-      throw new TypeError("fetch failed");
-    });
+  it.each(DOUBTS)(
+    "says it is not known whether it was saved (%s), asked once, and reads the card again",
+    async (_, answer) => {
+      api(answer);
 
-    expect(await run(REQUEST_ID)).toEqual(REFUSED);
-  });
+      expect(await run(REQUEST_ID)).toEqual({ error: "unconfirmed", saved: false });
+      expect(requestsTo(fetchMock.mock.calls, path)).toHaveLength(1);
+      // The message says to check the card, so the card is the one the API has now.
+      expect(refreshed()).toEqual(REFRESHED);
+    },
+  );
 
   it.each(["customer", "none"] as const)(
     "changes nothing without a staff session (%s)",
