@@ -73,6 +73,8 @@ from app.modules.audit.types import (
 from app.modules.jobs.service import JobPartiesReader
 from app.modules.pros.service import ProService
 from app.modules.requests.service import CustomerRequestReader
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.support.email_copy import TICKET_RECEIVED, ticket_received_email
 from app.modules.support.errors import (
     IdempotencyKeyReusedError,
@@ -218,6 +220,7 @@ class SupportTicketService:
         self._inbound = SupportInboundRepository(session)
         self._jobs = JobPartiesReader(session, ProService(session))
         self._users = UserService(session)
+        self._permissions = AgentPermissions(session)
         self._audit = AuditService(session)
 
     @staticmethod
@@ -462,13 +465,15 @@ class SupportTicketService:
         self, staff: UserAccount, ticket_id: uuid.UUID, status: TicketStatus
     ) -> StaffSupportTicketOut:
         """Moves the ticket to `status`, audited, and commits; the same status again changes
-        and writes nothing."""
+        and writes nothing. The caller's permission is asked again under the ticket's lock
+        (#909)."""
         ticket = await self._tickets.get_for_update(ticket_id)
         if ticket is None:
             raise TicketNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.SUPPORT_CHAT)
         previous = ticket.status
         if previous == status:
-            await self._session.commit()  # nothing changed: only the row lock goes
+            await self._session.commit()  # nothing changed: only the locks go
             return await self._detail(ticket)
         ticket = await self._tickets.set_status(ticket_id, status)
         try:

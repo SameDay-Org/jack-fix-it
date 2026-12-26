@@ -6,6 +6,11 @@ days (`METRICS_DEFAULT_RANGE_DAYS`) ending today in `BUSINESS_TIME_ZONE`, and th
 366 days (`METRICS_MAX_RANGE_DAYS`). A day runs from local midnight to local midnight, so a
 daylight-saving day is 23 or 25 hours long.
 
+Every active agent and admin reads the counts, the ratios and the ratings. The amounts
+(`gmv_cents`, `revenue_cents` and each day's `gmv_cents`) are for the admins and the agents with
+the `financial_actions` permission (#909): anyone else gets null for them, never 0, and the
+panel leaves out their cards, their chart and their column.
+
 Each figure carries a `formula` key; the panel prints the text below for it. A ratio comes with
 its numerator and denominator ("12 of 40"), and is null when the denominator is 0. An average
 with nothing to average is null, never 0. Every figure comes from one database snapshot.

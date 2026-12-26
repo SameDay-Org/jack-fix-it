@@ -10,12 +10,16 @@
 - Nobody changes their own pro profile: every route that changes one is called by its owner.
   Nor does anybody assign a request to it.
 - The permissions are read on every request: one an admin takes away is refused at the next.
+  A write asks for its permission again in its own transaction (#909): one taken away after the
+  route's check is refused too. The same on real commits, with the write waiting on a row, is in
+  tests/test_staff_permission_races.py.
 
 The home board's cards are in tests/test_admin_home_api.py, a staff member's own pro profile,
 case by case, in tests/test_pro_review_api.py and tests/test_pro_fee_override_api.py, and the
 agents with no permission stored in tests/test_agent_permissions_script.py.
 """
 
+import functools
 import json
 import logging
 import uuid
@@ -29,7 +33,7 @@ import httpx
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
 from fastapi.routing import APIRoute, iter_route_contexts
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import Executable, delete, event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route as PlainRoute
@@ -277,6 +281,7 @@ ROUTES: Final[tuple[Route, ...]] = (
         writes=frozenset({"staff_permissions", AUDIT}),
         body=says(granted=True),
     ),
+    Route("POST", "/requests/release-unattended", Who.ADMINS, writes=CHANGED_REQUEST),
     # manage_requests.
     Route("GET", "/chat/flags", REQUESTS),
     Route("GET", "/jobs/{job_id}/messages", REQUESTS),
@@ -790,6 +795,7 @@ async def seed(session: AsyncSession, role: UserRole = UserRole.AGENT) -> Scene:
     message = await write(session, open_chat, talking, 1, team=False, body=SUBJECT_BODY)
     colleague = await _user(session, UserRole.AGENT)
     suspended = await _user(session, UserRole.AGENT, status=UserStatus.SUSPENDED)
+    await make_request(session, world, assigned_agent_id=suspended.id)  # nobody can work it
     invited = await _user(session, UserRole.AGENT)
     session.add(
         StaffInvite(
@@ -992,6 +998,159 @@ async def test_an_allowed_caller_is_served(
     assert response.status_code == route.status, response.text
     assert changed(rows, await fingerprint(db_session)) == route.writes
     assert changed(others, outside.seen()) == route.outside
+
+
+# --- asked again by the write ------------------------------------------------------------------
+
+# The one write that does not ask again: the caller's own read position in a conversation.
+OWN_MARKER: Final = "POST /support/chats/{chat_id}/read"
+FIRST_KEY: Final = {"Idempotency-Key": "9090909a-0909-4909-8909-090909090909"}
+# Two reads that do, as they wait on the caller's row too: the request's card, which shows the
+# customer's contacts, and the follow-ups.
+READS_ASKING_AGAIN: Final = frozenset({f"GET {REQUEST}", "GET /followups"})
+ASKS_AGAIN: Final = tuple(
+    route
+    for route in ROUTES
+    if not isinstance(route.needs, Who)
+    and (route.method != "GET" or str(route) in READS_ASKING_AGAIN)
+    and str(route) != OWN_MARKER
+)
+
+
+def taken_away(agent_id: uuid.UUID, permissions: frozenset[Permission]) -> Executable:
+    return delete(StaffPermission).where(
+        StaffPermission.user_id == agent_id, StaffPermission.permission.in_(permissions)
+    )
+
+
+def after_the_check(monkeypatch: pytest.MonkeyPatch, change: Executable) -> None:
+    """From now on the change is committed as soon as a route's check of the permission passed."""
+    check = RequirePermission.__call__
+
+    @functools.wraps(check)  # FastAPI reads the check's own parameters
+    async def check_then_change(
+        self: RequirePermission, user: UserAccount, session: AsyncSession
+    ) -> UserAccount:
+        account = await check(self, user, session)
+        await session.execute(change)
+        await session.commit()
+        return account
+
+    monkeypatch.setattr(RequirePermission, "__call__", check_then_change)
+
+
+@pytest.mark.parametrize("lost", ["permission", "account"])
+@pytest.mark.parametrize("route", ASKS_AGAIN, ids=str)
+async def test_a_write_asks_again_after_the_routes_check(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    outside: Outside,
+    monkeypatch: pytest.MonkeyPatch,
+    route: Route,
+    lost: str,
+) -> None:
+    """The route's check passes, and then, as while the write waits on a row, an admin takes
+    away the permission it needs and no other, or deactivates the agent. The write is refused
+    and leaves nothing but the slot its limit took before. A new write in ROUTES is here too."""
+    assert not isinstance(route.needs, Who)
+    scene = await seed(db_session)
+    agent_id = scene.world.agent.id
+    headers = await become(db_session, scene, agent_with(ALL_PERMISSIONS, "every permission"))
+    after_the_check(
+        monkeypatch,
+        taken_away(agent_id, route.needs)
+        if lost == "permission"
+        else update(User).where(User.id == agent_id).values(status=UserStatus.SUSPENDED),
+    )
+    rows, others = await fingerprint(db_session), outside.seen()
+
+    response = await route.call(db_client, scene, headers)
+
+    refusal = PERMISSION_REQUIRED if lost == "permission" else FORBIDDEN
+    assert (response.status_code, response.json()) == (403, refusal)
+    # The change the test made, and nothing of the route's.
+    only = {"staff_permissions"} if lost == "permission" else {"users"}
+    assert changed(rows, await fingerprint(db_session)) == only
+    assert changed(others, outside.seen()) <= {LIMIT}
+
+
+@pytest.mark.parametrize("route", ASKS_AGAIN, ids=str)
+async def test_the_same_call_again_asks_again_too(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    outside: Outside,
+    monkeypatch: pytest.MonkeyPatch,
+    route: Route,
+) -> None:
+    """Made once by who may, and then again as the permission goes: a call with nothing left to
+    change (a replay, a 409) is refused like the first, never answered with what it found."""
+    assert not isinstance(route.needs, Who)
+    scene = await seed(db_session)
+    headers = await become(db_session, scene, agent_with(ALL_PERMISSIONS, "every permission"))
+    headers = headers | FIRST_KEY  # a reply's: the second is its replay
+    first = await route.call(db_client, scene, headers)
+    after_the_check(monkeypatch, taken_away(scene.world.agent.id, route.needs))
+    rows, others = await fingerprint(db_session), outside.seen()
+
+    again = await route.call(db_client, scene, headers)
+
+    assert first.status_code == route.status, first.text
+    assert (again.status_code, again.json()) == (403, PERMISSION_REQUIRED)
+    assert changed(rows, await fingerprint(db_session)) == {"staff_permissions"}
+    assert changed(others, outside.seen()) <= {LIMIT}
+
+
+@dataclass
+class Steps:
+    """What a request does, in order: "caller" share-locks the caller's own users row,
+    "permission" reads a staff member's, "write" changes a row, "commit" lets the locks go (in
+    the rolled-back test session it is the release of a savepoint)."""
+
+    caller: uuid.UUID
+    taken: list[str] = field(default_factory=list)
+
+    def shares_the_callers_row(self, sql: str, parameters: object) -> bool:
+        return (
+            "FROM users" in sql
+            and sql.endswith("FOR SHARE")
+            and str(self.caller) in str(parameters)
+        )
+
+    def record(self, _: object, __: object, sql: str, parameters: object, *___: object) -> None:
+        text = " ".join(sql.split())
+        if text.startswith(("INSERT", "UPDATE", "DELETE")):
+            self.taken.append("write")
+        elif text.startswith("RELEASE SAVEPOINT"):
+            self.taken.append("commit")
+        elif "FROM staff_permissions" in text:
+            self.taken.append("permission")
+        elif self.shares_the_callers_row(text, parameters):
+            self.taken.append("caller")
+
+
+@pytest.mark.parametrize("route", ASKS_AGAIN, ids=str)
+async def test_a_write_asks_again_under_the_lock_that_keeps_the_answer_true(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, outside: Outside, route: Route
+) -> None:
+    """The caller's own row, which a change of their permissions locks first, then the
+    permission, and only then the first change, with no commit between: it would let that row
+    go. Read before that lock, the answer could be the one a change is about to replace.
+    Wherever the write waits for its own row, the caller's stays locked until the commit."""
+    assert not isinstance(route.needs, Who)
+    scene = await seed(db_session)
+    headers = await become(db_session, scene, agent_with(route.needs, "what it needs"))
+    steps = Steps(scene.world.agent.id)
+    connection = (await db_session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", steps.record)
+    try:
+        response = await route.call(db_client, scene, headers)
+    finally:
+        event.remove(connection, "before_cursor_execute", steps.record)
+
+    assert response.status_code == route.status, response.text
+    # The first is the route's own check.
+    expected = ["permission", "caller", "permission", *(["write"] if route.writes else [])]
+    assert steps.taken[: len(expected)] == expected, steps.taken
 
 
 # --- their own pro profile ---------------------------------------------------------------------
@@ -1310,14 +1469,14 @@ async def test_a_refusal_is_logged_with_an_id_and_names_only(
     [line] = [
         json.loads(formatter.format(record))
         for record in caplog.records
-        if record.name == "app.modules.staff.permissions"
+        if record.name == "app.modules.staff.service"
     ]
     told: dict[str, Any] = {
         key: value for key, value in line.items() if key not in ("timestamp", "request_id")
     }
     assert told == {
         "level": "INFO",
-        "logger": "app.modules.staff.permissions",
+        "logger": "app.modules.staff.service",
         "message": "staff_permission_refused",
         "staff_id": str(scene.world.agent.id),
         "any_of": ["approve_pros", "review_documents"],

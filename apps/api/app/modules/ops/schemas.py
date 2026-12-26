@@ -214,6 +214,12 @@ class ClaimOut(BaseModel):
     assigned_agent: QueueAgent | None
 
 
+class ReleasedOut(BaseModel):
+    """What letting go of the unattended requests did (#909)."""
+
+    released: int = Field(description="How many requests nobody holds any more.")
+
+
 # --- The BDC's actions (#82) -------------------------------------------------------------------
 
 PlainNote = Annotated[

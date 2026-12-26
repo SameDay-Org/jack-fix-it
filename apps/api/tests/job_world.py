@@ -64,11 +64,13 @@ class JobWorld:
     address_id: uuid.UUID
 
 
-def headers_for(user_id: uuid.UUID, role: UserRole) -> dict[str, str]:
+def headers_for(
+    user_id: uuid.UUID, role: UserRole, session_id: uuid.UUID | None = None
+) -> dict[str, str]:
     token = security.create_access_token(
         user_id=user_id,
         role=role,
-        session_id=None,
+        session_id=session_id,
         secret=TEST_JWT_SECRET,
         ttl_seconds=900,
         now=datetime.now(UTC),

@@ -2492,6 +2492,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/requests/release-unattended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let go of the requests nobody can work (admin)
+         * @description Unassigns every open request held by an agent without manage_requests or by a deactivated
+         *     one, so anyone may claim them: the ones the home card requests_unattended counts. One that
+         *     someone is acting on at that moment is skipped, and a very long list takes more than one
+         *     call: call again while the card still counts some. Each release is recorded in the audit
+         *     log.
+         */
+        post: operations["staff_release_unattended_v1_admin_requests_release_unattended_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/requests/{request_id}/notes": {
         parameters: {
             query?: never;
@@ -2759,8 +2783,8 @@ export interface paths {
         };
         /**
          * The active agents and admins (staff)
-         * @description Id, first name and role of every active agent and admin, for assigning a follow-up and
-         *     filtering the follow-ups list. No contact.
+         * @description Id, first name and role of every active agent and admin, for assigning a follow-up or a
+         *     chat and filtering the follow-ups list. No contact.
          */
         get: operations["staff_members_v1_admin_staff_get"];
         put?: never;
@@ -3097,7 +3121,8 @@ export interface paths {
          *     METRICS_DEFAULT_RANGE_DAYS days, today included). Ratios come with their numerator and
          *     denominator (null when the denominator is 0), each figure with its formula's key
          *     (docs/kpis.md), and a per-day series. Aggregates only: no name, contact, address or id.
-         *     Revenue is gross of refunds until they are recorded (`refunds_netted`).
+         *     Revenue is gross of refunds until they are recorded (`refunds_netted`). The amounts are for
+         *     admins and the agents with financial_actions: null to anyone else.
          */
         get: operations["read_metrics_v1_admin_metrics_get"];
         put?: never;
@@ -3575,7 +3600,7 @@ export interface components {
             version: string;
             /**
              * Cards
-             * @description The cards the reader may see, in a fixed order. A card left out is one the reader has no access to.
+             * @description The cards the reader may see, in a fixed order. A card left out is one the reader has no access to: requests_unattended is for admins.
              */
             cards: components["schemas"]["HomeCard"][];
             me: components["schemas"]["HomeMe"];
@@ -5150,7 +5175,7 @@ export interface components {
             target_seconds: number | null;
             /**
              * Items
-             * @description At most five. requests_waiting and disputes_open: the one waiting longest first. followups_due: the most overdue first. The others: the newest first.
+             * @description At most five. requests_waiting and disputes_open: the one waiting longest first; requests_unattended: the oldest first. followups_due: the most overdue first. The others: the newest first.
              */
             items: components["schemas"]["HomeItem"][];
         };
@@ -5158,7 +5183,7 @@ export interface components {
          * HomeCardKey
          * @enum {string}
          */
-        HomeCardKey: "requests_waiting" | "requests_stalled" | "followups_due" | "pros_pending" | "documents_review" | "disputes_open" | "support_open" | "chats_waiting";
+        HomeCardKey: "requests_waiting" | "requests_stalled" | "requests_unattended" | "followups_due" | "pros_pending" | "documents_review" | "disputes_open" | "support_open" | "chats_waiting";
         /** HomeItem */
         HomeItem: {
             /**
@@ -5191,11 +5216,11 @@ export interface components {
          * @description The facts the panel names an item with. Each card fills its own; the rest are null.
          */
         HomeItemLabel: {
-            /** @description requests_waiting: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none. */
+            /** @description requests_waiting and requests_unattended: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none. */
             category: components["schemas"]["CategorySummary"] | null;
             /**
              * City
-             * @description requests_waiting: the official city of the address's ZIP, never the one the customer typed; null outside the served areas.
+             * @description requests_waiting and requests_unattended: the official city of the address's ZIP, never the one the customer typed; null outside the served areas.
              */
             city: string | null;
             /**
@@ -5207,7 +5232,7 @@ export interface components {
             topic: components["schemas"]["TicketTopic"] | null;
             /**
              * First Name
-             * @description pros_pending and documents_review: the pro's first name alone; null when it is missing or shows a contact detail.
+             * @description pros_pending and documents_review: the pro's first name alone. requests_unattended: the first name of who holds the request. Null when it is missing or shows a contact detail.
              */
             first_name: string | null;
             /** @description documents_review: which document waits. */
@@ -5670,8 +5695,10 @@ export interface components {
             pro_rating_avg: components["schemas"]["RatingMetric"];
             dispute_rate: components["schemas"]["RatioMetric"];
             repeat_rate: components["schemas"]["RatioMetric"];
-            gmv_cents: components["schemas"]["AmountMetric"];
-            revenue_cents: components["schemas"]["AmountMetric"];
+            /** @description Null to an agent without financial_actions. */
+            gmv_cents: components["schemas"]["AmountMetric"] | null;
+            /** @description Null to an agent without financial_actions. */
+            revenue_cents: components["schemas"]["AmountMetric"] | null;
         };
         /** MetricsOut */
         MetricsOut: {
@@ -7688,6 +7715,17 @@ export interface components {
             last_name?: string | null;
         };
         /**
+         * ReleasedOut
+         * @description What letting go of the unattended requests did (#909).
+         */
+        ReleasedOut: {
+            /**
+             * Released
+             * @description How many requests nobody holds any more.
+             */
+            released: number;
+        };
+        /**
          * ReplyEmailStatus
          * @description Whether the reply's email reached the provider (#775).
          * @enum {string}
@@ -8304,8 +8342,11 @@ export interface components {
             requests_created: number;
             /** Jobs Completed */
             jobs_completed: number;
-            /** Gmv Cents */
-            gmv_cents: number;
+            /**
+             * Gmv Cents
+             * @description Null to an agent without financial_actions.
+             */
+            gmv_cents: number | null;
         };
         /** ServedCheckOut */
         ServedCheckOut: {
@@ -16623,7 +16664,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description invalid_assignee: not an active agent or admin; validation_error: a bad body. */
+            /** @description invalid_assignee: not an active agent or admin; assignee_lacks_permission: an agent without support_chat; validation_error: a bad body. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17755,6 +17796,53 @@ export interface operations {
             };
         };
     };
+    staff_release_unattended_v1_admin_requests_release_unattended_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasedOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     staff_add_note_v1_admin_requests__request_id__notes_post: {
         parameters: {
             query?: never;
@@ -17788,7 +17876,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17864,7 +17952,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17944,7 +18032,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18024,7 +18112,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18100,7 +18188,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18180,7 +18268,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18318,7 +18406,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests. */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18425,7 +18513,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; validation_error: a note empty or over 500 characters, a bad id. */
+            /** @description followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; assignee_lacks_permission: the assignee is an agent without manage_requests; validation_error: a note empty or over 500 characters, a bad id. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18617,7 +18705,10 @@ export interface operations {
     };
     staff_members_v1_admin_staff_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat), every admin included. Only an admin may send it. */
+                permission?: ("manage_requests" | "support_chat") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18642,7 +18733,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins; only an admin names a permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18651,7 +18742,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The request is invalid. */
+            /** @description validation_error: another permission. */
             422: {
                 headers: {
                     [name: string]: unknown;

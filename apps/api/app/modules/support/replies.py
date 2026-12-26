@@ -46,11 +46,14 @@
   UPDATE of the row (`claim_attempt`, `mark_unconfirmed`, `finish_attempt`) carries that guard:
   `tests/test_support_reply_claim_guard.py` fails on any other.
 - The ticket's row is locked first (as a status change does), so replies to one ticket and a
-  status change run one after the other. Then the staff member's budget is locked (an advisory
+  status change run one after the other. Under it (a resend: under the reply's), the staff
+  member's account and support_chat are read again, share-locked until the commit
+  (AgentPermissions.current_holder, #909): nothing goes out by the hand of someone who lost
+  either while this waited. Then the staff member's budget is locked (an advisory
   transaction lock keyed by the staff id), so the limits are counted and the reply inserted one
   staff member's send at a time, across tickets: at most SUPPORT_REPLY_MAX_PER_TICKET replies per
   ticket and SUPPORT_REPLY_DAILY_LIMIT_PER_STAFF per staff member per rolling day, exactly (429,
-  each with its own code). Then, under one more advisory lock (always last of the three),
+  each with its own code). Then, under one more advisory lock (always last of the four),
   SUPPORT_REPLY_DAILY_CAP emails by ALL staff together per rolling day (429
   `support_reply_daily_cap`, #818): the shared email account's quota is not any one member's. The
   count is of audit rows (a first send's and each resend's, written in the claiming transaction),
@@ -114,6 +117,8 @@ from app.modules.audit.types import (
     AuditEntityType,
 )
 from app.modules.notifications.events import push_support_reply
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.support.addresses import reply_address
 from app.modules.support.email_copy import TICKET_REPLY, ticket_reply_email
 from app.modules.support.errors import (
@@ -236,6 +241,7 @@ class SupportReplyService:
         self._tickets = SupportTicketRepository(session)
         self._replies = SupportReplyRepository(session)
         self._users = UserService(session)
+        self._permissions = AgentPermissions(session)
         self._audit = AuditService(session)
 
     async def reply(
@@ -253,6 +259,7 @@ class SupportReplyService:
         ticket = await self._tickets.get_for_update(ticket_id)
         if ticket is None:
             raise TicketNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.SUPPORT_CHAT)
         fingerprint = body_fingerprint(data)
         if idempotency_key is not None:
             earlier = await self._replies.by_idempotency_key(staff.id, idempotency_key)
@@ -369,6 +376,7 @@ class SupportReplyService:
         if reply is None or reply.ticket_id != ticket_id:
             await self._session.rollback()
             raise ReplyNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.SUPPORT_CHAT)
         status = reply.email_status
         # The claim this resend decided on, read under the row's lock: every write below is
         # conditional on it still being the current one.
@@ -516,7 +524,7 @@ class SupportReplyService:
             await self._session.rollback()
             logger.info("support_reply_idempotency_key_reused", extra={"staff_id": str(staff.id)})
             raise ReplyIdempotencyKeyReusedError
-        await self._session.commit()  # nothing changed: only the ticket's lock goes
+        await self._session.commit()  # nothing changed: only the locks go
         logger.info(
             "support_reply_replayed",
             extra={"ticket_id": str(ticket.id), "reply_id": str(earlier.id)},
@@ -591,7 +599,7 @@ class SupportReplyService:
         taken in the transaction that claims the attempt: a first send, a resend of a failed
         reply, a confirmed new attempt of an unknown one. A replay that sends nothing and a
         resend that is refused never get here. One advisory lock, always after the others (the
-        ticket's or the reply's row, then the staff member's budget), serializes count and
+        ticket's or the reply's row, the staff member's own, their budget), serializes count and
         claim across all staff; the claim's audit row, committed with it, IS the slot, so it is
         never given back: not when the outcome is unknown, not when the reply is later deleted
         (the audit log is append-only and an account deletion leaves it)."""
