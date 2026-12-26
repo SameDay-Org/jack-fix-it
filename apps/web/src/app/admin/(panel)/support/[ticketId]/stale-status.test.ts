@@ -29,7 +29,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath }));
 
 import { me, reply, REPLY_ID, signIn, ticket, TICKET_ID } from "../support-test-helpers";
-import type { Reply } from "../tickets";
+import type { Reply, Ticket } from "../tickets";
 import TicketPage from "./page";
 
 const TICKET = `/v1/admin/support/tickets/${TICKET_ID}`;
@@ -328,5 +328,231 @@ describe("a page drawn again while the ticket cannot be read (#953)", () => {
 
     expect(field()).toBeNull();
     expect(alerts()).not.toContain(UNCONFIRMED);
+  });
+});
+
+describe("what an older ticket says of its status (#953)", () => {
+  const CLOSED_AT = "2026-11-09T12:00:00Z";
+  const TEXT = {
+    en: {
+      status: { open: "Open", in_progress: "In progress", closed: "Closed" },
+      note: "This ticket is closed; replying keeps it closed.",
+      load: "We couldn't load this ticket. Try again in a moment.",
+      doubt: "We couldn't confirm it. Try again: if it went through, you'll see it here.",
+    },
+    es: {
+      status: { open: "Abierto", in_progress: "En curso", closed: "Cerrado" },
+      note: "Este ticket está cerrado; responder lo deja cerrado.",
+      load: "No pudimos cargar este ticket. Vuelve a intentarlo en un momento.",
+      doubt: "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí.",
+    },
+  } as const;
+  type Status = Ticket["status"];
+  const failure = (status: number) =>
+    Response.json({ error: { code: "x", message: "x" } }, { status });
+
+  /** The ticket as the API has it, whether it can be read, and what the next changes come to. */
+  let now: Status;
+  let down: boolean;
+  let refusals: number[];
+  let sent: string[];
+  let lang: "en" | "es";
+
+  const text = () => TEXT[lang];
+  const alerts = () => [...container.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
+  /** The one status button that is pressed, or null; and whether the header and the note say one. */
+  const pressed = () =>
+    [...container.querySelectorAll('[aria-pressed="true"]')].map((one) => one.textContent);
+  const header = () => container.querySelector("h1")?.parentElement?.textContent;
+  const closedOn = () =>
+    [...container.querySelectorAll("dt")].some((dt) => /^(Clos|Cerr)/.test(dt.textContent ?? ""));
+  const statusLine = () =>
+    button(text().status.closed)?.form?.querySelector('[role="status"]')?.textContent;
+  const type = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        field(),
+        value,
+      );
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  /** Presses a status and waits for the answer. */
+  async function change(to: Status): Promise<void> {
+    const before = sent.length;
+    await act(async () => button(text().status[to])?.click());
+    await until(() => sent.length === before + 1 && !/Saving|Guardando/.test(statusLine() ?? ""));
+  }
+  /** Draws the page again, able to read the ticket or not. */
+  async function redraw(able: boolean): Promise<void> {
+    down = !able;
+    await read();
+  }
+
+  async function start(status: Status, language: "en" | "es" = "en"): Promise<void> {
+    [now, lang, down, refusals, sent] = [status, language, false, [], []];
+    const routed = routeFetch({
+      "/v1/auth/me": () => me("agent", language),
+      [TICKET]: () =>
+        down
+          ? failure(503)
+          : Response.json(
+              ticket({
+                status: now,
+                closed_at: now === "closed" ? CLOSED_AT : null,
+                replies: stored,
+              }),
+            ),
+      [REPLIES]: () => {
+        const refused = refusals.shift();
+        if (now === "open") now = "in_progress";
+        return refused
+          ? failure(refused)
+          : Response.json({ ...reply(), ticket_status: now }, { status: 201 });
+      },
+      [RESEND]: () => Response.json({ ...stored[0], email_status: "sent", ticket_status: now }),
+    });
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method !== "PATCH") return routed(input);
+      const { status: asked } = JSON.parse(String(init.body)) as { status: Status };
+      sent.push(asked);
+      const refused = refusals.shift();
+      if (refused) return failure(refused);
+      now = asked;
+      return Response.json(ticket({ status: now }));
+    });
+    await read();
+    await type("Half a reply");
+  }
+
+  describe.each(["en", "es"] as const)("%s", (language) => {
+    it.each([
+      ["closed", "open"],
+      ["open", "closed"],
+      ["closed", "in_progress"],
+      ["in_progress", "closed"],
+    ] as const)("from %s to %s, saved, and the ticket cannot be read then", async (from, to) => {
+      for (const doubts of [[], [502]]) {
+        await start(from, language);
+        refusals = [...doubts];
+        if (doubts.length > 0) await change(to);
+        await change(to);
+        await redraw(false);
+
+        // The control says what was confirmed, and nothing else says what it was before.
+        expect(pressed()).toEqual([text().status[to]]);
+        expect(alerts()).toEqual([text().load]);
+        expect(container.textContent).not.toContain(text().note);
+        expect(header()).not.toContain(text().status[from]);
+        expect(closedOn()).toBe(false);
+        expect(field().value).toBe("Half a reply");
+
+        // The status it had can be asked for again, and it is sent.
+        const before = sent.length;
+        await change(from);
+        expect(sent.slice(before)).toEqual([from]);
+        await redraw(true);
+        expect(pressed()).toEqual([text().status[from]]);
+        expect(header()).toContain(text().status[from]);
+        expect(alerts()).toEqual([]);
+        expect(container.textContent?.includes(text().note)).toBe(from === "closed");
+        expect(closedOn()).toBe(from === "closed");
+        expect(field().value).toBe("Half a reply");
+        act(() => root.render(null));
+      }
+    });
+  });
+
+  it("lets the ticket that is read win over an answer before it", async () => {
+    await start("closed");
+    await change("open");
+    // Somebody else closed it again meanwhile.
+    now = "closed";
+    await redraw(true);
+    expect(pressed()).toEqual(["Closed"]);
+    await redraw(false);
+    expect(pressed()).toEqual(["Closed"]);
+  });
+
+  it("measures a doubt against the last status confirmed", async () => {
+    await start("closed");
+    await change("open");
+    await redraw(false);
+    refusals = [502];
+    await change("closed");
+    await redraw(false);
+
+    // Closed is what the older ticket says too, but it is not what is known: it can be tried again.
+    expect(pressed()).toEqual(["Open"]);
+    expect(alerts()).toEqual([TEXT.en.load, TEXT.en.doubt]);
+    expect(statusLine()).toBe("");
+    await change("closed");
+    expect(sent).toEqual(["open", "closed", "closed"]);
+    expect(pressed()).toEqual(["Closed"]);
+  });
+
+  it("keeps the last status read while a change is only in doubt, but not the closed note", async () => {
+    await start("closed");
+    refusals = [502];
+    await change("open");
+    await redraw(false);
+
+    expect(pressed()).toEqual(["Closed"]);
+    expect(alerts()).toEqual([TEXT.en.load, TEXT.en.doubt]);
+    expect(container.textContent).not.toContain(TEXT.en.note);
+  });
+
+  it.each([
+    ["stored", []],
+    ["perhaps stored", [503]],
+  ] as const)("knows no status after a reply that was %s: that may move it", async (_, answers) => {
+    await start("closed");
+    await change("open");
+    await redraw(false);
+    expect(pressed()).toEqual(["Open"]);
+
+    refusals = [...answers];
+    await act(async () => button("Send reply")?.click());
+    await until(
+      () =>
+        now === "in_progress" &&
+        button("Send reply")?.form?.querySelector('[role="status"]')?.textContent !== "Sending…",
+    );
+    await redraw(false);
+    expect(pressed()).toEqual([]);
+
+    // So each of them can be asked for, Open too.
+    await change("open");
+    expect(sent).toEqual(["open", "open"]);
+    expect(pressed()).toEqual(["Open"]);
+    await redraw(true);
+    expect(pressed()).toEqual(["Open"]);
+  });
+
+  it("does not forget a status that was read after the reply", async () => {
+    await start("open");
+    await act(async () => button("Send reply")?.click());
+    await until(() => now === "in_progress" && reread() === 1);
+    await redraw(true);
+    await redraw(false);
+    expect(pressed()).toEqual(["In progress"]);
+  });
+
+  it("does not offer again a reply's email that went out", async () => {
+    stored = [reply({ email_status: "failed" })];
+    await start("open");
+    expect(line()).toContain("Not delivered");
+    await act(async () => button("Try again")?.click());
+    await until(() => reread() === 1);
+    await redraw(false);
+    expect(line()).toContain("Sent by email");
+    expect(line()).not.toContain("Not delivered");
+    expect(button("Try again")).toBeUndefined();
+
+    // Read again, the thread says what it is now.
+    await redraw(true);
+    expect(line()).toContain("Not delivered");
+    expect(button("Try again")).toBeDefined();
+    await redraw(false);
+    expect(line()).toContain("Not delivered");
   });
 });

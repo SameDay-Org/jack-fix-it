@@ -19,7 +19,7 @@ import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
 import { Boxed, Conversation } from "./conversation";
-import { KeepTicket } from "./keep-ticket";
+import { AsRead, KeepTicket } from "./keep-ticket";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
@@ -125,9 +125,11 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
             <div className="flex flex-wrap items-center justify-between gap-3">
               <PanelCrumb label={t(`admin.support.topic.${ticket.topic}`)} />
               <h1 className="text-2xl font-bold">{t(`admin.support.topic.${ticket.topic}`)}</h1>
-              <StatusBadge status={ticket.status}>
-                {t(`admin.support.status.${ticket.status}`)}
-              </StatusBadge>
+              <AsRead>
+                <StatusBadge status={ticket.status}>
+                  {t(`admin.support.status.${ticket.status}`)}
+                </StatusBadge>
+              </AsRead>
             </div>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
               <dt className="text-gray-500">{t("admin.support.detail.from")}</dt>
@@ -163,12 +165,12 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 <LocalTime iso={ticket.created_at} locale={locale} />
               </dd>
               {ticket.closed_at ? (
-                <>
+                <AsRead>
                   <dt className="text-gray-500">{t("admin.support.detail.closed")}</dt>
                   <dd>
                     <LocalTime iso={ticket.closed_at} locale={locale} />
                   </dd>
-                </>
+                </AsRead>
               ) : null}
               {/* The job by its request code, a link to the request's card (#503) for who may open
                   it (#726); nothing when the API names none. Never the raw job id: staff cannot
