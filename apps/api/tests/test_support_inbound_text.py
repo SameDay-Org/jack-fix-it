@@ -1857,6 +1857,12 @@ def test_every_line_break_is_one_and_never_joins_its_sides(ending: str) -> None:
     assert body_of(f"Order 12{ending}34 Main St") == "Order 12\n34 Main St"
 
 
+@pytest.mark.parametrize("space", ["\r", "\x0c", "\x1f", "\x85", "\u2028", "\u2029"])
+def test_a_space_that_cannot_be_stored_never_joins_its_sides_in_html(space: str) -> None:
+    html = f"<p>Order 12{space}34 Main St</p><pre>Order 12{space}34 Main St</pre>"
+    assert body_of(None, html) == "Order 12 34 Main St\n\nOrder 12 34 Main St"
+
+
 def test_a_character_newer_than_this_python_shows() -> None:
     new = chr(0x1FAE9)  # Unicode 16's "face with bags under eyes": unassigned in Python 3.12
     assert body_of(new) == new
@@ -1940,6 +1946,16 @@ def test_the_quote_of_an_html_mail_is_taken_off() -> None:
         ("-- \r\n  <strong>Ana</strong> is in", "-- Ana is in"),
         ("<span>-- </span>\n<span>Ana is in</span>", "-- Ana is in"),
         ('-- <img src="cid:leak">', "--"),
+        ("--&nbsp;&#65279;", "--"),  # a mark that is taken out
+        ("--&#13;\n", "--"),  # a line break, as some apps write it
+        ("--&#13;\nAna is in", "-- Ana is in"),
+        ("<pre>-- &#13;Ana is in</pre>", "-- Ana is in"),  # where it shows as a space
+        # The delimiter has one space.
+        ("--&nbsp;&nbsp;", "--"),
+        ("-- &nbsp;", "--"),
+        ("<b style='white-space: pre'>--  </b>", "--"),
+        ("<pre>--  \nAna is in</pre>", "-- Ana is in"),
+        ("<pre>-- \t\nAna is in</pre>", "-- Ana is in"),
     ],
 )
 def test_a_line_that_a_person_draws_in_an_html_mail_stays(line: str, shown: str) -> None:
@@ -1958,13 +1974,15 @@ def test_a_line_that_a_person_draws_in_an_html_mail_stays(line: str, shown: str)
         ('<pre style="White-Space: normal">-- \nAna is in</pre>', "-- Ana is in"),
         ('<pre><b style="white-space:nowrap">-- \nAna</b> is in</pre>', "-- Ana is in"),
         ('<pre style="white-space-collapse: collapse">-- \nAna is in</pre>', "-- Ana is in"),
+        ('<pre style="white-space: pre-wrap">-- \nAna is in</pre>', "-- Ana is in"),  # as others
         ('<p style="white-space: pre-wrap">-- \nAna is in</p>', "-- Ana is in"),
         ('<p style="white-space: pre">Log</p><pre></pre>-- \nAna is in', "Log\n\n-- Ana is in"),
         ("<pre>-- \nAna is in\n-- \nTom</pre>", "-- Ana is in -- Tom"),  # which of the two?
     ],
     ids=[
         *("after_a_pre", "after_a_pre_not_closed", "indented", "indented_under_a_block"),
-        *("style_of_the_pre", "style_in_the_pre", "newer_style_of_the_pre", "style_that_keeps_it"),
+        *("style_of_the_pre", "style_in_the_pre", "newer_style_of_the_pre"),
+        *("style_of_the_pre_that_keeps_it", "style_that_keeps_it"),
         *("style_that_keeps_it_after_a_pre", "two_in_a_pre"),
     ],
 )
@@ -2004,7 +2022,8 @@ PICTURE = "[image: logo.png]"
 def test_a_signature_in_html_may_be_as_long_as_one_in_a_text_part(
     signature: list[str], form: str
 ) -> None:
-    """The blank line that is put between any two blocks is not one of its lines."""
+    """And no longer: its lines then stay, as a text part has them. The blank line that is put
+    between any two blocks is not one of them."""
     lines = [line.replace(PICTURE, '<img src="cid:logo">') for line in signature]
     html = {
         "div": "<div>-- </div>" + "".join(f"<div>{line or '<br>'}</div>" for line in lines),
@@ -2023,16 +2042,81 @@ def test_a_signature_in_html_may_be_as_long_as_one_in_a_text_part(
 
 
 @pytest.mark.parametrize(
+    "style",
+    [
+        "white-space : pre",
+        "white-space: pre; color: red",
+        "white-space: normal; white-space: pre",
+        "white-space: pre-wrap; white-space: -moz-pre-wrap",  # which a browser may not know
+    ],
+)
+def test_a_line_of_a_signature_is_counted_where_a_style_may_keep_it(style: str) -> None:
+    under = '<p style="{}">{}</p>'.format(style, "\n".join(["line"] * 12 + ["Please send it."]))
+    body = body_of(None, f"<div>It leaks.</div><div>-- </div>{under}")
+    assert (body or "").endswith("Please send it.")
+
+
+@pytest.mark.parametrize(
     "under",
     [
         "<blockquote></blockquote>" + "<br>".join(["", "", "", *["line"] * 9, "Please send it."]),
-        "<blockquote><br><br></blockquote>" + "<br>".join([*["line"] * 10, "Please send it."]),
+        # Where a text part has a line with nothing but a ">".
+        "<div>Ana Lima</div><blockquote><br></blockquote><div>Please send it.</div>",
+        '<blockquote><img src="cid:leak"></blockquote><div>Please send it.</div>',
     ],
-    ids=["before_blank_lines", "with_blank_lines"],
+    ids=["before_blank_lines", "with_a_blank_line", "with_a_picture"],
 )
 def test_an_empty_quote_under_a_signature_hides_none_of_its_lines(under: str) -> None:
     body = body_of(None, f"<div>It leaks.</div><div>-- </div>{under}")
     assert (body or "").endswith("Please send it.")
+
+
+def test_a_quote_with_no_line_in_it_ends_no_signature() -> None:
+    quote = "<blockquote>\n<div></div>\n</blockquote>"
+    html = f"<p>It leaks.</p><div>-- </div><div>Ana Lima</div>{quote}<div>Plumber</div>"
+    assert body_of(None, html) == "It leaks."
+
+
+@pytest.mark.parametrize(("lines", "goes"), [(6, True), (7, False)])
+def test_a_line_of_spaces_in_a_pre_is_one_of_a_signatures_lines(lines: int, goes: bool) -> None:
+    under = " ".join(["<div>line</div>"] * lines)  # 11 lines, and 13
+    body = body_of(None, f"<div>It leaks.</div><div>-- </div><pre>{under}</pre>")
+    assert (body == "It leaks.") is goes
+
+
+@pytest.mark.parametrize(("lines", "goes"), [(10, True), (11, False)])
+def test_a_rule_that_is_drawn_in_a_signature_is_one_of_its_lines(lines: int, goes: bool) -> None:
+    under = "<div>line</div>" * lines
+    html = f"<div>It leaks.</div><div>-- </div>{under}<hr><div>Please send it.</div>"
+    assert (body_of(None, html) == "It leaks.") is goes
+
+
+def test_a_rule_that_is_drawn_above_a_quoted_mail_is_no_line_of_the_signature() -> None:
+    header = entities.escape(OUTLOOK).replace("\n", "<br>")
+    html = f"<div>Works now</div><div>-- </div>{'<div>line</div>' * 12}<br><hr><p>{header}</p>"
+    assert body_of(None, f"{html}<p>{OURS}</p>") == "Works now"
+
+
+@pytest.mark.parametrize(
+    ("lengths", "goes"),
+    [
+        ([12 * 78], True),
+        ([12 * 78 + 1], False),
+        ([*[4] * 10, 79], True),
+        ([*[4] * 11, 79], False),  # 12 blocks
+        ([4, 0, 0, 9 * 78], True),
+        ([4, 0, 0, 10 * 78], False),
+        ([13 * 78, *[0] * 12], False),  # the blank lines at the end are none of its lines
+    ],
+)
+def test_a_paragraph_under_two_dashes_is_as_many_lines_as_in_a_text_part(
+    lengths: list[int], goes: bool
+) -> None:
+    """The person's words, or a notice: a mail app breaks it where a line has 78 characters."""
+    words = "Please send someone today. " * 40
+    lines = [f"{words[: length - 1]}." if length else "<br>" for length in lengths]
+    html = "".join(f"<div>{line}</div>" for line in ["It leaks.", "-- ", *lines])
+    assert (body_of(None, html) == "It leaks.") is goes
 
 
 @pytest.mark.parametrize("style", ["line-break: after-white-space;", "white-space: normal"])
@@ -2043,8 +2127,22 @@ def test_a_style_that_keeps_no_line_break_makes_no_signature_longer(style: str) 
     assert body_of(None, html) == "It leaks."
 
 
-def test_a_line_of_a_signature_may_start_with_two_dashes() -> None:
-    html = "<p>It leaks.</p><div>-- </div><div>Ana Lima</div><div>-- since 1999 --</div>"
+@pytest.mark.parametrize("style", ["position: relative", "text-align: left", "clear:left"])
+def test_a_style_that_puts_nothing_beside_a_block_leaves_the_signature_one(style: str) -> None:
+    html = f'<div style="{style}"><p>It leaks.</p>{GMAIL_SIGNATURE}</div>'
+    assert body_of(None, html) == "It leaks."
+
+
+def test_a_signature_may_have_an_address() -> None:
+    signature = (
+        "<div>-- </div><div>Ana Lima &lt;ana@example.com&gt;</div><div>T: 305-555-0100</div>"
+    )
+    assert body_of(None, f"<p>It leaks.</p>{signature}") == "It leaks."
+
+
+@pytest.mark.parametrize("line", ["-- since 1999 --", "--", "---- "])
+def test_a_line_of_a_signature_may_start_with_two_dashes(line: str) -> None:
+    html = f"<p>It leaks.</p><div>-- </div><div>Ana Lima</div><div>{line}</div><div>Plumber</div>"
     assert body_of(None, html) == "It leaks."
 
 
@@ -2054,27 +2152,54 @@ def test_a_line_of_a_signature_may_start_with_two_dashes() -> None:
         # Another one under it: the signature is under the last one, as in a text part.
         ("<div>-- </div><div>Ana Lima</div>", "Since Monday."),
         # One that may be a delimiter: it is not known which of the two it is, and all stays.
-        ("<table><tr><td>-- <br>Ana Lima</td></tr></table>", "Since Monday.\n--\nAna Lima"),
-        ("<ul><li>-- </li></ul><div>Ana Lima</div>", "Since Monday.\n--\n\nAna Lima"),
+        ("<table><tr><td>-- <br>Ana Lima</td></tr></table>", "Since Monday.\n\n--\nAna Lima"),
+        ("<ul><li>-- </li></ul><div>Ana Lima</div>", "Since Monday.\n\n--\n\nAna Lima"),
         (
             '<div>-- <img src="cid:logo"></div><div>Ana Lima</div>',
-            "Since Monday.\n--\n\nAna Lima",
+            "Since Monday.\n\n--\n\nAna Lima",
+        ),
+        (
+            '<div>--\n<img src="cid:logo"></div><div>Ana Lima</div>',
+            "Since Monday.\n\n--\n\nAna Lima",
         ),
         (
             '<div><img src="cid:logo">-- </div><div>Ana Lima</div>',
-            "Since Monday.\n--\n\nAna Lima",
+            "Since Monday.\n\n--\n\nAna Lima",
         ),
-        ("<pre>Since then.\n-- \nAna Lima</pre>", "Since Monday.\nSince then. -- Ana Lima"),
-        ("<pre> -- \nAna Lima</pre>", "Since Monday.\n-- Ana Lima"),
+        ("<pre>Since then.\n-- \nAna Lima</pre>", "Since Monday.\n\nSince then. -- Ana Lima"),
+        ("<pre> -- \nAna Lima</pre>", "Since Monday.\n\n-- Ana Lima"),
     ],
     ids=[
-        *("a_delimiter", "in_a_cell", "in_an_item", "before_a_picture", "after_a_picture"),
+        *("a_delimiter", "in_a_cell", "in_an_item", "before_a_picture"),
+        *("before_a_picture_and_a_line_break", "after_a_picture"),
         *("inside_a_pre", "indented_in_a_pre"),
     ],
 )
 def test_only_the_last_of_two_delimiters_may_open_the_signature(under: str, kept: str) -> None:
     body = body_of(None, f"<div>It leaks.</div><div>-- </div><div>Since Monday.</div>{under}")
-    assert body == f"It leaks.\n\n--\n{kept}"
+    assert body == f"It leaks.\n\n--\n\n{kept}"
+
+
+FIELDS = ["button", "input", "meter", "progress", "select", "textarea"]
+
+
+@pytest.mark.parametrize(
+    "name", ["audio", "canvas", "embed", "iframe", "img", "object", "svg", "video", *FIELDS]
+)
+def test_what_has_no_words_has_a_place_on_its_line(name: str) -> None:
+    """Beside two dashes, which are then not alone; and on a line of its own, which counts."""
+    html = f"<p>It leaks.</p><p>-- <{name}></{name}></p><p>Please send it.</p>"
+    assert body_of(None, html) == "It leaks.\n\n--\n\nPlease send it."
+    html = f"<p>It leaks.</p><p>-- </p>{f'<p><{name}></{name}></p>' * 12}<p>Please send it.</p>"
+    assert body_of(None, html) == "It leaks.\n\n-- \n\nPlease send it."
+    html = f"<p>It leaks.</p><p>-- <template><{name}></{name}></template></p><p>Ana Lima</p>"
+    assert body_of(None, html) == "It leaks."  # a template shows nothing
+
+
+@pytest.mark.parametrize("name", ["button", "select", "textarea"])
+def test_two_dashes_in_a_field_are_what_it_says(name: str) -> None:
+    html = f"<p>It leaks.</p><p><{name}><option>-- </option></{name}></p><p>Please send it.</p>"
+    assert body_of(None, html) == "It leaks.\n\n--\n\nPlease send it."
 
 
 @pytest.mark.parametrize("name", ["table", "tr", "td", "th", "ul", "ol", "li", "dl", "dt", "dd"])
@@ -2113,6 +2238,58 @@ def test_what_is_under_a_table_or_a_list_with_two_dashes_in_it_stays(markup: str
     assert body_of(None, html) == "I was charged twice.\n\nRefund\n\n--\n\nPlease send it."
 
 
+@pytest.mark.parametrize(
+    "markup",
+    [
+        '<div style="display: flex"><div>Refund</div><div>-- </div></div>',
+        '<span style="display:grid"><b>Refund</b><div>-- </div></span>',
+        '<div style="float:left">Refund</div><div>-- </div>',
+        '<label style="Float : left">Refund</label><div>-- </div>',
+        '<b style="position:absolute">Refund</b><p>-- </p>',
+        '<b style="position: Fixed">Refund</b><p>-- </p>',
+        '<table align="left"><tr><td>Refund</td></tr></table><p>-- </p>',
+        '<div>Refund</div><img src="cid:leak" ALIGN=right /><p>-- </p>',
+        '<div>Refund</div>-- <div style="Display:inline">or a repair</div>',
+        "<div>Refund</div>-- </div>or a repair<div></div>",  # the end tag of none
+    ],
+    ids=[
+        "in_a_row",
+        "in_an_inline_row",
+        "beside_a_label",
+        "beside_an_inline_label",
+        "beside_a_label_at_a_place",
+        "beside_a_label_at_a_fixed_place",
+        "beside_a_table",
+        "beside_a_picture",
+        "before_words",
+        "at_an_end_tag_too_many",
+    ],
+)
+def test_what_is_under_two_dashes_that_may_not_be_alone_on_their_line_stays(markup: str) -> None:
+    html = f"<p>I was charged twice.</p>{markup}<p>Please send it.</p>"
+    assert html_to_text(html) == html_to_text(html.replace("-- ", "--"))
+    assert (body_of(None, html) or "").endswith("Please send it.")
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        " " * PARSE_INPUT_MAX + "Please send it.",
+        "<i>" * MARKUP_STEPS_MAX + "Please send it.",
+        f"<!--{'-' * MARKUP_INPUT_MAX}-->Please send it.",
+    ],
+    ids=["characters", "tags", "markup"],
+)
+def test_the_lines_under_two_dashes_stay_when_not_all_of_them_were_read(rest: str) -> None:
+    """There may be more of them than a signature has. One above a quoted mail is known all the
+    same, however long that mail is."""
+    words, header = "<p>It leaks.</p><p>-- </p><p>Ana Lima</p>", entities.escape(OUTLOOK)
+    kept = kept_of(None, f"{words}<p>{rest}</p>")
+    assert kept == MessageText(body="It leaks.\n\n--\n\nAna Lima", truncated=True, own=True)
+    kept = kept_of(None, f"{words}<p>{header.replace(chr(10), '<br>')}</p><p>{rest}</p>")
+    assert kept == MessageText(body="It leaks.", truncated=True, own=True)
+
+
 @pytest.mark.parametrize("name", ["table", "ul", "ol", "dl"])
 def test_a_signature_under_a_table_or_a_list_is_one(name: str) -> None:
     html = f"<{name}><{name}></{name}></{name}></{name}><p>It leaks.</p>{GMAIL_SIGNATURE}"
@@ -2124,7 +2301,7 @@ def test_a_quote_that_stays_under_a_signature_keeps_its_blank_lines() -> None:
         f"<p>My answers are below.</p>{GMAIL_SIGNATURE}<p>{entities.escape(GMAIL)}</p>"
         f"<blockquote><p>{OURS}</p></blockquote><p>Yes.</p><p>Since Monday.</p>"
     )
-    kept = f"-- \nAna Lima\n555-0100\n{GMAIL}\n\n> {OURS}\n\nYes.\n\nSince Monday."
+    kept = f"-- \nAna Lima\n555-0100\n\n{GMAIL}\n\n> {OURS}\n\nYes.\n\nSince Monday."
     assert body_of(None, html) == f"My answers are below.\n\n{kept}"
 
 
@@ -2138,16 +2315,94 @@ def test_the_blank_line_that_ends_a_quoted_header_is_read_under_a_signature_too(
     assert body_of(None, html) == "Works now"
 
 
+@pytest.mark.parametrize("style", ["", "white-space: pre-wrap"], ids=["no_style", "pre-wrap"])
+def test_a_quoted_header_is_known_under_a_signature_whatever_the_style_above(style: str) -> None:
+    """Exchange ends the line of the source after each "<br>": where a style keeps such a line
+    break, or may, it is a line of a signature, and none of the header's."""
+    ours = OUTLOOK.replace("\nTo:", "\nReply-To: help@support.example.com\nTo:")
+    luis = OUTLOOK.replace(US, "Luis Perez")
+    words = f'<p><span style="{style}">Works now</span></p><p>-- </p><p>Ana Lima</p>'
+    html = {
+        header: f"{words}<p>{entities.escape(header)}</p>".replace("\n", "<br>\r\n")
+        for header in (ours, luis)
+    }
+    assert body_of(None, f"{html[ours]}<p>{OURS}</p>") == "Works now"
+    assert body_of(None, f"{html[luis]}<p>I will not come back.</p>") == (
+        f"Works now\n\n-- \nAna Lima\n\n{luis}\n\nI will not come back."
+    )
+
+
+@pytest.mark.parametrize(
+    "mail",
+    [
+        "<table><tr><td>From:<td>Luis Perez<tr><td>Sent:<td>Monday, 9:00 AM</table>",
+        "<p>Von: Luis Perez &lt;luis@plumbing.example&gt;</p>",
+        "<p>Luis Perez wrote:</p>",
+        f"<p>{entities.escape(LUIS_WROTE)} Hello.</p>",
+    ],
+    ids=["header_in_a_table", "another_language", "no_date", "words_on_the_line_of_the_opening"],
+)
+def test_a_mail_quoted_in_an_unknown_way_stays_and_the_signature_with_it(mail: str) -> None:
+    """Under a signature its words would go too; above one, the signature may be its author's."""
+    signature, quoted = "<p>-- </p><p>Ana Lima</p>", f"{mail}<p>I will not come back.</p>"
+    for under in (f"{signature}{quoted}", f"{quoted}{signature}"):
+        html = f"<p>This is what he says.</p>{under}"
+        assert html_to_text(html) == html_to_text(html.replace("-- ", "--"))
+        body = body_of(None, html) or ""
+        assert "I will not come back." in body
+        assert "Ana Lima" in body
+
+
+def test_a_mail_quoted_in_an_unknown_way_in_a_pre_stays_and_the_signature_with_it() -> None:
+    html = "<p>He wrote.</p><pre>-- \nAna Lima\n\nLuis Perez wrote:\n\nI will not come back.</pre>"
+    body = "He wrote.\n\n-- Ana Lima Luis Perez wrote: I will not come back."
+    assert body_of(None, html) == body
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "<p>{header}</p><p>{ours}</p><p>-- </p><p>The team</p>",  # it has a signature too
+        "<blockquote><p>{header}</p><p>{ours}</p></blockquote>",
+    ],
+    ids=["with_a_signature", "with_its_header_marked"],
+)
+def test_a_signature_goes_above_a_quoted_mail_with_no_opening_line(quoted: str) -> None:
+    header = entities.escape(OUTLOOK).replace("\n", "<br>")
+    html = f"<p>Works now</p>{GMAIL_SIGNATURE}{quoted.format(header=header, ours=OURS)}"
+    assert body_of(None, html) == "Works now"
+
+
+def test_the_signatures_of_a_mail_that_is_passed_on_and_of_who_passes_it_on_stay() -> None:
+    header = entities.escape(OUTLOOK.replace(US, LUIS)).replace("\n", "<br>")
+    luis = f"<p>{header}</p><p>I will not come back.</p><p>-- </p><p>Luis</p><p>Plumber</p>"
+    html = f"<p>He says:</p><p>-- </p><p>Ana</p><p>Lima</p>{luis}"
+    assert body_of(None, html) == (
+        f"He says:\n\n-- \nAna\nLima\n\n{OUTLOOK.replace(US, LUIS)}\n\n"
+        "I will not come back.\n\n-- \nLuis\nPlumber"
+    )
+
+
+def test_two_dashes_at_the_end_of_a_quote_that_stays_are_its_own() -> None:
+    quote = "<blockquote><p>I will not come back.</p><p>-- </p></blockquote>"
+    body = body_of(None, f"<p>He says:</p><p>{entities.escape(LUIS_WROTE)}</p>{quote}")
+    assert body == f"He says:\n\n{LUIS_WROTE}\n\n> I will not come back.\n\n> --"
+
+
 def test_a_signature_and_the_quote_of_an_html_mail_go_together() -> None:
     """Whether it stands above the quote, in it or under it: no word of a signature is one that the
     person wrote under the quote, which would leave the quote in."""
     words, opening = "<p>Works now</p>", f"<p>{entities.escape(GMAIL)}</p>"
+    broken = opening.replace(" &lt;", "<br>&lt;")  # the line of who wrote, on two
+    named = f"<blockquote><p>From: the team</p><p>{OURS}</p></blockquote>"
     for signature in SIGNATURES:
         for html in (
             f"{words}{signature}{opening}<blockquote><p>{OURS}</p></blockquote>",
             f"{words}{opening}<blockquote><p>{OURS}</p>{signature}</blockquote>",
             f"{words}{opening}<blockquote><p>{OURS}</p></blockquote>{signature}",
             f"{words}{signature}{opening}<blockquote>{signature}</blockquote>",
+            f"{words}{broken}<blockquote><p>{OURS}</p></blockquote>{signature}",
+            f"{words}{opening}{named}{signature}",
         ):
             assert body_of(None, html) == "Works now", html
 
@@ -2375,6 +2630,14 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "<a " + "= " * (MARKUP_MAX // 2),
         "<a b='c'>" * (MARKUP_MAX // 9),
         "<!--" + "-" * MARKUP_MAX,
+        "<pre>" + " " * MARKUP_MAX + "x",
+        "<pre>" + "-- \n" * (MARKUP_MAX // 4),
+        "<div>-- </div>" * (MARKUP_MAX // 100),
+        "<div>-- </div><p>From: a<br>Date: b<br>Subject: c</p>" * (MARKUP_MAX // 200),
+        "<p style='white-space" + " " * MARKUP_MAX,
+        "<p style='" + "display " * (MARKUP_MAX // 8),
+        "<p align=" + " " * MARKUP_MAX + ">",
+        "<p>" + "&lt;a@" * (MARKUP_MAX // 6),
         "<![CDATA[>" * (MARKUP_MAX // 10),
         "<" + " " * MARKUP_MAX + ">",
         "&#" + "7" * MARKUP_MAX,
@@ -2400,6 +2663,14 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "equals_signs",
         "short_tags",
         "a_comment_of_dashes",
+        "a_line_of_spaces",
+        "delimiters_in_a_pre",
+        "delimiters",
+        "delimiters_above_quoted_mails",
+        "a_style_that_never_ends",
+        "a_style_of_many_words",
+        "spaces_after_an_equals_sign",
+        "almost_addresses",
         "short_sections",
         "blank_tag",
         "a_long_reference",
