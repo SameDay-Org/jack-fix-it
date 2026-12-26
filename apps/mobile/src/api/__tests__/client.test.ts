@@ -102,6 +102,12 @@ describe("apiGet / apiPost", () => {
     await expect(apiGet("/health")).rejects.toBeInstanceOf(SyntaxError);
   });
 
+  it.each([200, 201])("an empty %i is malformed too, never an acceptance", async (status) => {
+    fetchMock.mockResolvedValue(jsonResponse(status));
+
+    await expect(apiGet("/health")).rejects.toBeInstanceOf(SyntaxError);
+  });
+
   it.each([400, 409, 429, 500])(
     "an empty %i is an ApiError, never an acceptance",
     async (status) => {
