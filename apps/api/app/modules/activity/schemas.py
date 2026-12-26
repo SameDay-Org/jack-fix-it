@@ -90,8 +90,8 @@ class ActivityItem(BaseModel):
     entity_type: str = Field(description="An AuditEntityType.", examples=["pro_profile"])
     entity_id: uuid.UUID
     reason: str | None = Field(
-        description="Why, as a staff member typed it: free text, never markup, which may hold a "
-        "contact they wrote. A dispute's is its resolution note."
+        description="Why, in a staff member's words, as the log keeps them: free text, never "
+        "markup, which may hold a contact they wrote. A dispute's is its resolution note."
     )
     subject: ActivitySubject
 

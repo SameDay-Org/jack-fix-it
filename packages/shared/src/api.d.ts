@@ -3459,7 +3459,7 @@ export interface components {
             entity_id: string;
             /**
              * Reason
-             * @description Why, as a staff member typed it: free text, never markup, which may hold a contact they wrote. A dispute's is its resolution note.
+             * @description Why, in a staff member's words, as the log keeps them: free text, never markup, which may hold a contact they wrote. A dispute's is its resolution note.
              */
             reason: string | null;
             subject: components["schemas"]["ActivitySubject"];
@@ -3796,7 +3796,7 @@ export interface components {
             entity_id: string;
             /**
              * Reason
-             * @description Why, as a staff member typed it: free text, never markup, which may hold a contact they wrote. A dispute's is its resolution note.
+             * @description Why, in a staff member's words, as the log keeps them: free text, never markup, which may hold a contact they wrote. A dispute's is its resolution note.
              */
             reason: string | null;
             subject: components["schemas"]["ActivitySubject"];
