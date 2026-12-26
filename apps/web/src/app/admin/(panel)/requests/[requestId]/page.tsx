@@ -27,6 +27,7 @@ import {
   formatUsd,
   isUuid,
   type RequestCard,
+  namedGroup,
   requestHref,
   requestMediaHref,
 } from "../../queue/queue";
@@ -208,6 +209,7 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
     yes: t("admin.requests.request.yes"),
     no: t("admin.requests.request.no"),
   });
+  const group = namedGroup(card);
   const claimText = {
     claim: t("admin.requests.assignment.claim"),
     release: t("admin.requests.assignment.release"),
@@ -236,9 +238,7 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
                 {t("admin.queue.urgent")}
               </Badge>
             ) : null}
-            {card.bucket === "other" ? null : (
-              <Badge>{t(`admin.queue.bucket.${card.bucket}`)}</Badge>
-            )}
+            {group ? <Badge>{t(`admin.queue.bucket.${group}`)}</Badge> : null}
           </span>
         }
       />
