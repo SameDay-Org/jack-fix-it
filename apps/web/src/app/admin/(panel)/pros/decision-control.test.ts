@@ -135,3 +135,64 @@ describe("a document's decision by keyboard (#463)", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("Account deleted.");
   });
 });
+
+describe("a decision that nobody knows was saved (#953)", () => {
+  const alert = () => container.querySelector('[role="alert"]')?.textContent;
+  /** Rejects with a reason; the answer is lost, and the page is read again. */
+  async function rejectUnconfirmed(offeredThen: readonly Decision[]): Promise<void> {
+    await render(DECISIONS);
+    await act(async () => button("Reject").click());
+    (container.querySelector("textarea") as HTMLTextAreaElement).value = "The photo is cropped.";
+    const confirm = button("Reject with this reason");
+    confirm.focus();
+    await act(async () => confirm.closest("form")?.requestSubmit(confirm));
+    await act(async () => finish({ error: "unconfirmed", saved: false }));
+    await render(offeredThen);
+  }
+
+  it("says that it is not known while the same decision is still offered", async () => {
+    await rejectUnconfirmed(DECISIONS);
+
+    expect(alert()).toBe("Not confirmed.");
+    expect(status()).toBe("");
+    // The way to try again is where it was, and so is the focus.
+    expect(document.activeElement).toBe(button("Reject with this reason"));
+  });
+
+  it("says what the pro is now once only the other decision is left: never Try again beside it", async () => {
+    await rejectUnconfirmed(["approved"]);
+
+    expect(alert()).toBeUndefined();
+    expect(status()).toBe("Rejected.");
+    expect(button("Approve")).toBeDefined();
+    expect(document.activeElement?.id).toBe("document-1");
+
+    // The other decision after all: the old doubt does not come back while it is saved.
+    await act(async () => button("Approve").closest("form")?.requestSubmit(button("Approve")));
+    expect([alert(), status()]).toEqual([undefined, "Saving…"]);
+    await act(async () => finish({ error: "unconfirmed", saved: false }));
+    expect([alert(), status()]).toEqual(["Not confirmed.", ""]);
+    await render(["rejected"]);
+    expect([alert(), status()]).toEqual([undefined, "Approved."]);
+  });
+
+  it("does not guess which way it went when nothing is offered any more", async () => {
+    await rejectUnconfirmed([]);
+
+    // Someone else may have decided it: its status says how, not this control.
+    expect(alert()).toBe("Not confirmed.");
+    expect(status()).toBe("");
+    expect(document.activeElement?.id).toBe("document-1");
+  });
+
+  it("leaves another refusal as it is, whatever is offered then", async () => {
+    await render(DECISIONS);
+    const approve = button("Approve");
+    await act(async () => approve.closest("form")?.requestSubmit(approve));
+    await act(async () => finish({ error: "not_found", saved: false }));
+    await render(["rejected"]);
+
+    expect(alert()).toBe("Not found.");
+    expect(status()).toBe("");
+  });
+});
