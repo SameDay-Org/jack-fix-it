@@ -558,15 +558,21 @@ async def test_a_followup_is_not_given_to_an_agent_who_never_accepted_the_invite
         assert answer.json()["assigned_to"]["id"] == str(party.id)
 
 
+@pytest.mark.parametrize("held", [False, True], ids=["free", "held"])
 async def test_a_followup_is_not_given_to_an_agent_without_manage_requests(
-    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, clock: Clock
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    clock: Clock,
+    held: bool,
 ) -> None:
-    """The routes would refuse them, so nobody would do it (#909). The other six permissions do
-    not make up for it; that one alone is enough, and an admin has no row at all."""
-    request = await make_request(db_session, world)
-    request_id = request.id
+    """The routes would refuse them, so nobody would do it (#909): not even about a request they
+    hold (#949). The other six permissions do not make up for it; that one alone is enough, and
+    an admin has no row at all."""
     without, with_it = [await staff(db_session, UserRole.AGENT) for _ in range(2)]
     other_admin = await staff(db_session, UserRole.ADMIN)
+    request = await make_request(db_session, world, assigned_agent_id=without.id if held else None)
+    request_id = request.id
     await revoke_all(db_session, without.id, with_it.id)
     await grant(db_session, without.id, permissions=ALL_PERMISSIONS - {Permission.MANAGE_REQUESTS})
     await grant(db_session, with_it.id, permissions=[Permission.MANAGE_REQUESTS])
