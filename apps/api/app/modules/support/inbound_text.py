@@ -57,8 +57,8 @@ from app.modules.support.addresses import SEEN, UNSAFE_CHARACTERS, without_token
 # together are how long one crafted mail stops every request: 0.2 to 0.4 s of CPU for the dearest
 # one found. Far above what is kept, so a long quote under a short answer is still recognized; of
 # 3,500 HTML parts of public lists, the longest has 247,000 characters, and 5,097 is the most tags
-# in one. What is past a limit is dropped unread, and `MessageText.truncated` says so; but a mail in
-# which nothing shows before it counts as one with no words.
+# in one. What is past a limit is dropped unread, and `MessageText.truncated` says so: with an empty
+# `body` when nothing shows before it, for the answer may be in the rest.
 PARSE_INPUT_MAX: Final = 50_000
 MARKUP_INPUT_MAX: Final = 500_000
 MARKUP_STEPS_MAX: Final = 10_000
@@ -296,6 +296,7 @@ class Thread:
 
 @dataclass(frozen=True)
 class MessageText:
+    # Empty only with `truncated`: nothing shows in what was read of the mail, and it goes on.
     body: str = field(repr=False)
     truncated: bool  # the mail's text was longer than what is kept, or than what is read
     # False when all of it was read and nothing was found but a quote of the thread, a signature or
@@ -307,13 +308,18 @@ def message_text(
     text: str | None, html_body: str | None, *, thread: Thread, max_chars: int
 ) -> MessageText | None:
     """The person's words from a mail's `text` (or, without one, its `html`), at most `max_chars`
-    characters; None when what is read of the mail has no words at all."""
-    text, unread = text or "", False
+    characters. None when the mail was read to its end and has no words at all. When a limit left
+    a part of it unread and nothing shows before that, a text that was cut, with nothing in it:
+    never None, which would say that the person wrote nothing."""
+    text = text or ""
+    unread = len(text) > PARSE_INPUT_MAX
     whole = _clean(text)
     if not _has_words(whole):
-        text, unread = html_to_text(html_body or "")
+        # The HTML part is read in its place. A text part that was cut still counts when nothing
+        # shows in that one either: the words may be in what was not read of it.
+        text, cut = html_to_text(html_body or "")
         whole = _clean(text)
-    unread = unread or len(text) > PARSE_INPUT_MAX
+        unread = cut or len(text) > PARSE_INPUT_MAX or (unread and not _has_words(whole))
     own = _without_tokens("\n".join(_own_lines(whole.split("\n"), thread)), thread)
     has_own = _has_words(own)
     kept = own if has_own else _without_tokens(whole, thread)
@@ -325,7 +331,7 @@ def message_text(
         kept = kept[: len(kept) - len(next(filter(end.endswith, parts), ""))]
     first = SEEN.search(kept)
     if first is None:
-        return None
+        return MessageText(body="", truncated=True, own=True) if unread else None
     # From the first character that shows: what is cut to a length must not be a blank.
     kept = _folded(kept[first.start() :])
     return MessageText(

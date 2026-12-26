@@ -1613,11 +1613,91 @@ def test_what_is_past_the_parsed_length_is_never_read() -> None:
     assert kept == MessageText(body="a" * PARSE_INPUT_MAX, truncated=True, own=True)
     exact = kept_of("a" * PARSE_INPUT_MAX, max_chars=PARSE_INPUT_MAX * 2)
     assert exact == MessageText(body="a" * PARSE_INPUT_MAX, truncated=False, own=True)
+    # The text of an HTML part ends with the line break of its last block: the limit counts it.
+    most = "a" * (PARSE_INPUT_MAX - 1)
+    as_html = kept_of(None, f"<p>{most}</p>", max_chars=PARSE_INPUT_MAX * 2)
+    assert as_html == MessageText(body=most, truncated=False, own=True)
 
 
-def test_a_mail_in_which_nothing_shows_up_to_a_limit_counts_as_one_with_no_words() -> None:
-    assert kept_of("\n" * PARSE_INPUT_MAX + "It leaks.") is None
-    assert kept_of(None, "<b></b>" * (MARKUP_STEPS_MAX // 2) + "<p>It leaks.</p>") is None
+# What a limit cut before anything in the mail showed: the answer may be in the rest.
+CUT_UNSEEN = MessageText(body="", truncated=True, own=True)
+SEEN_WHOLE = MessageText(body="It leaks.", truncated=False, own=True)
+BLANKS = "\n" * PARSE_INPUT_MAX
+EMPTY_TAGS = "<b></b>" * (MARKUP_STEPS_MAX // 2)
+LONG_STYLE = "<style>" + "p{}" * (MARKUP_INPUT_MAX // 3) + "</style>"
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        (f"{BLANKS}It leaks.", None),
+        ("\u200b" * PARSE_INPUT_MAX + "It leaks.", None),
+        (TOKEN + f"{BLANKS}It leaks.", None),  # the ticket's token is nobody's words
+        (None, f"{EMPTY_TAGS}<p>It leaks.</p>"),
+        (None, f"<p>{BLANKS}It leaks.</p>"),
+        (None, f"{LONG_STYLE}<p>It leaks.</p>"),
+        (None, "<!--" + "x" * MARKUP_INPUT_MAX + "--><p>It leaks.</p>"),
+        # The HTML part is read in the place of a text part with nothing in it: of each, a limit
+        # may have cut the words off.
+        (f"{BLANKS}It leaks.", ""),
+        (f"{BLANKS}It leaks.", "<p> </p><img src='cid:1'>"),
+        (" \n", f"{EMPTY_TAGS}<p>It leaks.</p>"),
+        (f"{BLANKS}It leaks.", f"{EMPTY_TAGS}<p>It leaks.</p>"),
+    ],
+    ids=[
+        "text",
+        "zero_width",
+        "token",
+        "tags",
+        "html_text",
+        "style",
+        "comment",
+        "text_and_no_html",
+        "text_and_blank_html",
+        "blank_text_and_tags",
+        "both",
+    ],
+)
+def test_a_mail_cut_before_anything_shows_is_a_text_that_was_cut(
+    text: str | None, html: str | None
+) -> None:
+    """Never None: that is a mail with no words, which is dropped, or kept as a photo sent alone.
+    The person's answer would be gone, and nobody would know that there was more to read."""
+    assert kept_of(text, html) == CUT_UNSEEN
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        ("\n" * (PARSE_INPUT_MAX - len("It leaks.")) + "It leaks.", None),
+        (None, "<b></b>" * (MARKUP_STEPS_MAX // 2 - 1) + "<p>It leaks.</p>"),
+        (None, "<style>" + "x" * (MARKUP_INPUT_MAX - 31) + "</style><p>It leaks.</p>"),
+        (f"{BLANKS}It leaks.", "<p>It leaks.</p>"),  # the HTML part, whole, is the mail
+    ],
+    ids=["text", "tags", "style", "html_in_the_place_of_a_cut_text"],
+)
+def test_a_mail_read_to_its_end_just_inside_a_limit_is_whole(
+    text: str | None, html: str | None
+) -> None:
+    assert kept_of(text, html) == SEEN_WHOLE
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        ("\n" * (PARSE_INPUT_MAX - 1), None),
+        ("\n" * PARSE_INPUT_MAX, "<p> </p>"),
+        (None, "<b></b>" * (MARKUP_STEPS_MAX // 2 - 1)),
+        (None, "<style>" + "x" * (MARKUP_INPUT_MAX - 7)),  # never closed: the rest shows nothing
+        (None, "<!--" + "x" * (MARKUP_INPUT_MAX - 4)),
+    ],
+    ids=["text", "text_at_the_limit", "tags", "style", "comment"],
+)
+def test_a_mail_read_to_its_end_in_which_nothing_shows_has_no_text(
+    text: str | None, html: str | None
+) -> None:
+    """All of it was read: there is nothing more to it, in the mailbox either."""
+    assert kept_of(text, html) is None
 
 
 def test_a_quote_longer_than_what_is_kept_is_still_only_a_quote() -> None:

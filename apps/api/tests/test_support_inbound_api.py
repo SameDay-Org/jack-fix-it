@@ -1288,6 +1288,92 @@ async def test_a_photo_with_a_text_too_long_to_be_read_is_not_said_to_have_none(
     assert message.attachment_count == 1
 
 
+REPLY: Final = "Please call tomorrow morning."
+# What uses up all that is read of a mail and shows nothing: 50,000 line breaks; 10,001 tags of a
+# table with nothing in its cells; a style sheet of 510,000 characters.
+BLANK_LINES: Final = "\n" * 50_000
+EMPTY_TABLE: Final = "<table>" + ("<tr>" + "<td></td>" * 9 + "</tr>") * 500 + "</table>"
+LONG_STYLE: Final = "<style>" + "p {color: navy;}\n" * 30_000 + "</style>"
+LONG_QUOTE: Final = OURS_QUOTED + "\n> Old service information." * 2_300
+# Nothing but the quote is found in what is read of it: it is kept, as far as a text is.
+QUOTE_KEPT: Final = LONG_QUOTE[:10_000].rstrip()
+INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of the 10,000
+
+
+@pytest.mark.parametrize(
+    ("mail", "body", "truncated"),
+    [
+        # The answer is past what is read, and nothing shows before it: no text, and cut.
+        (content(text=BLANK_LINES + REPLY, attachments=1), None, True),
+        (content(text=None, html=f"{EMPTY_TABLE}<p>{REPLY}</p>", attachments=1), None, True),
+        (content(text=None, html=f"{LONG_STYLE}<p>{REPLY}</p>", attachments=1), None, True),
+        (content(text=BLANK_LINES + REPLY), None, True),
+        (content(text=None, html=f"{EMPTY_TABLE}<p>{REPLY}</p>"), None, True),
+        (content(text=None, html=f"{LONG_STYLE}<p>{REPLY}</p>"), None, True),
+        (content(text=BLANK_LINES + REPLY, html="<p> </p>"), None, True),
+        # Something shows before it: that, and cut.
+        (content(text=None, html=f"<p>Hi</p>{EMPTY_TABLE}{REPLY}", attachments=1), "Hi", True),
+        (content(text=None, html=f"<p>Hi</p>{LONG_STYLE}{REPLY}", attachments=1), "Hi", True),
+        (content(text=f"{LONG_QUOTE}\n{REPLY}", attachments=1), QUOTE_KEPT, True),
+        (content(text=f"{LONG_QUOTE}\n{REPLY}"), QUOTE_KEPT, True),
+        (content(text=f"Hi\n\n{LONG_QUOTE}\n{REPLY}"), "Hi", True),
+        # All of it was read: the answer, whole.
+        (content(text=REPLY, attachments=1), REPLY, False),
+        (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>", attachments=1), REPLY, False),
+        (content(text="\n" * (50_000 - len(REPLY)) + REPLY, attachments=1), REPLY, False),
+        (content(text=None, html=INSIDE_THE_TAGS, attachments=1), REPLY, False),
+    ],
+    ids=[
+        "blank_lines",
+        "empty_table",
+        "long_style",
+        "blank_lines_no_file",
+        "empty_table_no_file",
+        "long_style_no_file",
+        "blank_lines_and_blank_html_no_file",
+        "greeting_then_table",
+        "greeting_then_style",
+        "long_quote",
+        "long_quote_no_file",
+        "greeting_then_long_quote_no_file",
+        "short",
+        "blank_lines_and_html",
+        "just_inside_the_text_limit",
+        "just_inside_the_tags_limit",
+    ],
+)
+async def test_an_answer_past_what_is_read_is_never_lost_in_silence(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    mail: ReceivedContent,
+    body: str | None,
+    truncated: bool,
+) -> None:
+    """Only a part of a mail is read. When the person's answer is not in it, the ticket still
+    gets the mail, marked as cut, with files or without: staff know to open the mailbox. Never
+    nothing at all, and never "a photo sent alone"."""
+    ticket_id, address = thread
+    reader.answer = mail
+    payload = event(address)
+
+    for _ in range(2):  # delivered again: still one
+        assert (await deliver(db_client, payload)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert len(await inbound_audits(db_session, ticket_id)) == 1
+    files = mail.attachment_count or 0
+    [served] = (await detail(db_client, world, ticket_id))["inbound_messages"]
+    assert (message.body, message.truncated, message.attachment_count) == (body, truncated, files)
+    assert (served["body"], served["truncated"], served["attachment_count"]) == (
+        body,
+        truncated,
+        files,
+    )
+
+
 @pytest.mark.parametrize(
     ("text", "html"),
     [

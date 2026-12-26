@@ -865,6 +865,32 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     expect(quoted).toEqual(["It works now.\nThank you!"]);
   });
 
+  // #916: only a part of an email is read. When nothing shows in that part, the answer may be in
+  // the rest: the api gives no text, and says that it was cut, with files or without.
+  it.each([
+    ["en", 0, "No new text found in this email. The text was cut: the email was longer."],
+    [
+      "en",
+      1,
+      "No new text found in this email. The text was cut: the email was longer. 1 file came with this email. It isn't shown here.",
+    ],
+    [
+      "es",
+      0,
+      "No se encontró texto nuevo en este correo. El texto se cortó: el correo era más largo.",
+    ],
+  ] as const)(
+    "says both of one that was cut before any text in it showed (%s, %i files)",
+    async (locale, count, words) => {
+      const email = { body: null, truncated: true, attachment_count: count };
+
+      const { said, quoted } = await told(email, locale);
+
+      expect(said.replaceAll("&#x27;", "'")).toBe(`${words} ${NOTE[locale]}`);
+      expect(quoted).toEqual([]);
+    },
+  );
+
   it("lets a longest address and a 10,000-character text with no space wrap", async () => {
     const email = `${"a".repeat(64)}@${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(57)}.com`;
     expect(email).toHaveLength(254);

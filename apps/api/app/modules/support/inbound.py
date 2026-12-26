@@ -301,7 +301,8 @@ class SupportInboundService:
                 ticket_id=matched.ticket_id,
                 provider_email_id=event.email_id,
                 sender_email=matched.sender,
-                body=None if text is None else text.body,
+                # Empty: a limit came before anything that shows. No text, and `truncated`.
+                body=None if text is None else text.body or None,
                 truncated=text is not None and text.truncated,
                 attachment_count=attachments,
                 received_at=event.received_at,

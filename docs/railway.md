@@ -211,7 +211,9 @@ What to know when it runs:
   the mail claims it (nobody verified it, and letters that only look like ours, of another alphabet
   for example, can make one pass for ours), the time and how many files came with it. A mail of
   files where no text was found besides the quote, a photo sent alone, is stored with no text and
-  its number of files.
+  its number of files. A mail in which nothing shows in the part that was read is stored with no
+  text too, and the panel says that it was cut: the answer may be in the rest, so read that mail
+  in the mailbox.
 - **For how long the rest exists:** the whole mail, its files, and every mail the api drops are in
   Resend's mailbox for **30 days** (on the Free, Pro and Scale plans), **and nowhere after that**.
   Save elsewhere what has to last: a photo of damage, for example. (A mail above the quota is there
@@ -220,11 +222,11 @@ What to know when it runs:
   ticket whose writer deleted their account, from a delivery system, from the address of
   `SUPPORT_REPLY_TO` or of `EMAIL_FROM` (or one that reads the same: with a tag after a plus, or
   that differs only in capitals, accents, hyphens, dots, the style of its letters or characters
-  that do not show) or from no address at all, marked as automatic, with no text and no file, too
-  large to read (over 2 MB of text), one Resend does not give (below), a second copy, over a cap on
-  stored answers, or over its ticket's reads of the day. Resend gets a 200 for each, and the api
-  logs `support_inbound_dropped` or `support_inbound_over_cap` with Resend's email id and a reason.
-  Nothing is ever sent back.
+  that do not show) or from no address at all, marked as automatic, read to its end with no text
+  and no file, too large to read (over 2 MB of text), one Resend does not give (below), a second
+  copy, over a cap on stored answers, or over its ticket's reads of the day. Resend gets a 200 for
+  each, and the api logs `support_inbound_dropped` or `support_inbound_over_cap` with Resend's
+  email id and a reason. Nothing is ever sent back.
 - **Caps** (optional variables, with their defaults): answers stored per ticket per rolling day,
   `SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY` (20), and for all tickets per rolling hour,
   `SUPPORT_INBOUND_HOURLY_CAP` (60). Read from Resend, stored or not: mails per ticket per rolling

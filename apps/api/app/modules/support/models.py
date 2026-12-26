@@ -270,7 +270,9 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
     that can be told, cut to INBOUND_BODY_MAX_LENGTH, `truncated` when it or the mail was too long),
     `attachment_count` how many files came with it (none is stored: they are in the support
     mailbox for 30 days). `body` is NULL for a mail of files where no text of the person's was
-    found, a photo sent alone: the panel says so in its own words, and never shows a file's name.
+    found, a photo sent alone; and, with `truncated`, for a mail of which only a part was read
+    and nothing in that part shows: the answer may be in the rest. The panel says either in its
+    own words, and never shows a file's name.
     PII: `body` and `sender_email` are never logged and never in an audit row.
     `provider_email_id` is the provider's id of the received email: one message per id, so a
     delivery sent again stores nothing. `received_at` is when the provider received the mail;
@@ -287,10 +289,10 @@ class SupportTicketInboundMessage(IdTimestampsMixin, Base):
         CheckConstraint("char_length(sender_email) >= 1", name="sender_email_not_empty"),
         CheckConstraint("char_length(provider_email_id) >= 1", name="provider_email_id_not_empty"),
         CheckConstraint("attachment_count >= 0", name="attachment_count_range"),
-        # A mail with neither is dropped (inbound.py): there is nothing of it to show.
+        # A mail with neither, read to its end, is dropped (inbound.py): there is nothing of it to
+        # show. One that was cut before any text that shows is kept, to say so.
         CheckConstraint(
-            "body IS NOT NULL OR (attachment_count > 0 AND NOT truncated)",
-            name="text_or_attachment",
+            "body IS NOT NULL OR attachment_count > 0 OR truncated", name="text_or_attachment"
         ),
         # A ticket's thread, oldest first; also serves the ticket_id foreign key.
         Index(

@@ -884,8 +884,11 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
 - **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
   linear in its input, with no unbounded backtracking. It runs on the event loop, so what one
   crafted mail can hold up is bounded by `PARSE_INPUT_MAX`, `MARKUP_INPUT_MAX` and
-  `MARKUP_STEPS_MAX`: measure before raising one. The panel shows it as text. HTML is read as its
-  standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
+  `MARKUP_STEPS_MAX`: measure before raising one. What a limit leaves unread is said, never
+  guessed: the mail is stored as cut (`truncated`), with no text (`body` NULL) when nothing shows
+  in the part that was read, for the answer may be in the rest. Only a mail read to its end is
+  dropped as empty, or kept as a photo sent alone. The panel shows the text as text. HTML is read
+  as its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
   `html_to_text` says why.
 - **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
   is of this thread and no words of the person's are found in it. Of this thread is a mail from
