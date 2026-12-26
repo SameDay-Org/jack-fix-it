@@ -46,6 +46,7 @@ walked once, always forward; and the text, the markup and the tags that are read
 
 import html
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import Final
@@ -216,9 +217,6 @@ _BELOW: Final = re.compile(
 # The signature delimiter (RFC 3676). Without its space, "--" is a line a person draws.
 _SIGNATURE: Final = "-- "
 _SIGNATURE_LINES_MAX: Final = 12
-# The same in HTML, where a line's spaces mean nothing: alone on its line (Gmail), or first in a
-# block, before a line break of the source (Thunderbird's `pre`). Its space may be a no-break one.
-_SIGNATURE_IN_HTML: Final = re.compile(r"\s*--[ \xa0][^\S\n]*(?:\n|\Z)")
 # What the line that a mail app draws above a quote is made of ("________").
 _RULE: Final = "_-="
 # The line a phone or a mail app adds under an answer, whole: with a word more ("Sent from my
@@ -653,6 +651,17 @@ _BLOCKS: Final = frozenset(
         "ul",
     }
 )
+# A line of HTML that may be a signature's delimiter: its space may be a no-break one. It surely is
+# when no space shows before it, and no picture (U+FFFC) is on it.
+_MAYBE_SIGNATURE: Final = re.compile(r"[\s\ufffc]*--[ \xa0][\s\ufffc]*")
+# The elements that hold no signature: in a table or a list, two dashes are an empty value.
+_UNSIGNED: Final = ("table", "tr", "td", "th", "ul", "ol", "li", "dl", "dt", "dd")
+# The spaces that show nothing at the ends of a line. A no-break one is not among them: alone, it is
+# a blank line that the mail has ("<p>&nbsp;</p>").
+_NOT_SHOWN: Final = " \t\n\f\r"
+# What a style does with the line breaks of the source: it keeps them ("pre-wrap", "break-spaces",
+# "preserve"), as a `pre` does, or not ("normal").
+_WHITE_SPACE: Final = re.compile(r"white-space(?:-collapse)?\s*:\s*(pre|break)?", re.IGNORECASE)
 # The data of a picture that is written into the markup, on one line or on many: it shows no words,
 # and is often longer than all the rest of the mail. No word is as long as a piece of it.
 _PICTURE_DATA: Final = re.compile(r";base64,(?:\s*+[A-Za-z0-9+/=%]{40,}+)++")
@@ -670,9 +679,12 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     never ends).
 
     A signature is written as in a text part, for `_without_signature` to know it and to count its
-    lines: its delimiter keeps the space that tells it from a line that a person draws; what is
-    under it in a `pre` stays in lines; and the blank line that is put between any two blocks is
-    left out under it, up to a `blockquote`. Two dashes alone in a table's cell are an empty value.
+    lines. Its delimiter keeps the space that tells it from a line that a person draws. Under it, up
+    to a quote, each line that the mail has is one here, a blank one too; the blank line that is put
+    between any two blocks is left out. What is under a delimiter may go, so two dashes are written
+    as one only when they surely are: alone on their line, in no table or list, with no line under
+    them that may be another. A line break of the source ends their line only right inside a `pre`;
+    under them, it counts as a line wherever it may show.
 
     An element that closes itself ("<title/>", as XML writes it) holds nothing. HTML, outside an
     SVG, reads it as an open one, which would take all the words after it.
@@ -682,26 +694,45 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     later version does not, and which one runs differs by machine."""
     lines: list[str] = []
     line: list[str] = []
-    quoted = templates = gathered = position = 0
-    signed = False
+    inside: Counter[str] = Counter()  # how many of each block are open
+    templates = gathered = position = 0
+    in_pre = False
+    delimiter: int | None = None  # where a signature's is in `lines`, under the last quote
     if len(markup) > MARKUP_INPUT_MAX:
         markup = _PICTURE_DATA.sub("", markup)
     unread, cut = False, len(markup) > MARKUP_INPUT_MAX
     markup = markup[:MARKUP_INPUT_MAX]
 
     def end_line(tag: str = "") -> None:
-        nonlocal signed
-        written = "".join(line)
+        nonlocal delimiter
+        rows = "".join(line).split("\n")  # one, but where a line break of the source may show
         line.clear()
-        words = " ".join(written.split())
-        mark = _SIGNATURE_IN_HTML.match(written)
-        if mark is not None and not quoted and tag not in ("td", "th"):
-            under = [" ".join(part.split()) for part in written[mark.end() :].split("\n")]
-            words = "\n".join([_SIGNATURE, *under]).rstrip("\n")
-            signed = True
-        if words:
-            lines.append(f"> {words}" if quoted else words)
-        elif lines and lines[-1] and (tag == "br" or not signed):
+        if not inside["pre"]:
+            rows[0] = rows[0].lstrip(_NOT_SHOWN)
+        shown = [" ".join(row.replace("\ufffc", "").split()) for row in rows]
+        words = " ".join(filter(None, shown))
+        quoted = inside["blockquote"] > 0
+        found = [number for number, row in enumerate(rows) if _MAYBE_SIGNATURE.fullmatch(row)]
+        if found and not quoted:  # the last line that may be a delimiter: is it one?
+            if delimiter is not None:
+                lines[delimiter] = "--"
+            delimiter = None
+            whole = rows[0] if in_pre else "".join(rows)
+            alone = found == [0] and whole.startswith("--") and whole[2:].isspace()
+            if alone and not any(inside[name] for name in _UNSIGNED):
+                delimiter, shown[0] = len(lines), _SIGNATURE
+        if quoted and words:
+            if delimiter is not None:
+                lines.append("")  # as above any quote
+            delimiter = None
+            lines.append(f"> {words}")
+        elif delimiter is not None:
+            if tag != "br" and not rows[-1].strip(_NOT_SHOWN):
+                shown.pop()  # no line: what stands between two blocks
+            lines.extend(shown)
+        elif words:
+            lines.append(words)
+        elif lines and lines[-1]:
             lines.append("")
 
     for _ in range(MARKUP_STEPS_MAX):
@@ -710,7 +741,9 @@ def html_to_text(markup: str) -> tuple[str, bool]:
             text_end = len(markup) if opening == -1 else opening
             text = markup[position : min(text_end, position + PARSE_INPUT_MAX - gathered)]
             # Each text on its own: one that ends in "&#x" makes no reference with the next one's.
-            line.append(html.unescape(_LONG_REFERENCE.sub("\ufffd", text)))
+            read = html.unescape(_LONG_REFERENCE.sub("\ufffd", _LINE_BREAKS.sub("\n", text)))
+            # Where it shows as a space, a line break is not the one of a signature's delimiter.
+            line.append(read if inside["pre"] else read.replace("\n", "\t"))
             gathered += len(text)
             unread = len(text) < text_end - position
         if opening == -1 or unread:
@@ -733,11 +766,20 @@ def html_to_text(markup: str) -> tuple[str, bool]:
             position = end.start()
         elif name == "template":
             templates = max(0, templates + is_start - is_end)
+        elif name == "img" and not templates:
+            line.append("\ufffc")  # it has a place on its line
         elif name in _BLOCKS and not templates:
             end_line(name)
-            if name == "blockquote":
-                quoted = max(0, quoted + is_start - is_end)
-                signed = False
+            inside[name] = max(0, inside[name] + is_start - is_end)
+            if name != "br":
+                in_pre = is_start and name == "pre"
+                if in_pre:  # a line break right after its tag does not show
+                    position += markup.startswith("\r", position)
+                    position += markup.startswith("\n", position)
+        if is_start and (styles := _WHITE_SPACE.findall(tag.group())):
+            # Where the element ends is not followed: from here on, a line break may show.
+            inside["pre"] += any(styles)
+            in_pre = False
     else:
         unread = position < len(markup)
     end_line()

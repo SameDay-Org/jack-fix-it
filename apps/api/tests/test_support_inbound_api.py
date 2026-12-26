@@ -1306,6 +1306,15 @@ PHONE_HTML: Final = f"<p>{PHONE_LINE}</p>"
 QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
 SIGNATURE: Final = "-- \nAna Lima\n305-555-0100"
 SIGNATURE_HTML: Final = "<div>" + SIGNATURE.replace("\n", "<br>") + "</div>"
+# None is a signature: the dashes share their line with the answer, for a line break of the source
+# shows as a space; they are an empty value of a table; or there are more lines under them than a
+# signature has, with the blank ones of the mail.
+SAME_LINE_HTML: Final = f"<p>-- \n{REPLY}</p>"
+SAME_LINE_CRLF_HTML: Final = f"<div>-- \r\n  <strong>{REPLY}</strong></div>"
+TABLE_HTML: Final = f"<table><tr><td><p>--&nbsp;</p></td></tr></table><p>{REPLY}</p>"
+LINES: Final = ["Monday", "", "", *(f"Room {number}" for number in range(1, 10)), REPLY]  # 13
+LINES_HTML: Final = "<div>-- </div>" + "".join(f"<div>{line or '<br>'}</div>" for line in LINES)
+LINES_KEPT: Final = "\n".join(["-- ", *LINES]).replace("\n\n\n", "\n\n")
 
 
 @pytest.mark.parametrize(
@@ -1339,6 +1348,14 @@ SIGNATURE_HTML: Final = "<div>" + SIGNATURE.replace("\n", "<br>") + "</div>"
         (content(text="\n" * (50_000 - len(REPLY)) + REPLY, attachments=1), REPLY, False),
         (content(text=None, html=INSIDE_THE_TAGS, attachments=1), REPLY, False),
         (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>{SIGNATURE_HTML}"), REPLY, False),
+        (content(text=None, html=SAME_LINE_HTML, attachments=1), f"-- {REPLY}", False),
+        (content(text=None, html=SAME_LINE_CRLF_HTML, attachments=1), f"-- {REPLY}", False),
+        (content(text=BLANK_LINES + REPLY, html=SAME_LINE_HTML), f"-- {REPLY}", False),
+        (content(text=None, html=f"<p>Hi</p>{SAME_LINE_HTML}"), f"Hi\n\n-- {REPLY}", False),
+        (content(text=None, html=TABLE_HTML, attachments=1), f"--\n\n{REPLY}", False),
+        (content(text=None, html=f"<p>Hi</p>{TABLE_HTML}"), f"Hi\n\n--\n\n{REPLY}", False),
+        (content(text=None, html=LINES_HTML, attachments=1), LINES_KEPT, False),
+        (content(text=None, html=f"<p>Hi</p>{LINES_HTML}"), f"Hi\n\n{LINES_KEPT}", False),
         # All of it was read, and nothing in it is the person's: a photo sent alone; with no file,
         # all of it.
         (content(text="\n" * 50_000, html=PHONE_HTML, attachments=1), None, False),
@@ -1369,6 +1386,14 @@ SIGNATURE_HTML: Final = "<div>" + SIGNATURE.replace("\n", "<br>") + "</div>"
         "just_inside_the_text_limit",
         "just_inside_the_tags_limit",
         "blank_lines_and_signed_html_no_file",
+        "dashes_on_the_line_of_the_answer",
+        "dashes_on_the_line_of_the_answer_crlf",
+        "blank_lines_and_dashes_on_the_line_of_the_answer_no_file",
+        "greeting_then_dashes_on_the_line_of_the_answer_no_file",
+        "dashes_in_a_table",
+        "greeting_then_dashes_in_a_table_no_file",
+        "dashes_and_thirteen_lines",
+        "greeting_then_dashes_and_thirteen_lines_no_file",
         "whole_blank_text_and_phone_line",
         "whole_blank_text_and_signature",
         "whole_blank_text_and_quote_no_file",

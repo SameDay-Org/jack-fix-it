@@ -937,7 +937,8 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   wrote:" too: a line like it is a mail's only with nothing but our name and our address after the
   date, or with a short name and our address in "<...>". A mail passed on stays whole. What no
   rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
-  sentence taken out is an answer nobody reads. A new mail app's form goes into
+  sentence taken out is an answer nobody reads. The signature of an HTML part errs on staying too:
+  `html_to_text` says when two dashes open one. A new mail app's form goes into
   `tests/test_support_inbound_text.py` first.
 - **No text is null.** A mail of files where no text was found besides the quote (a photo sent
   alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
