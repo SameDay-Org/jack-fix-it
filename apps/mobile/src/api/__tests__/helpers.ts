@@ -170,6 +170,24 @@ export const neverAnswers = (_url: string, init?: RequestInit): Promise<Response
     );
   });
 
+/**
+ * `answer` with its headers in and its body still on the way: a read of it waits for `arrives`
+ * (never, when omitted) and, like the platform's, rejects when the request's signal aborts.
+ */
+export function heldBody(
+  answer: Response,
+  init?: RequestInit,
+  arrives: Promise<unknown> = new Promise(() => undefined),
+): Response {
+  const held =
+    <T>(read: () => Promise<T>) =>
+    async (): Promise<T> => {
+      await Promise.race([arrives, neverAnswers("", init)]);
+      return read();
+    };
+  return { ...answer, json: held(() => answer.json()), text: held(() => answer.text()) };
+}
+
 /** A promise the test settles by hand, to order one answer against another. */
 export function deferred<T>(): {
   promise: Promise<T>;
