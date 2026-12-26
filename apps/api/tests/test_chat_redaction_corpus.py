@@ -46,6 +46,8 @@ EVASIONS: Final = [
     ("slashes", "305/555/0199", "0199"),
     ("emoji_separator", "305\U0001f525555\U0001f5250199", "0199"),
     ("underscores", "305_555_0199", "0199"),
+    ("other_separators_1", "305, 555, 0199", "0199"),
+    ("other_separators_2", "call 305,555,0199", "0199"),
     ("plus_country", "+1 (305) 555-0199", "0199"),
     ("venezuela", "+58 412 555 0199", "0199"),
     # Unicode digits and invisible characters
@@ -89,18 +91,6 @@ EVASIONS: Final = [
 
 # Not caught yet: each would need a rule whose false positives were judged worse (#72).
 GAPS: Final = [
-    (
-        "comma_groups",
-        "305, 555, 0199",
-        "0199",
-        "commas between groups: lists of prices and times read the same ('250, 300, 1200')",
-    ),
-    (
-        "comma_groups_tight",
-        "call 305,555,0199",
-        "0199",
-        "as above, without spaces",
-    ),
     (
         "split_by_words",
         "call 305 then 555 then 0199",
@@ -179,6 +169,8 @@ ORDINARY: Final = [
     "the panels are 400, 600, 1200 watts",
     "rooms are 210, 315, 1200 sq ft",
     "about 300, 500, 1000 dollars",
+    "got 3 quotes so far: $438, $592, $1215",
+    "aptos 318, 426, 1203 sin agua desde ayer",
 ]
 
 
