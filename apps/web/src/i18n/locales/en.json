@@ -650,6 +650,13 @@
           "unit_many": "requests waiting",
           "empty": "Nobody is waiting."
         },
+        "requests_unattended": {
+          "title": "Requests to reassign",
+          "unit_one": "request nobody can work",
+          "unit_other": "requests nobody can work",
+          "unit_many": "requests nobody can work",
+          "empty": "Every request someone holds can be worked."
+        },
         "followups_due": {
           "title": "Your follow-ups today",
           "unit_one": "follow-up due",
@@ -690,7 +697,8 @@
         "request": {
           "both": "{{category}} in {{city}}",
           "city": "Request in {{city}}",
-          "none": "Unclassified request"
+          "none": "Unclassified request",
+          "heldBy": "Held by {{name}}"
         },
         "followup": {
           "code": "Follow-up on {{code}}",

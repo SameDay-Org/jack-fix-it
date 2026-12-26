@@ -22,12 +22,14 @@ export type SentQuote = ApiSchema<"QuoteOut">;
  * the app could not check, a platform cap), `feeChanged` (409 `fee_rate_changed`: the pro's fee is
  * not the one they were shown; this send stored nothing, the opportunity is still open), `signedOut`
  * (the session ended; its own screens take over), `unconfirmed` (offline, timeout, 503 or any
- * other answer: the quote may be stored, since the API's yes can get lost on its way; safe to send
- * again, because the API takes one quote per pro on each request).
+ * other answer, a 409 with no reason the app knows included (#943): the quote may be stored, since
+ * the API's yes can get lost on its way; safe to send again, because the API takes one quote per
+ * pro on each request).
  */
 export type SendFailure =
   "gone" | "alreadyQuoted" | "feeChanged" | "invalid" | "signedOut" | "unconfirmed";
 
+const NOT_QUOTABLE = "not_quotable";
 const QUOTE_EXISTS = "quote_exists";
 const FEE_RATE_CHANGED = "fee_rate_changed";
 
@@ -42,12 +44,15 @@ function feeNow(refusal: ApiError): number | null {
 
 export function sendFailureOf(error: unknown): SendFailure {
   if (error instanceof SessionExpiredError) return "signedOut";
-  // Before the other 409s, which close the opportunity. With no fee to show, it is an answer the
-  // app can't read: the opportunity is read again, and the API still refuses the old fee.
+  // With no fee to show, it is an answer the app can't read: the opportunity is read again, and the
+  // API still refuses the old fee.
   if (isFeeRefusal(error)) return feeNow(error) === null ? "unconfirmed" : "feeChanged";
   if (error instanceof ApiError) {
     if (error.status === 404) return "gone";
-    if (error.status === 409) return error.code === QUOTE_EXISTS ? "alreadyQuoted" : "gone";
+    if (error.status === 409 && error.code === QUOTE_EXISTS) return "alreadyQuoted";
+    // Closed only when the API says so. A 409 whose reason was lost on the way (its body cut or
+    // empty) can also be for a quote already stored, or for the fee of an open opportunity.
+    if (error.status === 409 && error.code === NOT_QUOTABLE) return "gone";
     if (error.status === 422) return "invalid";
   }
   return "unconfirmed";
