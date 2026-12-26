@@ -185,7 +185,7 @@ async def test_the_password_from_before_never_signs_in_again(
     assert agent.must_change_password is True
     assert agent.temp_password_expires_at is not None
     assert before + timedelta(days=7) <= agent.temp_password_expires_at <= after + timedelta(days=7)
-    # The deactivation's, and one for all of this. By action: in a test the two share created_at.
+    # The deactivation's, and one for all of this.
     rows = {row.action: row for row in await audit_rows(db_session)}
     assert len(await audit_rows(db_session)) == len(rows) == 2
     row = rows["staff.reactivate"]
