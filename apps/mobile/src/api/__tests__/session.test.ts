@@ -302,6 +302,35 @@ describe("restoreFailure", () => {
     expect(storedRefreshToken()).toBeNull();
   });
 
+  it("a refresh whose answer is cut in its body: the offline screen of a refused connection, the token stays, and 'Try again' signs in (#935)", async () => {
+    seedRefreshToken("refresh-1");
+    const lost = new TypeError("Network request failed");
+    fetchMock.mockImplementation(async (_url, init) =>
+      heldBody(jsonResponse(200, authResponse(2)), init, Promise.reject(lost)),
+    );
+    await restoreSession();
+
+    expect(sessionStore.getState()).toEqual(OFFLINE);
+    expect(storedRefreshToken()).toBe("refresh-1");
+    expect(fetchMock.mock.calls.map(callPath)).toEqual(["/v1/auth/refresh"]);
+
+    fetchMock.mockResolvedValue(jsonResponse(200, authResponse(2)));
+    await restoreSession();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", accessToken: "access-2" });
+    expect(storedRefreshToken()).toBe("refresh-2");
+  });
+
+  it("a refused refresh (401) whose body is cut: signed out, not offline (#935)", async () => {
+    seedRefreshToken("refresh-1");
+    fetchMock.mockImplementation(async (_url, init) =>
+      heldBody(errorResponse(401, "invalid_refresh_token"), init, Promise.reject(new Error("cut"))),
+    );
+    await restoreSession();
+
+    expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+    expect(storedRefreshToken()).toBeNull();
+  });
+
   it("use another account logs out locally even while the server is unreachable", async () => {
     seedRefreshToken("refresh-1");
     fetchMock.mockRejectedValue(new TypeError("Network request failed"));
