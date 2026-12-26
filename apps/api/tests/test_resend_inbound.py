@@ -290,6 +290,33 @@ async def test_an_email_that_cannot_be_read_now_is_unavailable(status: int, body
         await reader(answers(status, body)).read(EMAIL_ID)
 
 
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize(
+    "target",
+    [
+        f"https://api.resend.com/emails/receiving/{EMAIL_ID}/",
+        "https://elsewhere.example/emails",
+        "http://169.254.169.254/latest/meta-data/",
+    ],
+    ids=["same_host", "another_host", "an_internal_address"],
+)
+async def test_a_redirect_is_never_followed(status: int, target: str) -> None:
+    """The request carries a key that can do anything in the provider's account, and what the
+    other place answers would be stored as the person's words."""
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        if len(asked) == 1:
+            return httpx.Response(status, headers={"location": target})
+        return httpx.Response(200, json=EMAIL)
+
+    with pytest.raises(ReceivedEmailUnavailableError):
+        await reader(handler).read(EMAIL_ID)
+
+    assert len(asked) == 1
+
+
 async def test_a_provider_that_is_not_reached_or_too_slow_is_unavailable() -> None:
     def refused(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route", request=request)

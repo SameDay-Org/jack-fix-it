@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { type AgentError, type Answer, fill, type PasswordShown, type Person } from "./agents";
 import { keepDoubts, useDoubts } from "./doubts";
 import { FACT_BADGE, FACTS, LINE, MANAGE, NAMED, WHO } from "./frame";
-import { markRequests } from "./mark";
+import { knowMark, markRequests } from "./mark";
 import { ErrorLine, takeFocus } from "./parts";
 import { PermissionSwitches, type SetPermission } from "./permission-switches";
 import { AlreadyActiveStep, DeactivateStep, PasswordStep } from "./steps";
@@ -71,6 +71,7 @@ export function AgentRow({
   text: AgentRowText;
 }) {
   const id = useId();
+  useEffect(() => knowMark(mark), [mark]);
   // What the API has answered to a press here. The row says it at once, and goes on saying it until
   // a list that was read after it: one that was read before can be drawn later, since another row's
   // answer brings it. The newest has the last word whatever is open, and a password on screen is no

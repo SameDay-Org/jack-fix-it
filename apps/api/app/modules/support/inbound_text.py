@@ -35,33 +35,36 @@ What no rule can tell, and is taken off:
 - a sentence that is, word for word, what a mail app writes above a quote of ours;
 - a marked quote of the person's own mail to somebody else, alone, in the form that does not say to
   whom ("On ..., Ana wrote:").
-The whole mail is in the support mailbox.
+The whole mail is in the support mailbox for 30 days, and nowhere after that.
 
 A quoted header may hold the ticket's reply address: its token, a secret, is taken out.
 
 Every step is linear in the input: the start of a line, of a fixed length, is what is compared
 with a mark; a pattern repeats one class of characters or a bounded number of times; HTML is
-walked once, always forward; and both the text and the elements read are bounded.
+walked once, always forward; and the text, the markup and the tags that are read are bounded.
 """
 
 import html
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import Final
 
-from app.modules.support.addresses import UNSAFE_CHARACTERS, without_tokens
+from app.modules.support.addresses import SEEN, UNSAFE_CHARACTERS, without_tokens
 
-# The characters of a mail's text that are parsed: far above the kept length, so a long quote
-# under a short answer is still recognized; the rest is dropped unread.
-PARSE_INPUT_MAX: Final = 200_000
-# The elements of an HTML part that are walked: far above a real mail's few thousand.
-MARKUP_STEPS_MAX: Final = 50_000
+# How much of a mail is read: the characters of its text and, of an HTML part, the characters of
+# markup (a picture written into it apart) and the tags. It is done on the event loop, so the three
+# together are how long one crafted mail stops every request: 0.2 to 0.4 s of CPU for the dearest
+# one found. Far above what is kept, so a long quote under a short answer is still recognized; of
+# 3,500 HTML parts of public lists, the longest has 247,000 characters, and 5,097 is the most tags
+# in one. What is past a limit is dropped unread, and `MessageText.truncated` says so: with an empty
+# `body` when nothing shows before it, for the answer may be in the rest.
+PARSE_INPUT_MAX: Final = 50_000
+MARKUP_INPUT_MAX: Final = 500_000
+MARKUP_STEPS_MAX: Final = 10_000
 # The characters of a line that are compared with a mark; `_mark` says when there are more.
 _MARK_LINE_MAX: Final = 400
 
-_BLANK_LINES: Final = re.compile(r"\n{3,}")
 # What ends a line: besides the usual two, the breaks a pasted text may hold (a vertical tab, a
 # form feed, NEL, U+2028, U+2029). Removed instead, they would join the numbers on their sides.
 _LINE_BREAKS: Final = re.compile("\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
@@ -293,10 +296,11 @@ class Thread:
 
 @dataclass(frozen=True)
 class MessageText:
+    # Empty only with `truncated`: nothing shows in what was read of the mail, and it goes on.
     body: str = field(repr=False)
-    truncated: bool  # the mail's text was longer than what is kept
-    # False when nothing was found but a quote of the thread, a signature or a phone's line: `body`
-    # is then all of it, for the person may have written where no rule looks.
+    truncated: bool  # the mail's text was longer than what is kept, or than what is read
+    # False when all of it was read and nothing was found but a quote of the thread, a signature or
+    # a phone's line: `body` is then all of it, for the person may have written where no rule looks.
     own: bool
 
 
@@ -304,19 +308,54 @@ def message_text(
     text: str | None, html_body: str | None, *, thread: Thread, max_chars: int
 ) -> MessageText | None:
     """The person's words from a mail's `text` (or, without one, its `html`), at most `max_chars`
-    characters; None when the mail has no words at all."""
-    whole = _clean(text or "")
+    characters. None when the mail was read to its end and has no words at all. When a limit left
+    a part of it unread and nothing shows before that, a text that was cut, with nothing in it:
+    never None, which would say that the person wrote nothing."""
+    text = text or ""
+    unread = len(text) > PARSE_INPUT_MAX
+    whole = _clean(text)
+    text_cut = False
     if not _has_words(whole):
-        whole = _clean(html_to_text(html_body or ""))
+        # The HTML part is read in its place.
+        text_cut = unread
+        text, cut = html_to_text(html_body or "")
+        whole = _clean(text)
+        unread = cut or len(text) > PARSE_INPUT_MAX
     own = _without_tokens("\n".join(_own_lines(whole.split("\n"), thread)), thread)
     has_own = _has_words(own)
+    # A text part that was cut still counts, unless the HTML part holds words of the person's: that
+    # part, whole, is then the mail. With nothing in it, or only a phone's line or the quote of our
+    # mail, the person's words may be in what was not read of the text part.
+    unread = unread or (text_cut and not has_own)
     kept = own if has_own else _without_tokens(whole, thread)
-    first = next((number for number, char in enumerate(kept) if _shows(char)), None)
+    if unread:
+        # What is read may end inside the token, in capitals too. (Fewer than eight characters are
+        # nobody's key.)
+        parts = (thread.token[:length] for length in range(len(thread.token) - 1, 7, -1))
+        end = kept[-len(thread.token) :].lower()
+        kept = kept[: len(kept) - len(next(filter(end.endswith, parts), ""))]
+    first = SEEN.search(kept)
     if first is None:
-        return None
+        return MessageText(body="", truncated=True, own=True) if unread else None
     # From the first character that shows: what is cut to a length must not be a blank.
-    kept = _BLANK_LINES.sub("\n\n", kept[first:]).rstrip()
-    return MessageText(body=kept[:max_chars].rstrip(), truncated=len(kept) > max_chars, own=has_own)
+    kept = _folded(kept[first.start() :])
+    return MessageText(
+        body=kept[:max_chars].rstrip(),
+        truncated=unread or len(kept) > max_chars,
+        own=has_own or unread,
+    )
+
+
+def _folded(text: str) -> str:
+    """`text` with one blank line at most between two others, and none at the end. In a blank line
+    nothing shows: mail apps write a space, or a zero-width mark, between two paragraphs."""
+    lines: list[str] = []
+    for line in text.split("\n"):
+        if _has_words(line):
+            lines.append(line)
+        elif lines and lines[-1]:
+            lines.append("")
+    return "\n".join(lines).rstrip()
 
 
 def _without_tokens(text: str, thread: Thread) -> str:
@@ -331,14 +370,7 @@ def _clean(text: str) -> str:
 
 
 def _has_words(text: str) -> bool:
-    return any(map(_shows, text))
-
-
-def _shows(char: str) -> bool:
-    """Whether a reader sees `char`: it is not a space, a control or a format mark (a zero-width
-    space is none of the first two and still shows nothing). One that this Python's Unicode does
-    not know yet, a new emoji, shows."""
-    return not char.isspace() and unicodedata.category(char) not in ("Cc", "Cf", "Cs")
+    return SEEN.search(text) is not None
 
 
 def _own_lines(lines: list[str], thread: Thread) -> list[str]:
@@ -428,6 +460,8 @@ def _mail(lines: list[str], index: int, thread: Thread) -> _Opening | None:
 
 def _opening(lines: list[str], index: int) -> _Opening | None:
     """The opening of a quoted mail, whoever wrote it, that starts at `index`."""
+    if not lines[index]:  # a mail may be fifty thousand empty lines
+        return None
     return _attribution(lines, index) or _header(lines, index)
 
 
@@ -468,14 +502,16 @@ def _starts_attribution(mark: str) -> bool:
 def _header(lines: list[str], index: int) -> _Opening | None:
     """A quoted mail's header: "Original message" and its "From:"; or, with nothing above it, a
     "From:" with a date line and a subject line under it, or a recipient's when it shows an
-    address ("From: 12 Main St", "To: 45 Oak Ave", "Date: Friday" is a list)."""
+    address ("From: 12 Main St", "To: 45 Oak Ave", "Date: Friday" is a list), before any other
+    "From:": what is under that one is of its own header."""
     mark = _mark(lines[index])
     under = lines[index + 1 : index + 1 + _HEADER_LINES]
     if mark.startswith("--") and mark.strip("-_ ").startswith(_ORIGINAL_MESSAGE):
         # Samsung writes the header on the same line, others on the next ones.
         fields = _HEADER_FIELD.sub(r"\n\g<0>", mark).split("\n") + [_mark(line) for line in under]
     elif mark.startswith(_HEADER_FROM):
-        fields = [mark, *(_mark(line) for line in under)]
+        rest = takewhile(lambda line: not line.startswith(_HEADER_FROM), map(_mark, under))
+        fields = [mark, *rest]
         subject, to = _field(fields, _HEADER_SUBJECT), _field(fields, _HEADER_TO)
         if _field(fields, _HEADER_WHEN) is None or (
             subject is None and (to is None or not _addresses(mark))
@@ -614,17 +650,21 @@ _BLOCKS: Final = frozenset(
         "ul",
     }
 )
+# The data of a picture that is written into the markup, on one line or on many: it shows no words,
+# and is often longer than all the rest of the mail. No word is as long as a piece of it.
+_PICTURE_DATA: Final = re.compile(r";base64,(?:\s*+[A-Za-z0-9+/=%]{40,}+)++")
 # A numeric reference with more digits than any character has: `html.unescape` raises on one of
 # thousands (Python bounds what `int` reads). A character takes its place: without one, what is
 # around it could form another.
 _LONG_REFERENCE: Final = re.compile(r"&#[0-9]{8,};?")
 
 
-def html_to_text(markup: str) -> str:
+def html_to_text(markup: str) -> tuple[str, bool]:
     """The text nodes of `markup`, one line per block, a quoted block's lines starting with ">":
-    at most PARSE_INPUT_MAX characters of them, from at most MARKUP_STEPS_MAX elements. One pass,
-    always forward, so the time grows with the length whatever the markup is (nothing closed, a
-    thousand comments, a tag that never ends).
+    at most PARSE_INPUT_MAX characters of them, from at most MARKUP_INPUT_MAX of markup and
+    MARKUP_STEPS_MAX tags; and whether more was left unread. One pass, always forward, so the time
+    grows with the length whatever the markup is (nothing closed, a thousand comments, a tag that
+    never ends).
 
     An element that closes itself ("<title/>", as XML writes it) holds nothing. HTML, outside an
     SVG, reads it as an open one, which would take all the words after it.
@@ -635,6 +675,10 @@ def html_to_text(markup: str) -> str:
     lines: list[str] = []
     line: list[str] = []
     quoted = templates = gathered = position = 0
+    if len(markup) > MARKUP_INPUT_MAX:
+        markup = _PICTURE_DATA.sub("", markup)
+    unread, cut = False, len(markup) > MARKUP_INPUT_MAX
+    markup = markup[:MARKUP_INPUT_MAX]
 
     def end_line() -> None:
         words = " ".join("".join(line).split())
@@ -652,7 +696,8 @@ def html_to_text(markup: str) -> str:
             # Each text on its own: one that ends in "&#x" makes no reference with the next one's.
             line.append(html.unescape(_LONG_REFERENCE.sub("\ufffd", text)))
             gathered += len(text)
-        if opening == -1 or gathered >= PARSE_INPUT_MAX:
+            unread = len(text) < text_end - position
+        if opening == -1 or unread:
             break
         tag = _TAG.match(markup, opening)
         if tag is None:
@@ -676,5 +721,7 @@ def html_to_text(markup: str) -> str:
             end_line()
             if name == "blockquote":
                 quoted = max(0, quoted + is_start - is_end)
+    else:
+        unread = position < len(markup)
     end_line()
-    return "\n".join(lines)
+    return "\n".join(lines), unread or cut

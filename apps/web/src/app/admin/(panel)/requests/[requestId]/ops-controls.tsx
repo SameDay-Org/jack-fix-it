@@ -20,7 +20,9 @@ import { Button } from "@/components/panel/button";
 import { Input, Label, Select, Textarea } from "@/components/panel/field";
 import { useRunning } from "@/lib/public-form/running";
 
+import { knowMark } from "../../agents/mark";
 import { FOLLOWUP_NOTE_MAX_LENGTH, NOTE_MAX_LENGTH, type OpsError, type OpsState } from "../ops";
+import { keepRefused, useRefusedSince } from "../refused";
 
 type FormAction = (previous: OpsState, form: FormData) => Promise<OpsState>;
 type PressAction = () => Promise<OpsState>;
@@ -121,6 +123,9 @@ function Counter({ id, count, max }: { id: string; count: number; max: number })
   );
 }
 
+/** Someone a follow-up can be given to. */
+type Member = { id: string; name: string | null };
+
 export type ActionBarText = OpsText & {
   label: string;
   note: { open: string; label: string; submit: string };
@@ -162,6 +167,7 @@ export function ActionBar({
   categories,
   currentCategoryId,
   staff,
+  staffMark,
   selfId,
   days,
   text,
@@ -179,7 +185,9 @@ export function ActionBar({
   categories: { id: string; name: string }[];
   currentCategoryId: string | null;
   /** The active staff an admin may give a follow-up to; null for an agent. */
-  staff: { id: string; name: string | null }[] | null;
+  staff: Member[] | null;
+  /** The mark that the request for `staff` carried (`mark.ts`). */
+  staffMark: number;
   selfId: string;
   /** The first and last days a follow-up may be due on, in the business time zone. */
   days: { min: string; max: string };
@@ -196,6 +204,8 @@ export function ActionBar({
   const returnTo = useRef<Panel | null>(null);
   const id = useId();
 
+  // Here and not in the form: a list may come while that is closed and its answer still out.
+  useEffect(() => knowMark(staffMark), [staffMark]);
   useEffect(() => {
     const panel = returnTo.current;
     if (panel === null || open !== null) return;
@@ -274,6 +284,7 @@ export function ActionBar({
               <FollowupForm
                 action={schedule}
                 staff={staff}
+                staffMark={staffMark}
                 selfId={selfId}
                 days={days}
                 text={text}
@@ -388,24 +399,45 @@ function ClassifyForm({
   );
 }
 
+/**
+ * An admin also chooses who it is for. Someone the API has just refused is not offered again until
+ * a list that was asked for since has them. Whoever was chosen stays shown, and is who is sent,
+ * also when a new list is without them: nobody is put in their place, and the API says why not.
+ */
 function FollowupForm({
   action,
   staff,
+  staffMark,
   selfId,
   days,
   text,
   onCancel,
 }: {
   action: FormAction;
-  staff: { id: string; name: string | null }[] | null;
+  staff: Member[] | null;
+  staffMark: number;
   selfId: string;
   days: { min: string; max: string };
   text: ActionBarText;
   onCancel: () => void;
 }) {
   const [note, setNote] = useState("");
-  const { state, pending, submit } = useOps(action, () => setNote(""));
+  const me: Member = { id: selfId, name: null };
+  const [picked, setPicked] = useState<Member | null>(null);
+  const refused = useRefusedSince(staffMark);
+  const { state, pending, submit } = useOps(
+    async (previous, form) => {
+      const result = await action(previous, form);
+      keepRefused(result.error, form.get("assigned_to"));
+      return result;
+    },
+    () => setNote(""),
+  );
   const id = useId();
+  const offered = (staff ?? [me]).filter((member) => !refused(member.id));
+  const chosen = picked ?? me;
+  const nameOf = (member: Member) =>
+    member.id === selfId ? text.followup.me : (member.name ?? text.followup.noName);
   return (
     <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-3">
       <p className="text-sm text-panel-muted">{text.followup.zone}</p>
@@ -427,18 +459,27 @@ function FollowupForm({
           <Input id={`${id}-time`} name="time" type="time" required />
         </div>
       </div>
-      {staff ? (
+      {staff || picked ? (
         <div className="flex flex-col gap-1">
           <Label htmlFor={`${id}-assignee`}>{text.followup.assignee}</Label>
           <Select
             id={`${id}-assignee`}
             name="assigned_to"
-            defaultValue={selfId}
+            value={chosen.id}
+            onChange={(event) =>
+              setPicked(offered.find((member) => member.id === event.target.value) ?? picked)
+            }
             className="max-w-sm"
           >
-            {staff.map((member) => (
+            {/* Shown while it is the choice, and not in the list to choose from. */}
+            {offered.some((member) => member.id === chosen.id) ? null : (
+              <option hidden value={chosen.id}>
+                {nameOf(chosen)}
+              </option>
+            )}
+            {offered.map((member) => (
               <option key={member.id} value={member.id}>
-                {member.id === selfId ? text.followup.me : (member.name ?? text.followup.noName)}
+                {nameOf(member)}
               </option>
             ))}
           </Select>

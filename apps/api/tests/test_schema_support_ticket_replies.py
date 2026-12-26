@@ -16,6 +16,7 @@ from tests.job_world import JobWorld, build_world
 from tests.test_schema_support_tickets import (
     INBOUND_MIGRATION,
     READ_POSITION_MIGRATION,
+    UNREAD_MIGRATION,
     VERSIONS,
     migration,
     schema,
@@ -211,6 +212,7 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
     connection = await db_session.connection()
     # Later ones (#878, #783) add a column after this one's: off first, on last.
     whole = await connection.run_sync(schema)
+    await step(db_session, "downgrade", UNREAD_MIGRATION)
     await step(db_session, "downgrade", READ_POSITION_MIGRATION)
     await step(db_session, "downgrade", INBOUND_MIGRATION)
     at_head = await connection.run_sync(schema)
@@ -235,4 +237,5 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
     assert await connection.run_sync(schema) == at_head
     await step(db_session, "upgrade", INBOUND_MIGRATION)
     await step(db_session, "upgrade", READ_POSITION_MIGRATION)
+    await step(db_session, "upgrade", UNREAD_MIGRATION)
     assert await connection.run_sync(schema) == whole

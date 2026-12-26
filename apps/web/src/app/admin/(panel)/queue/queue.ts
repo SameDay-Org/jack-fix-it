@@ -161,6 +161,17 @@ export function categoryName(
   return category.names[locale] ?? category.names.en ?? category.slug;
 }
 
+/**
+ * The group that a request's own badge names. None in no group, nor where the urgent flag is
+ * there: it says the group's word already (#969).
+ */
+export function namedGroup(
+  item: Pick<QueueItem, "bucket" | "urgency">,
+): Exclude<QueueItem["bucket"], "other"> | null {
+  if (item.bucket === "other" || (item.bucket === "urgent" && item.urgency)) return null;
+  return item.bucket;
+}
+
 /** The BDC still owes this request its first contact: the timer runs. */
 export function awaitsFirstContact(item: Pick<QueueItem, "status" | "first_contact_at">): boolean {
   return (

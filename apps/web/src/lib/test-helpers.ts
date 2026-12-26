@@ -1,6 +1,7 @@
 /** Test doubles for next/headers cookies() and next/navigation redirect(). Tests only. */
 import {
   createElement,
+  isValidElement,
   type Attributes,
   type FunctionComponent,
   type ReactElement,
@@ -114,4 +115,17 @@ export function element<P extends { children: ReactNode }>(
 ): ReactElement {
   // React adds the arguments to the props as `children`, which completes them.
   return createElement(type as FunctionComponent<Omit<P, "children">>, props, ...children);
+}
+
+/** The first `type` in what a server component answered, before anything of it is drawn. */
+export function elementOf<P>(node: ReactNode, type: (props: P) => ReactNode): ReactElement<P> {
+  const queue: ReactNode[] = [node];
+  while (queue.length > 0) {
+    const next = queue.shift();
+    if (Array.isArray(next)) queue.push(...(next as ReactNode[]));
+    if (!isValidElement<{ children?: ReactNode }>(next)) continue;
+    if (next.type === type) return next as unknown as ReactElement<P>;
+    queue.push(next.props.children);
+  }
+  throw new Error(`no ${type.name}`);
 }

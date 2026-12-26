@@ -5,6 +5,7 @@ import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { requireStaff } from "@/lib/session";
 
+import { myPermissions } from "../my-permissions";
 import { businessTimeZone, metricsMaxRangeDays } from "./config";
 import { AMOUNT_CARDS, CARD_KEYS, formatCount, type CardKey } from "./kpis";
 import { presetDays, todayIn } from "./range";
@@ -97,7 +98,8 @@ export default async function KpisLoading() {
   const today = todayIn(zone, new Date());
   // Which range the page will show is its own business: any range writes a sentence as long.
   const days = presetDays(30, today);
-  const amounts = user.role === "admin";
+  // Not known: what each role starts with.
+  const amounts = (await myPermissions())?.includes("financial_actions") ?? user.role === "admin";
   const cards = CARD_KEYS.filter((name) => amounts || !AMOUNT_CARDS.includes(name));
   return (
     <div aria-busy="true" className="flex flex-col gap-6">

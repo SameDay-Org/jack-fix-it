@@ -44,6 +44,8 @@ import { MARK_COOKIE } from "./mark";
 import { rowText } from "./text";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+/** The page these tests run in, as Vitest hands it over. */
+declare const jsdom: { reconfigure(settings: { url: string }): void };
 
 const TEXT = rowText(KEYS);
 const NAME = PERSON.name;
@@ -102,6 +104,8 @@ afterEach(async () => {
   for (const mock of [...Object.values(actions), caught, refresh]) mock.mockReset();
   for (const { id } of [PERSON, OTHER]) keepDoubts(id, () => []);
   document.cookie = `${MARK_COOKIE}=; Path=/admin/agents; Max-Age=0`;
+  jsdom.reconfigure({ url: "http://localhost/admin/agents" });
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -681,6 +685,37 @@ describe("what an agent may do in the panel (#726)", () => {
     await list();
     expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
   });
+
+  it.each([
+    ["set back", -60_000],
+    ["standing still", 0],
+    ["going on", 60_000],
+  ])(
+    "is told until a list that was asked for since, on a page a link has opened: the clock %s",
+    async (_, moved) => {
+      // Higher than any mark before it: each of these is a day later than the last.
+      const start = 1_900_000_000_000 + (moved + 60_000) * 1440;
+      document.cookie = `${MARK_COOKIE}=${start}; Path=/admin/agents`;
+      const before = now();
+      expect(markAt(before)).toBe(start);
+      // In Chromium the page still sees the cookies of the one that was loaded.
+      jsdom.reconfigure({ url: "http://localhost/admin/queue" });
+      expect(document.cookie).toBe("");
+      vi.useFakeTimers({ toFake: ["Date"], now: start + moved });
+      await draw(before, PERSON);
+      await press(manage());
+      actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await press(toggle("support_chat"));
+      await press(manage());
+      expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+      await draw(before, PERSON);
+      expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+      vi.useRealTimers();
+      jsdom.reconfigure({ url: "http://localhost/admin/agents" });
+      await read(PERSON);
+      expect(host.querySelector('[data-part="doubt"]')).toBeNull();
+    },
+  );
 
   it("is told, and the list is read, when another one's answer closes the row over it", async () => {
     await read(PERSON);

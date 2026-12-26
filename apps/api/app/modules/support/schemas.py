@@ -316,14 +316,17 @@ class SupportInboundMessageOut(_Out):
     body: str | None = Field(
         description="The mail's text alone, plain: never HTML, at most 10,000 characters. The "
         "quoted mail and the signature are taken off where they can be told; a ticket's reply "
-        "address in it has lost its token. Null when the mail came with files and no text was "
-        "found besides the quoted mail (a photo sent alone): say so in the reader's language, with "
-        "`attachment_count`, which is then above 0, and that the whole mail is in the support "
-        "mailbox. Never say that the person wrote nothing: they may have typed inside the quote."
+        "address in it has lost its token. Null when no text of the person's was found: in a mail "
+        "that came with files, besides the quoted mail (a photo sent alone, `attachment_count` "
+        "above 0); or, with `truncated` true, in the part that was read of a longer mail, where "
+        "nothing shows. Say so in the reader's language, and that the whole mail is in the support "
+        "mailbox for 30 days from `received_at`, and nowhere after that. Never say that the person "
+        "wrote nothing: they may have typed inside the quote, or in the part that was not read."
     )
     truncated: bool = Field(
-        description="True when the mail's text was longer than what is kept: the whole mail is "
-        "in the support mailbox."
+        description="True when the mail's text was longer than what is kept, or than what is read "
+        "of a mail: the whole mail is in the support mailbox, for 30 days from `received_at`. With "
+        "a null `body`, nothing shows in the part that was read: the answer may be in the rest."
     )
     sender_email: str = Field(
         description="The address the mail claims to come from. UNVERIFIED: the mail reached "
@@ -334,7 +337,7 @@ class SupportInboundMessageOut(_Out):
     created_at: datetime = Field(description="When it was stored on the ticket.")
     attachment_count: int = Field(
         description="How many files came with the mail. None is stored or served: they are in "
-        "the support mailbox."
+        "the support mailbox, for 30 days from `received_at`."
     )
 
 
