@@ -5,7 +5,8 @@ import { type Mock, vi } from "vitest";
 
 import { toastsNow } from "@/components/panel/toast-store";
 
-import type { Answer, Person, Problem } from "./agents";
+import { AGENTS_PATH, type Answer, type Person, type Problem } from "./agents";
+import { MARK_COOKIE, markOf } from "./mark";
 
 /** Typed by an admin: spaces and signs included, since a password is taken exactly as it is. */
 export const TYPED = " typed+probe&4821  ñ ";
@@ -35,7 +36,14 @@ export const KEYS = ((key: string, room: Record<string, unknown> = {}) =>
 
 /** The server's clock: every list that is read, and every answer, is later than the last. */
 let clock = 0;
-export const now = (): number => (clock += 1);
+/** What the browser's requests carried at each of those times: a list hands it back. */
+const marks = new Map<number, number>();
+export function now(): number {
+  clock += 1;
+  marks.set(clock, markOf(document.cookie.split(`${MARK_COOKIE}=`)[1]));
+  return clock;
+}
+export const markAt = (time: number): number => marks.get(time) ?? 0;
 
 export type Act<Args extends unknown[], Done> = Mock<(...args: Args) => Promise<Answer<Done>>>;
 export const ok = <Done>(done: Done): Answer<Done> => ({ done, problem: null, at: now() });
@@ -143,7 +151,9 @@ export function whereIs(secret: string, host: Element): string[] {
     toasts: toastsNow().some(({ message }) => message.includes(secret)),
     // Nothing is ever written there, so anything is too much: they would spell it another way.
     cookies: document.cookie !== "",
-    history: history.state !== null || location.href !== `${location.origin}/`,
+    history:
+      history.state !== null ||
+      !["/", AGENTS_PATH].includes(location.href.slice(location.origin.length)),
   };
   return Object.keys(kept).filter((place) => kept[place]);
 }

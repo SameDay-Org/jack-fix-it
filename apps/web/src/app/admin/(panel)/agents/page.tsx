@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 
 import { EmptyState } from "@/components/panel/empty-state";
@@ -21,21 +22,23 @@ import { type Person, personOf } from "./agents";
 import { CreateAgent } from "./create-agent";
 import { LINE, PERSON } from "./frame";
 import { KeptList } from "./kept-list";
+import { MARK_COOKIE, markOf } from "./mark";
 import { columnsText, createText, rowText } from "./text";
 
 /**
  * The team, oldest account first, with when it was read; or null when the API cannot be read (shown
- * as the error state).
+ * as the error state). With it goes the mark that this request carried (`mark.ts`).
  */
 async function loadTeam(
   auth: RequestInit,
   viewer: string,
-): Promise<{ people: Person[]; readAt: number } | null> {
+): Promise<{ people: Person[]; readAt: number; mark: number } | null> {
   // Before the request: what was done by then is in the answer, and what is done later may not be.
   const readAt = Date.now();
+  const mark = markOf((await cookies()).get(MARK_COOKIE)?.value);
   try {
     const { staff } = await apiGet("/v1/admin/agents", auth);
-    return { people: staff.map((member) => personOf(member, viewer)), readAt };
+    return { people: staff.map((member) => personOf(member, viewer)), readAt, mark };
   } catch {
     return null;
   }
@@ -96,7 +99,13 @@ export default async function AgentsPage() {
               <LiveRows className={ROWS}>
                 {team.people.map((person) => (
                   <li key={person.id} className={PERSON}>
-                    <AgentRow person={person} readAt={team.readAt} actions={ACTIONS} text={text} />
+                    <AgentRow
+                      person={person}
+                      readAt={team.readAt}
+                      mark={team.mark}
+                      actions={ACTIONS}
+                      text={text}
+                    />
                   </li>
                 ))}
               </LiveRows>

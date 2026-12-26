@@ -42,6 +42,7 @@ import { NAMED } from "./frame";
 import { KeptList } from "./kept-list";
 import AgentsLayout from "./layout";
 import AgentsLoading from "./loading";
+import { MARK_COOKIE } from "./mark";
 import AgentsPage from "./page";
 import { createText, rowText } from "./text";
 
@@ -187,6 +188,17 @@ describe("the team's page (#857)", () => {
     const { list } = elementOf(await AgentsPage(), KeptList).props;
     expect(Date.now()).toBe(asked + 40);
     expect(elementOf(list, AgentRow).props.readAt).toBe(asked);
+  });
+
+  it.each([
+    ["1790000000000", 1790000000000],
+    [undefined, 0],
+    ["12x", 0],
+  ])("hands back the mark that the request carried: %s is %d (#726)", async (cookie, mark) => {
+    api(TEAM);
+    if (cookie !== undefined) (jar.current as FakeCookieJar).set(MARK_COOKIE, cookie);
+    const { list } = elementOf(await AgentsPage(), KeptList).props;
+    expect(elementOf(list, AgentRow).props.mark).toBe(mark);
   });
 
   it("draws the next list in the same rows: one may have a password on screen (#885)", async () => {

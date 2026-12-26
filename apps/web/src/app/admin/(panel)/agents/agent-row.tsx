@@ -7,9 +7,10 @@ import { Button } from "@/components/panel/button";
 import { ListFact } from "@/components/panel/work-list";
 import { cn } from "@/lib/utils";
 
-import type { Permission } from "../permissions";
 import { type AgentError, type Answer, fill, type PasswordShown, type Person } from "./agents";
+import { keepDoubts, useDoubts } from "./doubts";
 import { FACT_BADGE, FACTS, LINE, MANAGE, NAMED, WHO } from "./frame";
+import { markRequests } from "./mark";
 import { ErrorLine, takeFocus } from "./parts";
 import { PermissionSwitches, type SetPermission } from "./permission-switches";
 import { AlreadyActiveStep, DeactivateStep, PasswordStep } from "./steps";
@@ -42,14 +43,6 @@ const PASSWORD_TONE: Record<Exclude<PasswordShown, "own">, BadgeTone> = {
 type Open =
   "actions" | "password" | "given" | "deactivate" | "reactivate" | "reactivated" | "already";
 
-/** A change of a permission that got no answer (#726). */
-type Doubt = {
-  permission: Permission;
-  asked: boolean;
-  /** When the list on the page was read as the row was closed over it: a newer one knows. */
-  closedAt: number | null;
-};
-
 /** What an answer of the API says of an account. */
 type Facts = Partial<Pick<Person, "active" | "password" | "permissions">>;
 
@@ -64,6 +57,7 @@ type Facts = Partial<Pick<Person, "active" | "password" | "permissions">>;
 export function AgentRow({
   person: read,
   readAt,
+  mark,
   actions,
   text,
 }: {
@@ -71,6 +65,8 @@ export function AgentRow({
   person: Person;
   /** When that was, by the clock of `Answer.at`: the list has all that was done before it. */
   readAt: number;
+  /** The mark that the list's request carried (`mark.ts`). */
+  mark: number;
   actions: AgentActions;
   text: AgentRowText;
 }) {
@@ -100,16 +96,14 @@ export function AgentRow({
   const busy = pending || out > 0;
   /**
    * The changes that may have been made. Each is told under its switch, however often the row is
-   * closed and opened, until the permission is as was asked, its next try goes through, or a list
-   * is read after the row was closed over it. A newer list is not enough while the row is open: one
-   * that another change brought may be from before this one was tried.
+   * closed and opened, until the permission is as was asked, its next try goes through, or, once
+   * the row was closed over it, the list is one that was asked for after it. None is forgotten for
+   * that: with an older list on the page again, it is in doubt again.
    */
-  const [doubts, setDoubts] = useState<readonly Doubt[]>([]);
-  const inDoubt = doubts.filter(
-    ({ permission, asked, closedAt }) =>
-      permissions.includes(permission) !== asked && (closedAt === null || readAt <= closedAt),
+  const inDoubt = useDoubts(read.id).filter(
+    ({ permission, asked, since, closed }) =>
+      permissions.includes(permission) !== asked && !((closed || open === null) && mark >= since),
   );
-  if (inDoubt.length < doubts.length) setDoubts(inDoubt);
   const button = useRef<HTMLButtonElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
 
@@ -117,8 +111,11 @@ export function AgentRow({
     setDone("");
     setRefusal("");
     setOpen(next);
-    if (next !== null) return;
-    setDoubts((before) => before.map((one) => ({ ...one, closedAt: one.closedAt ?? readAt })));
+    if (open === null || next === null) {
+      keepDoubts(read.id, (all) => all.map((one) => ({ ...one, closed: true })));
+    }
+    // Closed with no network, or back on the page: the list is still to be read again.
+    if (inDoubt.length > 0) doubt();
   };
   const close = () => {
     if (!busy) show(null);
@@ -245,14 +242,15 @@ export function AgentRow({
                 onOut={(by) => setOut((before) => before + by)}
                 onSet={(permission, now, at) => {
                   learn({ permissions: now }, at);
-                  setDoubts((before) => before.filter((one) => one.permission !== permission));
+                  keepDoubts(read.id, (all) => all.filter((one) => one.permission !== permission));
                 }}
                 doubts={inDoubt.map(({ permission }) => permission)}
                 onDoubt={(permission, asked) => {
                   doubt();
-                  setDoubts((before) => [
-                    ...before.filter((one) => one.permission !== permission),
-                    { permission, asked, closedAt: null },
+                  const since = markRequests();
+                  keepDoubts(read.id, (all) => [
+                    ...all.filter((one) => one.permission !== permission),
+                    { permission, asked, since, closed: false },
                   ]);
                 }}
                 onOver={over}

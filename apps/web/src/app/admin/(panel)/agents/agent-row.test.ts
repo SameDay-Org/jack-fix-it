@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options { "url": "http://localhost/admin/agents" }
 import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
 import { act, Component, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -22,6 +23,7 @@ import {
   find,
   held,
   KEYS,
+  markAt,
   now,
   ok,
   OTHER,
@@ -37,6 +39,8 @@ import {
 } from "./agents-test-helpers";
 import type { AgentError, Person } from "./agents";
 import { type Permission, PERMISSIONS } from "../permissions";
+import { keepDoubts } from "./doubts";
+import { MARK_COOKIE } from "./mark";
 import { rowText } from "./text";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,8 +77,10 @@ let sent: ReturnType<typeof submissions>;
 /** The list that was read at `readAt`, drawn now: each read brings people of its own. */
 const draw = (readAt: number, ...people: Person[]) =>
   act(async () => {
+    const mark = markAt(readAt);
     const rows = people.map((person) => {
-      const row = createElement(AgentRow, { person: { ...person }, readAt, actions, text: TEXT });
+      const props = { person: { ...person }, readAt, mark, actions, text: TEXT };
+      const row = createElement(AgentRow, props);
       return createElement("li", { key: person.id }, row);
     });
     root.render(createElement(Boundary, null, createElement("ul", null, rows)));
@@ -94,6 +100,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   for (const mock of [...Object.values(actions), caught, refresh]) mock.mockReset();
+  for (const { id } of [PERSON, OTHER]) keepDoubts(id, () => []);
+  document.cookie = `${MARK_COOKIE}=; Path=/admin/agents; Max-Age=0`;
   vi.restoreAllMocks();
 });
 
@@ -529,6 +537,146 @@ describe("what an agent may do in the panel (#726)", () => {
     expect(toggle(one).closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
     // Nothing is sent again by itself.
     expect(actions.setPermission).toHaveBeenCalledTimes(1);
+  });
+
+  describe("whatever the order of its answers and its lists", () => {
+    const LOST = new TypeError("Failed to fetch");
+    /** What a press comes to: whether the API made the change, and what the page is told. */
+    const ENDS = {
+      made: { made: true, told: "done" },
+      "made, its answer lost": { made: true, told: "lost" },
+      "made, the API too slow": { made: true, told: "slow" },
+      "never made, no answer": { made: false, told: "lost" },
+    } as const;
+    type End = keyof typeof ENDS;
+    /** `first` and `second` are their lists, `again` the one that the closed row asks for. */
+    type Step = "first" | "answer" | "second" | "close" | "open" | "again";
+    const after: Record<Step, readonly Step[]> = {
+      first: [],
+      answer: [],
+      second: ["answer", "first"],
+      close: ["answer"],
+      open: ["close"],
+      again: ["close", "first", "second"],
+    };
+    /** Every order in which each step comes after those it needs. */
+    const orders = (left: readonly Step[]): Step[][] =>
+      left.length === 0
+        ? [[]]
+        : left
+            .filter((step) => !after[step].some((needed) => left.includes(needed)))
+            .flatMap((step) =>
+              orders(left.filter((other) => other !== step)).map((rest) => [step, ...rest]),
+            );
+    /** Anything that is not as the API has it is said to be in doubt. */
+    const honest = (api: readonly Permission[], step: string) => {
+      if (opened()) {
+        const wrong = PERMISSIONS.filter((one) => on().includes(one) !== api.includes(one));
+        const told = PERMISSIONS.filter((one) =>
+          toggle(one).closest("li")!.querySelector('[role="alert"]'),
+        );
+        expect(told, step).toEqual(expect.arrayContaining(wrong));
+      } else if (granted() !== `permissions.some ${api.length} 7`) {
+        expect(host.querySelector('[data-part="doubt"]'), step).not.toBeNull();
+      }
+    };
+
+    const firsts: End[] = ["made", "made, its answer lost", "never made, no answer"];
+    const pairs = firsts.flatMap((first) =>
+      (Object.keys(ENDS) as End[])
+        .filter((second) => first !== "made" || second !== "made")
+        .map((second) => [first, second] as const),
+    );
+    it.each(pairs)("the first one is %s and the second is %s", async (first, second) => {
+      const lists = [first === "made" && "first", second === "made" && "second"] as const;
+      const steps: Step[] = ["answer", "close", "open", "again"];
+      for (const list of lists) if (list) steps.push(list);
+      // One to be given and one to be taken away beside the first one's, and the same one again.
+      for (const one of ["support_chat", "approve_pros", "edit_pro_fee"] as const) {
+        for (const order of orders(steps)) {
+          let api: readonly Permission[] = PERMISSIONS.filter((p) =>
+            PERSON.permissions.includes(p),
+          );
+          const asked = () => [now(), api] as const;
+          /** Sends a change, and gives how to end it. */
+          const send = async (changed: Permission, end: End) => {
+            let settle: [(answer: ReturnType<typeof refusedWith>) => void, (why: Error) => void];
+            actions.setPermission.mockImplementationOnce(
+              () => new Promise((resolve, reject) => (settle = [resolve, reject])),
+            );
+            await press(toggle(changed));
+            return () => {
+              const { made, told } = ENDS[end];
+              if (made) api = PERMISSIONS.filter((p) => (p === changed) !== api.includes(p));
+              return act(async () => {
+                if (told === "lost") settle[1](LOST);
+                else
+                  settle[0]((told === "done" ? ok([...api]) : refusedWith("unconfirmed")) as never);
+              });
+            };
+          };
+          await read(PERSON);
+          await press(manage());
+          const endFirst = await send("edit_pro_fee", first);
+          let endSecond = one === "edit_pro_fee" ? null : await send(one, second);
+          await endFirst();
+          const drawn: Partial<Record<Step, readonly [number, readonly Permission[]]>> = {
+            first: asked(),
+          };
+          endSecond ??= await send(one, second);
+          for (const step of order) {
+            if (step === "answer") {
+              await endSecond();
+              drawn.second = asked();
+            } else if (step === "close" || step === "open") {
+              await press(manage());
+              if (step === "close") drawn.again = asked();
+            } else {
+              const [at, permissions] = drawn[step]!;
+              await draw(at, { ...PERSON, permissions: [...permissions] });
+            }
+            if (order.indexOf(step) >= order.indexOf("answer")) {
+              honest(api, `${one}: ${order.join(", ")}: at ${step}`);
+            }
+          }
+          expect(alerts(host), order.join(", ")).toEqual([]);
+          expect(on()).toEqual(api);
+          keepDoubts(PERSON.id, () => []);
+          await act(async () => root.render(null));
+        }
+      }
+    });
+  });
+
+  it("is told on the row that Back brings again with the list it had, and the list is read", async () => {
+    const before = now();
+    const list = () => draw(before, PERSON);
+    const leave = () => act(async () => root.render(null));
+    await list();
+    await press(manage());
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    const answer = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    await leave();
+    // One that ends once they are gone is in doubt all the same.
+    await answer(refusedWith("unconfirmed"));
+    refresh.mockClear();
+    await list();
+    expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+    await press(manage());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
+    await press(manage());
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await read(PERSON);
+    expect(host.querySelector('[data-part="doubt"]')).toBeNull();
+    await press(manage());
+    expect(alerts(host)).toEqual([]);
+    // An even older list of theirs, by Back again, does not know either.
+    await leave();
+    await list();
+    expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
   });
 
   it("is settled by its next try only if that goes through, and by no other one's", async () => {

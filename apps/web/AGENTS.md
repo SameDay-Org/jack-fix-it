@@ -68,6 +68,9 @@ apply.
   password" sends its code there. An agent's row has a switch for each permission (#726,
   `permission-switches.tsx`); an admin's has none, since their role gives them every one. A
   permission's sentence says when it has no effect yet: the change that gives it one rewrites it.
+  A change of one that got no answer stays told (`doubts.ts`), also after the row or the page was
+  left, until a list knows: never by when it is drawn, since one that was asked for before the
+  change can come after it. The `jfi_agents_mark` cookie says which it is (`mark.ts`).
 - The panel's home board (`src/app/admin/(panel)/(home)/`, #778) is drawn on the server, then
   kept current in the browser by one reader (`use-live-home.ts`, on `queue/poller.ts`: one
   request at a time, never a second timer; slow while the tab is hidden, after a read that
