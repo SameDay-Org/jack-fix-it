@@ -1,11 +1,11 @@
-import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 import { getT } from "@/i18n/server";
-import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
+import { elementOf, FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
 vi.mock("next/headers", () => ({
@@ -110,19 +110,6 @@ const rows = (html: string) =>
       .filter(Boolean)
       .join(" | "),
   );
-
-/** The first `type` in what a server component answered, before anything of it is drawn. */
-function elementOf<P>(node: ReactNode, type: (props: P) => ReactNode): ReactElement<P> {
-  const queue: ReactNode[] = [node];
-  while (queue.length > 0) {
-    const next = queue.shift();
-    if (Array.isArray(next)) queue.push(...(next as ReactNode[]));
-    if (!isValidElement<{ children?: ReactNode }>(next)) continue;
-    if (next.type === type) return next as unknown as ReactElement<P>;
-    queue.push(next.props.children);
-  }
-  throw new Error(`no ${type.name}`);
-}
 
 describe("the team's page (#857)", () => {
   it.each([

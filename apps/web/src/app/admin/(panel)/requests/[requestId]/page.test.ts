@@ -25,7 +25,16 @@ vi.mock("next/navigation", async () => {
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
-import { AGENT_ID, card, MEDIA_URL, NOW, REQUEST_ID } from "../../queue/queue-test-helpers";
+import type { RequestCard } from "../../queue/queue";
+import {
+  AGENT_ID,
+  BUCKET_NAMES,
+  BUCKETS,
+  card,
+  MEDIA_URL,
+  NOW,
+  REQUEST_ID,
+} from "../../queue/queue-test-helpers";
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../../support/support-test-helpers";
 import RequestPage from "./page";
 
@@ -65,6 +74,14 @@ async function render(requestId = REQUEST_ID): Promise<string> {
 
 function text(page: string): string {
   return page.replaceAll(/<[^>]+>/g, " ").replaceAll(/\s+/g, " ");
+}
+
+/** The badges under a card's code, in order; the urgent flag is the one with an icon. */
+async function badges(extra: Partial<RequestCard>, locale: string): Promise<string[]> {
+  api(() => Response.json(card(extra)), "agent", locale);
+  const header = /data-part="badges"[^>]*>([\s\S]*?)<\/span><\/span>/.exec(await render())?.[1];
+  const words = (header ?? "").replaceAll(/<svg[\s\S]*?<\/svg>/g, "(flag) ");
+  return [...words.matchAll(/<span[^>]*>([^<]*)/g)].map(([, name]) => name ?? "");
 }
 
 /** The labels of the claim control's buttons, in order (the action bar's group left out). */
@@ -381,6 +398,33 @@ describe("request card page", () => {
     expect(outsideLinks(page)).toEqual([]);
   });
 
+  it.each(["en", "es"] as const)(
+    "its badge names its group as one request, in %s (#964)",
+    async (locale) => {
+      const status = locale === "en" ? "Received" : "Recibida";
+      for (const [nth, bucket] of BUCKETS.entries()) {
+        expect(await badges({ bucket }, locale)).toEqual([status, BUCKET_NAMES[locale][nth]]);
+      }
+      expect(await badges({ bucket: "other" }, locale)).toEqual([status]);
+    },
+  );
+
+  it.each([
+    ["en", "Received", "Urgent", "Problem"],
+    ["es", "Recibida", "Urgente", "Problema"],
+  ])(
+    "says once that it is urgent, by its flag or by its group, in %s (#969)",
+    async (locale, status, urgent, problem) => {
+      const flag = `(flag) ${urgent}`;
+      const says = (urgency: string | null, bucket: RequestCard["bucket"]) =>
+        badges({ urgency, bucket }, locale);
+      expect(await says("high", "urgent")).toEqual([status, flag]);
+      expect(await says(null, "urgent")).toEqual([status, urgent]);
+      expect(await says("high", "problems")).toEqual([status, flag, problem]);
+      expect(await says("high", "other")).toEqual([status, flag]);
+    },
+  );
+
   it("is in Spanish for a Spanish-speaking staff member", async () => {
     api(() => Response.json(card()), "agent", "es");
 
@@ -393,7 +437,7 @@ describe("request card page", () => {
       "Enviar SMS",
       "Quedan 3:00",
       "Plomería",
-      "Presupuestos",
+      "Cotizaciones",
       "Tomar esta solicitud",
       "Solicitud recibida",
     ]) {

@@ -937,7 +937,7 @@ class Settings(BaseSettings):
     support_inbound_webhook_rate_limit: int = Field(default=120, gt=0)
     support_inbound_webhook_rate_window_seconds: int = Field(default=60, gt=0)
     # Reading one mail's content from the provider: the whole exchange's deadline, and the most
-    # bytes read (a larger mail is not stored; it stays in the support mailbox).
+    # bytes read (a larger mail is not stored: it is in the support mailbox, for 30 days).
     support_inbound_fetch_timeout_seconds: float = Field(default=8.0, gt=0)
     support_inbound_content_max_bytes: int = Field(default=2_097_152, gt=0)
     # The most answers STORED per ticket per rolling day, and for all tickets per rolling hour:

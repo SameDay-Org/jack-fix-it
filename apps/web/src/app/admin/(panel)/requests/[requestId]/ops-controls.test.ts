@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options { "url": "http://localhost/admin/requests/r1" }
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
+import { MARK_COOKIE, markOf } from "../../agents/mark";
 import { OPS_ERRORS, type OpsState } from "../ops";
 import { ActionBar, type ActionBarText, FollowupDone, KeptDoneRefusal } from "./ops-controls";
 
@@ -87,14 +89,19 @@ function barProps(): Parameters<typeof ActionBar>[0] {
     categories: CATEGORIES,
     currentCategoryId: "c2",
     staff: null,
+    // A list that is asked for now: its request carries the mark that this browser has.
+    staffMark: markOf(document.cookie.split(`${MARK_COOKIE}=`)[1]),
     selfId: SELF,
     days: { min: "2026-11-19", max: "2026-12-19" },
     text: TEXT,
   };
 }
 
+/** The bar of the page's script: another one after a page is loaded anew. */
+let Bar = ActionBar;
+
 async function mount(props: Partial<Parameters<typeof ActionBar>[0]> = {}): Promise<void> {
-  await act(async () => root.render(createElement(ActionBar, { ...barProps(), ...props })));
+  await act(async () => root.render(createElement(Bar, { ...barProps(), ...props })));
 }
 
 function button(label: string): HTMLButtonElement {
@@ -251,6 +258,267 @@ describe("a follow-up", () => {
     const assignee = field("Assigned to") as HTMLSelectElement;
     expect(assignee.value).toBe(SELF);
     expect([...assignee.options].map((option) => option.textContent)).toEqual(["Me", "Sam"]);
+  });
+});
+
+/** The page these tests run in, as Vitest hands it over. */
+declare const jsdom: { reconfigure(settings: { url: string }): void };
+
+describe("whom a follow-up can be given to, once the API has refused someone (#726)", () => {
+  const SAM = { id: "a9e07f3a-1111-4222-8333-944455556681", name: "Sam" };
+  const JO = { id: "b9e07f3a-1111-4222-8333-944455556682", name: "Jo" };
+  const ME = { id: SELF, name: "Probe" };
+  const ALL = [ME, SAM, JO];
+  const WRITTEN = ["2026-11-20", "10:30", "Call about the photos"];
+  type Props = Partial<Parameters<typeof ActionBar>[0]>;
+
+  const picker = () => field("Assigned to") as HTMLSelectElement;
+  /** Whom the list lets them choose; the one that is shown may be none of these. */
+  const offered = () =>
+    [...picker().options].filter((one) => !one.hidden && !one.disabled).map((one) => one.text);
+  const shown = () => picker().selectedOptions[0]?.text;
+  const written = () => ["Day", "Time", "What to do"].map((label) => field(label).value);
+  const form = () => click(button("Schedule follow-up"));
+  const pick = (id: string) =>
+    act(async () => {
+      picker().value = id;
+      picker().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  /** The card is gone and comes again: another page, then this one, or Back. */
+  const again = async (props: Props) => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await mount(props);
+    await form();
+  };
+  /** A form with Sam in it, sent and not answered yet. */
+  async function sent(props: Props = {}) {
+    const { action, finish } = pending();
+    const list = { ...barProps(), staff: ALL, schedule: action, ...props };
+    await mount(list);
+    await form();
+    await type(field("Day") as HTMLInputElement, WRITTEN[0]!);
+    await type(field("Time") as HTMLInputElement, WRITTEN[1]!);
+    await type(field("What to do") as HTMLTextAreaElement, WRITTEN[2]!);
+    await pick(SAM.id);
+    await click(button("Schedule"));
+    return {
+      list,
+      asked: () => action.mock.calls.map(([, data]) => data.get("assigned_to")),
+      refuse: (error: OpsState["error"] = "assignee_lacks_permission") =>
+        act(async () => finish({ error, saved: false })),
+    };
+  }
+
+  it.each(["assignee_lacks_permission", "assignee_not_staff"] as const)(
+    "offers them no more after %s, in this form or a new one, and keeps what was written",
+    async (error) => {
+      const { asked, refuse } = await sent();
+      expect(offered()).toEqual(["Me", "Sam", "Jo"]);
+      await refuse(error);
+      expect(alert()).toBe(`ERROR:${error}`);
+      expect(offered()).toEqual(["Me", "Jo"]);
+      // Still the one it says: nobody else is put in their place without a word.
+      expect(shown()).toBe("Sam");
+      expect(written()).toEqual(WRITTEN);
+
+      await pick(SELF);
+      expect(offered()).toEqual(["Me", "Jo"]);
+      expect(picker().options).toHaveLength(2);
+      expect(written()).toEqual(WRITTEN);
+
+      await form();
+      expect(container.querySelector("select")).toBeNull();
+      await form();
+      expect([shown(), ...written()]).toEqual(["Me", "", "", ""]);
+      expect(offered()).toEqual(["Me", "Jo"]);
+      expect(asked()).toEqual([SAM.id]);
+    },
+  );
+
+  it("sends whom it shows: the API decides again, and nothing is sent by itself", async () => {
+    const { asked, refuse } = await sent();
+    await refuse();
+    expect(asked()).toEqual([SAM.id]);
+    await click(button("Schedule"));
+    expect(asked()).toEqual([SAM.id, SAM.id]);
+    await refuse();
+    expect(alert()).toBe("ERROR:assignee_lacks_permission");
+  });
+
+  it("goes by whom it was sent with, not by who is chosen when the answer comes", async () => {
+    const { refuse } = await sent();
+    await pick(JO.id);
+    await refuse();
+    expect(shown()).toBe("Jo");
+    expect(offered()).toEqual(["Me", "Jo"]);
+    expect(written()).toEqual(WRITTEN);
+  });
+
+  it("knows it in a new form too when the first was closed before its answer", async () => {
+    const { refuse } = await sent();
+    await form();
+    await form();
+    expect(offered()).toEqual(["Me", "Sam", "Jo"]);
+    await refuse();
+    expect(offered()).toEqual(["Me", "Jo"]);
+  });
+
+  it.each(["followup_due_out_of_range", "rate_limited", "unconfirmed", "unavailable"] as const)(
+    "offers them as before after %s, which is not about them",
+    async (error) => {
+      const { refuse } = await sent();
+      await refuse(error);
+      expect(offered()).toEqual(["Me", "Sam", "Jo"]);
+      expect(shown()).toBe("Sam");
+    },
+  );
+
+  it("goes by when a list was asked for, not by when it is drawn: one in flight, or the one Back brings", async () => {
+    const { list, refuse } = await sent();
+    await refuse();
+    // The answer of another action, sent before this one was refused.
+    await mount({ ...list, staff: [...ALL] });
+    expect(offered()).toEqual(["Me", "Jo"]);
+    await again(list);
+    expect(offered()).toEqual(["Me", "Jo"]);
+    // Asked for since: they have it again. And the old one still does not know.
+    await again({ staff: ALL });
+    expect(offered()).toEqual(["Me", "Sam", "Jo"]);
+    await again(list);
+    expect(offered()).toEqual(["Me", "Jo"]);
+  });
+
+  it("is about the person: another request's card with an older list does not offer them either", async () => {
+    const { list, refuse } = await sent();
+    await refuse();
+    await again({ ...list, heldText: "another card" });
+    expect(offered()).toEqual(["Me", "Jo"]);
+  });
+
+  it.each([
+    ["without them", [ME, JO], ["Me", "Jo"]],
+    ["that could not be read", null, ["Me"]],
+  ])("keeps whom they chose when a list comes %s", async (_, staff, others) => {
+    const { asked, refuse } = await sent();
+    await refuse("rate_limited");
+    await mount({
+      ...barProps(),
+      staff,
+      schedule: vi.fn<FormAction>(async () => ({ error: null, saved: true })),
+    });
+    expect(shown()).toBe("Sam");
+    expect(offered()).toEqual(others);
+    expect(picker().value).toBe(SAM.id);
+    expect(new FormData(picker().form!).get("assigned_to")).toBe(SAM.id);
+    // A browser leaves a disabled one out of what it sends; jsdom does not.
+    expect(picker().selectedOptions[0]!.disabled).toBe(false);
+    expect(written()).toEqual(WRITTEN);
+    expect(asked()).toEqual([SAM.id]);
+  });
+
+  describe("again, after a list that had them back", () => {
+    const LOADED = [
+      ["the queue", "/admin/queue?tab=all"],
+      ["the card itself", "/admin/requests/r1"],
+      ["another request's card", "/admin/requests/r2"],
+      ["the team's page", "/admin/agents"],
+    ] as const;
+    const CLOCK = [
+      ["set back", -60_000],
+      ["standing still", 0],
+      ["going on", 60_000],
+    ] as const;
+    const START = 1_900_000_000_000;
+
+    /**
+     * A page loaded from the server, with a script that knows nothing yet. In Chromium, what
+     * `document.cookie` shows is that page's from then on, whatever its links open.
+     */
+    async function load(path: string) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      jsdom.reconfigure({ url: `http://localhost${path}` });
+      vi.resetModules();
+      Bar = (await import("./ops-controls")).ActionBar;
+    }
+    /** The card as it is asked for now: with the mark the browser sends, seen by the page or not. */
+    function asked(): Props {
+      const here = window.location.href;
+      jsdom.reconfigure({ url: "http://localhost/admin/requests/r1" });
+      const { staffMark } = barProps();
+      jsdom.reconfigure({ url: here });
+      return { staff: ALL, staffMark };
+    }
+    const offers = async (list: Props) => {
+      await again(list);
+      return offered().includes("Sam");
+    };
+
+    beforeEach(() => {
+      jsdom.reconfigure({ url: "http://localhost/admin/requests/r1" });
+      document.cookie = `${MARK_COOKIE}=; Path=/admin/requests; Max-Age=0`;
+      vi.useFakeTimers({ toFake: ["Date"], now: START });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      jsdom.reconfigure({ url: "http://localhost/admin/requests/r1" });
+      Bar = ActionBar;
+    });
+
+    describe.each(LOADED)("from %s", (_, path) => {
+      it.each(
+        CLOCK.flatMap(([clock, moved]) => [
+          [clock, "", moved, false] as const,
+          [clock, ", the queue loaded again in between", moved, true] as const,
+        ]),
+      )("they are not offered, the clock %s%s", async (_clock, _reload, moved, reload) => {
+        await load(path);
+        const first = asked();
+        await (await sent(first)).refuse();
+        expect(offered()).toEqual(["Me", "Jo"]);
+        const second = asked();
+        expect(await offers(second)).toBe(true);
+        if (reload) await load("/admin/queue");
+        await act(async () => root.unmount());
+        root = createRoot(container);
+
+        // Twice, for the clock that stays where it is put.
+        const lists = [first, second];
+        for (const time of [START + moved, START + moved]) {
+          const { refuse } = await sent(lists.at(-1));
+          await pick(SELF);
+          vi.setSystemTime(time);
+          await refuse();
+          expect(offered()).toEqual(["Me", "Jo"]);
+          expect(written()).toEqual(WRITTEN);
+          await form();
+          await form();
+          expect(offered()).toEqual(["Me", "Jo"]);
+          // Back, to any of the lists from before, on this card or another one's.
+          for (const list of lists) {
+            expect(await offers(list)).toBe(false);
+            expect(await offers({ ...list, heldText: "another card" })).toBe(false);
+          }
+          lists.push(asked());
+          expect(await offers(lists.at(-1)!)).toBe(true);
+          await act(async () => root.unmount());
+          root = createRoot(container);
+        }
+      });
+    });
+
+    it("goes by a list that came once the form was closed too: another tab has marked its request", async () => {
+      await load("/admin/queue");
+      const { refuse } = await sent(asked());
+      await form();
+      document.cookie = `${MARK_COOKIE}=${START + 60_000}; Path=/admin/requests`;
+      const newer = asked();
+      await mount(newer);
+      await refuse();
+      expect(await offers(newer)).toBe(false);
+      expect(await offers(asked())).toBe(true);
+    });
   });
 });
 

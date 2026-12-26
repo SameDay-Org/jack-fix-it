@@ -25,8 +25,9 @@ const CONFLICTS: Readonly<Record<string, AgentError>> = {
 };
 
 function refusalOf(failure: unknown): Answer<never> {
-  // Not an answer from the API (a timeout, a dropped connection): it may have gone through.
-  if (!(failure instanceof ApiError)) return refused("unconfirmed");
+  // Not an answer from the API (a timeout, a dropped connection), or an error that may have come
+  // after the change was saved (#953): it may have gone through.
+  if (!(failure instanceof ApiError) || failure.status >= 500) return refused("unconfirmed");
   switch (failure.status) {
     case 403:
       return refused("forbidden");

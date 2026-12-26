@@ -206,6 +206,7 @@ describe("a refused action", () => {
     [422, "category_inactive", "category_inactive", false],
     [422, "followup_due_out_of_range", "followup_due_out_of_range", false],
     [422, "assignee_not_staff", "assignee_not_staff", false],
+    [422, "assignee_lacks_permission", "assignee_lacks_permission", false],
     [422, "validation_error", "validation_error", false],
     [404, "followup_not_found", "followup_not_found", true],
     [404, "request_not_found", "request_not_found", true],
@@ -218,6 +219,23 @@ describe("a refused action", () => {
     expect(sent(PATHS.notes)).toHaveLength(1);
     expect(revalidatePath.mock.calls.length > 0).toBe(reread);
   });
+
+  it.each(["assignee_lacks_permission", "assignee_not_staff"] as const)(
+    "leaves the card, and what is written there, when a follow-up is refused for %s",
+    async (error) => {
+      api(
+        () => Response.json({ error: { code: error, message: "raw" } }, { status: 422 }),
+        "admin",
+      );
+      const fields = { day: "2026-11-20", time: "09:30", note: "n", assigned_to: STAFF_ID };
+      expect(await scheduleFollowup(REQUEST_ID, START, form(fields))).toEqual({
+        error,
+        saved: false,
+      });
+      expect(sent(PATHS.followups)).toHaveLength(1);
+      expect(revalidatePath).not.toHaveBeenCalled();
+    },
+  );
 
   it("maps a Mark done refused to an account revoked or demoted since to forbidden, the card read again (#499 round 1)", async () => {
     // Even a replay of a done follow-up: the API checks the actor first.

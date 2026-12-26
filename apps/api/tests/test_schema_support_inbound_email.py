@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, text
+from sqlalchemy import CheckConstraint, Connection, Table, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,12 +19,14 @@ from app.modules.audit.types import (
     AuditEntity,
     AuditEntityType,
 )
+from app.modules.support.models import SupportTicketInboundMessage
 from tests.audit_helpers import audit_rows, make_staff
 from tests.job_world import build_world
 from tests.test_schema_support_ticket_replies import ticket_id_of
 from tests.test_schema_support_tickets import (
     INBOUND_MIGRATION,
     READ_POSITION_MIGRATION,
+    UNREAD_MIGRATION,
     migration,
     schema,
     step,
@@ -87,10 +89,6 @@ async def test_the_table_has_its_named_constraints_and_indexes(db_session: Async
         ({"attachments": -1}, "ck_support_ticket_inbound_messages_attachment_count_range"),
         ({"body": None}, "ck_support_ticket_inbound_messages_text_or_attachment"),
         (
-            {"body": None, "attachments": 1, "truncated": True},
-            "ck_support_ticket_inbound_messages_text_or_attachment",
-        ),
-        (
             {"ticket_id": uuid.UUID(int=1)},
             "fk_support_ticket_inbound_messages_ticket_id_support_tickets",
         ),
@@ -103,7 +101,6 @@ async def test_the_table_has_its_named_constraints_and_indexes(db_session: Async
         "no_email_id",
         "negative",
         "no_text_and_no_file",
-        "no_text_and_cut",
         "no_ticket",
     ],
 )
@@ -132,6 +129,10 @@ async def test_an_answer_at_the_cap_goes_in_whole_and_one_email_is_stored_once(
 
     # A photo sent alone: no text, and how many files came.
     await db_session.execute(INSERT, values(first, email_id="email-2", body=None, attachments=1))
+    # A mail cut before anything in it showed: no text either, with a file or without.
+    for email_id, files in (("email-3", 0), ("email-4", 1)):
+        cut = values(first, email_id=email_id, body=None, truncated=True, attachments=files)
+        await db_session.execute(INSERT, cut)
 
     # On the same ticket or another: the email's id is unique on its own.
     for ticket_id in (first, second):
@@ -208,6 +209,70 @@ async def test_record_system_event_writes_only_a_system_action(db_session: Async
     assert (row.actor_user_id, row.entity_id, row.reason) == (None, ticket.id, None)
 
 
+# What the previous API writes: a text, cut or not, and a photo sent alone.
+PREVIOUS = (
+    {"email_id": "text"},
+    {"email_id": "text-cut", "truncated": True, "attachments": 2},
+    {"email_id": "photo", "body": None, "attachments": 1},
+)
+# A mail that a limit cut before anything in it showed (#916): no text, with files or without.
+CUT_UNSEEN = (
+    {"email_id": "cut", "body": None, "truncated": True},
+    {"email_id": "cut-photo", "body": None, "truncated": True, "attachments": 1},
+)
+
+
+def test_the_model_has_the_check_as_the_migration_leaves_it() -> None:
+    table = SupportTicketInboundMessage.__table__
+    assert isinstance(table, Table)
+    [check] = [c for c in table.constraints if "text_or_attachment" in str(c.name)]
+    assert isinstance(check, CheckConstraint)
+    assert str(check.sqltext) == migration(UNREAD_MIGRATION).AFTER
+
+
+async def test_a_cut_mail_with_no_text_goes_in_and_stays_through_the_round_trip(
+    db_session: AsyncSession,
+) -> None:
+    """Up, a mail may have no text and be cut. Down, the ones that are stored stay, and the old
+    rule holds for new rows only. On both sides, all that the previous API writes goes in."""
+    # On the test session's transaction, which is rolled back: Postgres DDL is transactional.
+    ticket_id = await ticket_id_of(db_session)
+    count = text("SELECT count(*) FROM support_ticket_inbound_messages")
+    connection = await db_session.connection()
+    whole = await connection.run_sync(schema)
+
+    async def add(turn: str, mails: tuple[dict[str, Any], ...]) -> None:
+        for mail in mails:
+            await db_session.execute(
+                INSERT, values(ticket_id) | mail | {"email_id": f"{turn}-{mail['email_id']}"}
+            )
+
+    await add("head", PREVIOUS + CUT_UNSEEN)
+    stored = 5
+
+    assert migration(UNREAD_MIGRATION).down_revision == "175a34e684e9"
+    for turn in ("first", "second"):
+        await step(db_session, "downgrade", UNREAD_MIGRATION)
+        assert await db_session.scalar(count) == stored
+        for mail in CUT_UNSEEN:
+            with pytest.raises(IntegrityError) as refused:
+                async with db_session.begin_nested():
+                    await add(f"{turn}-down", (mail,))
+            assert violated_constraint(refused.value) == (
+                "ck_support_ticket_inbound_messages_text_or_attachment"
+            )
+        await add(f"{turn}-down", PREVIOUS)
+        await step(db_session, "upgrade", UNREAD_MIGRATION)
+        await add(f"{turn}-up", PREVIOUS + CUT_UNSEEN)
+        stored += 8
+        assert await db_session.scalar(count) == stored
+    assert await connection.run_sync(schema) == whole
+    served = text(
+        "SELECT count(*) FROM support_ticket_inbound_messages WHERE body IS NULL AND truncated"
+    )
+    assert await db_session.scalar(served) == 6
+
+
 # --- The migration ----------------------------------------------------------------------------
 
 
@@ -245,8 +310,10 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
         AUDIT_INSERT, {"actor": None, "action": "support_ticket.inbound_message"}
     )
     connection = await db_session.connection()
-    # A later one (#783) adds a column after this one's: off first, on last.
+    # Later ones add a column after this one's (#783) and loosen a CHECK of its table (#916): off
+    # first, on last.
     whole = await connection.run_sync(schema)
+    await step(db_session, "downgrade", UNREAD_MIGRATION)
     await step(db_session, "downgrade", READ_POSITION_MIGRATION)
     at_head = await connection.run_sync(schema)
 
@@ -277,5 +344,6 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
                 await db_session.execute(text("DELETE FROM audit_log"))
     assert await connection.run_sync(schema) == at_head
     await step(db_session, "upgrade", READ_POSITION_MIGRATION)
+    await step(db_session, "upgrade", UNREAD_MIGRATION)
     assert await connection.run_sync(schema) == whole
     assert await db_session.scalar(text(f"SELECT count(*) FROM {TABLE}")) == 0  # noqa: S608 - fixed

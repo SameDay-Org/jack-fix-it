@@ -916,6 +916,15 @@
         "mine": "Mine",
         "all": "All"
       },
+      "bucket": {
+        "new": "New",
+        "urgent": "Urgent",
+        "waiting_customer": "Waiting on customer",
+        "waiting_pro": "Waiting on pro",
+        "quote_ready": "Quote ready",
+        "scheduled_today": "Scheduled today",
+        "problems": "Problem"
+      },
       "filters": {
         "label": "Filter the requests",
         "search": "Request code",
@@ -1137,6 +1146,7 @@
           "category_inactive": "That category is no longer offered. Choose another.",
           "followup_due_out_of_range": "Choose a time ahead, within {{days}} days.",
           "assignee_not_staff": "That person can't take follow-ups. Choose an active agent or admin.",
+          "assignee_lacks_permission": "That agent doesn't have permission to manage requests, so they can't take follow-ups. Choose someone else.",
           "followup_not_found": "We couldn't find this follow-up.",
           "rate_limited": "Too many actions in a minute. Wait a moment.",
           "validation_error": "Check the fields and try again.",
@@ -1183,6 +1193,11 @@
         "label": "Pros by status"
       },
       "status": {
+        "pending": "Pending",
+        "approved": "Approved",
+        "rejected": "Rejected"
+      },
+      "proStatus": {
         "pending": "Pending",
         "approved": "Approved",
         "rejected": "Rejected"
@@ -1719,10 +1734,10 @@
           "manage_requests": "Opens Queue, each request and Follow-ups.",
           "approve_pros": "Opens Pros, to approve or reject a pro.",
           "review_documents": "Opens Pros, to approve or reject a pro's documents.",
-          "edit_pro_fee": "No effect yet: the panel has no page for it.",
+          "edit_pro_fee": "Allows changing a pro's platform fee, within limits. It works already, but the panel has no page for it yet.",
           "support_chat": "Opens Support, to read and answer tickets.",
           "resolve_disputes": "No effect yet: only admins can resolve disputes.",
-          "financial_actions": "No effect yet: the panel has no page for it."
+          "financial_actions": "Shows the amounts on KPIs: GMV and revenue."
         }
       },
       "reason": {

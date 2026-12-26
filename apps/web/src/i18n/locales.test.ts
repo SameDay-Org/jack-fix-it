@@ -30,6 +30,18 @@ describe("locale catalogs", () => {
     expect(places(en)).toContain("admin.agents.setPassword.title {{name}}");
   });
 
+  it("a quote is a 'cotización' in Spanish: only three legal documents still say 'presupuesto' (#956)", () => {
+    const says = (catalog: object) =>
+      Object.entries(flatten(catalog)).flatMap(([key, text]) =>
+        /presupuest/i.test(String(text)) ? [key] : [],
+      );
+    expect(says(es)).toEqual([]);
+    // The version of these is what an account accepts, so another word there is a new version of
+    // each: privacy-es.ts, pro-agreement-es.ts and terms-es.ts. Take out the one that has it.
+    const legal = says(legalEs).map((key) => key.split(".")[0]);
+    expect([...new Set(legal)].sort()).toEqual(["privacy", "proAgreement", "terms"]);
+  });
+
   it("the legal namespace has the same keys in en and es (#638)", () => {
     expect(Object.keys(flatten(legalEs)).sort()).toEqual(Object.keys(flatten(legalEn)).sort());
     expect(Object.keys(legalEn).sort()).toEqual([

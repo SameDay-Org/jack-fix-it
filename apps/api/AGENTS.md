@@ -887,6 +887,10 @@ approved pro once payouts turn on. An account no profile holds is acknowledged.
 person's email answer to a staff reply on its ticket. Behind `SUPPORT_INBOUND_ENABLED`, off by
 default: 404, and the outbound `Reply-To` is the plain mailbox.
 
+- **An address is compared as it reads** (`support/addresses.py`): what does not show is taken out
+  when it is read, and `reads_as_ours` compares its letters and digits alone, with a tag after a
+  plus or without. A letter that only looks like one of ours (of another alphabet, say) can still
+  pass: the panel says that the sender is not verified.
 - **The token is the only key.** `support_tickets.reply_token` (128 random bits) goes out in the
   `Reply-To` (`support/addresses.py`) and is matched among the recipients. Never match on the
   sender's address, the subject or a ticket id: anyone can write those. Never log the token, put
@@ -911,8 +915,15 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   (`tests/test_support_inbound_races.py`). The caps on stored answers count audit rows, as the
   replies' daily cap does.
 - **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
-  linear in its input, with no unbounded backtracking. The panel shows it as text. HTML is read as
-  its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
+  linear in its input, with no unbounded backtracking. It runs on the event loop, so what one
+  crafted mail can hold up is bounded by `PARSE_INPUT_MAX`, `MARKUP_INPUT_MAX` and
+  `MARKUP_STEPS_MAX`: measure before raising one. What a limit leaves unread is said, never
+  guessed: the mail is stored as cut (`truncated`), with no text (`body` NULL) when nothing shows
+  in the part that was read, for the answer may be in the rest. Only a mail read to its end is
+  dropped as empty, or kept as a photo sent alone: a text part that was cut still counts when the
+  HTML part is read in its place, unless that part holds words of the person's (a phone's line or
+  the quote of our mail is none). The panel shows the text as text. HTML is read
+  as its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
   `html_to_text` says why.
 - **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
   is of this thread and no words of the person's are found in it. Of this thread is a mail from

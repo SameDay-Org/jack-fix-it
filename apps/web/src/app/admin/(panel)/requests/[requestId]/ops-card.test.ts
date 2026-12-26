@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FakeCookieJar, routeFetch, user } from "@/lib/test-helpers";
+import { elementOf, FakeCookieJar, routeFetch, user } from "@/lib/test-helpers";
 
 const { jar } = vi.hoisted(() => ({ jar: { current: null as unknown } }));
 
@@ -17,9 +17,11 @@ vi.mock("next/navigation", async () => {
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+import { MARK_COOKIE } from "../../agents/mark";
 import { AGENT_ID, card, CATEGORY_ID, NOW, REQUEST_ID } from "../../queue/queue-test-helpers";
 import { decoded, me, requestsTo, signIn } from "../../support/support-test-helpers";
 import type { Followup, Note } from "../ops";
+import { ActionBar } from "./ops-controls";
 import RequestPage from "./page";
 
 const CARD = `/v1/admin/requests/${REQUEST_ID}`;
@@ -160,10 +162,24 @@ describe("the request card's actions", () => {
     expect(bar(await markup())).toEqual(["Add note", "Classify", "Schedule follow-up"]);
   });
 
-  it("reads the staff for an admin, who may give a follow-up to someone else", async () => {
+  it("reads the staff for an admin, who may give a follow-up to someone else who can work it", async () => {
     api(card({ status: "received" }), "admin");
     await markup();
     expect(asked("/v1/admin/staff")).toBe(1);
+    // Only who holds the permission it takes (#945): anyone else would be refused.
+    const [staff] = requestsTo(fetchMock.mock.calls, "/v1/admin/staff");
+    expect(staff?.url.search).toBe("?permission=manage_requests");
+  });
+
+  it.each([
+    ["1790000000000", 1790000000000],
+    [undefined, 0],
+    ["12x", 0],
+  ])("hands back the mark that the request for them carried: %s is %d", async (cookie, mark) => {
+    api(card({ status: "received" }), "admin");
+    if (cookie !== undefined) (jar.current as FakeCookieJar).set(MARK_COOKIE, cookie);
+    const page = await RequestPage({ params: Promise.resolve({ requestId: REQUEST_ID }) });
+    expect(elementOf(page, ActionBar).props.staffMark).toBe(mark);
   });
 
   it("speaks Spanish", async () => {
