@@ -168,7 +168,9 @@ async function readErrorBody(response: Response): Promise<ErrorBody> {
 
 /**
  * One typed HTTP exchange with the API: JSON in, JSON out, the configured timeout, and the
- * contract's errors. No session logic lives here; `client.ts` adds the bearer token and the retry.
+ * contract's errors. The timeout and the caller's cancel hold until the body is read: headers can
+ * arrive and the rest stall (#933). No session logic lives here; `client.ts` adds the bearer token
+ * and the retry.
  */
 export async function sendRequest<T>(
   method: Method,
@@ -194,7 +196,7 @@ export async function sendRequest<T>(
   const forwardAbort = () => controller.abort();
   options.signal?.addEventListener("abort", forwardAbort, { once: true });
 
-  let response: Response;
+  let response: Response | undefined;
   try {
     response = await fetch(url.toString(), {
       method,
@@ -202,26 +204,28 @@ export async function sendRequest<T>(
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
     });
+    if (response.status === 204) return undefined as T;
+    if (!response.ok) {
+      const { code, numbers } = await readErrorBody(response);
+      throw new ApiError(response.status, code, response.headers, numbers);
+    }
+    // An accepted request answers 202 with an empty body (the contract types it `undefined`). A 202
+    // that carries anything else must be JSON like any other answer: a malformed body is an error,
+    // never a silent acceptance.
+    if (response.status === ACCEPTED) {
+      const text = await response.text();
+      return (text === "" ? undefined : JSON.parse(text)) as T;
+    }
+    return (await response.json()) as T;
   } catch (error) {
+    // The server's refusal came with the headers: it stands even if the time ran out on its body.
+    if (error instanceof ApiError) throw error;
     if (timedOut) throw new NetworkError(true, error);
-    if (options.signal?.aborted) throw error; // the caller cancelled and gets its own abort back
+    // The caller cancelled and gets its own abort back; a malformed body is its own error.
+    if (options.signal?.aborted || response) throw error;
     throw new NetworkError(false, error);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", forwardAbort);
   }
-
-  if (response.status === 204) return undefined as T;
-  if (!response.ok) {
-    const { code, numbers } = await readErrorBody(response);
-    throw new ApiError(response.status, code, response.headers, numbers);
-  }
-  // An accepted request answers 202 with an empty body (the contract types it `undefined`). A 202
-  // that carries anything else must be JSON like any other answer: a malformed body is an error,
-  // never a silent acceptance.
-  if (response.status === ACCEPTED) {
-    const text = await response.text();
-    return (text === "" ? undefined : JSON.parse(text)) as T;
-  }
-  return (await response.json()) as T;
 }

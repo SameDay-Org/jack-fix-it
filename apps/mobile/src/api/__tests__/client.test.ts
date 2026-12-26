@@ -6,7 +6,10 @@ import {
   authResponse,
   callHeader,
   callsTo,
+  configMock,
+  deferred,
   errorResponse,
+  heldBody,
   installFetchMock,
   jsonResponse,
   neverAnswers,
@@ -193,6 +196,173 @@ describe("apiGet / apiPost", () => {
     );
 
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("the timeout runs until the body is read (#933)", () => {
+  const { timeoutMs } = configMock.apiConfig;
+  const healthy = () => jsonResponse(200, { status: "ok" });
+
+  /** The signal the request itself was sent with. */
+  const sentSignal = () => fetchMock.mock.calls[0][1]?.signal;
+
+  /** Follows `request`: whether it has ended, and what it threw. */
+  function watch(request: Promise<unknown>) {
+    const seen: { ended: boolean; error?: unknown } = { ended: false };
+    request.then(
+      () => (seen.ended = true),
+      (error: unknown) => Object.assign(seen, { ended: true, error }),
+    );
+    return seen;
+  }
+
+  beforeEach(() => jest.useFakeTimers());
+
+  it.each([200, 201, 202])(
+    "a %i whose headers arrive and whose body stalls: the NetworkError of a timeout, on time, and the request is aborted",
+    async (status) => {
+      fetchMock.mockImplementation(async (_url, init) =>
+        heldBody(jsonResponse(status, { status: "ok" }), init),
+      );
+
+      const request = watch(apiGet("/health"));
+      await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+      expect(request.ended).toBe(false);
+      expect(sentSignal()?.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(request.error).toBeInstanceOf(NetworkError);
+      expect(request.error).toMatchObject({ timedOut: true, cause: { name: "AbortError" } });
+      expect(sentSignal()?.aborted).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("is one timeout for the whole request: headers that come late leave the body what is left", async () => {
+    fetchMock.mockImplementation(async (_url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, timeoutMs - 1_000));
+      return heldBody(healthy(), init);
+    });
+
+    const request = watch(apiGet("/health"));
+    await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+    expect(request.ended).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(request.error).toMatchObject({ name: "NetworkError", timedOut: true });
+  });
+
+  it("a slow body that ends in time is the answer", async () => {
+    const body = deferred<void>();
+    fetchMock.mockImplementation(async (_url, init) => heldBody(healthy(), init, body.promise));
+
+    const request = apiGet("/health");
+    await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+    body.resolve();
+
+    await expect(request).resolves.toEqual({ status: "ok" });
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(timeoutMs);
+    expect(sentSignal()?.aborted).toBe(false);
+  });
+
+  // The server's refusal is known from the headers: a 401 ends a session, a 429 stops the revokes.
+  it.each([400, 401, 403, 404, 409, 422, 429, 500, 503])(
+    "a %i whose body stalls is still that ApiError, with its headers and nothing of its body, once the time is up",
+    async (status) => {
+      fetchMock.mockImplementation(async (_url, init) =>
+        heldBody(
+          jsonResponse(
+            status,
+            { error: { code: "never_read", fee_rate_bps: 2500 } },
+            { "Retry-After": "30" },
+          ),
+          init,
+        ),
+      );
+
+      const request = watch(apiGet("/health"));
+      await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+      expect(request.ended).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(request.error).toBeInstanceOf(ApiError);
+      const error = request.error as ApiError;
+      expect(error.status).toBe(status);
+      expect(error.header("Retry-After")).toBe("30");
+      expect(error.code).toBeUndefined();
+      expect(error.integer("fee_rate_bps")).toBeNull();
+      expect(jest.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("an error answer whose slow body ends in time keeps its code and its numbers", async () => {
+    const body = deferred<void>();
+    const refusal = jsonResponse(409, { error: { code: "fee_rate_changed", fee_rate_bps: 2500 } });
+    fetchMock.mockImplementation(async (_url, init) => heldBody(refusal, init, body.promise));
+
+    const request = watch(apiGet("/health"));
+    await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+    body.resolve();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(request.error).toMatchObject({ status: 409, code: "fee_rate_changed" });
+    expect((request.error as ApiError).integer("fee_rate_bps")).toBe(2500);
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ["an answer", healthy],
+    ["a 204", () => jsonResponse(204)],
+    ["an empty 202", () => jsonResponse(202)],
+    ["an answer that is not JSON", () => jsonResponse(200)],
+    ["an error answer", () => errorResponse(404, "not_found")],
+    ["an error answer without the contract's body", () => jsonResponse(503)],
+    ["no network", () => Promise.reject(new TypeError("Network request failed"))],
+  ])("after %s no timer is left, nor a hold on the caller's signal", async (_, answer) => {
+    const caller = new AbortController();
+    fetchMock.mockImplementation(async () => answer());
+
+    const request = watch(apiGet("/health", { signal: caller.signal }));
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(request.ended).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+    caller.abort();
+    expect(sentSignal()?.aborted).toBe(false);
+  });
+
+  it.each<[string, (url: string, init?: RequestInit) => Promise<Response>]>([
+    ["before the headers", neverAnswers],
+    ["while the body is read", async (_url, init) => heldBody(healthy(), init)],
+  ])("a caller that cancels %s gets its abort back at once", async (_, serve) => {
+    const caller = new AbortController();
+    fetchMock.mockImplementation(serve);
+
+    const request = watch(apiGet("/health", { signal: caller.signal }));
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(request.ended).toBe(false);
+    caller.abort();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(request.error).toMatchObject({ name: "AbortError" });
+    expect(sentSignal()?.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("a caller that cancels while an error body is read is not held until the timeout", async () => {
+    const caller = new AbortController();
+    fetchMock.mockImplementation(async (_url, init) =>
+      heldBody(errorResponse(503, "never_read"), init),
+    );
+
+    const request = watch(apiGet("/health", { signal: caller.signal }));
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(request.ended).toBe(false);
+    caller.abort();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(request.error).toMatchObject({ name: "ApiError", status: 503 });
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
 
