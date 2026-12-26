@@ -531,7 +531,8 @@ class SupportReplyRepository:
     async def lock_staff_budget(self, staff_id: uuid.UUID) -> None:
         """Serializes the staff member's reply limit check and insert across tickets (#775): a
         transaction-scoped advisory lock keyed by the staff id, released at commit or rollback.
-        Taken after the ticket's row lock, always in that order, by the one writer of replies."""
+        Taken after the row locks (the ticket's or the reply's, then the staff member's own, #909),
+        always in that order, by the one writer of replies."""
         await self._session.execute(
             select(
                 func.pg_advisory_xact_lock(func.hashtextextended(f"support_reply:{staff_id}", 0))
@@ -541,8 +542,8 @@ class SupportReplyRepository:
     async def lock_daily_cap(self) -> None:
         """Serializes the global daily cap's check and insert across ALL staff (#818): a
         transaction-scoped advisory lock, released at commit or rollback. Taken last of the reply
-        writer's locks (the ticket's row, the staff member's budget, then this one), always in
-        that order."""
+        writer's locks (the ticket's or the reply's row, the staff member's own, their budget, then
+        this one), always in that order."""
         await self._session.execute(
             select(func.pg_advisory_xact_lock(func.hashtextextended("support_reply_daily_cap", 0)))
         )

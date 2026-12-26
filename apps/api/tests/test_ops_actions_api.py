@@ -42,6 +42,7 @@ from app.modules.requests.queue import RequestQueueReader
 from app.modules.reviews.models import Review, ReviewAuthorRole
 from app.modules.service_areas.models import ServiceArea
 from app.modules.staff.models import StaffInvite
+from app.modules.staff.types import ALL_PERMISSIONS, Permission
 from app.modules.users.models import User
 from app.modules.users.types import UserRole, UserStatus
 from app.rate_limit import get_rate_limiter
@@ -557,6 +558,43 @@ async def test_a_followup_is_not_given_to_an_agent_who_never_accepted_the_invite
         assert answer.json()["assigned_to"]["id"] == str(party.id)
 
 
+async def test_a_followup_is_not_given_to_an_agent_without_manage_requests(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, clock: Clock
+) -> None:
+    """The routes would refuse them, so nobody would do it (#909). The other six permissions do
+    not make up for it; that one alone is enough, and an admin has no row at all."""
+    request = await make_request(db_session, world)
+    request_id = request.id
+    without, with_it = [await staff(db_session, UserRole.AGENT) for _ in range(2)]
+    other_admin = await staff(db_session, UserRole.ADMIN)
+    await revoke_all(db_session, without.id, with_it.id)
+    await grant(db_session, without.id, permissions=ALL_PERMISSIONS - {Permission.MANAGE_REQUESTS})
+    await grant(db_session, with_it.id, permissions=[Permission.MANAGE_REQUESTS])
+    await db_session.commit()
+
+    async def give(party: Party) -> httpx.Response:
+        body = followup_body(assigned_to=str(party.id))
+        return await act(db_client, world.admin, request_id, "followups", **body)
+
+    refused = await give(without)
+
+    assert (refused.status_code, refused.json()) == (
+        422,
+        {
+            "error": {
+                "code": "assignee_lacks_permission",
+                "message": "That agent does not have the permission this needs.",
+            }
+        },
+    )
+    assert (await db_session.scalars(select(RequestFollowup.id))).all() == []
+    assert await audits(db_session, request_id, AuditAction.REQUEST_FOLLOWUP_SCHEDULE) == []
+    for party in (with_it, other_admin):
+        answer = await give(party)
+        assert answer.status_code == 201, answer.text
+        assert answer.json()["assigned_to"]["id"] == str(party.id)
+
+
 async def test_a_followup_is_done_once_by_its_assignee_or_an_admin(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, clock: Clock
 ) -> None:
@@ -718,6 +756,79 @@ async def test_the_staff_list_names_active_agents_and_admins_only(
     assert str(world.customer.id) not in members
     assert all(set(member) == {"id", "first_name", "role"} for member in members.values())
     assert [response.status_code for response in refused] == [403, 403]
+
+
+async def test_the_staff_list_is_for_who_is_staff_now(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Suspended after the route let them in: no name."""
+    still_staff = AuditService.active_staff
+
+    async def suspended_first(self: AuditService, user_id: uuid.UUID) -> bool:
+        await db_session.execute(
+            update(User).where(User.id == world.agent.id).values(status=UserStatus.SUSPENDED)
+        )
+        return await still_staff(self, user_id)
+
+    monkeypatch.setattr(AuditService, "active_staff", suspended_first)
+
+    response = await db_client.get("/v1/admin/staff", headers=world.agent.headers)
+
+    assert (response.status_code, response.json()["error"]["code"]) == (403, "forbidden")
+
+
+async def test_the_pickers_list_only_who_can_be_given_the_work(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """`permission` is the work to give (#909): the agents who hold it now and the admins, never
+    an invitee or a suspended account who holds it too, and only for the two kinds of work: who
+    holds another permission is not said. An admin asks, as only an admin gives it. Without it
+    the list is everybody's and any staff member's to read, whatever they hold, as before."""
+    requests_only, chats_only, neither = [await staff(db_session, UserRole.AGENT) for _ in range(3)]
+    await revoke_all(db_session, requests_only.id, chats_only.id, neither.id)
+    await grant(db_session, requests_only.id, permissions=[Permission.MANAGE_REQUESTS])
+    await grant(db_session, chats_only.id, permissions=[Permission.SUPPORT_CHAT])
+    invitee = await invited_staff(db_session, world.admin.id, "pending")
+    suspended = await staff(db_session, UserRole.AGENT)
+    await db_session.execute(
+        update(User).where(User.id == suspended.id).values(status=UserStatus.SUSPENDED)
+    )
+    await db_session.commit()
+
+    async def listed(reader: Party, **params: str) -> set[str]:
+        response = await db_client.get("/v1/admin/staff", params=params, headers=reader.headers)
+        assert response.status_code == 200, response.text
+        return {member["id"] for member in response.json()["staff"]}
+
+    everybody = await listed(neither)
+    for_requests = await listed(world.admin, permission="manage_requests")
+    for_chats = await listed(world.admin, permission="support_chat")
+    # Not even who holds it, or every permission there is.
+    await grant(db_session, neither.id, permissions=ALL_PERMISSIONS)
+    await db_session.commit()
+    agents = [
+        await db_client.get("/v1/admin/staff", params={"permission": name}, headers=neither.headers)
+        for name in ("manage_requests", "support_chat")
+    ]
+    other = [
+        await db_client.get(
+            "/v1/admin/staff", params={"permission": name}, headers=world.admin.headers
+        )
+        for name in ("financial_actions", "", "everything")
+    ]
+
+    # The world's agent has the defaults, both of them included.
+    both = {str(world.agent.id), str(world.admin.id)}
+    assert for_requests == both | {str(requests_only.id)}
+    assert for_chats == both | {str(chats_only.id)}
+    assert everybody == for_requests | for_chats | {str(neither.id)}
+    assert not everybody & {str(invitee.id), str(suspended.id)}
+    assert [response.status_code for response in other] == [422, 422, 422]
+    assert [response.status_code for response in agents] == [403, 403]
+    assert {response.json()["error"]["code"] for response in agents} == {"forbidden"}
 
 
 async def test_the_badge_counts_my_open_followups_due_by_tonight_overdue_included(

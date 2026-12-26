@@ -19,6 +19,7 @@ from app.modules.support.service import TicketTopic
 class HomeCardKey(StrEnum):
     REQUESTS_WAITING = "requests_waiting"
     REQUESTS_STALLED = "requests_stalled"
+    REQUESTS_UNATTENDED = "requests_unattended"
     FOLLOWUPS_DUE = "followups_due"
     PROS_PENDING = "pros_pending"
     DOCUMENTS_REVIEW = "documents_review"
@@ -36,20 +37,21 @@ class HomeItemLabel(BaseModel):
     """The facts the panel names an item with. Each card fills its own; the rest are null."""
 
     category: CategorySummary | None = Field(
-        description="requests_waiting: the request's category, null until it is classified. "
-        "pros_pending: the pro's first category by slug, null with none."
+        description="requests_waiting and requests_unattended: the request's category, null "
+        "until it is classified. pros_pending: the pro's first category by slug, null with none."
     )
     city: str | None = Field(
-        description="requests_waiting: the official city of the address's ZIP, never the one "
-        "the customer typed; null outside the served areas."
+        description="requests_waiting and requests_unattended: the official city of the "
+        "address's ZIP, never the one the customer typed; null outside the served areas."
     )
     request_code: str | None = Field(
         description="followups_due and disputes_open: the request's public code, e.g. JF-000124."
     )
     topic: TicketTopic | None = Field(description="support_open: what the ticket is about.")
     first_name: str | None = Field(
-        description="pros_pending and documents_review: the pro's first name alone; null when "
-        "it is missing or shows a contact detail."
+        description="pros_pending and documents_review: the pro's first name alone. "
+        "requests_unattended: the first name of who holds the request. Null when it is missing "
+        "or shows a contact detail."
     )
     document_type: ProDocumentType | None = Field(
         description="documents_review: which document waits."
@@ -97,7 +99,8 @@ class HomeCard(BaseModel):
     )
     items: list[HomeItem] = Field(
         description="At most five. requests_waiting and disputes_open: the one waiting longest "
-        "first. followups_due: the most overdue first. The others: the newest first."
+        "first; requests_unattended: the oldest first. followups_due: the most overdue first. "
+        "The others: the newest first."
     )
 
 
@@ -126,6 +129,6 @@ class AdminHomeOut(BaseModel):
     )
     cards: list[HomeCard] = Field(
         description="The cards the reader may see, in a fixed order. A card left out is one "
-        "the reader has no access to."
+        "the reader has no access to: requests_unattended is for admins."
     )
     me: HomeMe

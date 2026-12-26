@@ -8,6 +8,7 @@ on the 11th), 47 hours. Nothing else in the test database is dated 2031.
 """
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
@@ -30,6 +31,8 @@ from app.modules.metrics.router import get_metrics_clock
 from app.modules.metrics.service import MetricsConfig, MetricsService
 from app.modules.requests.models import ServiceRequest
 from app.modules.reviews.models import Review, ReviewAuthorRole
+from app.modules.staff.types import ALL_PERMISSIONS, DEFAULT_AGENT_PERMISSIONS, Permission
+from app.modules.users.service import UserService
 from app.money import partial_refund_cents
 from app.rate_limit import get_rate_limiter
 from tests.conftest import InMemoryRateLimiter, make_settings
@@ -46,6 +49,7 @@ from tests.job_world import (
     make_accepted_request,
     make_job,
 )
+from tests.staff_helpers import grant, revoke_all
 
 PATH: Final = "/v1/admin/metrics"
 ZONE: Final = "America/New_York"
@@ -262,7 +266,8 @@ async def seed(session: AsyncSession, world: JobWorld) -> None:
 
 
 def get(client: httpx.AsyncClient, world: JobWorld, **params: str) -> Any:
-    return client.get(PATH, params=params, headers=world.agent.headers)
+    """As an admin, who reads the amounts too. What an agent reads is under "Who"."""
+    return client.get(PATH, params=params, headers=world.admin.headers)
 
 
 # --- The figures ---
@@ -400,6 +405,8 @@ async def test_every_figure_comes_from_one_statement(
     """One SELECT reads the tables: one snapshot, so the figures agree with each other. The
     only other statement asks Postgres for today in the zone, from no table."""
     await seed(db_session, world)
+    admin = await UserService(db_session).get_by_id(world.admin.id)
+    assert admin is not None
     connection = await db_session.connection()
     statements: list[str] = []
 
@@ -409,7 +416,7 @@ async def test_every_figure_comes_from_one_statement(
     event.listen(connection.sync_connection, "before_cursor_execute", record)
     try:
         await MetricsService(db_session, MetricsConfig.from_settings(settings), Clock()).read(
-            date(2031, 3, 9), date(2031, 3, 10), None
+            admin, date(2031, 3, 9), date(2031, 3, 10), None
         )
     finally:
         event.remove(connection.sync_connection, "before_cursor_execute", record)
@@ -475,6 +482,39 @@ async def test_only_agents_and_admins_read_and_every_answer_is_no_store(
     assert {answer.headers["cache-control"] for answer in answers.values()} == {NO_STORE}
 
 
+async def test_the_amounts_are_for_admins_and_the_agents_with_financial_actions(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """The Foreman's rule on #909: anyone else on the team reads the counts, the ratios and the
+    ratings, the same ones, and null for every amount: never a 0, which would be a figure.
+    The other six permissions do not open them, financial_actions alone does, and the change
+    is seen at the next read."""
+    await seed(db_session, world)
+    whole = (await get(db_client, world, **RANGE)).json()
+    assert whole["metrics"]["gmv_cents"]["value"] > 0
+    assert whole["metrics"]["revenue_cents"]["value"] > 0
+    assert all(point["gmv_cents"] > 0 for point in whole["series"])
+    without_amounts = {
+        **whole,
+        "metrics": {**whole["metrics"], "gmv_cents": None, "revenue_cents": None},
+        "series": [{**point, "gmv_cents": None} for point in whole["series"]],
+    }
+
+    async def read_with(permissions: Collection[Permission]) -> Any:
+        await revoke_all(db_session, world.agent.id)
+        await grant(db_session, world.agent.id, permissions=permissions)
+        await db_session.commit()
+        response = await db_client.get(PATH, params=RANGE, headers=world.agent.headers)
+        assert response.status_code == 200, response.text[:300]
+        return response.json()
+
+    money = {Permission.FINANCIAL_ACTIONS}
+    assert await read_with(ALL_PERMISSIONS - money) == without_amounts
+    assert await read_with(money) == whole
+    assert await read_with(DEFAULT_AGENT_PERMISSIONS) == without_amounts
+    assert await read_with(()) == without_amounts
+
+
 @pytest.mark.parametrize("settings", [make_settings(metrics_read_limit=2)])
 async def test_reads_are_limited_per_staff_member(
     app: FastAPI, db_client: httpx.AsyncClient, world: JobWorld
@@ -485,7 +525,7 @@ async def test_reads_are_limited_per_staff_member(
     app.dependency_overrides[get_rate_limiter] = lambda: limiter
 
     answers = [await get(db_client, world) for _ in range(3)]
-    other = await db_client.get(PATH, headers=world.admin.headers)
+    other = await db_client.get(PATH, headers=world.agent.headers)
 
     assert [answer.status_code for answer in answers] == [200, 200, 429]
     assert answers[2].headers["cache-control"] == NO_STORE

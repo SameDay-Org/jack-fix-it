@@ -9025,7 +9025,7 @@
             }
           },
           "422": {
-            "description": "invalid_assignee: not an active agent or admin; validation_error: a bad body.",
+            "description": "invalid_assignee: not an active agent or admin; assignee_lacks_permission: an agent without support_chat; validation_error: a bad body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10405,6 +10405,63 @@
         }
       }
     },
+    "/v1/admin/requests/release-unattended": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Let go of the requests nobody can work (admin)",
+        "description": "Unassigns every open request held by an agent without manage_requests or by a deactivated\none, so anyone may claim them: the ones the home card requests_unattended counts. One that\nsomeone is acting on at that moment is skipped, and a very long list takes more than one\ncall: call again while the card still counts some. Each release is recorded in the audit\nlog.",
+        "operationId": "staff_release_unattended_v1_admin_requests_release_unattended_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/admin/requests/{request_id}/notes": {
       "post": {
         "tags": [
@@ -10472,7 +10529,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests.",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10571,7 +10628,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests.",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10680,7 +10737,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests.",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10789,7 +10846,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests.",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10888,7 +10945,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests.",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10997,7 +11054,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests.",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11185,7 +11242,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written). permission_required: an agent without manage_requests.",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11274,7 +11331,7 @@
             }
           },
           "422": {
-            "description": "followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; validation_error: a note empty or over 500 characters, a bad id.",
+            "description": "followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; assignee_lacks_permission: the assignee is an agent without manage_requests; validation_error: a note empty or over 500 characters, a bad id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11623,8 +11680,37 @@
           "ops"
         ],
         "summary": "The active agents and admins (staff)",
-        "description": "Id, first name and role of every active agent and admin, for assigning a follow-up and\nfiltering the follow-ups list. No contact.",
+        "description": "Id, first name and role of every active agent and admin, for assigning a follow-up or a\nchat and filtering the follow-ups list. No contact.",
         "operationId": "staff_members_v1_admin_staff_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "permission",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "manage_requests",
+                    "support_chat"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat), every admin included. Only an admin may send it.",
+              "title": "Permission"
+            },
+            "description": "Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat), every admin included. Only an admin may send it."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -11637,7 +11723,7 @@
             }
           },
           "422": {
-            "description": "The request is invalid.",
+            "description": "validation_error: another permission.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11657,7 +11743,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins; only an admin names a permission.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11666,12 +11752,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/v1/jobs/{job_id}/reviews": {
@@ -13112,7 +13193,7 @@
           "metrics"
         ],
         "summary": "The dashboard's metrics (staff)",
-        "description": "The MVP exit metrics over whole days, both inclusive (default: the last\nMETRICS_DEFAULT_RANGE_DAYS days, today included). Ratios come with their numerator and\ndenominator (null when the denominator is 0), each figure with its formula's key\n(docs/kpis.md), and a per-day series. Aggregates only: no name, contact, address or id.\nRevenue is gross of refunds until they are recorded (`refunds_netted`).",
+        "description": "The MVP exit metrics over whole days, both inclusive (default: the last\nMETRICS_DEFAULT_RANGE_DAYS days, today included). Ratios come with their numerator and\ndenominator (null when the denominator is 0), each figure with its formula's key\n(docs/kpis.md), and a per-day series. Aggregates only: no name, contact, address or id.\nRevenue is gross of refunds until they are recorded (`refunds_netted`). The amounts are for\nadmins and the agents with financial_actions: null to anyone else.",
         "operationId": "read_metrics_v1_admin_metrics_get",
         "security": [
           {
@@ -14123,7 +14204,7 @@
             },
             "type": "array",
             "title": "Cards",
-            "description": "The cards the reader may see, in a fixed order. A card left out is one the reader has no access to."
+            "description": "The cards the reader may see, in a fixed order. A card left out is one the reader has no access to: requests_unattended is for admins."
           },
           "me": {
             "$ref": "#/components/schemas/HomeMe"
@@ -17176,7 +17257,7 @@
             },
             "type": "array",
             "title": "Items",
-            "description": "At most five. requests_waiting and disputes_open: the one waiting longest first. followups_due: the most overdue first. The others: the newest first."
+            "description": "At most five. requests_waiting and disputes_open: the one waiting longest first; requests_unattended: the oldest first. followups_due: the most overdue first. The others: the newest first."
           }
         },
         "type": "object",
@@ -17196,6 +17277,7 @@
         "enum": [
           "requests_waiting",
           "requests_stalled",
+          "requests_unattended",
           "followups_due",
           "pros_pending",
           "documents_review",
@@ -17273,7 +17355,7 @@
                 "type": "null"
               }
             ],
-            "description": "requests_waiting: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none."
+            "description": "requests_waiting and requests_unattended: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none."
           },
           "city": {
             "anyOf": [
@@ -17285,7 +17367,7 @@
               }
             ],
             "title": "City",
-            "description": "requests_waiting: the official city of the address's ZIP, never the one the customer typed; null outside the served areas."
+            "description": "requests_waiting and requests_unattended: the official city of the address's ZIP, never the one the customer typed; null outside the served areas."
           },
           "request_code": {
             "anyOf": [
@@ -17320,7 +17402,7 @@
               }
             ],
             "title": "First Name",
-            "description": "pros_pending and documents_review: the pro's first name alone; null when it is missing or shows a contact detail."
+            "description": "pros_pending and documents_review: the pro's first name alone. requests_unattended: the first name of who holds the request. Null when it is missing or shows a contact detail."
           },
           "document_type": {
             "anyOf": [
@@ -18239,10 +18321,26 @@
             "$ref": "#/components/schemas/RatioMetric"
           },
           "gmv_cents": {
-            "$ref": "#/components/schemas/AmountMetric"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AmountMetric"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null to an agent without financial_actions."
           },
           "revenue_cents": {
-            "$ref": "#/components/schemas/AmountMetric"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AmountMetric"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null to an agent without financial_actions."
           }
         },
         "additionalProperties": false,
@@ -22273,6 +22371,21 @@
         ],
         "title": "RegisterRequest"
       },
+      "ReleasedOut": {
+        "properties": {
+          "released": {
+            "type": "integer",
+            "title": "Released",
+            "description": "How many requests nobody holds any more."
+          }
+        },
+        "type": "object",
+        "required": [
+          "released"
+        ],
+        "title": "ReleasedOut",
+        "description": "What letting go of the unattended requests did (#909)."
+      },
       "ReplyEmailStatus": {
         "type": "string",
         "enum": [
@@ -23722,8 +23835,16 @@
             "title": "Jobs Completed"
           },
           "gmv_cents": {
-            "type": "integer",
-            "title": "Gmv Cents"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gmv Cents",
+            "description": "Null to an agent without financial_actions."
           }
         },
         "additionalProperties": false,

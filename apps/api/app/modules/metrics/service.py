@@ -40,6 +40,10 @@ named falls in it.
 series: per day of the range, the requests created, the jobs completed and the GMV of the jobs
 confirmed that day.
 
+Who reads what (#909): every active staff member the counts, the ratios and the ratings; the
+amounts (gmv_cents, revenue_cents and each day's gmv_cents) only an admin or an agent with
+financial_actions, read on every call. Anyone else gets null for them, never a 0.
+
 Every figure comes from one SELECT, on one snapshot (repository.py), and every division with a
 denominator of 0 is null. The answer holds aggregates only: no name, contact, address or id.
 """
@@ -67,6 +71,9 @@ from app.modules.metrics.schemas import (
 )
 from app.modules.requests.service import request_metric_facts
 from app.modules.reviews.service import review_metric_facts
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
+from app.modules.users.types import UserAccount
 
 
 def utc_now() -> datetime:
@@ -123,11 +130,14 @@ class MetricsService:
         self._config = config
         self._clock = clock
         self._metrics = MetricsRepository(session)
+        self._permissions = AgentPermissions(session)
 
     async def read(
-        self, first: date | None, last: date | None, time_zone: str | None
+        self, user: UserAccount, first: date | None, last: date | None, time_zone: str | None
     ) -> MetricsOut:
-        """The metrics of the range (see the module doc). Ends its transaction."""
+        """The metrics of the range as `user`, a staff member the route checked, may read them
+        (see the module doc). Ends its transaction."""
+        amounts = Permission.FINANCIAL_ACTIONS in await self._permissions.of(user)
         zone = time_zone or self._config.time_zone
         today = await self._metrics.today(zone, self._clock())
         if today is None:
@@ -146,13 +156,13 @@ class MetricsService:
             to_date=days.last,
             time_zone=days.time_zone,
             refunds_netted=True,
-            metrics=_metrics(snapshot),
+            metrics=_metrics(snapshot, amounts=amounts),
             series=[
                 SeriesPoint(
                     day=day,
                     requests_created=snapshot.requests_by_day.get(day.isoformat(), 0),
                     jobs_completed=snapshot.completions_by_day.get(day.isoformat(), 0),
-                    gmv_cents=snapshot.gmv_by_day.get(day.isoformat(), 0),
+                    gmv_cents=snapshot.gmv_by_day.get(day.isoformat(), 0) if amounts else None,
                 )
                 for day in days.days()
             ],
@@ -174,7 +184,7 @@ def _rating(formula: MetricFormula, mean: float | None, count: int) -> RatingMet
     )
 
 
-def _metrics(s: Snapshot) -> Metrics:
+def _metrics(s: Snapshot, *, amounts: bool) -> Metrics:
     return Metrics(
         avg_first_response_minutes=ResponseTimeMetric(
             formula=MetricFormula.FIRST_RESPONSE_MINUTES,
@@ -193,8 +203,10 @@ def _metrics(s: Snapshot) -> Metrics:
         pro_rating_avg=_rating(MetricFormula.PRO_RATING, s.pro_rating_mean, s.pro_ratings),
         dispute_rate=_ratio(MetricFormula.DISPUTE_RATE, s.disputes_opened, s.jobs_completed),
         repeat_rate=_ratio(MetricFormula.REPEAT_RATE, s.repeat_customers, s.customers_confirmed),
-        gmv_cents=AmountMetric(formula=MetricFormula.GMV, value=s.gmv_cents),
+        gmv_cents=AmountMetric(formula=MetricFormula.GMV, value=s.gmv_cents) if amounts else None,
         revenue_cents=AmountMetric(
             formula=MetricFormula.REVENUE_NET_OF_REFUNDS, value=s.revenue_cents
-        ),
+        )
+        if amounts
+        else None,
     )
