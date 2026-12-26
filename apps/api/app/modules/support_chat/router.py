@@ -505,7 +505,8 @@ async def staff_close_chat(
             "closed. Nothing was written."
         ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
-            "invalid_assignee: not an active agent or admin; validation_error: a bad body."
+            "invalid_assignee: not an active agent or admin; assignee_lacks_permission: an "
+            "agent without support_chat; validation_error: a bad body."
         ),
     },
 )

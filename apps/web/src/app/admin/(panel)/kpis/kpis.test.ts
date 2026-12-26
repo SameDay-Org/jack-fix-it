@@ -15,6 +15,9 @@ import {
   metricsMaxRangeDays,
 } from "./config";
 import {
+  AMOUNT_CARDS,
+  CARD_KEYS,
+  dailyGmv,
   durationParts,
   formatDuration,
   formatPercent,
@@ -23,7 +26,7 @@ import {
   metricCards,
   type MetricFormula,
 } from "./kpis";
-import { emptyMetrics, metrics } from "./kpis-test-helpers";
+import { emptyMetrics, metrics, withoutAmounts } from "./kpis-test-helpers";
 import { axisTicks } from "./series-chart";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -125,6 +128,19 @@ describe("the KPI cards", () => {
     expect(es.find((card) => card.key === "gmv")?.figure?.value).toMatch(/^1092,50\sUS\$$/);
   });
 
+  it("leave out the amounts, never as $0.00, when the API gives none to this reader", async () => {
+    const t = await getT("en");
+    const all = metricCards(metrics({ refunds_netted: false }), "en", t);
+    expect(all.map((card) => card.key)).toEqual(CARD_KEYS);
+    const seen = metricCards(withoutAmounts(metrics({ refunds_netted: false })), "en", t);
+    // The same cards but the two amounts, with the same words and figures.
+    expect(seen).toEqual(all.filter((card) => !AMOUNT_CARDS.includes(card.key)));
+    expect(seen).toHaveLength(8);
+    expect(JSON.stringify(seen)).not.toContain("$");
+    expect(dailyGmv(metrics())).toEqual([48_000, 61_250, 0]);
+    expect(dailyGmv(withoutAmounts(metrics()))).toBeNull();
+  });
+
   it("mark revenue as before refunds only while the API says refunds are not netted", async () => {
     const t = await getT("en");
     const flag = (refunds_netted: boolean) =>
@@ -139,6 +155,18 @@ describe("the KPI cards", () => {
     const oneRequest = emptyMetrics();
     oneRequest.series[1]!.requests_created = 1;
     expect(isEmpty(oneRequest)).toBe(false);
+    // The same to a reader without the amounts: null is not something that happened.
+    expect(isEmpty(withoutAmounts(emptyMetrics()))).toBe(true);
+    expect(isEmpty(withoutAmounts(oneRequest))).toBe(false);
+  });
+
+  it("still count money alone as something that happened, for who may read it", () => {
+    const paid = emptyMetrics();
+    paid.metrics.revenue_cents = { formula: "revenue_net_of_refunds", value: 100 };
+    expect(isEmpty(paid)).toBe(false);
+    const charged = emptyMetrics();
+    charged.metrics.gmv_cents = { formula: "gmv", value: 100 };
+    expect(isEmpty(charged)).toBe(false);
   });
 });
 

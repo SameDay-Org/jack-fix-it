@@ -5,10 +5,11 @@ route takes an admin, or an agent with edit_pro_fee (#724).
 One transaction, in this order:
 1. the profile's row, FOR UPDATE (404 without one): two changes of one pro take turns, and
    the stored value the role rule reads cannot change before the commit;
-2. the caller's account as last committed, share-locked until the commit
-   (AuditService.current_staff): one suspended or demoted since they were authenticated gets
-   403 and nothing is written, and the role decided with is that read's, never the token's
-   (an admin demoted to agent since is an agent);
+2. the caller's account and permission as last committed, share-locked until the commit
+   (AgentPermissions.current_holder): one suspended, demoted or left without edit_pro_fee
+   since the route let them in, while this waited for the profile, gets 403 and nothing is
+   written (#909). The role decided with is that read's, never the token's (an admin demoted
+   to agent since is an agent);
 3. nobody changes their own fee (#724): a pro who became staff keeps their pro profile, and
    on that one they get 403 `own_pro_profile_not_allowed`, whatever the value and whatever
    their role, an admin's too (as in pros/review.py);
@@ -50,6 +51,8 @@ from app.modules.pros.errors import (
 from app.modules.pros.fee_override import may_change
 from app.modules.pros.repository import ProProfileRepository
 from app.modules.pros.schemas import ProFeeOverrideIn, ProFeeOverrideOut
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserStatus
 
@@ -65,6 +68,7 @@ class ProFeeOverrideService:
         self._session = session
         self._profiles = ProProfileRepository(session)
         self._users = UserService(session)
+        self._permissions = AgentPermissions(session)
         self._audit = AuditService(session)
 
     async def set(
@@ -74,10 +78,11 @@ class ProFeeOverrideService:
         profile = await self._profiles.get_by_id(pro_id, lock=True)
         if profile is None:
             raise ProNotFoundError
-        actor = await self._audit.current_staff(staff.id)
-        if actor is None:
+        try:
+            actor = await self._permissions.current_holder(staff.id, Permission.EDIT_PRO_FEE)
+        except ForbiddenError:
             await self._session.rollback()
-            raise ForbiddenError
+            raise
         if profile.user_id == actor.id:
             await self._session.rollback()
             logger.info(
