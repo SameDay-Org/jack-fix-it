@@ -216,6 +216,9 @@ _BELOW: Final = re.compile(
 # The signature delimiter (RFC 3676). Without its space, "--" is a line a person draws.
 _SIGNATURE: Final = "-- "
 _SIGNATURE_LINES_MAX: Final = 12
+# The same in HTML, where a line's spaces mean nothing: alone on its line (Gmail), or first in a
+# block, before a line break of the source (Thunderbird's `pre`). Its space may be a no-break one.
+_SIGNATURE_IN_HTML: Final = re.compile(r"\s*--[ \xa0][^\S\n]*(?:\n|\Z)")
 # What the line that a mail app draws above a quote is made of ("________").
 _RULE: Final = "_-="
 # The line a phone or a mail app adds under an answer, whole: with a word more ("Sent from my
@@ -324,8 +327,8 @@ def message_text(
     own = _without_tokens("\n".join(_own_lines(whole.split("\n"), thread)), thread)
     has_own = _has_words(own)
     # A text part that was cut still counts, unless the HTML part holds words of the person's: that
-    # part, whole, is then the mail. With nothing in it, or only a phone's line or the quote of our
-    # mail, the person's words may be in what was not read of the text part.
+    # part, whole, is then the mail. With nothing in it, or only a signature, a phone's line or the
+    # quote of our mail, the person's words may be in what was not read of the text part.
     unread = unread or (text_cut and not has_own)
     kept = own if has_own else _without_tokens(whole, thread)
     if unread:
@@ -666,6 +669,11 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     grows with the length whatever the markup is (nothing closed, a thousand comments, a tag that
     never ends).
 
+    A signature is written as in a text part, for `_without_signature` to know it and to count its
+    lines: its delimiter keeps the space that tells it from a line that a person draws; what is
+    under it in a `pre` stays in lines; and the blank line that is put between any two blocks is
+    left out under it, up to a `blockquote`. Two dashes alone in a table's cell are an empty value.
+
     An element that closes itself ("<title/>", as XML writes it) holds nothing. HTML, outside an
     SVG, reads it as an open one, which would take all the words after it.
 
@@ -675,17 +683,25 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     lines: list[str] = []
     line: list[str] = []
     quoted = templates = gathered = position = 0
+    signed = False
     if len(markup) > MARKUP_INPUT_MAX:
         markup = _PICTURE_DATA.sub("", markup)
     unread, cut = False, len(markup) > MARKUP_INPUT_MAX
     markup = markup[:MARKUP_INPUT_MAX]
 
-    def end_line() -> None:
-        words = " ".join("".join(line).split())
+    def end_line(tag: str = "") -> None:
+        nonlocal signed
+        written = "".join(line)
         line.clear()
+        words = " ".join(written.split())
+        mark = _SIGNATURE_IN_HTML.match(written)
+        if mark is not None and not quoted and tag not in ("td", "th"):
+            under = [" ".join(part.split()) for part in written[mark.end() :].split("\n")]
+            words = "\n".join([_SIGNATURE, *under]).rstrip("\n")
+            signed = True
         if words:
             lines.append(f"> {words}" if quoted else words)
-        elif lines and lines[-1]:
+        elif lines and lines[-1] and (tag == "br" or not signed):
             lines.append("")
 
     for _ in range(MARKUP_STEPS_MAX):
@@ -718,9 +734,10 @@ def html_to_text(markup: str) -> tuple[str, bool]:
         elif name == "template":
             templates = max(0, templates + is_start - is_end)
         elif name in _BLOCKS and not templates:
-            end_line()
+            end_line(name)
             if name == "blockquote":
                 quoted = max(0, quoted + is_start - is_end)
+                signed = False
     else:
         unread = position < len(markup)
     end_line()

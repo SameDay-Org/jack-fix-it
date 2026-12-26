@@ -1299,10 +1299,13 @@ LONG_QUOTE: Final = OURS_QUOTED + "\n> Old service information." * 2_300
 # Nothing but the quote is found in what is read of it: it is kept, as far as a text is.
 QUOTE_KEPT: Final = LONG_QUOTE[:10_000].rstrip()
 INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of the 10,000
-# An HTML part with nothing of the person's: the line a phone adds, or only the quote of our mail.
+# An HTML part with nothing of the person's: the line a phone adds, only the quote of our mail, or
+# a signature.
 PHONE_LINE: Final = "Sent from my iPhone"
 PHONE_HTML: Final = f"<p>{PHONE_LINE}</p>"
 QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
+SIGNATURE: Final = "-- \nAna Lima\n305-555-0100"
+SIGNATURE_HTML: Final = "<div>" + SIGNATURE.replace("\n", "<br>") + "</div>"
 
 
 @pytest.mark.parametrize(
@@ -1328,14 +1331,18 @@ QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
         (content(text=BLANK_LINES + REPLY, html=PHONE_HTML), PHONE_LINE, True),
         (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML, attachments=1), OURS_QUOTED, True),
         (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML), OURS_QUOTED, True),
+        (content(text=BLANK_LINES + REPLY, html=SIGNATURE_HTML, attachments=1), SIGNATURE, True),
+        (content(text=BLANK_LINES + REPLY, html=SIGNATURE_HTML), SIGNATURE, True),
         # All of it was read: the answer, whole.
         (content(text=REPLY, attachments=1), REPLY, False),
         (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>", attachments=1), REPLY, False),
         (content(text="\n" * (50_000 - len(REPLY)) + REPLY, attachments=1), REPLY, False),
         (content(text=None, html=INSIDE_THE_TAGS, attachments=1), REPLY, False),
+        (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>{SIGNATURE_HTML}"), REPLY, False),
         # All of it was read, and nothing in it is the person's: a photo sent alone; with no file,
         # all of it.
         (content(text="\n" * 50_000, html=PHONE_HTML, attachments=1), None, False),
+        (content(text="\n" * 50_000, html=SIGNATURE_HTML, attachments=1), None, False),
         (content(text="\n" * 50_000, html=QUOTE_HTML), OURS_QUOTED, False),
     ],
     ids=[
@@ -1355,11 +1362,15 @@ QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
         "blank_lines_and_phone_line_no_file",
         "blank_lines_and_quote",
         "blank_lines_and_quote_no_file",
+        "blank_lines_and_signature",
+        "blank_lines_and_signature_no_file",
         "short",
         "blank_lines_and_html",
         "just_inside_the_text_limit",
         "just_inside_the_tags_limit",
+        "blank_lines_and_signed_html_no_file",
         "whole_blank_text_and_phone_line",
+        "whole_blank_text_and_signature",
         "whole_blank_text_and_quote_no_file",
     ],
 )
