@@ -68,7 +68,9 @@ export default async function ProLoading() {
           </SkeletonWords>
           <div className="max-w-prose text-sm">
             <span className={BADGES}>
-              <SkeletonControl className={BADGE}>{t("admin.pros.status.pending")}</SkeletonControl>
+              <SkeletonControl className={BADGE}>
+                {t("admin.pros.proStatus.pending")}
+              </SkeletonControl>
             </span>
             <SkeletonWords className="mt-2">{t("admin.pros.detail.legalNameHint")}</SkeletonWords>
           </div>
