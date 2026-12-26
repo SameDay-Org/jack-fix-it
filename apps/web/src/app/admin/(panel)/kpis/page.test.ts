@@ -24,6 +24,8 @@ vi.mock("next/navigation", async () => {
 
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
 import { classesAt, layout } from "../loading-test-helpers";
+import type { Permission } from "../permissions";
+import type { MetricsOut } from "./kpis";
 import { emptyMetrics, metrics, withoutAmounts } from "./kpis-test-helpers";
 import KpisLoading from "./loading";
 import KpisPage from "./page";
@@ -53,9 +55,20 @@ afterEach(() => {
   fetchMock.mockReset();
 });
 
-function api(answer: () => Response, locale = "en", role: "agent" | "admin" = "agent"): void {
+function api(
+  answer: () => Response,
+  locale = "en",
+  role: "agent" | "admin" = "agent",
+  permissions?: Permission[],
+): void {
   fetchMock.mockImplementation(
-    routeFetch({ "/v1/auth/me": () => me(role, locale), [METRICS]: answer }),
+    routeFetch({
+      "/v1/auth/me": () => me(role, locale),
+      ...(permissions && {
+        "/v1/admin/me": () => Response.json({ id: "a", role, permissions }),
+      }),
+      [METRICS]: answer,
+    }),
   );
 }
 
@@ -379,13 +392,16 @@ describe("the KPI page while it loads", () => {
   });
 
   it.each([
-    ["admin", metrics(), 10, 2],
-    // An agent has no amounts until an admin turns financial_actions on for them.
-    ["agent", withoutAmounts(metrics()), 8, 1],
-  ] as const)(
-    "draws as many cards and charts as the page will have (%s)",
-    async (role, answer, cards, charts) => {
-      api(() => Response.json(answer), "en", role);
+    // The permissions can't be read: what each role starts with.
+    ["admin", undefined, metrics(), 10, 2],
+    ["agent", undefined, withoutAmounts(metrics()), 8, 1],
+    ["agent", ["support_chat"], withoutAmounts(metrics()), 8, 1],
+    // An admin has turned the amounts on for them (#726).
+    ["agent", ["financial_actions"], metrics(), 10, 2],
+  ] as ["admin" | "agent", Permission[] | undefined, MetricsOut, number, number][])(
+    "draws as many cards and charts as the page will have (%s, %j)",
+    async (role, permissions, answer, cards, charts) => {
+      api(() => Response.json(answer), "en", role, permissions);
 
       const loading = decoded(renderToStaticMarkup(await KpisLoading()));
       const page = await render();

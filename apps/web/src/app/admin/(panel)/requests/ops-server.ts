@@ -21,6 +21,7 @@ const CODES: ReadonlySet<string> = new Set<OpsError>([
   "category_inactive",
   "followup_due_out_of_range",
   "assignee_not_staff",
+  "assignee_lacks_permission",
   "followup_not_found",
   "rate_limited",
 ]);
