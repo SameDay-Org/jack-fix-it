@@ -277,8 +277,9 @@ describe("a copy that takes its time (#889)", () => {
     }
     await slow.refuses();
     expect(now()).toEqual(["text", TYPED, 0, TYPED.length, "password.copyFailed", input()]);
-    // It shows first: nothing can be copied from a hidden field.
-    expect(reached).toEqual(["text", "text"]);
+    // It shows first: nothing can be copied from a hidden field. jsdom sends `select` from a timer,
+    // which can end after `act` does.
+    await vi.waitFor(() => expect(reached).toEqual(["text", "text"]));
   });
 
   it("leaves someone who has clicked on some text of the page there", async () => {
