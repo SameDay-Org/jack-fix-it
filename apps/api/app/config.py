@@ -266,9 +266,9 @@ TERMS_VERSION_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 # The legal documents in force (#97, #674): the ids of the versions the website publishes
 # (apps/web/src/features/legal/documents.ts). A new version is a change to these constants in
 # a PR, together with the web document, never a setting someone has to remember to set.
-TERMS_VERSION_IN_FORCE: Final = "terms-v2"
-PRIVACY_VERSION_IN_FORCE: Final = "privacy-v2"
-PRO_AGREEMENT_VERSION_IN_FORCE: Final = "pro-agreement-v2"
+TERMS_VERSION_IN_FORCE: Final = "terms-v3"
+PRIVACY_VERSION_IN_FORCE: Final = "privacy-v3"
+PRO_AGREEMENT_VERSION_IN_FORCE: Final = "pro-agreement-v3"
 # The most tool runs one file's safe copy makes (#182): an HEVC video's ffprobe of the original,
 # its ffmpeg remux, then ffprobe of the copy, of its decoder configuration and of its hidden
 # frames. With the download and the upload, each bounded by MEDIA_SANITIZE_TIMEOUT_SECONDS, they

@@ -202,9 +202,9 @@ def test_terms_versions_default_to_the_published_ones(monkeypatch: pytest.Monkey
 
     settings = make_settings()
 
-    assert settings.terms_version == TERMS_VERSION_IN_FORCE == "terms-v2"
-    assert settings.privacy_version == PRIVACY_VERSION_IN_FORCE == "privacy-v2"
-    assert settings.pro_agreement_version == PRO_AGREEMENT_VERSION_IN_FORCE == "pro-agreement-v2"
+    assert settings.terms_version == TERMS_VERSION_IN_FORCE == "terms-v3"
+    assert settings.privacy_version == PRIVACY_VERSION_IN_FORCE == "privacy-v3"
+    assert settings.pro_agreement_version == PRO_AGREEMENT_VERSION_IN_FORCE == "pro-agreement-v3"
     for version in (
         settings.terms_version,
         settings.privacy_version,
@@ -233,14 +233,14 @@ async def test_me_terms_lists_documents_without_env(db_client: httpx.AsyncClient
     assert customer_terms.json() == {
         "terms_required": True,
         "documents": [
-            {"kind": "terms", "version": "terms-v2", "accepted": False, "accepted_at": None},
-            {"kind": "privacy", "version": "privacy-v2", "accepted": False, "accepted_at": None},
+            {"kind": "terms", "version": "terms-v3", "accepted": False, "accepted_at": None},
+            {"kind": "privacy", "version": "privacy-v3", "accepted": False, "accepted_at": None},
         ],
     }
     assert [(d["kind"], d["version"]) for d in pro_terms.json()["documents"]] == [
-        ("terms", "terms-v2"),
-        ("privacy", "privacy-v2"),
-        ("pro_agreement", "pro-agreement-v2"),
+        ("terms", "terms-v3"),
+        ("privacy", "privacy-v3"),
+        ("pro_agreement", "pro-agreement-v3"),
     ]
 
 

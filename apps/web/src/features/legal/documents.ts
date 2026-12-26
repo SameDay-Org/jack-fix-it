@@ -18,13 +18,13 @@ export type LegalDocument = (typeof LEGAL_DOCUMENTS)[number];
  */
 const OWNER_SET_EFFECTIVE_DATE = "2026-11-30";
 
-export const TERMS_VERSION = "terms-v2";
+export const TERMS_VERSION = "terms-v3";
 export const TERMS_EFFECTIVE_DATE: string = OWNER_SET_EFFECTIVE_DATE;
 
-export const PRIVACY_VERSION = "privacy-v2";
+export const PRIVACY_VERSION = "privacy-v3";
 export const PRIVACY_EFFECTIVE_DATE: string = OWNER_SET_EFFECTIVE_DATE;
 
-export const PRO_AGREEMENT_VERSION = "pro-agreement-v2";
+export const PRO_AGREEMENT_VERSION = "pro-agreement-v3";
 export const PRO_AGREEMENT_EFFECTIVE_DATE: string = OWNER_SET_EFFECTIVE_DATE;
 
 type Source = { version: string; effectiveDate: string };

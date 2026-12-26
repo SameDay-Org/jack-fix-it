@@ -817,6 +817,18 @@ page carries none of them.
   run yet: that same deploy creates the table and gives the permissions to the agents of that
   moment. Run `check` right after it.
 
+- **A new version of a legal document** (#967 took the three to v3). The api's constants and the
+  site's texts go out in one merge, and the api and the web deploy on their own, in no set order.
+  Until both are live, either the app asks accounts to accept a version whose page still shows the
+  text before it, or the site shows the new text while a sign-up still accepts the version before
+  it (that account is asked again afterwards). No page fails meanwhile. For no such window in
+  production: before the release, set `TERMS_VERSION`, `PRIVACY_VERSION` and
+  `PRO_AGREEMENT_VERSION` on the **api** to the ids in force until then (they replace the
+  constants); release; once the site's pages show the new version, remove the three. From that
+  moment every customer and pro is asked once, at the app's next start or token refresh, to accept
+  again before any screen opens; nobody is asked on the web, and staff accept nothing. The app
+  opens the production site for the texts in every build, so on staging the api asks for the new
+  version from the merge to `develop` on, while the page shows the one in production.
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
 - Rolling the api back to a build with #723 and without #724 is safe for the permissions (one

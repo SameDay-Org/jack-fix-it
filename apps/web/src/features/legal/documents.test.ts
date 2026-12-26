@@ -58,6 +58,15 @@ describe("the published legal texts (#638)", () => {
     },
   );
 
+  it("publishes the third version of each (#967), the one the API asks accounts to accept", () => {
+    // apps/api/app/config.py names the same three: TERMS_VERSION_IN_FORCE and its siblings.
+    expect(VERSIONS).toEqual({
+      terms: "terms-v3",
+      privacy: "privacy-v3",
+      proAgreement: "pro-agreement-v3",
+    });
+  });
+
   it.each(LEGAL_DOCUMENTS)(
     "%s: the Spanish keeps the English numbering and every number it cites",
     async (document) => {
@@ -98,7 +107,7 @@ describe("the legal texts come through i18next (#638)", () => {
   it("reads the document the translator gives it", async () => {
     const markdown = `# A Title
 
-**Version:** terms-v2
+**Version:** ${TERMS_VERSION}
 **Effective:** in the app
 
 ## 1. One

@@ -1,8 +1,9 @@
-// pro-agreement-v2 in English (#638), as Cesar approved it for publication. The page renders this
-// Markdown as is (../markdown.ts); a change to the text is a new version.
+// pro-agreement-v3 in English (#638), as Cesar approved it for publication. The page renders this
+// Markdown as is (../markdown.ts); a change to the text is a new version. v3 changed a word
+// of the Spanish only (#967): of this text, nothing but the version line.
 export const PRO_AGREEMENT_EN = `# John Got It Pro Agreement
 
-**Version:** pro-agreement-v2
+**Version:** pro-agreement-v3
 **Effective:** the date shown in the app for this version
 
 This Pro Agreement ("Agreement") is a binding contract between you, the professional who signs up as a Pro on the John Got It app or website ("you" or "Pro"), and Same Day Auto Group LLC, a Florida limited liability company doing business as John Got It ("John Got It," "we," "us," or "our"). You must read it, accept it, and comply with it to create a Pro account and to accept any job. It applies together with the John Got It Terms of Service (the "Terms") and the John Got It Privacy Policy, which are also in force for you. If this Agreement and the Terms conflict about a Pro's obligations, this Agreement controls. Capitalized terms have the meaning they have in the Terms.
