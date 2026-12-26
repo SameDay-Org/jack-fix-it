@@ -54,8 +54,11 @@ export function KeepTicket({
   return (
     <TicketOnScreen value={{ kept: !read, reading, replies, replied }}>
       {read ? null : (
-        // Under the panel's bar. What takes the focus is scrolled to below both.
-        <div className="sticky top-16 z-10 [html:has(&)]:scroll-pt-44">{children}</div>
+        // Under the panel's bar, on a strip of the page's own colour. What takes the focus is scrolled
+        // to below both, with room for the three lines it has on the narrowest phone.
+        <div className="sticky top-14 z-10 -my-2 bg-panel-canvas py-2 [html:has(&)]:scroll-pt-56">
+          {children}
+        </div>
       )}
       <Fragment key="ticket">{reading}</Fragment>
     </TicketOnScreen>
