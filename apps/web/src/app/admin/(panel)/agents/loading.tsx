@@ -56,6 +56,7 @@ export default async function AgentsLoading() {
                     <SkeletonLine className="w-36" />
                   </span>
                   <SkeletonLine size="xs" className="w-48 max-w-full" />
+                  <SkeletonLine size="xs" className="w-28" />
                 </div>
                 <div data-part="facts" className={FACTS}>
                   {facts.map(([label, value]) => (

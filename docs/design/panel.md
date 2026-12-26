@@ -301,7 +301,8 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   on the scrim and on choosing a section, and gives the focus back to the button that opened it.
 - **Navigation** in three groups by what the section is for. **Work:** Home, Queue, Follow-ups.
   **People:** Pros, Support, Disputes and, for an admin only, Agents. **Insight:** KPIs. A record
-  belongs to its section: a request's card marks Queue.
+  belongs to its section: a request's card marks Queue. An agent sees the sections their
+  permissions open (#726); the others have no link and no key.
 - **The open section** has a lime tab on its edge, a raised row and white semibold text, and
   `aria-current="page"`.
 - **Badges** are live counts: an amber pill with the figure in ink, read to a screen reader as a
@@ -440,6 +441,11 @@ the state and the words stay ink.
 <ErrorState title={t("admin.queue.loadError")} action={<Link href={href}>{retry}</Link>} />
 ```
 
+**No access** is neither (#726, `NoAccess` in `app/admin/(panel)/no-access.tsx`): the page's heading,
+an `EmptyState` with a padlock that says an admin can give access, and the way to the panel's home.
+No retry, no filter, nothing else of the page. A control that asks for another permission than its
+page is left out, and one sentence says why.
+
 ### Badge
 
 What a record is, in two or three words: a pill of caption type. `tone` says how to read it,
@@ -465,6 +471,16 @@ zoom in on focus.
 ```tsx
 <Button type="submit" variant="primary">{t("admin.queue.filters.apply")}</Button>
 <Link href={href} className={buttonClass()}>{t("admin.queue.filters.clear")}</Link>
+```
+
+### Switch
+
+Something that counts from the press, with no form around it: its name, its state in words and the
+track. What it means goes under it. While a change is being saved it shows what was asked for, says
+"Saving…" and is `aria-disabled`; refused, it goes back, with the reason under it.
+
+```tsx
+<Switch checked={on} label={name} state={on ? text.on : text.off} aria-describedby={hint} />
 ```
 
 ### Skeleton
@@ -618,6 +634,9 @@ every 10 s, without the page being read again.
   than the five it shows (the tickets open newest first). So when its oldest row has waited
   past the card's target, the head's line ("Waiting longest: 2 days") is drawn in ink, behind
   the Urgent marker's sign, and ends with "Overdue". Never by colour alone.
+- **Requests to reassign** is an admin's card (#945): open requests held by an agent who may no
+  longer work them, or whose account is off. Each row says who holds it and opens the request,
+  where an admin releases it. Home's total counts them, so the board has to show them.
 - **What moves when a read brings news.** A count runs to its new figure (`Count`). A row that
   arrives opens and is tinted as a new row; a row that left closes where it was, out of reach
   (`inert`), and is then taken away (Motion, above). A card does not animate to a new place.

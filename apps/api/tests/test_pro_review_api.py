@@ -36,7 +36,7 @@ from app.modules.pros.service import ProService
 from app.modules.staff.types import Permission
 from app.modules.users.models import User
 from app.modules.users.service import UserService
-from app.modules.users.types import UserRole
+from app.modules.users.types import UserRole, UserStatus
 from app.observability import JsonFormatter
 from tests.audit_helpers import AuditRow, audit_rows
 from tests.conftest import make_settings
@@ -427,6 +427,7 @@ async def test_the_detail_shows_the_profile_and_documents_and_audits_the_read(
         None,
         None,
     )
+    assert body["reviewed_by"] is None
     assert body["photo"]["url"].startswith("https://storage.example.invalid/get/u/")
     assert [c["id"] for c in body["categories"]] == [str(category_id)]
     assert [a["id"] for a in body["service_areas"]] == [str(area_id)]
@@ -1052,6 +1053,57 @@ async def test_a_rejection_is_shown_to_the_pro_and_an_approval_later_clears_it(
     ]
     assert len(written) == len(expected)
     assert all(change in written for change in expected)
+
+
+async def test_the_detail_names_who_made_the_last_decision(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """The approval or the rejection, whichever came last (#727): by first name alone, as the
+    panel names staff, and for the team only."""
+    pro, _, _ = await ready_pro(db_session)
+    await db_session.execute(
+        update(User)
+        .where(User.id == world.agent.id)
+        .values(first_name="Eva", last_name="Stafflast")
+    )
+    agent = {"id": str(world.agent.id), "name": "Eva"}
+    admin = {"id": str(world.admin.id), "name": None}  # an account with no name
+    reworded = {**REJECT, "reason": "Reworded."}
+
+    for staff, decision, reviewer in (
+        (world.agent, REJECT, agent),
+        (world.admin, REJECT, agent),  # the same decision again changes nothing
+        (world.admin, reworded, admin),
+        (world.agent, APPROVE, agent),
+        (world.admin, APPROVE, agent),
+    ):
+        decided = await db_client.post(decision_url(pro), json=decision, headers=staff.headers)
+        assert decided.status_code == 200, decided.text
+        detail = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.agent.headers)
+        assert detail.json()["reviewed_by"] == reviewer
+        assert detail.json()["reviewed_at"] == decided.json()["reviewed_at"] is not None
+        assert "Stafflast" not in detail.text
+
+    # A deactivated staff member still decided it, and the pro never learns who did.
+    await db_session.execute(
+        update(User).where(User.id == world.agent.id).values(status=UserStatus.SUSPENDED)
+    )
+    detail = await db_client.get(f"{STAFF}/{pro.profile_id}", headers=world.admin.headers)
+    mine = await db_client.get("/v1/pros/me", headers=pro.headers)
+    assert detail.json()["reviewed_by"] == agent
+    assert "reviewed_by" not in mine.json()
+    assert "Eva" not in mine.text
+
+
+def test_the_reviewer_is_optional_in_the_published_schema(app: FastAPI) -> None:
+    """The panel built before #727 still compiles against it."""
+    detail = app.openapi()["components"]["schemas"]["StaffProOut"]
+
+    assert "reviewed_by" not in detail["required"]
+    assert detail["properties"]["reviewed_by"]["anyOf"] == [
+        {"$ref": "#/components/schemas/StaffProReviewer"},
+        {"type": "null"},
+    ]
 
 
 async def test_an_approved_pro_who_is_rejected_stops_being_a_candidate(

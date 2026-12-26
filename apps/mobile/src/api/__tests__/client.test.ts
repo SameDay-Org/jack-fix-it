@@ -54,7 +54,7 @@ describe("apiGet / apiPost", () => {
 
   it("handles 204 with no body", async () => {
     const response = jsonResponse(204);
-    const json = jest.spyOn(response, "json");
+    const [json, text] = [jest.spyOn(response, "json"), jest.spyOn(response, "text")];
     fetchMock.mockResolvedValue(response);
 
     await expect(
@@ -62,6 +62,7 @@ describe("apiGet / apiPost", () => {
     ).resolves.toBeUndefined();
 
     expect(json).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
     expect(callHeader(fetchMock.mock.calls[0], "Content-Type")).toBe("application/json");
   });
 
@@ -97,6 +98,12 @@ describe("apiGet / apiPost", () => {
         throw new SyntaxError("invalid JSON");
       },
     } as unknown as Response);
+
+    await expect(apiGet("/health")).rejects.toBeInstanceOf(SyntaxError);
+  });
+
+  it.each([200, 201])("an empty %i is malformed too, never an acceptance", async (status) => {
+    fetchMock.mockResolvedValue(jsonResponse(status));
 
     await expect(apiGet("/health")).rejects.toBeInstanceOf(SyntaxError);
   });
@@ -364,6 +371,56 @@ describe("the timeout runs until the body is read (#933)", () => {
     expect(request.error).toMatchObject({ name: "ApiError", status: 503 });
     expect(jest.getTimerCount()).toBe(0);
   });
+});
+
+describe("a connection cut in the middle of the body (#935)", () => {
+  const lost = new TypeError("Network request failed");
+
+  /** The headers of `answer` arrive, and a read of its body fails: the connection is gone. */
+  const cutBody = (answer: Response) =>
+    fetchMock.mockImplementation(async (_url, init) =>
+      heldBody(answer, init, Promise.reject(lost)),
+    );
+
+  beforeEach(() => jest.useFakeTimers());
+
+  it.each([200, 201, 202])(
+    "a %i whose body is cut is no answer: the same error as with no connection, and it is sent once",
+    async (status) => {
+      fetchMock.mockRejectedValue(lost);
+      const refused = await apiPost("/v1/auth/phone/send", { phone: "+13055550123" }).catch(
+        (error: unknown) => error,
+      );
+      expect(refused).toMatchObject({ name: "NetworkError", timedOut: false, cause: lost });
+      fetchMock.mockClear();
+
+      cutBody(jsonResponse(status, { status: "ok" }));
+      const cut = await apiPost("/v1/auth/phone/send", { phone: "+13055550123" }).catch(
+        (error: unknown) => error,
+      );
+
+      expect(cut).toBeInstanceOf(NetworkError);
+      expect(cut).toMatchObject({ timedOut: false, cause: lost });
+      expect(cut).toEqual(refused);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    },
+  );
+
+  // The server's refusal is known from the headers, as when the body stalls (#933).
+  it.each([401, 409, 422, 429, 500, 503])(
+    "a %i whose body is cut is still that ApiError, with its headers and nothing of its body",
+    async (status) => {
+      cutBody(errorResponse(status, "never_read", { "Retry-After": "30" }));
+
+      const error = await apiGet("/health").catch((thrown: unknown) => thrown);
+
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status, code: undefined });
+      expect((error as ApiError).header("Retry-After")).toBe("30");
+      expect(jest.getTimerCount()).toBe(0);
+    },
+  );
 });
 
 describe("path parameters", () => {

@@ -36,7 +36,7 @@ subject, a body or a cursor.
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,6 +69,15 @@ from app.modules.users.service import UserService
 from app.modules.users.types import PartyNames, UserAccount, UserRole
 
 _STAFF_ROLES = frozenset({UserRole.AGENT, UserRole.ADMIN})
+
+
+async def chat_pros(
+    session: AsyncSession, chat_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The pro (a user id) of each conversation among `chat_ids`, for the admins' reads of the
+    audit log (#727), in one statement; an unknown id is left out. Never the subject the pro
+    typed."""
+    return await SupportChatRepository(session).pros_of(chat_ids)
 
 
 class SupportChatInboxService:

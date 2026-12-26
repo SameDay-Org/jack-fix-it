@@ -47,6 +47,7 @@ import base64
 import binascii
 import logging
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
@@ -99,6 +100,7 @@ from app.modules.support.repository import (
     SupportTicketRepository,
 )
 from app.modules.support.repository import OpenTicket as OpenTicket
+from app.modules.support.repository import TicketSubject as TicketSubject
 from app.modules.support.schemas import (
     MySupportTicketDetailOut,
     MySupportTicketOut,
@@ -556,6 +558,14 @@ async def open_tickets_board(session: AsyncSession, limit: int) -> Board[OpenTic
     writer or a visitor's contact. The caller checks that the reader is staff. One
     statement."""
     return await SupportTicketRepository(session).open_board(limit)
+
+
+async def ticket_subjects(
+    session: AsyncSession, ticket_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, TicketSubject]:
+    """What each ticket among `ticket_ids` is about, its topic and its job, for the admins'
+    reads of the audit log (#727), in one statement; an unknown id is left out."""
+    return await SupportTicketRepository(session).subjects(ticket_ids)
 
 
 def _writers(tickets: list[SupportTicket]) -> set[uuid.UUID]:

@@ -23,11 +23,13 @@ import { PageHeader } from "@/components/panel/page-header";
 import { PanelCrumb } from "@/components/panel/shell-slots";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { ApiError, apiGet } from "@/lib/api";
+import { ApiError, apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../../local-time";
+import { myPermissions } from "../../my-permissions";
+import { NoAccess } from "../../no-access";
 import { isUuid } from "../../support/tickets";
 import { decidePro, reviewDocument } from "../actions";
 import { DecisionControl, type DecisionControlText } from "../decision-control";
@@ -58,10 +60,14 @@ import {
 } from "./frame";
 
 /** The pro, or why there is none to show. */
-async function loadPro(auth: RequestInit, proId: string): Promise<Pro | "not_found" | "error"> {
+async function loadPro(
+  auth: RequestInit,
+  proId: string,
+): Promise<Pro | "not_found" | "no_access" | "error"> {
   try {
     return await apiGet("/v1/admin/pros/{pro_id}", { ...auth, params: { pro_id: proId } });
   } catch (failure) {
+    if (lacksPermission(failure)) return "no_access";
     return failure instanceof ApiError && failure.status === 404 ? "not_found" : "error";
   }
 }
@@ -112,6 +118,7 @@ function DocumentRow({
   locale,
   t,
   reviewable,
+  mayReview = false,
 }: {
   pro: Pro;
   document: ProDocument;
@@ -120,6 +127,8 @@ function DocumentRow({
   t: TFunction;
   /** A current document (its decision control and focusable heading); earlier ones are not. */
   reviewable: boolean;
+  /** The reader holds `review_documents`: without it they get no buttons. */
+  mayReview?: boolean;
 }) {
   const type = t(`admin.pros.documentType.${document.doc_type}`);
   return (
@@ -175,11 +184,12 @@ function DocumentRow({
         <ExternalLink aria-hidden className="size-4" />
       </a>
       {/* Mounted once decided too: it keeps announcing the decision and hands the focus to the
-          document's heading (#463). */}
+          document's heading (#463). And without the permission: the answer that says it is gone
+          can bring this page along (#726). */}
       {reviewable ? (
         <DecisionControl
           action={reviewDocument.bind(null, pro.id, document.id)}
-          offered={document.status === "pending" ? DECISIONS : []}
+          offered={mayReview && document.status === "pending" ? DECISIONS : []}
           focusAfter={documentHeadingId(document.id)}
           text={{
             ...controlText(t),
@@ -209,6 +219,11 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
   const pro = isUuid(proId) ? await loadPro(await staffAuth(), proId) : "not_found";
   // A pro that does not exist answers 404, with its own heading (not-found.tsx, #494).
   if (pro === "not_found") notFound();
+  if (pro === "no_access") return <NoAccess title={t("admin.pros.title")} t={t} />;
+  // Either decision needs a permission of its own (#726); not known, both are offered as before.
+  const permissions = await myPermissions();
+  const mayDecide = permissions?.includes("approve_pros") ?? true;
+  const mayReview = permissions?.includes("review_documents") ?? true;
   const now = new Date();
 
   if (pro === "error") {
@@ -309,6 +324,11 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
                 {pro.missing_types.map((type) => t(`admin.pros.documentType.${type}`)).join(", ")}
               </p>
             ) : null}
+            {mayReview ||
+            pro.pro_deleted ||
+            !pro.documents.some(({ status }) => status === "pending") ? null : (
+              <p className="text-sm text-panel-muted">{t("admin.pros.detail.cannotReview")}</p>
+            )}
             {pro.documents.length > 0 ? (
               <ul className={DOCUMENTS}>
                 {pro.documents.map((document) => (
@@ -320,6 +340,7 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
                     locale={locale}
                     t={t}
                     reviewable={!pro.pro_deleted}
+                    mayReview={mayReview}
                   />
                 ))}
               </ul>
@@ -407,9 +428,18 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
                     </ul>
                   </section>
                 ) : null}
+                {mayDecide ? null : (
+                  <p className="text-sm text-panel-muted">
+                    {t("admin.pros.detail.decision.cannot")}
+                  </p>
+                )}
                 <DecisionControl
                   action={decidePro.bind(null, pro.id)}
-                  offered={DECISIONS.filter((decision) => decision !== pro.verification_status)}
+                  offered={
+                    mayDecide
+                      ? DECISIONS.filter((decision) => decision !== pro.verification_status)
+                      : []
+                  }
                   focusAfter={PRO_HEADING}
                   confirmApproval
                   text={{

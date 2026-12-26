@@ -1,6 +1,7 @@
 """What other modules see of the audit log (#58, Vault round 1 B2; staff reads of chat
 originals, #72; staff changes to a support ticket, #274): the action names, the audited entity,
-the operator and the audited values, never the ORM model (ADR 0003)."""
+the operator and the audited values, and what an admin's read of the log takes and gets (#727),
+never the ORM model (ADR 0003)."""
 
 import uuid
 from collections.abc import Mapping
@@ -8,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Final
+
+from sqlalchemy import ColumnElement
 
 # A JSON scalar of an audited state: ids, statuses, Stripe object ids, ISO timestamps.
 AuditValue = str | int | bool | None
@@ -163,6 +166,43 @@ class AuditMatch:
     action: AuditAction
     after_key: str | None = None
     after_values: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AuditRows:
+    """Which rows of the log a read takes (#727): all of them, narrowed by every field that is
+    set. Actions are plain strings: a row an admin recorded by hand (docs/stripe-money.md) may
+    hold one AuditAction does not have. `start` is inclusive and `end` exclusive, as
+    expressions: a day's edges are Postgres's to find."""
+
+    actor_user_id: uuid.UUID | None = None
+    actions: frozenset[str] | None = None
+    without_actions: frozenset[str] = frozenset()
+    entity_type: AuditEntityType | None = None
+    entity_id: uuid.UUID | None = None
+    start: ColumnElement[datetime] | None = None
+    end: ColumnElement[datetime] | None = None
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    """A row of the log as an admin reads it (#727). Never `before` or `after` themselves:
+    they hold Stripe ids and idempotency keys. Of `after`, only the status it recorded and the
+    pro it names."""
+
+    id: uuid.UUID
+    created_at: datetime
+    actor_user_id: uuid.UUID | None
+    action: str
+    entity_type: str
+    entity_id: uuid.UUID
+    # Staff's free text: AuditService.entries masks the contact details in it (#72).
+    reason: str | None
+    # after.status, or a pro's after.verification_status: not always one the action set, nor
+    # always the entity's own.
+    status: str | None
+    # after.pro_id, a pro_profiles id: whose document it was, or whom a request was given to.
+    pro_id: uuid.UUID | None
 
 
 class OperatorNotAdminError(Exception):

@@ -1,4 +1,4 @@
-import { ApiError, apiGet, apiTimeoutMs } from "@/lib/api";
+import { ApiError, apiGet, apiTimeoutMs, lacksPermission } from "@/lib/api";
 import { staffAuth } from "@/lib/session";
 
 import { isUuid } from "../../../../support/tickets";
@@ -28,7 +28,7 @@ const INLINE_TYPES: ReadonlySet<string> = new Set([
 
 const NO_STORE = "no-store";
 
-function fail(status: 404 | 502): Response {
+function fail(status: 403 | 404 | 502): Response {
   return new Response(null, { status, headers: { "Cache-Control": NO_STORE } });
 }
 
@@ -52,6 +52,7 @@ export async function GET(_request: Request, { params }: Params): Promise<Respon
         ? pro.photo?.url
         : [...pro.documents, ...pro.history].find((document) => document.id === fileId)?.url;
   } catch (failure) {
+    if (lacksPermission(failure)) return fail(403);
     return fail(failure instanceof ApiError && failure.status === 404 ? 404 : 502);
   }
   if (!signed) return fail(404);

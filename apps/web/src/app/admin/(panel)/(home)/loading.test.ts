@@ -45,13 +45,13 @@ afterEach(() => {
   fetchMock.mockReset();
 });
 
-function api(locale = "en"): void {
+function api(locale = "en", role: "admin" | "agent" = "admin"): void {
   const cards = SHOWN_KEYS.map((key) =>
     card(key, { count: 3, items: [item(`${key}-1`), item(`${key}-2`), item(`${key}-3`)] }),
   );
   fetchMock.mockImplementation(
     routeFetch({
-      "/v1/auth/me": () => me("agent", locale),
+      "/v1/auth/me": () => me(role, locale),
       "/v1/admin/home": () => Response.json(answer(cards)),
     }),
   );
@@ -98,6 +98,12 @@ describe("the home's loading view (#778)", () => {
     const stat = layout(classesAt(shown, /<div class="[^"]*\bp-3\b[^"]*">/));
     expect(layout(classesAt(waiting, box('data-skeleton="stat"')))).toEqual(stat);
     expect(stat).toEqual(expect.arrayContaining(["items-center", "sm:flex-col", "sm:p-4"]));
+  });
+
+  it("has no place for a card that only admins get (#945)", async () => {
+    api("en", "agent");
+    const keys = [...(await loading()).matchAll(/data-card="([^"]*)"/g)].map(([, key]) => key);
+    expect(keys).toEqual(SHOWN_KEYS.filter((key) => key !== "requests_unattended"));
   });
 
   it("holds the words it knows unseen, so their places wrap as the page's will, in Spanish too", async () => {

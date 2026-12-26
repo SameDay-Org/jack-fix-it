@@ -9,10 +9,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { ApiError, apiGet } from "@/lib/api";
+import { ApiError, apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 
 import { LocalTime } from "../../local-time";
+import { myPermissions } from "../../my-permissions";
+import { NoAccess } from "../../no-access";
 import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
@@ -20,8 +22,9 @@ import { Boxed, Conversation } from "./conversation";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
+const REQUEST_CODE = "font-mono font-semibold text-navy-900";
 const REQUEST_LINK =
-  "rounded-sm font-mono font-semibold text-navy-900 underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
+  "rounded-sm underline outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2";
 // `flow-root`: the room of the address's box stays out of the link's own, or its focus ring would be
 // drawn over the line under it. The link itself may not cut: a first "j" would lose its hook.
 const EMAIL_LINK =
@@ -40,13 +43,14 @@ const ADDRESS_IN_LINE =
 async function loadTicket(
   auth: RequestInit,
   ticketId: string,
-): Promise<Ticket | "not_found" | "error"> {
+): Promise<Ticket | "not_found" | "no_access" | "error"> {
   try {
     return await apiGet("/v1/admin/support/tickets/{ticket_id}", {
       ...auth,
       params: { ticket_id: ticketId },
     });
   } catch (failure) {
+    if (lacksPermission(failure)) return "no_access";
     return failure instanceof ApiError && failure.status === 404 ? "not_found" : "error";
   }
 }
@@ -68,6 +72,8 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   const ticket = isUuid(ticketId) ? await loadTicket(await staffAuth(), ticketId) : "not_found";
   // A ticket that does not exist answers 404, with its own heading (not-found.tsx, #494).
   if (ticket === "not_found") notFound();
+  if (ticket === "no_access") return <NoAccess title={t("admin.support.title")} t={t} />;
+  const opensRequests = (await myPermissions())?.includes("manage_requests") ?? true;
   const visitor = ticket !== "error" && ticket.role === "visitor";
   const email = visitor ? ticket.contact_email : null;
   const mailto = email ? contactLinks({ phone: null, email }).mailto : null;
@@ -159,15 +165,20 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                   </dd>
                 </>
               ) : null}
-              {/* The job by its request code, a link to the request's card (#503); nothing
-                  when the API names none. Never the raw job id: staff cannot act on it. */}
+              {/* The job by its request code, a link to the request's card (#503) for who may open
+                  it (#726); nothing when the API names none. Never the raw job id: staff cannot
+                  act on it. */}
               {ticket.job_request_id && ticket.job_request_code ? (
                 <>
                   <dt className="text-gray-500">{t("admin.support.detail.job")}</dt>
-                  <dd>
-                    <Link href={requestHref(ticket.job_request_id)} className={REQUEST_LINK}>
-                      {ticket.job_request_code}
-                    </Link>
+                  <dd className={REQUEST_CODE}>
+                    {opensRequests ? (
+                      <Link href={requestHref(ticket.job_request_id)} className={REQUEST_LINK}>
+                        {ticket.job_request_code}
+                      </Link>
+                    ) : (
+                      ticket.job_request_code
+                    )}
                   </dd>
                 </>
               ) : null}

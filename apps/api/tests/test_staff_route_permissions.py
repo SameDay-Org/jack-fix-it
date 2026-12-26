@@ -229,6 +229,9 @@ ROUTES: Final[tuple[Route, ...]] = (
         body=names("agent_id", "user_id"),
     ),
     Route("GET", "/agents", Who.ADMINS),
+    Route("GET", "/agents/{user_id}/activity", Who.ADMINS),
+    Route("GET", "/agents/{user_id}/summary", Who.ADMINS),
+    Route("GET", "/audit", Who.ADMINS),
     Route(
         "POST",
         "/agents",

@@ -9789,6 +9789,525 @@
         }
       }
     },
+    "/v1/admin/agents/{user_id}/activity": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "What one staff member did",
+        "description": "The audit log's rows this agent or admin wrote, newest first, whatever their status now: a\ndeactivated agent's stay. `kind` keeps one kind of work; a row in none of the six is listed\nonly without it. What was done TO a staff member (an invite, a deactivation) is the acting\nadmin's row: find it in GET /v1/admin/audit with `entity_type=user` and their id. This read\nis not audited.",
+        "operationId": "staff_activity_v1_admin_agents__user_id__activity_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ActivityKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: every row.",
+              "title": "Kind"
+            },
+            "description": "Default: every row."
+          },
+          {
+            "name": "include_chat_messages",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also the live support chat's messages (`support_chat.message_sent`), one row each: left out by default.",
+              "default": false,
+              "title": "Include Chat Messages"
+            },
+            "description": "Also the live support chat's messages (`support_chat.message_sent`), one row each: left out by default."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit).",
+              "title": "From"
+            },
+            "description": "The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit)."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit).",
+              "title": "To"
+            },
+            "description": "The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Page size; capped.",
+              "title": "Limit"
+            },
+            "description": "Page size; capped."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a filter, limit or cursor that is not valid. invalid_range: `from` after `to`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no agent or admin has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/agents/{user_id}/summary": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "What one staff member did, in numbers",
+        "description": "How many rows of each kind they wrote on those days (all of them by default), each count\nbeing what GET /v1/admin/agents/{user_id}/activity lists for that kind, and the money of the\ndisputes they resolved on those days. This read is not audited.",
+        "operationId": "staff_summary_v1_admin_agents__user_id__summary_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit).",
+              "title": "From"
+            },
+            "description": "The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit)."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit).",
+              "title": "To"
+            },
+            "description": "The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivitySummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a date that is not YYYY-MM-DD. invalid_range: `from` after `to`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no agent or admin has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/audit": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Search the audit log",
+        "description": "Everyone's rows, newest first: the staff's, and those a customer or a pro wrote (a job\ncancelled, an account deleted, a password changed). The filters add up. This read is not\naudited.",
+        "operationId": "search_audit_log_v1_admin_audit_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AuditAction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One action; `support_chat.message_sent` lists the chat's messages.",
+              "title": "Action"
+            },
+            "description": "One action; `support_chat.message_sent` lists the chat's messages."
+          },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who did it.",
+              "title": "Actor Id"
+            },
+            "description": "Who did it."
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AuditEntityType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What it was about.",
+              "title": "Entity Type"
+            },
+            "description": "What it was about."
+          },
+          {
+            "name": "entity_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which one it was about.",
+              "title": "Entity Id"
+            },
+            "description": "Which one it was about."
+          },
+          {
+            "name": "include_chat_messages",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also the live support chat's messages (`support_chat.message_sent`), one row each: left out by default.",
+              "default": false,
+              "title": "Include Chat Messages"
+            },
+            "description": "Also the live support chat's messages (`support_chat.message_sent`), one row each: left out by default."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit).",
+              "title": "From"
+            },
+            "description": "The first day, YYYY-MM-DD, in BUSINESS_TIME_ZONE (default: no limit)."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit).",
+              "title": "To"
+            },
+            "description": "The last day, YYYY-MM-DD, inclusive, in BUSINESS_TIME_ZONE (default: no limit)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Page size; capped.",
+              "title": "Limit"
+            },
+            "description": "Page size; capped."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditSearchPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error: a filter, limit or cursor that is not valid. invalid_range: `from` after `to`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins. password_change_required: the caller's own password is a temporary one (#856).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/me": {
       "get": {
         "tags": [
@@ -14093,6 +14612,422 @@
         ],
         "title": "AccountDeletionIn"
       },
+      "ActivityAccount": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "First name and last initial (\"Ana P.\"); null when the account has no name, when it shows a contact detail, and for a deleted account."
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "description": "True when the account was deleted (#97)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "role",
+          "deleted"
+        ],
+        "title": "ActivityAccount",
+        "description": "An account a row names: who acted, or who was acted on."
+      },
+      "ActivityCounts": {
+        "properties": {
+          "pros": {
+            "type": "integer",
+            "title": "Pros"
+          },
+          "disputes": {
+            "type": "integer",
+            "title": "Disputes"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "support": {
+            "type": "integer",
+            "title": "Support",
+            "description": "Without the live chat messages (`chat_messages`)."
+          },
+          "staff": {
+            "type": "integer",
+            "title": "Staff"
+          },
+          "reads": {
+            "type": "integer",
+            "title": "Reads"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pros",
+          "disputes",
+          "requests",
+          "support",
+          "staff",
+          "reads"
+        ],
+        "title": "ActivityCounts",
+        "description": "How many rows of each kind."
+      },
+      "ActivityDispute": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/DisputeStatus"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisputeResolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer_refund_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Refund Cents",
+            "description": "What the decision gives back to the customer; null while it is open."
+          },
+          "pro_release_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pro Release Cents",
+            "description": "What the decision releases to the pro; null while it is open."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "resolution",
+          "customer_refund_cents",
+          "pro_release_cents"
+        ],
+        "title": "ActivityDispute",
+        "description": "The dispute as it stands NOW, which a later action may have changed since the row."
+      },
+      "ActivityItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "An AuditAction, or the name of a row an admin recorded by hand (docs/stripe-money.md).",
+            "examples": [
+              "pro_profile.set_verification"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a row in none of the six: an override of a payment, a tip or a payout account run from a script, a job cancelled, an account deleted, or a change of one's own password."
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status",
+            "description": "The status the action left the thing it is about in: `approved` or `rejected` for a review, the new one of a request, a dispute, a ticket, a chat, a job or an account. Null for an action that sets none, such as a read.",
+            "examples": [
+              "approved"
+            ]
+          },
+          "entity_type": {
+            "type": "string",
+            "title": "Entity Type",
+            "description": "An AuditEntityType.",
+            "examples": [
+              "pro_profile"
+            ]
+          },
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entity Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why, in a staff member's words: free text, never markup, with the contact details masked (shown as \u2022\u2022\u2022). It can be a dispute's resolution note."
+          },
+          "subject": {
+            "$ref": "#/components/schemas/ActivitySubject"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "action",
+          "kind",
+          "status",
+          "entity_type",
+          "entity_id",
+          "reason",
+          "subject"
+        ],
+        "title": "ActivityItem",
+        "description": "One row of the audit log."
+      },
+      "ActivityKind": {
+        "type": "string",
+        "enum": [
+          "pros",
+          "disputes",
+          "requests",
+          "support",
+          "staff",
+          "reads"
+        ],
+        "title": "ActivityKind"
+      },
+      "ActivityPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as `cursor`, with the same filters, for the next page; null on the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ActivityPage"
+      },
+      "ActivityPro": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "The pro's profile, as in /v1/admin/pros/{pro_id}."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "First name and last initial (\"Mar\u00eda P.\"); null when one is missing or it shows a contact detail, and for a deleted account."
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "description": "True when the pro's account was deleted (#97)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "deleted"
+        ],
+        "title": "ActivityPro"
+      },
+      "ActivityRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "The public code.",
+            "examples": [
+              "JF-000124"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "ActivityRequest"
+      },
+      "ActivitySubject": {
+        "properties": {
+          "pro": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityPro"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pro whose profile or document it was, or whom a request was given to."
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The request, or the one behind the job, the dispute or the ticket's job."
+          },
+          "dispute": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityDispute"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of a row about a dispute."
+          },
+          "ticket_topic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TicketTopic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of a row about a support ticket."
+          },
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityAccount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The staff member who was managed, the account that changed itself, or the pro of a support chat."
+          }
+        },
+        "type": "object",
+        "required": [
+          "pro",
+          "request",
+          "dispute",
+          "ticket_topic",
+          "account"
+        ],
+        "title": "ActivitySubject",
+        "description": "What a row is about, by facts only: never a contact, and no text someone typed but a\nname. Each row fills the ones that apply; the rest are null, and so is a fact whose row is\ngone."
+      },
+      "ActivitySummaryOut": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ActivityCounts"
+          },
+          "chat_messages": {
+            "type": "integer",
+            "title": "Chat Messages",
+            "description": "The `support_chat.message_sent` rows, which the activity leaves out until asked (`include_chat_messages`). The message that accepts a chat is part of its `support_chat.accept` row, counted in `support`."
+          },
+          "refunded_cents": {
+            "type": "integer",
+            "title": "Refunded Cents",
+            "description": "What this person's decisions on disputes gave back to customers: as decided, whatever Stripe has paid since."
+          },
+          "released_cents": {
+            "type": "integer",
+            "title": "Released Cents",
+            "description": "What this person's decisions on disputes released to pros: as decided, whatever Stripe has paid since."
+          }
+        },
+        "type": "object",
+        "required": [
+          "counts",
+          "chat_messages",
+          "refunded_cents",
+          "released_cents"
+        ],
+        "title": "ActivitySummaryOut"
+      },
       "AddressIn": {
         "properties": {
           "line1": {
@@ -14492,6 +15427,207 @@
           "any"
         ],
         "title": "AssignedFilter"
+      },
+      "AuditAction": {
+        "type": "string",
+        "enum": [
+          "payment.adopt_intent",
+          "payment.allow_new_intent",
+          "tip.allow_new_intent",
+          "pro_profile.adopt_payout_account",
+          "pro_profile.allow_new_payout_account",
+          "job.read_chat_originals",
+          "support_ticket.set_status",
+          "support_ticket.reply",
+          "support_ticket.reply_resend",
+          "support_ticket.inbound_message",
+          "support_chat.accept",
+          "support_chat.message_sent",
+          "support_chat.close",
+          "support_chat.reassign",
+          "pro_profile.read_for_review",
+          "pro_document.review",
+          "pro_profile.set_verification",
+          "pro_profile.set_fee_override",
+          "job.read_transfer",
+          "service_request.read_card",
+          "service_request.claim",
+          "service_request.release",
+          "service_request.add_note",
+          "service_request.mark_contacted",
+          "service_request.classify",
+          "service_request.schedule_followup",
+          "service_request.followup_done",
+          "service_request.ask_info",
+          "service_request.resume",
+          "service_request.change_status",
+          "service_request.assign_pro",
+          "dispute.read",
+          "dispute.resolve",
+          "dispute.refund_request",
+          "dispute.refund_outcome",
+          "dispute.refund_abandon",
+          "dispute.refund_abandon_refused",
+          "job.cancel",
+          "user.delete",
+          "staff.invite",
+          "staff.invite_resend",
+          "staff.invite_accept",
+          "staff.deactivate",
+          "staff.reactivate",
+          "staff.set_permission",
+          "staff.create_with_temporary_password",
+          "staff.set_temporary_password",
+          "user.change_password"
+        ],
+        "title": "AuditAction"
+      },
+      "AuditEntityType": {
+        "type": "string",
+        "enum": [
+          "payment",
+          "tip",
+          "pro_profile",
+          "pro_document",
+          "job",
+          "support_ticket",
+          "support_chat",
+          "service_request",
+          "dispute",
+          "user"
+        ],
+        "title": "AuditEntityType"
+      },
+      "AuditSearchItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "An AuditAction, or the name of a row an admin recorded by hand (docs/stripe-money.md).",
+            "examples": [
+              "pro_profile.set_verification"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a row in none of the six: an override of a payment, a tip or a payout account run from a script, a job cancelled, an account deleted, or a change of one's own password."
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status",
+            "description": "The status the action left the thing it is about in: `approved` or `rejected` for a review, the new one of a request, a dispute, a ticket, a chat, a job or an account. Null for an action that sets none, such as a read.",
+            "examples": [
+              "approved"
+            ]
+          },
+          "entity_type": {
+            "type": "string",
+            "title": "Entity Type",
+            "description": "An AuditEntityType.",
+            "examples": [
+              "pro_profile"
+            ]
+          },
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entity Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why, in a staff member's words: free text, never markup, with the contact details masked (shown as \u2022\u2022\u2022). It can be a dispute's resolution note."
+          },
+          "subject": {
+            "$ref": "#/components/schemas/ActivitySubject"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityAccount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who did it: staff, or the customer or pro who cancelled a job, deleted their account or changed their password. Null for a row no account wrote."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "action",
+          "kind",
+          "status",
+          "entity_type",
+          "entity_id",
+          "reason",
+          "subject",
+          "actor"
+        ],
+        "title": "AuditSearchItem"
+      },
+      "AuditSearchPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditSearchItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as `cursor`, with the same filters, for the next page; null on the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AuditSearchPage"
       },
       "AuthResponse": {
         "properties": {
@@ -25046,6 +26182,17 @@
             ],
             "title": "Reviewed At"
           },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffProReviewer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who made the last decision, the one `reviewed_at` dates and `verification_status` tells (approved or rejected); null before any. Always sent; optional in the schema so clients built before it keep compiling."
+          },
           "user_id": {
             "type": "string",
             "format": "uuid",
@@ -25233,6 +26380,34 @@
           "counts"
         ],
         "title": "StaffProPage"
+      },
+      "StaffProReviewer": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The staff member's first name alone; null when they have none or it shows a contact detail."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "StaffProReviewer",
+        "description": "Who on the team decided on a pro (#727)."
       },
       "StaffProStatusCounts": {
         "properties": {
