@@ -200,6 +200,9 @@ class AuditRepository:
                 before=dict(before),
                 after=dict(after),
                 reason=reason,
+                # The clock now, not the transaction's start: a change that waited for
+                # another's lock has the later time, as it was made later (#871).
+                created_at=func.clock_timestamp(),
             )
         )
         await self._session.flush()

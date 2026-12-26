@@ -867,7 +867,7 @@ async def test_an_approved_pro_becomes_a_dispatch_candidate_once_payouts_are_ena
         world.agent.id,
     )
     assert stored.reviewed_at is not None
-    # Rows of one test share the transaction's clock: found by entity, not by position.
+    # Found by entity, not by position.
     [row] = [r for r in await audit_rows(db_session) if r.entity_id == pro.profile_id]
     assert row == AuditRow(
         actor_user_id=world.agent.id,
@@ -1025,8 +1025,7 @@ async def test_a_rejection_is_shown_to_the_pro_and_an_approval_later_clears_it(
         None,
     )
     assert (await profile_of(db_session, pro)).reviewed_by == world.agent.id
-    # One row per change; the two replays wrote none. The rows share the transaction's clock,
-    # so they are compared whatever their order.
+    # One row per change, whatever their order; the two replays wrote none.
     written = [
         (row.actor_user_id, row.before, row.after, row.reason)
         for row in await audit_rows(db_session)
