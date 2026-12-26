@@ -346,7 +346,7 @@ async def test_the_audited_sets_are_sorted_whatever_the_order_of_the_changes(
     await put(db_client, headers, agent_id, "resolve_disputes", True)
     await put(db_client, headers, agent_id, "financial_actions", True)
 
-    # The rows of one test share a transaction timestamp: order them by what they hold.
+    # In the order of what they hold.
     first, second = sorted(
         await set_rows(db_session, agent_id), key=lambda row: len(str(row.after["permissions"]))
     )

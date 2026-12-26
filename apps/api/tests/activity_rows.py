@@ -1,6 +1,6 @@
 """Rows of the audit log, and the things they are about, for the tests of the admins' reads of it
-(#727). A row is inserted with its own time: rows written through the services in one test share
-the transaction's, and the log refuses an UPDATE."""
+(#727). A row is inserted with its own time: one written through the services has the clock's, and
+the log refuses an UPDATE."""
 
 import uuid
 from collections.abc import Mapping

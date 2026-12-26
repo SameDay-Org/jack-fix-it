@@ -828,7 +828,7 @@ async def test_a_release_by_the_holder_or_an_admin(
             {"assigned_agent_id": None},
         ),
     ]
-    # One row per change, whatever their order (they share the transaction's clock).
+    # One row per change, whatever their order.
     assert len(written) == len(expected)
     assert all(change in written for change in expected)
 
