@@ -218,7 +218,8 @@ async def test_the_activity_is_what_they_did_newest_first(
 async def test_rows_of_one_instant_are_neither_skipped_nor_repeated(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
-    """The rows of one transaction share its time, to the microsecond: the id places them."""
+    """Rows recorded by hand in one transaction share its time, to the microsecond: the id places
+    them."""
     agent, path = world.agent, activity(world.agent.id)
     older = await wrote(db_session, agent, CLAIM, at=NOON)
     instant = NOON + timedelta(microseconds=512_345)
