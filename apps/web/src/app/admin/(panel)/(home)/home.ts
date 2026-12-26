@@ -17,12 +17,13 @@ export type HomeMe = components["schemas"]["HomeMe"];
  * The cards the board knows, each with the list its "See all" opens: the list whose own first
  * view holds what the card counts (the queue's new requests, the reader's follow-ups, the pros
  * waiting, the open disputes and tickets). No list holds every document waiting (an approved
- * pro's renewal is not in the pending tab): each of its rows opens its pro's page, and the card
- * has no "See all". A card the API sends and the board does not know (stalled requests and
+ * pro's renewal is not in the pending tab), nor the requests held by someone who can't work them
+ * (#945, admins only): each of their rows opens its own page, and those cards have no "See all". A card the API sends and the board does not know (stalled requests and
  * waiting chats have no label contract yet) is not drawn, never an error.
  */
 export const CARD_HREF = {
   requests_waiting: QUEUE_PATH,
+  requests_unattended: null,
   followups_due: FOLLOWUPS_PATH,
   pros_pending: PROS_PATH,
   documents_review: null,
@@ -31,6 +32,10 @@ export const CARD_HREF = {
 } as const satisfies Partial<Record<HomeCardKey, string | null>>;
 
 export type ShownKey = keyof typeof CARD_HREF;
+
+/** The cards the API gives to admins alone (#945). */
+export const ADMIN_KEYS: readonly ShownKey[] = ["requests_unattended"];
+
 export type ShownCard = HomeCard & { key: ShownKey };
 
 /** The cards the board knows, in the order the API sends them (the loading view's order). */
@@ -67,7 +72,8 @@ export function readBoard(answer: HomeAnswer | null): Board {
 /**
  * The sidebar's section whose own list a card counts: what that section's badge shows while
  * the board is open. Follow-ups is not here: its badge is the layout's own, on every page (the
- * reader's follow-ups due today). Documents have no list of their own, so no section.
+ * reader's follow-ups due today). Documents and unattended requests have no list of their own, so
+ * no section.
  */
 const CARD_SECTION = {
   requests_waiting: "queue",

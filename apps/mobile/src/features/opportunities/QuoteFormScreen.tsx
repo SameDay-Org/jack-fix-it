@@ -24,21 +24,28 @@ import { useQuoteDraft } from "./useQuoteDraft";
 import type { Refusal } from "./useRefusalReveal";
 import { useSendQuote, type SendFailure, type SentQuote } from "./useSendQuote";
 
-type ClosedReason = "gone" | "alreadyQuoted";
+/**
+ * Why the form closed (#941). `notSent`: the API refused this very send, and it looks for the pro's
+ * quote before it says that the opportunity closed, so none is stored. `gone`: a read answered 404,
+ * as it also does once the pro quoted, from another phone or before the app started again.
+ */
+type ClosedReason = "gone" | "notSent" | "alreadyQuoted";
 
 /** How the send ended the form: the server took the quote, or the opportunity closed to it. */
 type Ending = { kind: "sent"; quote: SentQuote } | { kind: "closed"; reason: ClosedReason };
 
 /** A send the form may try again, or the session's own screens take over (`signedOut`). */
-type RetryableFailure = Exclude<SendFailure, ClosedReason>;
+type RetryableFailure = Exclude<SendFailure, "gone" | "alreadyQuoted">;
 
 /**
- * The form carries the Review or Send that was just refused, when one opened or kept it. The review
- * carries the fee on screen (#884), the one Send sends. Any other fee that takes its place is news
- * until the pro sends with it; `feeChanges` counts them, so each one is told apart from the last.
+ * The form carries the Review or Send that was just refused, when one opened or kept it, and the fee
+ * of the last review, null before the first: a review that opens with another one says so (#941).
+ * The review carries the fee on screen (#884), the one Send sends. Any other fee that takes its
+ * place is news until the pro sends with it; `feeChanges` counts them, so each one is told apart
+ * from the last.
  */
 type Step =
-  | { kind: "form"; refusal?: Refusal }
+  | { kind: "form"; refusal?: Refusal; reviewedBps: number | null }
   | { kind: "review"; rateBps: number; feeChanges: number; feeIsNews: boolean };
 
 type ReviewStep = Extract<Step, { kind: "review" }>;
@@ -48,6 +55,13 @@ const withFeeNews = (review: ReviewStep, rateBps: number): ReviewStep => ({
   rateBps,
   feeChanges: review.feeChanges + 1,
   feeIsNews: true,
+});
+
+/** The form again, which remembers the fee of the review it comes from. */
+const toForm = (step: Step, refusal?: Refusal): Step => ({
+  kind: "form",
+  refusal,
+  reviewedBps: step.kind === "review" ? step.rateBps : step.reviewedBps,
 });
 
 type FormScroll = ComponentRef<typeof ScrollView>;
@@ -106,7 +120,7 @@ export function QuoteFormScreen() {
       },
       onFailed: (failure) => {
         if (failure === "gone" || failure === "alreadyQuoted") {
-          setEnding({ kind: "closed", reason: failure });
+          setEnding({ kind: "closed", reason: failure === "gone" ? "notSent" : failure });
           return;
         }
         // Denied while it was out, drawn here or not yet: it is forgotten, nothing sends again,
@@ -178,7 +192,7 @@ type QuoteFlowProps = {
 function QuoteFlow({ opportunity, sending, unconfirmed, onSend }: QuoteFlowProps) {
   const { t } = useTranslation();
   const quote = useQuoteDraft(opportunity.preferred_date, opportunity);
-  const [step, setStep] = useState<Step>({ kind: "form" });
+  const [step, setStep] = useState<Step>({ kind: "form", reviewedBps: null });
   const [discarding, setDiscarding] = useState(false);
   const rateNow = opportunity.take_rate_bps;
   const scrollRef = useRef<FormScroll>(null);
@@ -194,7 +208,7 @@ function QuoteFlow({ opportunity, sending, unconfirmed, onSend }: QuoteFlowProps
   const guarded = !discarding && (step.kind !== "form" || quote.dirty);
   usePreventRemove(guarded, ({ repeat }) => {
     if (step.kind === "review") {
-      if (!sending) setStep({ kind: "form" });
+      if (!sending) setStep((current) => toForm(current));
     } else {
       Alert.alert(t("quoteForm.discard.title"), t("quoteForm.discard.body"), [
         { text: t("quoteForm.discard.keep"), style: "cancel" },
@@ -211,12 +225,16 @@ function QuoteFlow({ opportunity, sending, unconfirmed, onSend }: QuoteFlowProps
   });
 
   /** The form, with what it marked: `field`, the first of it, is brought into view and read. */
-  const refuse = (field: QuoteField) => setStep({ kind: "form", refusal: { field } });
+  const refuse = (field: QuoteField) => setStep((current) => toForm(current, { field }));
 
-  const review = () => {
+  /** Opens with the fee of the last review: when it changed since, the rule above makes it news. */
+  const review = (reviewedBps: number | null) => {
     const wrong = quote.check();
     if (wrong) refuse(wrong);
-    else setStep({ kind: "review", rateBps: rateNow, feeChanges: 0, feeIsNews: false });
+    else {
+      const rateBps = reviewedBps ?? rateNow;
+      setStep({ kind: "review", rateBps, feeChanges: 0, feeIsNews: false });
+    }
   };
 
   const sendQuote = (review: ReviewStep) => {
@@ -251,7 +269,7 @@ function QuoteFlow({ opportunity, sending, unconfirmed, onSend }: QuoteFlowProps
             sending={sending}
             unconfirmed={unconfirmed}
             onSend={() => sendQuote(step)}
-            onEdit={() => setStep({ kind: "form" })}
+            onEdit={() => setStep((current) => toForm(current))}
           />
         </Screen>
       );
@@ -263,7 +281,7 @@ function QuoteFlow({ opportunity, sending, unconfirmed, onSend }: QuoteFlowProps
             takeRateBps={rateNow}
             preferredDate={opportunity.preferred_date}
             preferredPeriod={opportunity.preferred_period}
-            onReview={review}
+            onReview={() => review(step.reviewedBps)}
             refusal={step.refusal}
             scrollRef={scrollRef}
           />
@@ -350,6 +368,7 @@ function EndedState({ ending, unconfirmed }: { ending: Ending; unconfirmed: bool
 
 const CLOSED_COPY = {
   gone: { title: "quoteForm.closed.goneTitle", body: "quoteForm.closed.goneBody" },
+  notSent: { title: "quoteForm.closed.goneTitle", body: "quoteForm.closed.notSentBody" },
   alreadyQuoted: { title: "quoteForm.closed.quotedTitle", body: "quoteForm.closed.quotedBody" },
   unconfirmed: { title: "quoteForm.closed.goneTitle", body: "quoteForm.closed.unconfirmedBody" },
 } as const;
@@ -359,11 +378,11 @@ type ClosedStateProps = { reason: ClosedReason; unconfirmed: boolean; onDone: ()
 /**
  * The opportunity is no longer open for this pro's quote: why, and the way back to the list. After
  * a send that the API never refused it may have closed because the quote is stored, so it never
- * says that nothing was sent.
+ * says that nothing was sent; nor does it after a read's 404 (`gone`), which proves nothing.
  */
 function ClosedState({ reason: closed, unconfirmed, onDone }: ClosedStateProps) {
   const { t } = useTranslation();
-  const reason = closed === "gone" && unconfirmed ? "unconfirmed" : closed;
+  const reason = closed !== "alreadyQuoted" && unconfirmed ? "unconfirmed" : closed;
   return (
     <Screen bar="light" testID="quote-screen">
       <ScrollView contentContainerClassName="flex-grow justify-center px-4 pb-6 pt-2">

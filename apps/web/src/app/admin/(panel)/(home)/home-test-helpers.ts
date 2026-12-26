@@ -74,6 +74,7 @@ export function quiet(): HomeAnswer {
   return answer([
     card("requests_waiting", { target_seconds: 900 }),
     failed("requests_stalled"),
+    card("requests_unattended"),
     card("followups_due"),
     card("pros_pending", { target_seconds: 172_800 }),
     card("documents_review"),
