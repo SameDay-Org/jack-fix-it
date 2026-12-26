@@ -459,6 +459,18 @@ describe("a refused refresh leaves one token to revoke: the one it was answered 
     };
   }
 
+  /** The app opened again on what the device kept: a new process, which knows of no revoke's answer. */
+  async function nextStart(kept: ReturnType<typeof snapshotSecureStore>) {
+    jest.resetModules();
+    const device = jest.requireActual<typeof import("./helpers")>("./helpers");
+    device.restoreSecureStore(kept);
+    const session = jest.requireActual<typeof import("../session")>("../session");
+    fetchMock.mockClear();
+    await session.restoreSession();
+    await settle();
+    return { device, sessionStore: session.sessionStore };
+  }
+
   it("B replaced A while A's logout runs its tasks: when they are done, A's old token does not go back on the list, and the next start sends the new one once", async () => {
     const { answered, refused, revokes } = await refreshingA();
     const cleanup = deferred<void>();
@@ -478,12 +490,8 @@ describe("a refused refresh leaves one token to revoke: the one it was answered 
     revokes.release();
     await refused();
     await settle();
-    restoreSecureStore(kept);
-    sessionStore.setState({ status: "restoring" });
-    fetchMock.mockClear();
-    await restoreSession();
-    await settle();
-    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
+    const next = await nextStart(kept);
+    expect(next.sessionStore.getState()).toMatchObject({ status: "signedIn", user: ACCOUNT_B });
     expect(revoked()).toEqual([{ refresh_token: "refresh-a1.3" }]);
   });
 
@@ -525,17 +533,13 @@ describe("a refused refresh leaves one token to revoke: the one it was answered 
       await refused();
       await settle();
 
-      restoreSecureStore(atKill);
-      sessionStore.setState({ status: "restoring" });
-      fetchMock.mockClear();
-      await restoreSession();
-      await settle();
+      const next = await nextStart(atKill);
 
-      expect(sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
+      expect(next.sessionStore.getState()).toMatchObject({ status: "signedOut", user: null });
       expect(callsTo(fetchMock, REFRESH)).toEqual([]);
-      expect(storedRefreshToken()).toBeNull();
+      expect(next.device.storedRefreshToken()).toBeNull();
       expect(revoked()).toEqual([{ refresh_token: "refresh-b2" }, { refresh_token: left }]);
-      expect(storedRevocations()).toEqual([]);
+      expect(next.device.storedRevocations()).toEqual([]);
     },
   );
 

@@ -86,7 +86,11 @@ function serve(refresh: () => Response = () => jsonResponse(200, authResponse(2)
 /** The paths the device called, in order. */
 const paths = (): string[] => fetchMock.mock.calls.map(callPath);
 
-/** A new start: memory is empty, the device keeps what it stored. */
+/**
+ * A new start: the session store is back at the beginning, the device keeps what it stored. The
+ * process still remembers its revokes (#906): a test of which ones the next start sends needs a new
+ * process, see `nextStart` in replacedSession.test.ts.
+ */
 function newStart(): void {
   sessionStore.setState({ ...SIGNED_OUT, status: "restoring" });
   seen = [];
