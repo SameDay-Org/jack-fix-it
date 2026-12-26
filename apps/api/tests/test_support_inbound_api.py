@@ -12,6 +12,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from html import escape
 from types import SimpleNamespace
 from typing import Any, Final
 
@@ -1093,6 +1094,82 @@ async def test_mail_from_a_delivery_system_from_us_or_from_nobody_stores_nothing
     await nothing_was_stored(db_session, ticket_id)
 
 
+_NAME, _DOMAIN = REPLY_TO.split("@")
+
+
+@pytest.mark.parametrize(
+    "sender_address",
+    [
+        f"{_NAME}\u200b@{_DOMAIN}",
+        f"{_NAME}\u2060@{_DOMAIN}",
+        f"{_NAME}@{_DOMAIN[:7]}\u00ad{_DOMAIN[7:]}",
+        f"\u200e{REPLY_TO}",
+        f"\u061c{REPLY_TO}",
+        f"{_NAME}\u034f@{_DOMAIN}",
+        f"Ana Lima <{_NAME}\u3164@{_DOMAIN}>",
+        f"{_NAME}\U000e0061@{_DOMAIN}",
+        "no-reply\u200d@mail.example.com",
+        f"{_NAME}+0123456789abcdef\u200b0123456789abcdef@{_DOMAIN}",
+        "".join(chr(0x1D5BA - 97 + ord(c)) if c.isalpha() else c for c in REPLY_TO),
+        "no\u2011reply@mail.example.com",
+        "no-reply@mai\u0307l.example.com",
+        f"Support <{_NAME}+team@{_DOMAIN}>",
+        f"{_NAME}+0123456789abcdef0123456789abcde@{_DOMAIN}",
+        f"{REPLY_TO}.",
+    ],
+    ids=[
+        "zero_width_space",
+        "word_joiner",
+        "soft_hyphen",
+        "left_to_right_mark",
+        "arabic_letter_mark",
+        "grapheme_joiner",
+        "a_filler_and_a_name",
+        "a_tag",
+        "the_address_we_send_from",
+        "a_tickets_address",
+        "mathematical_letters",
+        "another_hyphen",
+        "a_dot_on_a_dot",
+        "a_tag_of_our_mailbox",
+        "almost_a_tickets_address",
+        "a_final_dot",
+    ],
+)
+async def test_a_sender_that_reads_as_our_own_address_stores_nothing(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    sender_address: str,
+) -> None:
+    """The panel would show staff a stranger's words as written by the company."""
+    ticket_id, address = thread
+    own = event(address, **{"from": sender_address})
+
+    await expect_dropped(db_client, caplog, own, Dropped.OWN_SENDER)
+
+    assert reader.asked == []
+    await nothing_was_stored(db_session, ticket_id)
+
+
+async def test_a_sender_is_stored_without_what_a_reader_does_not_see(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+) -> None:
+    """It may be a person's all the same: their answer is kept, with the address as it reads."""
+    ticket_id, address = thread
+    claimed = {"from": "Ana <\u200eAna.zq878\u200b@Example.com>"}
+
+    assert (await deliver(db_client, event(address, **claimed))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.sender_email == "Ana.zq878@Example.com"
+
+
 @pytest.mark.parametrize(
     ("text", "html"),
     [
@@ -1190,6 +1267,132 @@ async def test_photos_sent_alone_are_stored_without_text_and_with_their_number(
     assert (served["body"], served["truncated"], served["attachment_count"]) == (None, False, 2)
     assert "zq878-file" not in json.dumps(shown)
     assert "zq878-file" not in logged(caplog)
+
+
+async def test_a_photo_with_a_text_too_long_to_be_read_is_not_said_to_have_none(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+) -> None:
+    """The person's words may be under the quote, past what is read: the text stays, marked as
+    cut."""
+    ticket_id, address = thread
+    long_quote = OURS_QUOTED + "\n> zq878-quoted" * 4_000
+    reader.answer = content(text=f"{long_quote}\nIt leaks, see the photo.", attachments=1)
+
+    assert (await deliver(db_client, event(address))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.body is not None
+    assert (len(message.body), message.truncated) == (10_000, True)
+    assert message.attachment_count == 1
+
+
+REPLY: Final = "Please call tomorrow morning."
+# What uses up all that is read of a mail and shows nothing: 50,000 line breaks; 10,001 tags of a
+# table with nothing in its cells; a style sheet of 510,000 characters.
+BLANK_LINES: Final = "\n" * 50_000
+EMPTY_TABLE: Final = "<table>" + ("<tr>" + "<td></td>" * 9 + "</tr>") * 500 + "</table>"
+LONG_STYLE: Final = "<style>" + "p {color: navy;}\n" * 30_000 + "</style>"
+LONG_QUOTE: Final = OURS_QUOTED + "\n> Old service information." * 2_300
+# Nothing but the quote is found in what is read of it: it is kept, as far as a text is.
+QUOTE_KEPT: Final = LONG_QUOTE[:10_000].rstrip()
+INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of the 10,000
+# An HTML part with nothing of the person's: the line a phone adds, or only the quote of our mail.
+PHONE_LINE: Final = "Sent from my iPhone"
+PHONE_HTML: Final = f"<p>{PHONE_LINE}</p>"
+QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
+
+
+@pytest.mark.parametrize(
+    ("mail", "body", "truncated"),
+    [
+        # The answer is past what is read, and nothing shows before it: no text, and cut.
+        (content(text=BLANK_LINES + REPLY, attachments=1), None, True),
+        (content(text=None, html=f"{EMPTY_TABLE}<p>{REPLY}</p>", attachments=1), None, True),
+        (content(text=None, html=f"{LONG_STYLE}<p>{REPLY}</p>", attachments=1), None, True),
+        (content(text=BLANK_LINES + REPLY), None, True),
+        (content(text=None, html=f"{EMPTY_TABLE}<p>{REPLY}</p>"), None, True),
+        (content(text=None, html=f"{LONG_STYLE}<p>{REPLY}</p>"), None, True),
+        (content(text=BLANK_LINES + REPLY, html="<p> </p>"), None, True),
+        # Something shows before it: that, and cut.
+        (content(text=None, html=f"<p>Hi</p>{EMPTY_TABLE}{REPLY}", attachments=1), "Hi", True),
+        (content(text=None, html=f"<p>Hi</p>{LONG_STYLE}{REPLY}", attachments=1), "Hi", True),
+        (content(text=f"{LONG_QUOTE}\n{REPLY}", attachments=1), QUOTE_KEPT, True),
+        (content(text=f"{LONG_QUOTE}\n{REPLY}"), QUOTE_KEPT, True),
+        (content(text=f"Hi\n\n{LONG_QUOTE}\n{REPLY}"), "Hi", True),
+        # Nothing shows in what is read of the text part, and the HTML part, read in its place, has
+        # nothing of the person's: what it has, and cut.
+        (content(text=BLANK_LINES + REPLY, html=PHONE_HTML, attachments=1), PHONE_LINE, True),
+        (content(text=BLANK_LINES + REPLY, html=PHONE_HTML), PHONE_LINE, True),
+        (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML, attachments=1), OURS_QUOTED, True),
+        (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML), OURS_QUOTED, True),
+        # All of it was read: the answer, whole.
+        (content(text=REPLY, attachments=1), REPLY, False),
+        (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>", attachments=1), REPLY, False),
+        (content(text="\n" * (50_000 - len(REPLY)) + REPLY, attachments=1), REPLY, False),
+        (content(text=None, html=INSIDE_THE_TAGS, attachments=1), REPLY, False),
+        # All of it was read, and nothing in it is the person's: a photo sent alone; with no file,
+        # all of it.
+        (content(text="\n" * 50_000, html=PHONE_HTML, attachments=1), None, False),
+        (content(text="\n" * 50_000, html=QUOTE_HTML), OURS_QUOTED, False),
+    ],
+    ids=[
+        "blank_lines",
+        "empty_table",
+        "long_style",
+        "blank_lines_no_file",
+        "empty_table_no_file",
+        "long_style_no_file",
+        "blank_lines_and_blank_html_no_file",
+        "greeting_then_table",
+        "greeting_then_style",
+        "long_quote",
+        "long_quote_no_file",
+        "greeting_then_long_quote_no_file",
+        "blank_lines_and_phone_line",
+        "blank_lines_and_phone_line_no_file",
+        "blank_lines_and_quote",
+        "blank_lines_and_quote_no_file",
+        "short",
+        "blank_lines_and_html",
+        "just_inside_the_text_limit",
+        "just_inside_the_tags_limit",
+        "whole_blank_text_and_phone_line",
+        "whole_blank_text_and_quote_no_file",
+    ],
+)
+async def test_an_answer_past_what_is_read_is_never_lost_in_silence(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    mail: ReceivedContent,
+    body: str | None,
+    truncated: bool,
+) -> None:
+    """Only a part of a mail is read. When the person's answer is not in it, the ticket still
+    gets the mail, marked as cut, with files or without: staff know to open the mailbox. Never
+    nothing at all, and never "a photo sent alone"."""
+    ticket_id, address = thread
+    reader.answer = mail
+    payload = event(address)
+
+    for _ in range(2):  # delivered again: still one
+        assert (await deliver(db_client, payload)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert len(await inbound_audits(db_session, ticket_id)) == 1
+    files = mail.attachment_count or 0
+    [served] = (await detail(db_client, world, ticket_id))["inbound_messages"]
+    assert (message.body, message.truncated, message.attachment_count) == (body, truncated, files)
+    assert (served["body"], served["truncated"], served["attachment_count"]) == (
+        body,
+        truncated,
+        files,
+    )
 
 
 @pytest.mark.parametrize(
