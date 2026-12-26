@@ -47,6 +47,9 @@ const initialState: ReviewState = { error: null, saved: false };
  * page is read again. When only the other decision is offered then, the pro is as was asked: that
  * is said, never "try again" beside a button that does the opposite. When none is, somebody else
  * may have decided a document, so the message stays beside the document's own status.
+ *
+ * What went wrong is about the decision that was sent. It is not said under the question or the
+ * reason of the other one, where "try again" would do the opposite, nor while a new one is saved.
  */
 export function DecisionControl({
   action,
@@ -83,7 +86,8 @@ export function DecisionControl({
   const reasonId = useId();
   // A decision that went through is no longer offered: back to the first step.
   const step = chosen !== null && offered.includes(chosen) ? chosen : null;
-  const error = state.error && !settled ? text.errors[state.error] : null;
+  const aboutThis = step === null || step === sent;
+  const error = state.error && !settled && aboutThis && !pending ? text.errors[state.error] : null;
   const ignoreWhilePending = pending
     ? (event: { preventDefault: () => void }) => event.preventDefault()
     : undefined;

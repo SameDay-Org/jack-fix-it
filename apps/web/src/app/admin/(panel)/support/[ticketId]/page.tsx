@@ -19,6 +19,7 @@ import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
 import { Boxed, Conversation } from "./conversation";
+import { KeepTicket } from "./keep-ticket";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
@@ -100,6 +101,8 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         : visitor && !email
           ? t("admin.support.reply.noAddress")
           : null;
+  // The same one in both branches below, so the ticket it holds outlives a read that failed.
+  const kept = `${user.id} ${ticketId}`;
 
   return (
     <div className="flex flex-col gap-6">
@@ -111,11 +114,13 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         {t("admin.support.detail.back")}
       </Link>
       {ticket === "error" ? (
-        <Card role="alert">
-          <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
-        </Card>
+        <KeepTicket key={kept}>
+          <Card role="alert">
+            <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
+          </Card>
+        </KeepTicket>
       ) : (
-        <>
+        <KeepTicket key={kept} read>
           <Card className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <PanelCrumb label={t(`admin.support.topic.${ticket.topic}`)} />
@@ -309,7 +314,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
               }}
             />
           </Card>
-        </>
+        </KeepTicket>
       )}
     </div>
   );

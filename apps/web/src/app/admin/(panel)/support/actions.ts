@@ -53,8 +53,9 @@ export async function setTicketStatus(
       { ...auth, params: { ticket_id: ticketId } },
     );
   } catch (failure) {
-    // Not even an `unconfirmed` one reads the page again: a read that fails too would take a reply
-    // being written along with the page. The same status can be set again, and that shows it.
+    // Not even an `unconfirmed` one reads the page again: the same status can be set again, and that
+    // shows it. Next draws it again all the same when the session was renewed for this, and
+    // `KeepTicket` keeps the reply being written when that cannot read the ticket.
     return { error: errorOf(failure), saved: false };
   }
   // The page shows the ticket as the API has it now, and the list moves it to its new status.

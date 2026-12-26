@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // React's act() expects to be told it runs in a test.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-import { FakeCookieJar, routeFetch } from "@/lib/test-helpers";
+import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
+import { auth, bound, FakeCookieJar, MARKER, routeFetch, TOKENS, user } from "@/lib/test-helpers";
 
 const { jar, revalidatePath } = vi.hoisted(() => ({
   jar: { current: null as unknown },
@@ -79,8 +80,8 @@ afterEach(() => {
 });
 
 /** The page as the server draws it from the API now: the first read, or one after an action. */
-const read = async () => {
-  const page = await TicketPage({ params: Promise.resolve({ ticketId: TICKET_ID }) });
+const read = async (ticketId = TICKET_ID) => {
+  const page = await TicketPage({ params: Promise.resolve({ ticketId }) });
   await act(async () => root.render(page));
 };
 /** Lets an action run to its answer: its requests are promises of the test's own. */
@@ -188,4 +189,144 @@ describe("a status that nobody knows was saved (#953)", () => {
       expect(patches).toBe(2);
     },
   );
+});
+
+describe("a page drawn again while the ticket cannot be read (#953)", () => {
+  const LOAD_ERROR = "We couldn't load this ticket. Try again in a moment.";
+  const UNCONFIRMED = "We couldn't confirm it. Try again: if it went through, you'll see it here.";
+  const OTHER_STAFF_ID = "5e0b1f2d-3333-4222-8333-944455556666";
+  const JAR = () => jar.current as FakeCookieJar;
+  const alerts = () => [...container.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
+  const failure = (status: number, code = "x") =>
+    Response.json({ error: { code, message: "x" } }, { status });
+
+  /** What the API answers: the ticket, a change of its status, and who asks. */
+  let onRead: () => Response;
+  let onPatch: () => Response;
+  let who: () => Response;
+  let patches: number;
+
+  beforeEach(async () => {
+    patches = 0;
+    who = () => me("agent");
+    onRead = () => Response.json(ticket({ status: "in_progress" }));
+    onPatch = () => failure(502);
+    const routed = routeFetch({
+      "/v1/auth/refresh": () => Response.json(auth("agent")),
+      "/v1/auth/me": () => who(),
+      [TICKET]: () => onRead(),
+    });
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method !== "PATCH") return routed(input);
+      patches += 1;
+      return onPatch();
+    });
+    await read();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        field(),
+        "Half a reply",
+      );
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
+
+  /** Presses Closed fifteen minutes later: the access token is gone, so the action renews it. */
+  async function closeAfterAWhile(): Promise<void> {
+    JAR().reset({ [SESSION_COOKIE]: MARKER, [REFRESH_COOKIE]: bound("rt-old") });
+    await act(async () => button("Closed")?.click());
+    await until(() => patches === 1 && !container.textContent?.includes("Saving…"));
+    // The renewed session is in new cookies, and an action that sets one has its page drawn again
+    // by Next, whatever it revalidates.
+    expect(JAR().get(REFRESH_COOKIE)?.value).toBe(bound(TOKENS.refresh_token));
+    expect(reread()).toBe(0);
+  }
+
+  it("keeps the reply being written and what is said of the status", async () => {
+    await closeAfterAWhile();
+    onRead = () => failure(503);
+    await read();
+
+    expect(field()?.value).toBe("Half a reply");
+    expect(button("Closed")?.getAttribute("aria-pressed")).toBe("false");
+    // The page says that it is not the ticket of now, and the control that it cannot tell.
+    expect(alerts()).toEqual([LOAD_ERROR, UNCONFIRMED]);
+    expect(patches).toBe(1);
+
+    // Read again at last: the error goes, the reply stays.
+    onRead = () => Response.json(ticket({ status: "in_progress" }));
+    await read();
+    expect(alerts()).toEqual([UNCONFIRMED]);
+    expect(field()?.value).toBe("Half a reply");
+  });
+
+  it("does not ask to try again what the page shows as done", async () => {
+    await closeAfterAWhile();
+    onRead = () => Response.json(ticket({ status: "closed" }));
+    await read();
+
+    expect(button("Closed")?.getAttribute("aria-pressed")).toBe("true");
+    expect(alerts()).toEqual([]);
+    const said = () => button("Closed")?.form?.querySelector('[role="status"]')?.textContent;
+    expect(said()).toBe("Closed");
+    expect(field()?.value).toBe("Half a reply");
+
+    // Another status after all: the old doubt does not come back while it is saved.
+    let answer: (response: Response) => void = () => {};
+    const routed = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((input, init) =>
+      init?.method === "PATCH"
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : (routed?.(input, init) as Promise<Response>),
+    );
+    await act(async () => button("Open")?.click());
+    expect([alerts(), said()]).toEqual([[], "Saving…"]);
+    answer(Response.json(ticket({ status: "open" })));
+    await until(() => said() === "Saved.");
+  });
+
+  it("keeps the reply after a change that was saved, too", async () => {
+    onPatch = () => Response.json(ticket({ status: "closed" }));
+    await act(async () => button("Closed")?.click());
+    await until(() => reread() === 1);
+    onRead = () => failure(503);
+    await read();
+
+    expect(alerts()).toEqual([LOAD_ERROR]);
+    expect(field()?.value).toBe("Half a reply");
+  });
+
+  it("keeps nothing for somebody else who signed in meanwhile", async () => {
+    await closeAfterAWhile();
+    who = () => Response.json(user("agent", { id: OTHER_STAFF_ID }));
+    JAR().reset({
+      [SESSION_COOKIE]: `${MARKER.split(".")[0]}.${OTHER_STAFF_ID}`,
+      [ACCESS_COOKIE]: bound("theirs"),
+    });
+    onRead = () => failure(503);
+    await read();
+
+    expect(alerts()).toEqual([LOAD_ERROR]);
+    expect(container.textContent).not.toContain("Half a reply");
+    expect(field()).toBeNull();
+  });
+
+  it("keeps nothing for another ticket", async () => {
+    await closeAfterAWhile();
+    onRead = () => failure(503);
+    // One that cannot be read either: nothing answers for it.
+    await read("0f3a5c1e-2222-4222-8333-944455556666");
+
+    expect(alerts()).toEqual([LOAD_ERROR]);
+    expect(field()).toBeNull();
+  });
+
+  it("keeps nothing of a ticket they may not read any more", async () => {
+    await closeAfterAWhile();
+    onRead = () => failure(403, "permission_required");
+    await read();
+
+    expect(field()).toBeNull();
+    expect(alerts()).not.toContain(UNCONFIRMED);
+  });
 });

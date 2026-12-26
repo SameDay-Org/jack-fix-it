@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -25,6 +25,10 @@ const initialState: StatusState = { error: null, saved: false };
  * is saved and when it becomes the pressed one. The pressed button submits nothing, a click
  * while a change is being saved is ignored, and the outcome is announced (saving, saved, or
  * the error).
+ *
+ * A change that nobody knows was saved (`unconfirmed`, #953) can be tried again with the same
+ * button, unless the page was drawn again since and shows that status: its button then does
+ * nothing, so the status is what is said.
  */
 export function StatusControl({
   ticketId,
@@ -39,7 +43,9 @@ export function StatusControl({
     setTicketStatus.bind(null, ticketId),
     initialState,
   );
-  const error = state.error ? text.errors[state.error] : null;
+  const [asked, setAsked] = useState<TicketStatus | null>(null);
+  const settled = state.error === "unconfirmed" && asked === status;
+  const error = state.error && !settled && !pending ? text.errors[state.error] : null;
 
   return (
     <form action={action} className="flex flex-col gap-3">
@@ -58,7 +64,13 @@ export function StatusControl({
                 variant={current ? "primary" : "secondary"}
                 aria-pressed={current}
                 aria-disabled={waiting ? true : undefined}
-                onClick={pending ? (event) => event.preventDefault() : undefined}
+                onClick={
+                  pending
+                    ? (event) => event.preventDefault()
+                    : current
+                      ? undefined
+                      : () => setAsked(value)
+                }
                 className={
                   current
                     ? "cursor-default hover:bg-green-500 hover:text-navy-900"
@@ -73,7 +85,7 @@ export function StatusControl({
           })}
         </div>
         <p role="status" className="text-sm text-gray-500">
-          {pending ? text.saving : state.saved ? text.saved : ""}
+          {pending ? text.saving : state.saved ? text.saved : settled ? text.statuses[status] : ""}
         </p>
       </div>
       {error ? (
