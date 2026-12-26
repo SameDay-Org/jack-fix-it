@@ -301,7 +301,8 @@ Motion says that something changed: the page, a row, a figure. Nothing moves to 
   on the scrim and on choosing a section, and gives the focus back to the button that opened it.
 - **Navigation** in three groups by what the section is for. **Work:** Home, Queue, Follow-ups.
   **People:** Pros, Support, Disputes and, for an admin only, Agents. **Insight:** KPIs. A record
-  belongs to its section: a request's card marks Queue.
+  belongs to its section: a request's card marks Queue. An agent sees the sections their
+  permissions open (#726); the others have no link and no key.
 - **The open section** has a lime tab on its edge, a raised row and white semibold text, and
   `aria-current="page"`.
 - **Badges** are live counts: an amber pill with the figure in ink, read to a screen reader as a
@@ -440,6 +441,11 @@ the state and the words stay ink.
 <ErrorState title={t("admin.queue.loadError")} action={<Link href={href}>{retry}</Link>} />
 ```
 
+**No access** is neither (#726, `NoAccess` in `app/admin/(panel)/no-access.tsx`): the page's heading,
+an `EmptyState` with a padlock that says an admin can give access, and the way to the panel's home.
+No retry, no filter, nothing else of the page. A control that asks for another permission than its
+page is left out, and one sentence says why.
+
 ### Badge
 
 What a record is, in two or three words: a pill of caption type. `tone` says how to read it,
@@ -465,6 +471,16 @@ zoom in on focus.
 ```tsx
 <Button type="submit" variant="primary">{t("admin.queue.filters.apply")}</Button>
 <Link href={href} className={buttonClass()}>{t("admin.queue.filters.clear")}</Link>
+```
+
+### Switch
+
+Something that counts from the press, with no form around it: its name, its state in words and the
+track. What it means goes under it. While a change is being saved it shows what was asked for, says
+"Saving…" and is `aria-disabled`; refused, it goes back, with the reason under it.
+
+```tsx
+<Switch checked={on} label={name} state={on ? text.on : text.off} aria-describedby={hint} />
 ```
 
 ### Skeleton

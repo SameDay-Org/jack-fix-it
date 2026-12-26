@@ -53,7 +53,7 @@ describe("someone on the team, as their row draws them", () => {
     created_at: AT,
     invite: null,
     password_state: "temporary",
-    permissions: [],
+    permissions: ["support_chat"],
   };
 
   it("is who they are and their facts, and nothing else of what the API sends", () => {
@@ -65,6 +65,7 @@ describe("someone on the team, as their row draws them", () => {
       own: false,
       active: true,
       password: "temporary",
+      permissions: ["support_chat"],
       manageable: true,
     });
   });

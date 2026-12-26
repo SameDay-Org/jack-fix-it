@@ -20,11 +20,12 @@ import {
 } from "@/components/panel/work-list";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { apiGet } from "@/lib/api";
+import { apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { LocalTime } from "../local-time";
+import { NoAccess } from "../no-access";
 import { single } from "../support/tickets";
 import { FACT_COUNT, FACTS } from "./frame";
 import {
@@ -40,16 +41,16 @@ import { StatusBadge } from "./status-badge";
 
 const DOCUMENT_STATUSES = ["pending", "approved", "rejected"] as const;
 
-/** One page of the list, or null when the API cannot be read (shown as the error state). */
+/** One page of the list, null when the API cannot be read, or that it is not the reader's to see. */
 async function loadPros(
   auth: RequestInit,
   status: ProStatus,
   cursor: string | undefined,
-): Promise<ProPage | null> {
+): Promise<ProPage | "no_access" | null> {
   try {
     return await apiGet("/v1/admin/pros", { ...auth, query: { status, cursor } });
-  } catch {
-    return null;
+  } catch (failure) {
+    return lacksPermission(failure) ? "no_access" : null;
   }
 }
 
@@ -71,6 +72,7 @@ export default async function ProsPage({
   const status = toStatus(query.status);
   const cursor = single(query.cursor);
   const page = await loadPros(await staffAuth(), status, cursor);
+  if (page === "no_access") return <NoAccess title={t("admin.pros.title")} t={t} />;
 
   return (
     <div className="flex flex-col gap-6">

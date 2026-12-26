@@ -5,12 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardDescription } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { ApiError, apiGet } from "@/lib/api";
+import { ApiError, apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { businessTimeZone } from "../kpis/config";
 import { LocalTime } from "../local-time";
+import { NoAccess } from "../no-access";
 import { requestHref } from "../queue/queue";
 import { completeFollowup } from "../requests/actions";
 import { dueTone, type StaffMember } from "../requests/ops";
@@ -28,18 +29,19 @@ const TONE = { overdue: "bg-danger text-white", today: "bg-warning text-navy-900
 /**
  * One page of follow-ups, a cursor the API refused (the list moved on), a list this account may
  * not read (403: the API decides by the account's current role, so an admin demoted since asks
- * for another's list in vain), or an error.
+ * for another's list in vain), no permission to read any (#726), or an error.
  */
 async function loadPage(
   auth: RequestInit,
   query: ReturnType<typeof toQuery>,
-): Promise<Page | "moved" | "forbidden" | "error"> {
+): Promise<Page | "moved" | "forbidden" | "no_access" | "error"> {
   try {
     return await apiGet("/v1/admin/followups", {
       ...auth,
       query: { due: query.due, assignee: query.assignee, cursor: query.cursor },
     });
   } catch (failure) {
+    if (lacksPermission(failure)) return "no_access";
     if (failure instanceof ApiError && failure.status === 403) return "forbidden";
     return failure instanceof ApiError && failure.status === 422 && query.cursor
       ? "moved"
@@ -77,6 +79,7 @@ export default async function FollowupsPageView({
     loadPage(auth, query),
     isAdmin ? loadStaff(auth) : Promise.resolve([]),
   ]);
+  if (page === "no_access") return <NoAccess title={t("admin.followups.title")} t={t} />;
   const zone = businessTimeZone();
   const nowMs = new Date().getTime();
   const text = opsText(t, followupMaxDays());

@@ -28,7 +28,13 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { classesAt, layout } from "../loading-test-helpers";
 import { ACCESS_TOKEN, decoded, requestsTo, signIn } from "../support/support-test-helpers";
-import { createAgent, deactivateAgent, reactivateAgent, setTemporaryPassword } from "./actions";
+import {
+  createAgent,
+  deactivateAgent,
+  reactivateAgent,
+  setPermission,
+  setTemporaryPassword,
+} from "./actions";
 import { AgentRow } from "./agent-row";
 import { fill, type TeamMember } from "./agents";
 import { CreateAgent } from "./create-agent";
@@ -36,6 +42,7 @@ import { NAMED } from "./frame";
 import { KeptList } from "./kept-list";
 import AgentsLayout from "./layout";
 import AgentsLoading from "./loading";
+import { MARK_COOKIE } from "./mark";
 import AgentsPage from "./page";
 import { createText, rowText } from "./text";
 
@@ -76,7 +83,7 @@ const TEAM = [
   member(1, { id: VIEWER, role: "admin" }),
   member(2, { role: "admin" }),
   member(3, { password_state: "temporary" }),
-  member(4, { status: "suspended", first_name: null, last_name: null }),
+  member(4, { status: "suspended", first_name: null, last_name: null, permissions: [] }),
 ];
 
 /** The API: who asks, and the team; null when it does not answer that. */
@@ -123,20 +130,20 @@ describe("the team's page (#857)", () => {
       "en",
       en,
       [
-        "Name1 Probe | You | Email: | name1.probe@example.com | Role | Admin | Status | Active | Password | Own password",
-        "Name2 Probe | Email: | name2.probe@example.com | Role | Admin | Status | Active | Password | Own password",
-        "Name3 Probe | Email: | name3.probe@example.com | Role | Agent | Status | Active | Password | Temporary | Manage | : Name3 Probe",
-        "name4.probe@example.com | Email: | name4.probe@example.com | Role | Agent | Status | Deactivated | Password | Own password | Manage | : name4.probe@example.com",
+        "Name1 Probe | You | Email: | name1.probe@example.com | All permissions (admin) | Role | Admin | Status | Active | Password | Own password",
+        "Name2 Probe | Email: | name2.probe@example.com | All permissions (admin) | Role | Admin | Status | Active | Password | Own password",
+        "Name3 Probe | Email: | name3.probe@example.com | 1 of 7 permissions | Role | Agent | Status | Active | Password | Temporary | Manage | : Name3 Probe",
+        "name4.probe@example.com | Email: | name4.probe@example.com | No permissions | Role | Agent | Status | Deactivated | Password | Own password | Manage | : name4.probe@example.com",
       ],
     ],
     [
       "es",
       es,
       [
-        "Name1 Probe | Tú | Correo electrónico: | name1.probe@example.com | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
-        "Name2 Probe | Correo electrónico: | name2.probe@example.com | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
-        "Name3 Probe | Correo electrónico: | name3.probe@example.com | Rol | Agente | Estado | Activa | Contraseña | Temporal | Gestionar | : Name3 Probe",
-        "name4.probe@example.com | Correo electrónico: | name4.probe@example.com | Rol | Agente | Estado | Desactivada | Contraseña | Contraseña propia | Gestionar | : name4.probe@example.com",
+        "Name1 Probe | Tú | Correo electrónico: | name1.probe@example.com | Todos los permisos (administrador) | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
+        "Name2 Probe | Correo electrónico: | name2.probe@example.com | Todos los permisos (administrador) | Rol | Administrador | Estado | Activa | Contraseña | Contraseña propia",
+        "Name3 Probe | Correo electrónico: | name3.probe@example.com | 1 de 7 permisos | Rol | Agente | Estado | Activa | Contraseña | Temporal | Gestionar | : Name3 Probe",
+        "name4.probe@example.com | Correo electrónico: | name4.probe@example.com | Sin permisos | Rol | Agente | Estado | Desactivada | Contraseña | Contraseña propia | Gestionar | : name4.probe@example.com",
       ],
     ],
   ] as const)("lists the team as the API orders it, in %s", async (locale, words, expected) => {
@@ -164,6 +171,7 @@ describe("the team's page (#857)", () => {
     expect(elementOf(shown, CreateAgent).props.create).toBe(createAgent);
     const { actions } = elementOf(elementOf(shown, KeptList).props.list, AgentRow).props;
     expect(actions.setPassword).toBe(setTemporaryPassword);
+    expect(actions.setPermission).toBe(setPermission);
     expect(actions.deactivate).toBe(deactivateAgent);
     expect(actions.reactivate).toBe(reactivateAgent);
   });
@@ -180,6 +188,17 @@ describe("the team's page (#857)", () => {
     const { list } = elementOf(await AgentsPage(), KeptList).props;
     expect(Date.now()).toBe(asked + 40);
     expect(elementOf(list, AgentRow).props.readAt).toBe(asked);
+  });
+
+  it.each([
+    ["1790000000000", 1790000000000],
+    [undefined, 0],
+    ["12x", 0],
+  ])("hands back the mark that the request carried: %s is %d (#726)", async (cookie, mark) => {
+    api(TEAM);
+    if (cookie !== undefined) (jar.current as FakeCookieJar).set(MARK_COOKIE, cookie);
+    const { list } = elementOf(await AgentsPage(), KeptList).props;
+    expect(elementOf(list, AgentRow).props.mark).toBe(mark);
   });
 
   it("draws the next list in the same rows: one may have a password on screen (#885)", async () => {

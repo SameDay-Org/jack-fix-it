@@ -1,4 +1,4 @@
-import { ApiError, apiGet, apiTimeoutMs } from "@/lib/api";
+import { ApiError, apiGet, apiTimeoutMs, lacksPermission } from "@/lib/api";
 import { staffAuth } from "@/lib/session";
 
 import { isUuid, type RequestCard } from "../../../../queue/queue";
@@ -29,7 +29,7 @@ const POSITION = /^(0|[1-9][0-9]{0,2})$/;
 
 const NO_STORE = "no-store";
 
-function fail(status: 404 | 502): Response {
+function fail(status: 403 | 404 | 502): Response {
   return new Response(null, { status, headers: { "Cache-Control": NO_STORE } });
 }
 
@@ -49,6 +49,7 @@ export async function GET(_request: Request, { params }: Params): Promise<Respon
     });
     media = card.media[Number(index)];
   } catch (failure) {
+    if (lacksPermission(failure)) return fail(403);
     return fail(failure instanceof ApiError && failure.status === 404 ? 404 : 502);
   }
   if (!media) return fail(404);

@@ -376,13 +376,30 @@ async function revokeRemote(refreshToken: string): Promise<void> {
 // process, not at a second restore in this one.
 let revokesLimited = false;
 
+// The revokes this process has in flight, and the tokens the server answered for good (#906). Every
+// restore goes over the revoke list on its own, and one that comes while another is still sending it
+// ("Try again" on the offline screen) finds the same entries.
+const revokesInFlight = new Set<{ token: string; ended: Promise<void> }>();
+const revokesAnswered = new Set<string>();
+
+/**
+ * `requestRevoke`, kept in `revokesInFlight` until it ends. Only the revoke list's loop looks there
+ * (#906): a logout, a sign-in or a refused refresh does not wait for one in flight. Never rejects.
+ */
+async function sendRevoke(refreshToken: string): Promise<void> {
+  const revoke = { token: refreshToken, ended: requestRevoke(refreshToken) };
+  revokesInFlight.add(revoke);
+  await revoke.ended;
+  revokesInFlight.delete(revoke);
+}
+
 /**
  * One revoke, of a token already put on the revoke list. If the list could not take it then, it is
  * tried again as the request leaves, and again when no final answer came (#880): listing the token
  * again could undo its removal. It leaves the list once the server answered for good, in the
  * store's queue: the answer is not held behind storage work either. Never rejects.
  */
-async function sendRevoke(refreshToken: string): Promise<void> {
+async function requestRevoke(refreshToken: string): Promise<void> {
   void revocationStorage.settle();
   try {
     await sendRequest<undefined>("POST", "/v1/auth/logout", {
@@ -399,6 +416,7 @@ async function sendRevoke(refreshToken: string): Promise<void> {
       return;
     }
   }
+  revokesAnswered.add(refreshToken);
   void revocationStorage.remove(refreshToken);
 }
 
@@ -420,12 +438,21 @@ async function revokeReplaced(token: string, startedIn: number): Promise<void> {
  * Sends what the revoke list holds, one at a time: what a previous process left there (#804), and
  * what this start let go of without a final answer. Stops once the server refuses a revoke of this
  * process for its rate limit, one of these or any other (`revokesLimited`, #880): what is on the
- * list then stays there for the next process. Never rejects.
+ * list then stays there for the next process. A token with a revoke in flight comes last, once
+ * that has ended, and one the server answered for good is left out (#906). Never rejects.
  */
 async function revokeLeftBehind(): Promise<void> {
-  for (const token of (await revocationStorage.read()) ?? []) {
-    if (revokesLimited) return;
-    await sendRevoke(token);
+  const left = new Set(await revocationStorage.read());
+  while (left.size > 0 && !revokesLimited) {
+    const inFlight = [...revokesInFlight];
+    const token = [...left].find((entry) => !inFlight.some((revoke) => revoke.token === entry));
+    if (token === undefined) {
+      // Each one left has a revoke in flight: the first to end may need another try.
+      await Promise.race(inFlight.map((revoke) => revoke.ended));
+    } else {
+      left.delete(token);
+      if (!revokesAnswered.has(token)) await sendRevoke(token);
+    }
   }
 }
 

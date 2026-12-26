@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PAGE_WIDTH } from "@/components/panel/detail";
 import { FakeCookieJar, RedirectSignal, routeFetch, user } from "@/lib/test-helpers";
 
+import type { Permission } from "./permissions";
+
 const { jar, path } = vi.hoisted(() => ({
   jar: { current: null as unknown },
   path: { current: "/admin" },
@@ -64,7 +66,10 @@ afterEach(() => {
 type Shown = {
   role?: "agent" | "admin" | "customer";
   locale?: string;
-  dueToday?: number;
+  /** What `/v1/admin/followups/summary` answers: the number due, or its refusal. */
+  dueToday?: number | "refused";
+  /** What `/v1/admin/me` says they may do; it can't be read without. */
+  permissions?: Permission[];
   name?: [first: string, last: string];
   children?: ReactNode;
 };
@@ -73,6 +78,7 @@ async function render({
   role = "agent",
   locale = "en",
   dueToday,
+  permissions,
   name,
   children = "page",
 }: Shown = {}): Promise<string> {
@@ -80,9 +86,17 @@ async function render({
   fetchMock.mockImplementation(
     routeFetch({
       "/v1/auth/me": () => Response.json(who),
+      ...(permissions && {
+        "/v1/admin/me": () => Response.json({ id: who.id, role, permissions }),
+      }),
       ...(dueToday === undefined
         ? {}
-        : { "/v1/admin/followups/summary": () => Response.json({ due_today: dueToday }) }),
+        : {
+            "/v1/admin/followups/summary": () =>
+              dueToday === "refused"
+                ? Response.json({ error: { code: "permission_required" } }, { status: 403 })
+                : Response.json({ due_today: dueToday }),
+          }),
     }),
   );
   return decoded(renderToStaticMarkup(await PanelLayout({ children })));
@@ -226,6 +240,25 @@ describe("the panel shell", () => {
     },
   );
 
+  it("lists what an agent may open, by the API's answer: no link and no key to the rest (#726)", async () => {
+    const some = await render({ permissions: ["support_chat"], dueToday: 3 });
+    expect(links(some)).toEqual(["/admin", "/admin/support", "/admin/disputes", "/admin/kpis"]);
+    // Not in the list of shortcuts either, whose keys are the sections' own.
+    for (const trace of ["Queue", "Follow-ups", "Pros", "due today"]) {
+      expect(some).not.toContain(trace);
+    }
+    expect(some).toContain("Go to Support");
+    // What they may not read is not asked for either: it would be refused on every page.
+    const paths = () => fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname);
+    expect(paths()).not.toContain("/v1/admin/followups/summary");
+
+    const asked = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/v1/admin/me"));
+    expect(asked).toHaveLength(1);
+    expect(new Headers(asked[0]![1]?.headers).get("authorization")).toMatch(/^Bearer ./);
+    // With no answer, what their role could open: the API refuses the rest by itself.
+    expect(links(await render())).toContain("/admin/queue");
+  });
+
   it.each([
     ["agent", "en", 3, "3 due today"],
     ["admin", "en", 1, "1 due today"],
@@ -243,8 +276,8 @@ describe("the panel shell", () => {
     },
   );
 
-  it("shows no badge when nothing is due, when the API cannot say, or for a section without a count", async () => {
-    for (const due of [0, undefined]) {
+  it("shows no badge when nothing is due, when the API cannot say or refuses (#726), or for a section without a count", async () => {
+    for (const due of [0, undefined, "refused"] as const) {
       const html = await render({ dueToday: due });
       expect(links(html)).toContain("/admin/followups");
       expect(html).not.toContain("data-count=");
