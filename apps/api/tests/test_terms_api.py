@@ -30,10 +30,25 @@ from tests.test_phone_verify_api import PHONE, FakeVerifier
 
 TERMS, PRIVACY, PRO_AGREEMENT = "2026-11-20", "privacy-2026.1", "pro_v1"
 PASSWORD = "correct horse battery"
+VERSION_ENV = ("TERMS_VERSION", "PRIVACY_VERSION", "PRO_AGREEMENT_VERSION")
+# For `settings`, indirect: the versions the code publishes, with none of the three variables.
+PUBLISHED = "published"
 
 
 @pytest.fixture
-def settings() -> Settings:
+def no_version_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in VERSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def settings(request: pytest.FixtureRequest) -> Settings:
+    """The fixture versions. PUBLISHED gives the constants instead, in settings made here, once
+    the three variables are cleared: when the module is collected the environment may hold them
+    (a release pins them, docs/railway.md), and settings made then would keep the pins."""
+    if getattr(request, "param", None) == PUBLISHED:
+        request.getfixturevalue("no_version_env")
+        return make_settings()
     return make_settings(
         terms_version=TERMS, privacy_version=PRIVACY, pro_agreement_version=PRO_AGREEMENT
     )
@@ -193,7 +208,22 @@ async def test_with_no_version_published_nothing_is_required(
     assert refused.status_code == 409
 
 
-VERSION_ENV = ("TERMS_VERSION", "PRIVACY_VERSION", "PRO_AGREEMENT_VERSION")
+# The ids in force before the constants' (#967): what a release pins the API to until the site
+# shows the new texts. Never the constants: a variable that is not read would pass for one.
+PINS = {
+    "TERMS_VERSION": "terms-v2",
+    "PRIVACY_VERSION": "privacy-v2",
+    "PRO_AGREEMENT_VERSION": "pro-agreement-v2",
+}
+
+
+def versions(settings: Settings) -> dict[str, str | None]:
+    """The three versions in force, each under the name of its variable."""
+    return {
+        "TERMS_VERSION": settings.terms_version,
+        "PRIVACY_VERSION": settings.privacy_version,
+        "PRO_AGREEMENT_VERSION": settings.pro_agreement_version,
+    }
 
 
 def test_terms_versions_default_to_the_published_ones(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,14 +243,7 @@ def test_terms_versions_default_to_the_published_ones(monkeypatch: pytest.Monkey
         assert re.fullmatch(TERMS_VERSION_PATTERN, version)
 
 
-@pytest.fixture
-def no_version_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in VERSION_ENV:
-        monkeypatch.delenv(name, raising=False)
-
-
-@pytest.mark.usefixtures("no_version_env")
-@pytest.mark.parametrize("settings", [make_settings()])
+@pytest.mark.parametrize("settings", [PUBLISHED], indirect=True)
 async def test_me_terms_lists_documents_without_env(db_client: httpx.AsyncClient) -> None:
     customer = await sign_up(db_client)
     pro = await sign_up(db_client, "pro")
@@ -244,14 +267,26 @@ async def test_me_terms_lists_documents_without_env(db_client: httpx.AsyncClient
     ]
 
 
+@pytest.mark.usefixtures("no_version_env")
 def test_env_still_overrides_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TERMS_VERSION", "terms-v3")
-    monkeypatch.delenv("PRIVACY_VERSION", raising=False)
+    """Each of the three variables replaces its own constant, and no other: the emergency
+    override, and a release's pins (docs/railway.md, Deploys)."""
+    published = versions(make_settings())
+    assert published == {
+        "TERMS_VERSION": TERMS_VERSION_IN_FORCE,
+        "PRIVACY_VERSION": PRIVACY_VERSION_IN_FORCE,
+        "PRO_AGREEMENT_VERSION": PRO_AGREEMENT_VERSION_IN_FORCE,
+    }
+    assert not set(PINS.values()) & set(published.values())
 
-    settings = make_settings()
+    for name, pin in PINS.items():
+        monkeypatch.setenv(name, pin)
+        assert versions(make_settings()) == {**published, name: pin}
+        monkeypatch.delenv(name)
 
-    assert settings.terms_version == "terms-v3"
-    assert settings.privacy_version == PRIVACY_VERSION_IN_FORCE
+    for name, pin in PINS.items():
+        monkeypatch.setenv(name, pin)
+    assert versions(make_settings()) == PINS
 
 
 def test_a_version_setting_must_be_an_id() -> None:
