@@ -22,7 +22,7 @@ import {
   STAT,
 } from "./frame";
 import { Greeting } from "./greeting";
-import { CARD_HREF, SHOWN_KEYS } from "./home";
+import { ADMIN_KEYS, CARD_HREF, SHOWN_KEYS } from "./home";
 
 /** Rows drawn in each card while the board is read: a busy card's, short of its five. */
 const ROWS = 3;
@@ -30,13 +30,15 @@ const ROWS = 3;
 /**
  * The home's frame while the API answers, in the page's own layout: the greeting (known from
  * the session), the line under it, the reader's three numbers with their labels, then the
- * cards the board knows in the API's order, each with its name, "See all" and a few rows.
+ * cards the board knows in the API's order (an admin's own for an admin alone), each with its name,
+ * "See all" and a few rows.
  * Which cards are empty, and how many rows each holds, are only known when they arrive.
  */
 export default async function HomeLoading() {
   const user = await requireStaff();
   const t = await getT(toLocale(user.locale));
   const name = user.first_name?.trim() || user.email;
+  const keys = SHOWN_KEYS.filter((key) => user.role === "admin" || !ADMIN_KEYS.includes(key));
   return (
     <div aria-busy="true" className={PAGE}>
       <PageHeader
@@ -52,7 +54,7 @@ export default async function HomeLoading() {
         <SkeletonStat className={STAT} label={t("admin.home.me.resolved")} />
       </div>
       <div aria-hidden className={CARDS}>
-        {SHOWN_KEYS.map((key) => (
+        {keys.map((key) => (
           <div key={key} data-card={key} className={CARD}>
             <div className={CARD_HEAD}>
               <div className={CARD_TITLE_ROW}>

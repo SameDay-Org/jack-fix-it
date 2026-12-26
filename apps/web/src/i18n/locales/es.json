@@ -650,6 +650,13 @@
           "unit_many": "solicitudes en espera",
           "empty": "Nadie está esperando."
         },
+        "requests_unattended": {
+          "title": "Solicitudes por reasignar",
+          "unit_one": "solicitud que nadie puede atender",
+          "unit_other": "solicitudes que nadie puede atender",
+          "unit_many": "solicitudes que nadie puede atender",
+          "empty": "Toda solicitud asignada tiene quien la atienda."
+        },
         "followups_due": {
           "title": "Tus seguimientos de hoy",
           "unit_one": "seguimiento pendiente",
@@ -690,7 +697,8 @@
         "request": {
           "both": "{{category}} en {{city}}",
           "city": "Solicitud en {{city}}",
-          "none": "Solicitud sin clasificar"
+          "none": "Solicitud sin clasificar",
+          "heldBy": "La tiene {{name}}"
         },
         "followup": {
           "code": "Seguimiento de {{code}}",

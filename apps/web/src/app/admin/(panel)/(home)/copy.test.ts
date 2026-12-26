@@ -102,6 +102,18 @@ describe("the times on the board (#778)", () => {
     );
   });
 
+  it("say who holds a request that nobody can work, when the API can name them (#945)", () => {
+    const held = (first_name: string | null) =>
+      item("r", { created_at: minutesAgo(180), label: { first_name, category: PLUMBING } });
+    expect(itemTitle("requests_unattended", held("Dana"), en, "en")).toBe("Plumbing");
+    expect(itemMeta("requests_unattended", held("Dana"), now, en)).toBe("Held by Dana · 3 h ago");
+    expect(itemMeta("requests_unattended", held("Dana"), now, es)).toBe("La tiene Dana · hace 3 h");
+    expect(itemMeta("requests_unattended", held(null), now, en)).toBe("3 h ago");
+    // On the other cards the name is the person's own: they hold nothing.
+    for (const key of ["pros_pending", "documents_review", "support_open"] as const)
+      expect(itemMeta(key, held("Dana"), now, en)).toBe("3 h ago");
+  });
+
   it("say when a follow-up is due, before and after", () => {
     const due = (minutes: number) => item("f", { due_at: minutesAgo(minutes) });
     expect(itemMeta("followups_due", due(180), now, en)).toBe("Due 3 h ago");
