@@ -405,6 +405,8 @@ describe("whom a follow-up can be given to, once the API has refused someone (#7
     expect(offered()).toEqual(others);
     expect(picker().value).toBe(SAM.id);
     expect(new FormData(picker().form!).get("assigned_to")).toBe(SAM.id);
+    // A browser leaves a disabled one out of what it sends; jsdom does not.
+    expect(picker().selectedOptions[0]!.disabled).toBe(false);
     expect(written()).toEqual(WRITTEN);
     expect(asked()).toEqual([SAM.id]);
   });
