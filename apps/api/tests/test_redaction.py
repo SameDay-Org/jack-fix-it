@@ -436,7 +436,7 @@ def test_an_exempt_word_joined_to_more_by_any_separator_form_is_a_handle(separat
     ), ascii(handle)
 
 
-# The typed forms, not ASCII ones: "jack..fixit.com", "see_gmail.com" and "jdoe@.gmail.com"
+# The typed forms, not ASCII ones: "jack..fixit.com", "see_fixit.com" and "jdoe@.fixit.com"
 # are known gaps of the email and domain patterns (U+2024 already folds to "." in _clean).
 BOUNDARY_FORMS = [(form, name) for form, name in SEPARATOR_FORMS if not form.isascii()]
 BOUNDARY_FORMS.remove((chr(0x2024), "one_dot_leader"))
