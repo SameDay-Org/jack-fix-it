@@ -249,6 +249,13 @@ describe("a decision that nobody knows was saved (#953)", () => {
     await press("Reject");
 
     expect(alert()).toBe("Not confirmed.");
+
+    // Tried again: it is being saved, and only its own answer says how that went.
+    (container.querySelector("textarea") as HTMLTextAreaElement).value = "The photo is cropped.";
+    await press("Reject with this reason");
+    expect([alert(), status()]).toEqual([undefined, "Saving…"]);
+    await act(async () => finish({ error: "unconfirmed", saved: false }));
+    expect([alert(), status()]).toEqual(["Not confirmed.", ""]);
   });
 
   it("leaves another refusal as it is, whatever is offered then", async () => {
