@@ -228,6 +228,36 @@ describe("refresh", () => {
     expect(callsTo(fetchMock, REFRESH)).toHaveLength(2);
   });
 
+  it("a refresh whose answer is cut in its body: its callers get a NetworkError, the session stays, and the next call refreshes again (#935)", async () => {
+    signedInWithStaleAccessToken();
+    serve();
+    const serveNow = fetchMock.getMockImplementation();
+    let cuts = true;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!serveNow) throw new Error("no server");
+      const answer = await serveNow(url, init);
+      if (!cuts || new URL(url).pathname !== REFRESH) return answer;
+      return heldBody(answer, init, Promise.reject(new TypeError("Network request failed")));
+    });
+
+    const calls = await Promise.allSettled([
+      apiGet(ME, { auth: true }),
+      apiGet(ME, { auth: true }),
+    ]);
+
+    expect(calls).toEqual(
+      Array(2).fill({ status: "rejected", reason: expect.any(NetworkError) as unknown }),
+    );
+    expect(callsTo(fetchMock, REFRESH)).toHaveLength(1);
+    expect(callsTo(fetchMock, ME)).toHaveLength(2); // each call's own, refused with a 401: no retry
+    expect(sessionStore.getState().status).toBe("signedIn");
+    expect(storedRefreshToken()).toBe("refresh-1");
+
+    cuts = false;
+    await expect(apiGet(ME, { auth: true })).resolves.toEqual(user);
+    expect(callsTo(fetchMock, REFRESH)).toHaveLength(2);
+  });
+
   it("a request that still gets 401 after the retry does not loop", async () => {
     signedInWithStaleAccessToken();
     fetchMock.mockImplementation(async (url) =>

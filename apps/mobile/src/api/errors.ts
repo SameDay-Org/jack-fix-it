@@ -30,13 +30,13 @@ export class ApiError extends Error {
   }
 }
 
-/** The request got no answer: the network failed, or the configured timeout elapsed first. */
+/** The request got no whole answer: the network failed, or the configured timeout elapsed first. */
 export class NetworkError extends Error {
   constructor(
     readonly timedOut: boolean,
     readonly cause?: unknown,
   ) {
-    super(timedOut ? "API request timed out" : "API request failed before a response arrived");
+    super(timedOut ? "API request timed out" : "API request got no whole answer");
     this.name = "NetworkError";
   }
 }
