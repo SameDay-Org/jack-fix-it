@@ -1,6 +1,7 @@
 """Agent permissions (#723, staff admin P3): the defaults a new agent gets, the toggle
 (PUT /v1/admin/agents/{id}/permissions/{permission}), the team list's `permissions` and
-GET /v1/admin/me. Enforcement on the routes is #724: nothing here gates a route yet."""
+GET /v1/admin/me. What each permission opens is in tests/test_staff_route_permissions.py
+(#724)."""
 
 import asyncio
 import uuid
@@ -11,7 +12,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import delete, event, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.integrations.email import get_email_sender
@@ -29,8 +30,10 @@ from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import UserRole
 from tests.audit_helpers import AuditRow, audit_rows, make_staff
-from tests.conftest import Committed, make_settings
+from tests.conftest import Committed, backend_pid, make_settings
 from tests.job_world import headers_for
+from tests.test_devices_api import wait_until_blocking
+from tests.test_staff_deactivation_api import reactivate
 from tests.test_staff_invites_api import (
     ADMIN_EMAIL,
     EMAIL,
@@ -87,6 +90,26 @@ async def put(
     )
 
 
+def stop_the_change_at_the_agents_row(
+    monkeypatch: pytest.MonkeyPatch, sessions: async_sessionmaker[AsyncSession]
+) -> asyncio.Event:
+    """On real commits: a permission's change (a deactivation too) stops once it holds the
+    agent's users row, with nothing changed yet, and goes on when another backend waits for it,
+    as Postgres reports. The event says that it holds the row."""
+    lock = UserService.get_for_status_change
+    holds_the_row = asyncio.Event()
+
+    async def lock_then_wait(self: UserService, user_id: uuid.UUID) -> Any:
+        account = await lock(self, user_id)
+        holder = await backend_pid(self._session)
+        holds_the_row.set()
+        await wait_until_blocking(sessions, holder=holder)
+        return account
+
+    monkeypatch.setattr(UserService, "get_for_status_change", lock_then_wait)
+    return holds_the_row
+
+
 async def new_agent(
     client: httpx.AsyncClient, session: AsyncSession, sender: FakeSender
 ) -> tuple[dict[str, str], uuid.UUID]:
@@ -124,7 +147,8 @@ async def set_rows(session: AsyncSession, agent_id: uuid.UUID) -> list[AuditRow]
 
 
 async def make_agent(session: AsyncSession, email: str = "agent.723@example.com") -> uuid.UUID:
-    return await make_staff(session, email=email, role=UserRole.AGENT)
+    """An agent with no permission: each test here gives the ones it is about."""
+    return await make_staff(session, email=email, role=UserRole.AGENT, permissions=())
 
 
 # --- the defaults ------------------------------------------------------------------------------
@@ -525,7 +549,7 @@ async def test_a_suspended_agents_permissions_can_be_set_and_are_kept(
     ).status_code == 200
 
     toggled = await put(db_client, headers, agent_id, "financial_actions", True)
-    reactivated = await db_client.post(f"{PATH}/{agent_id}/reactivate", headers=headers)
+    reactivated = await reactivate(db_client, headers, agent_id)
 
     assert toggled.status_code == 200
     assert toggled.json()["status"] == "suspended"
@@ -726,7 +750,7 @@ async def test_a_toggle_and_a_deactivation_at_once_both_finish(
         put(committed.client, headers, agent_id, "financial_actions", True),
         committed.client.post(f"{PATH}/{agent_id}/deactivate", headers=headers),
         put(committed.client, headers, agent_id, "support_chat", False),
-        committed.client.post(f"{PATH}/{agent_id}/reactivate", headers=headers),
+        reactivate(committed.client, headers, agent_id),
     )
 
     assert {r.status_code for r in responses} <= {200, 409}

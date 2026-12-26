@@ -74,7 +74,17 @@ DETAIL_KEYS = ITEM_KEYS | {
     "contact_email",
     "updated_at",
 }
-MINE_KEYS = {"id", "topic", "job_id", "status", "created_at", "closed_at"}
+MINE_KEYS = {
+    "id",
+    "topic",
+    "job_id",
+    "status",
+    "created_at",
+    "closed_at",
+    "reply_count",  # the team's answers (#783)
+    "last_reply_at",
+    "has_unread_reply",
+}
 
 
 @pytest.fixture
@@ -366,6 +376,9 @@ async def test_mine_lists_only_the_callers_tickets_newest_first_without_the_mess
         "status": "open",
         "created_at": last["created_at"],
         "closed_at": None,
+        "reply_count": 0,
+        "last_reply_at": None,
+        "has_unread_reply": False,
     }
 
 

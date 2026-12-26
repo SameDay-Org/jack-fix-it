@@ -525,10 +525,11 @@ export interface paths {
         /**
          * List pros by verification status (staff)
          * @description The pros in one verification status (pending when left out), newest profile first, for
-         *     the BDC and admins: first name and last initial, categories, how many ZIPs they serve and
-         *     their documents by status, plus how many pros each status has. Pending, the work to do,
-         *     leaves out pros who deleted their account, in its items and its count; approved and
-         *     rejected keep them (`pro_deleted`). Never an email, a phone, a last name or an address.
+         *     admins and the agents with approve_pros or review_documents: first name and last initial,
+         *     categories, how many ZIPs they serve and their documents by status, plus how many pros each
+         *     status has. Pending, the work to do, leaves out pros who deleted their account, in its
+         *     items and its count; approved and rejected keep them (`pro_deleted`). Never an email, a
+         *     phone, a last name or an address.
          */
         get: operations["staff_list_pros_v1_admin_pros_get"];
         put?: never;
@@ -573,8 +574,9 @@ export interface paths {
         /**
          * Approve or reject a pro's document (staff)
          * @description Reviews a pending document. A rejection needs a reason, which the pro reads. The same
-         *     decision again answers the document as first decided and changes nothing. Each review is
-         *     recorded in the audit log with the staff member who made it.
+         *     decision again answers the document as first decided and changes nothing. Nobody reviews
+         *     the documents of their own pro profile. Each review is recorded in the audit log with the
+         *     staff member who made it.
          */
         post: operations["staff_review_document_v1_admin_pros__pro_id__documents__document_id__review_post"];
         delete?: never;
@@ -596,8 +598,9 @@ export interface paths {
          * Approve or reject a pro (staff)
          * @description Approves or rejects the profile. Only an approved pro (with payouts enabled) receives
          *     requests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected
-         *     pro can be approved later. The same decision again changes nothing. Each decision is
-         *     recorded in the audit log with the staff member who made it.
+         *     pro can be approved later. The same decision again changes nothing. Nobody decides on
+         *     their own pro profile. Each decision is recorded in the audit log with the staff member
+         *     who made it.
          */
         post: operations["staff_decide_pro_v1_admin_pros__pro_id__decision_post"];
         delete?: never;
@@ -620,11 +623,12 @@ export interface paths {
          * @description Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes
          *     before the pro's tier and the default rate, and applies to quotes created after the
          *     change: a quote already made keeps the rate it was created with. Each role has its own
-         *     range, and an agent changes or clears only an override inside theirs. The same value again
-         *     changes nothing. Each change is recorded in the audit log with the staff member, the old
-         *     and the new rate and the reason. Nobody is notified, and no answer to the pro says that
-         *     staff changed their fee: a quote sent with the rate they were shown before is refused with
-         *     the new one (409 `fee_rate_changed`).
+         *     range, and an agent changes or clears only an override inside theirs. Nobody changes
+         *     the fee of their own pro profile. The same value again changes nothing. Each change is
+         *     recorded in the audit log with the staff member, the old and the new rate and the
+         *     reason. Nobody is notified, and no answer to the pro says that staff changed their fee: a
+         *     quote sent with the rate they were shown before is refused with the new one (409
+         *     `fee_rate_changed`).
          */
         post: operations["staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post"];
         delete?: never;
@@ -855,11 +859,12 @@ export interface paths {
         };
         /**
          * Read a job's transfer to its pro (staff)
-         * @description Any job's transfer to its pro, for the BDC and admins: the amount (the pro's payout
-         *     frozen at payment), the status, Stripe's transfer id once it is made, the attempts so far
-         *     and the last error code. `transfer` is null until the job's first release, which follows
-         *     its confirmation. Read-only: nothing here releases, retries or reverses a transfer. Every
-         *     read is recorded in the audit log.
+         * @description Any job's transfer to its pro, for admins and the agents with financial_actions: the
+         *     amount (the pro's payout frozen at payment), the status, Stripe's transfer id once it is
+         *     made, the attempts so far and the last error code. `transfer` is null until the job's
+         *     first release, which follows its confirmation. A disputed job's is also in the dispute's
+         *     detail, for any staff member. Read-only: nothing here releases, retries or reverses a
+         *     transfer. Every read is recorded in the audit log.
          */
         get: operations["read_job_transfer_v1_admin_jobs__job_id__transfer_get"];
         put?: never;
@@ -1332,10 +1337,10 @@ export interface paths {
         };
         /**
          * Read a job's chat (staff)
-         * @description Any job's messages, newest first, for the BDC and admins, with the original of each
-         *     redacted message while it is kept, and every message's receipt. Read-only: no marker moves,
-         *     and the parties' unread counts and receipts do not change. A response that carries an
-         *     original is recorded in the audit log.
+         * @description Any job's messages, newest first, for admins and the agents with manage_requests, with
+         *     the original of each redacted message while it is kept, and every message's receipt.
+         *     Read-only: no marker moves, and the parties' unread counts and receipts do not change. A
+         *     response that carries an original is recorded in the audit log.
          */
         get: operations["staff_list_messages_v1_admin_jobs__job_id__messages_get"];
         put?: never;
@@ -1652,8 +1657,9 @@ export interface paths {
         put?: never;
         /**
          * Write to the team (Talk to Jack)
-         * @description Opens a support ticket for the team. The message is kept as typed and read by the team
-         *     only. `job_id` ties the ticket to one of the caller's jobs.
+         * @description Opens a support ticket for the team. The message is kept as typed and read by the team,
+         *     and by the caller in GET /v1/support/tickets/{ticket_id}. `job_id` ties the ticket to one of
+         *     the caller's jobs.
          */
         post: operations["create_ticket_v1_support_tickets_post"];
         delete?: never;
@@ -1672,11 +1678,57 @@ export interface paths {
         /**
          * List my support tickets
          * @description The caller's own tickets, newest first: the topic, the job, the status and the dates,
-         *     what the app shows after a ticket was sent. Never the message, and never anyone else's.
+         *     how many times the team answered and whether an answer is unread. Never the message or an
+         *     answer's text (the ticket's own read has them), and never anyone else's.
          */
         get: operations["list_my_tickets_v1_support_tickets_mine_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support/tickets/{ticket_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one of my support tickets, with the team's answers
+         * @description One ticket the caller wrote: their own message and the team's answers, oldest first,
+         *     each with the first name of who wrote it. An answer is here as soon as the team sends it,
+         *     whether or not its email arrived. What the caller answered by email is not listed. Reading
+         *     marks nothing read: POST .../read does.
+         */
+        get: operations["read_my_ticket_v1_support_tickets__ticket_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support/tickets/{ticket_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark one of my tickets read up to an answer
+         * @description Moves the caller's read position on their ticket to the answer, only forward: an older
+         *     one, or the same again, changes nothing. Send the newest answer the app has shown: one that
+         *     came meanwhile stays unread. Allowed in every status.
+         */
+        post: operations["mark_my_ticket_read_v1_support_tickets__ticket_id__read_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1715,8 +1767,9 @@ export interface paths {
         };
         /**
          * List support tickets (staff)
-         * @description Every ticket, newest first, for the BDC and admins: the writer's first name and role,
-         *     the topic, the job and the status. The message is in the ticket's detail only.
+         * @description Every ticket, newest first, for admins and the agents with support_chat: the writer's
+         *     first name and role, the topic, the job and the status. The message is in the ticket's
+         *     detail only.
          */
         get: operations["staff_list_tickets_v1_admin_support_tickets_get"];
         put?: never;
@@ -1769,7 +1822,8 @@ export interface paths {
          *     mailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.
          *     The reply is committed (`sending`) before the email goes. If the provider refuses it the
          *     reply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if
-         *     the answer is lost it stays `sending`. Each reply is recorded in the audit log, without its
+         *     the answer is lost it stays `sending`. An app user reads the reply in the app as well, and
+         *     gets a push that never shows its text. Each reply is recorded in the audit log, without its
          *     text.
          */
         post: operations["staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post"];
@@ -1901,7 +1955,8 @@ export interface paths {
          * @description One group of the conversations: requested oldest first (the queue to accept), open with
          *     the latest message first, closed with the latest closed first. Each names the pro, the
          *     assignee and the closer by first name alone, with the caller's own unread count (the pro's
-         *     messages after the caller's read position). Every staff member sees every conversation.
+         *     messages after the caller's read position). Everyone who works the chat sees every
+         *     conversation.
          */
         get: operations["staff_list_chats_v1_admin_support_chats_get"];
         put?: never;
@@ -2116,7 +2171,8 @@ export interface paths {
          *     session of the agent ends at once (access and refresh tokens), and at their next sign-in
          *     they can only choose their own password. An invite the agent never accepted is removed:
          *     its link stops working and it cannot be sent again (409 invite_not_pending). A suspended
-         *     agent gets the password and stays suspended. Audited (`staff.set_temporary_password`).
+         *     agent gets the password and stays suspended, and the reactivation then takes another one.
+         *     Audited (`staff.set_temporary_password`).
          */
         put: operations["set_agent_temporary_password_v1_admin_agents__user_id__temporary_password_put"];
         post?: never;
@@ -2160,7 +2216,7 @@ export interface paths {
          * Deactivate an agent
          * @description Suspends the agent: every session of theirs ends at once (access and refresh tokens),
          *     they cannot sign in, and an open invite link stops working. Audited with the optional
-         *     reason. The agent can be activated again.
+         *     reason. The agent can be activated again, with a new temporary password.
          */
         post: operations["deactivate_agent_v1_admin_agents__user_id__deactivate_post"];
         delete?: never;
@@ -2179,10 +2235,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Reactivate an agent
-         * @description Makes a suspended agent active again, audited with the optional reason. No session is
-         *     restored: the agent signs in again. An agent who never accepted an invite needs a new one
-         *     (POST /v1/admin/agents/{id}/invite).
+         * Reactivate an agent with a new temporary password
+         * @description Makes a suspended agent active again with the temporary password the admin typed (#885),
+         *     valid 7 days: the agent signs in with it and can only choose their own. The password the
+         *     account had stops working, and typed here again it is refused. No session is restored, and
+         *     an invite the agent never accepted is removed, as when a new temporary password is set (PUT
+         *     /v1/admin/agents/{id}/temporary-password). An active agent is a 409 and keeps the password
+         *     they have. Audited (`staff.reactivate`) with the optional reason.
          */
         post: operations["reactivate_agent_v1_admin_agents__user_id__reactivate_post"];
         delete?: never;
@@ -2266,10 +2325,10 @@ export interface paths {
         };
         /**
          * The operations queue (staff)
-         * @description The requests for the BDC and admins. Each is in one bucket, by precedence: problems,
-         *     urgent, new, waiting_customer, waiting_pro, quote_ready, scheduled_today. Inside a bucket
-         *     the request waiting longest comes first; `all` lists every request, newest first. Never a
-         *     phone, an email, a last name or a street.
+         * @description The requests, for admins and the agents with manage_requests. Each is in one bucket, by
+         *     precedence: problems, urgent, new, waiting_customer, waiting_pro, quote_ready,
+         *     scheduled_today. Inside a bucket the request waiting longest comes first; `all` lists every
+         *     request, newest first. Never a phone, an email, a last name or a street.
          */
         get: operations["staff_list_requests_v1_admin_requests_get"];
         put?: never;
@@ -2359,6 +2418,30 @@ export interface paths {
          *     request nobody holds changes nothing. Recorded in the audit log.
          */
         post: operations["staff_release_request_v1_admin_requests__request_id__release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/requests/release-unattended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let go of the requests nobody can work (admin)
+         * @description Unassigns every open request held by an agent without manage_requests or by a deactivated
+         *     one, so anyone may claim them: the ones the home card requests_unattended counts. One that
+         *     someone is acting on at that moment is skipped, and a very long list takes more than one
+         *     call: call again while the card still counts some. Each release is recorded in the audit
+         *     log.
+         */
+        post: operations["staff_release_unattended_v1_admin_requests_release_unattended_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2632,8 +2715,8 @@ export interface paths {
         };
         /**
          * The active agents and admins (staff)
-         * @description Id, first name and role of every active agent and admin, for assigning a follow-up and
-         *     filtering the follow-ups list. No contact.
+         * @description Id, first name and role of every active agent and admin, for assigning a follow-up or a
+         *     chat and filtering the follow-ups list. No contact.
          */
         get: operations["staff_members_v1_admin_staff_get"];
         put?: never;
@@ -2970,7 +3053,8 @@ export interface paths {
          *     METRICS_DEFAULT_RANGE_DAYS days, today included). Ratios come with their numerator and
          *     denominator (null when the denominator is 0), each figure with its formula's key
          *     (docs/kpis.md), and a per-day series. Aggregates only: no name, contact, address or id.
-         *     Revenue is gross of refunds until they are recorded (`refunds_netted`).
+         *     Revenue is gross of refunds until they are recorded (`refunds_netted`). The amounts are for
+         *     admins and the agents with financial_actions: null to anyone else.
          */
         get: operations["read_metrics_v1_admin_metrics_get"];
         put?: never;
@@ -2990,10 +3074,10 @@ export interface paths {
         };
         /**
          * What needs the team now (staff)
-         * @description The panel's home board in one read: per work area how many rows wait, since when and
-         *     the few to show, plus the reader's own numbers. A row is named by safe facts (`label`),
-         *     never by a contact or by text someone typed. A card that cannot be read answers
-         *     `available` false and the rest still answer. Read-only.
+         * @description The panel's home board in one read: per work area the reader may open, how many rows
+         *     wait, since when and the few to show, plus the reader's own numbers. A row is named by
+         *     safe facts (`label`), never by a contact or by text someone typed. A card that cannot
+         *     be read answers `available` false and the rest still answer. Read-only.
          */
         get: operations["staff_home_v1_admin_home_get"];
         put?: never;
@@ -3253,7 +3337,7 @@ export interface components {
             version: string;
             /**
              * Cards
-             * @description The cards the reader may see, in a fixed order. A card left out is one the reader has no access to.
+             * @description The cards the reader may see, in a fixed order. A card left out is one the reader has no access to: requests_unattended is for admins.
              */
             cards: components["schemas"]["HomeCard"][];
             me: components["schemas"]["HomeMe"];
@@ -3312,8 +3396,25 @@ export interface components {
             locale: "en" | "es";
         };
         /**
+         * AgentReactivateIn
+         * @description The body of a reactivation (#885): the password the account had does not come back, so a
+         *     new temporary one is required.
+         */
+        AgentReactivateIn: {
+            /**
+             * Reason
+             * @description Why, in the staff's own words, up to 500 characters: kept in the audit log only, never shown to the agent.
+             */
+            reason?: string | null;
+            /**
+             * Temporary Password
+             * @description Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`.
+             */
+            temporary_password: string;
+        };
+        /**
          * AgentStatusChangeIn
-         * @description The body of a deactivation or a reactivation (#722); the whole body is optional.
+         * @description The body of a deactivation (#722); the whole body is optional.
          */
         AgentStatusChangeIn: {
             /**
@@ -4742,7 +4843,7 @@ export interface components {
             target_seconds: number | null;
             /**
              * Items
-             * @description At most five. requests_waiting and disputes_open: the one waiting longest first. followups_due: the most overdue first. The others: the newest first.
+             * @description At most five. requests_waiting and disputes_open: the one waiting longest first; requests_unattended: the oldest first. followups_due: the most overdue first. The others: the newest first.
              */
             items: components["schemas"]["HomeItem"][];
         };
@@ -4750,7 +4851,7 @@ export interface components {
          * HomeCardKey
          * @enum {string}
          */
-        HomeCardKey: "requests_waiting" | "requests_stalled" | "followups_due" | "pros_pending" | "documents_review" | "disputes_open" | "support_open" | "chats_waiting";
+        HomeCardKey: "requests_waiting" | "requests_stalled" | "requests_unattended" | "followups_due" | "pros_pending" | "documents_review" | "disputes_open" | "support_open" | "chats_waiting";
         /** HomeItem */
         HomeItem: {
             /**
@@ -4783,11 +4884,11 @@ export interface components {
          * @description The facts the panel names an item with. Each card fills its own; the rest are null.
          */
         HomeItemLabel: {
-            /** @description requests_waiting: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none. */
+            /** @description requests_waiting and requests_unattended: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none. */
             category: components["schemas"]["CategorySummary"] | null;
             /**
              * City
-             * @description requests_waiting: the official city of the address's ZIP, never the one the customer typed; null outside the served areas.
+             * @description requests_waiting and requests_unattended: the official city of the address's ZIP, never the one the customer typed; null outside the served areas.
              */
             city: string | null;
             /**
@@ -4799,7 +4900,7 @@ export interface components {
             topic: components["schemas"]["TicketTopic"] | null;
             /**
              * First Name
-             * @description pros_pending and documents_review: the pro's first name alone; null when it is missing or shows a contact detail.
+             * @description pros_pending and documents_review: the pro's first name alone. requests_unattended: the first name of who holds the request. Null when it is missing or shows a contact detail.
              */
             first_name: string | null;
             /** @description documents_review: which document waits. */
@@ -4807,17 +4908,18 @@ export interface components {
         };
         /**
          * HomeMe
-         * @description The reader's own numbers. Null: that number could not be read this time.
+         * @description The reader's own numbers. Null: that number could not be read this time, or it counts
+         *     what the reader has no access to.
          */
         HomeMe: {
             /**
              * Claimed Open
-             * @description Requests the reader holds that are received, reviewing, finding a pro or quote ready.
+             * @description Requests the reader holds that are received, reviewing, finding a pro or quote ready; null to an agent without manage_requests.
              */
             claimed_open: number | null;
             /**
              * Followups Due
-             * @description The followups_due card's count.
+             * @description The followups_due card's count; null without that card.
              */
             followups_due: number | null;
             /**
@@ -5261,8 +5363,10 @@ export interface components {
             pro_rating_avg: components["schemas"]["RatingMetric"];
             dispute_rate: components["schemas"]["RatioMetric"];
             repeat_rate: components["schemas"]["RatioMetric"];
-            gmv_cents: components["schemas"]["AmountMetric"];
-            revenue_cents: components["schemas"]["AmountMetric"];
+            /** @description Null to an agent without financial_actions. */
+            gmv_cents: components["schemas"]["AmountMetric"] | null;
+            /** @description Null to an agent without financial_actions. */
+            revenue_cents: components["schemas"]["AmountMetric"] | null;
         };
         /** MetricsOut */
         MetricsOut: {
@@ -5378,8 +5482,85 @@ export interface components {
             can_review: boolean;
         };
         /**
+         * MySupportReplyOut
+         * @description One answer of the team, as the ticket's writer reads it in the app (#783).
+         */
+        MySupportReplyOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Body
+             * @description The answer as written, plain text: never markup.
+             */
+            body: string;
+            /**
+             * Staff First Name
+             * @description The first name alone of who wrote it; null when they have none or it shows a contact detail.
+             */
+            staff_first_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * MySupportTicketDetailOut
+         * @description One of the caller's tickets, with what they wrote and what the team answered (#783).
+         */
+        MySupportTicketDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            topic: components["schemas"]["TicketTopic"];
+            /** Job Id */
+            job_id: string | null;
+            status: components["schemas"]["TicketStatus"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Closed At
+             * @description Set while the ticket is closed.
+             */
+            closed_at: string | null;
+            /**
+             * Reply Count
+             * @description How many answers the team wrote on the ticket (#783).
+             */
+            reply_count: number;
+            /**
+             * Last Reply At
+             * @description When the team's newest answer was written; null without one (#783).
+             */
+            last_reply_at: string | null;
+            /**
+             * Has Unread Reply
+             * @description True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783).
+             */
+            has_unread_reply: boolean;
+            /**
+             * Message
+             * @description The caller's own message, as they typed it.
+             */
+            message: string;
+            /**
+             * Replies
+             * @description The team's answers, oldest first; at most 100, the newest kept.
+             */
+            replies: components["schemas"]["MySupportReplyOut"][];
+        };
+        /**
          * MySupportTicketOut
-         * @description One of the caller's tickets in their list: no free text, so never the message.
+         * @description One of the caller's tickets in their list: no free text, so never the message or an
+         *     answer of the team.
          */
         MySupportTicketOut: {
             /**
@@ -5401,6 +5582,21 @@ export interface components {
              * @description Set while the ticket is closed.
              */
             closed_at: string | null;
+            /**
+             * Reply Count
+             * @description How many answers the team wrote on the ticket (#783).
+             */
+            reply_count: number;
+            /**
+             * Last Reply At
+             * @description When the team's newest answer was written; null without one (#783).
+             */
+            last_reply_at: string | null;
+            /**
+             * Has Unread Reply
+             * @description True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783).
+             */
+            has_unread_reply: boolean;
         };
         /** MySupportTicketPage */
         MySupportTicketPage: {
@@ -7187,6 +7383,17 @@ export interface components {
             last_name?: string | null;
         };
         /**
+         * ReleasedOut
+         * @description What letting go of the unattended requests did (#909).
+         */
+        ReleasedOut: {
+            /**
+             * Released
+             * @description How many requests nobody holds any more.
+             */
+            released: number;
+        };
+        /**
          * ReplyEmailStatus
          * @description Whether the reply's email reached the provider (#775).
          * @enum {string}
@@ -7803,8 +8010,11 @@ export interface components {
             requests_created: number;
             /** Jobs Completed */
             jobs_completed: number;
-            /** Gmv Cents */
-            gmv_cents: number;
+            /**
+             * Gmv Cents
+             * @description Null to an agent without financial_actions.
+             */
+            gmv_cents: number | null;
         };
         /** ServedCheckOut */
         ServedCheckOut: {
@@ -8735,7 +8945,7 @@ export interface components {
             requested: number;
             /**
              * Unread Chats
-             * @description The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee is no longer an active agent or admin, which only an admin can hand over.
+             * @description The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee cannot attend them (no longer an active agent or admin, or an agent without support_chat), which only an admin can hand over.
              */
             unread_chats: number;
         };
@@ -9089,7 +9299,7 @@ export interface components {
             topic: components["schemas"]["TicketTopic"];
             /**
              * Message
-             * @description The text, trimmed. Stored as typed and read by the team only: a phone or an email written here is kept, so the team can reach the writer.
+             * @description The text, trimmed. Stored as typed and read by the team, and by its writer in the app: a phone or an email written here is kept, so the team can reach the writer.
              */
             message: string;
             /**
@@ -9104,6 +9314,23 @@ export interface components {
             app_version?: string | null;
             /** @description The device the ticket was written on. */
             platform?: components["schemas"]["TicketPlatform"] | null;
+        };
+        /** SupportTicketReadIn */
+        SupportTicketReadIn: {
+            /**
+             * Up To
+             * Format: uuid
+             * @description The newest answer on this ticket the caller has seen. The read position only moves forward: an older answer changes nothing.
+             */
+            up_to: string;
+        };
+        /** SupportTicketReadOut */
+        SupportTicketReadOut: {
+            /**
+             * Has Unread Reply
+             * @description Whether the team wrote a newer answer, once the position moved.
+             */
+            has_unread_reply: boolean;
         };
         /** SupportTicketStatusIn */
         SupportTicketStatusIn: {
@@ -9139,7 +9366,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** @description The latest invite, or null for an account that never had one. */
+            /** @description The latest invite. Null for an account with none: it never had one, or an admin set a temporary password, which removes the invites that were never accepted. */
             invite: components["schemas"]["InviteOut"] | null;
             /** @description `temporary`: an admin typed the password and it still works; the agent must replace it at their next sign-in. `temporary_expired`: its 7 days passed and it no longer signs in; set a new one (PUT /v1/admin/agents/{id}/temporary-password). `own`: any other account (#856). */
             password_state: components["schemas"]["PasswordState"];
@@ -11131,7 +11358,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros or review_documents. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11180,7 +11407,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros or review_documents. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11243,7 +11470,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without review_documents. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11314,7 +11541,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without approve_pros. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11385,7 +11612,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins, as their account is now. fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
+            /** @description forbidden: only agents and admins, as their account is now. permission_required: an agent without edit_pro_fee. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12106,7 +12333,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without financial_actions. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13614,7 +13841,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13676,7 +13903,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14734,6 +14961,126 @@ export interface operations {
             };
         };
     };
+    read_my_ticket_v1_support_tickets__ticket_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySupportTicketDetailOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers and pros write tickets. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    mark_my_ticket_read_v1_support_tickets__ticket_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportTicketReadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportTicketReadOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only customers and pros write tickets. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_reply: up_to is not an answer on this ticket; validation_error: a bad body. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     create_public_ticket_v1_support_public_tickets_post: {
         parameters: {
             query?: never;
@@ -14820,7 +15167,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14869,7 +15216,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14931,7 +15278,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15005,7 +15352,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15086,7 +15433,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15495,7 +15842,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15542,7 +15889,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15596,7 +15943,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15658,7 +16005,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only). */
+            /** @description forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only). permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15740,7 +16087,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15802,7 +16149,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team (agents and admins) works here. */
+            /** @description forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15869,7 +16216,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee. */
+            /** @description forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee. permission_required: an agent without support_chat. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15967,7 +16314,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description invalid_assignee: not an active agent or admin; validation_error: a bad body. */
+            /** @description invalid_assignee: not an active agent or admin; assignee_lacks_permission: an agent without support_chat; validation_error: a bad body. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16379,9 +16726,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentStatusChangeIn"] | null;
+                "application/json": components["schemas"]["AgentReactivateIn"];
             };
         };
         responses: {
@@ -16430,13 +16777,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description validation_error: a reason that is empty or longer than 500 characters, or any other field. */
+            /** @description validation_error: no body or no temporary password, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, a reason that is empty or longer than 500 characters, or any other field. For the password's length alone the error also says the limit: `min_length` or `max_length`. same_password: it is the password the account already has. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["PasswordLengthErrorResponse"];
                 };
             };
         };
@@ -16642,7 +16989,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16689,7 +17036,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16738,7 +17085,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16796,7 +17143,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16863,7 +17210,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16891,6 +17238,53 @@ export interface operations {
                 };
             };
             /** @description validation_error: a request_id that is not a UUID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    staff_release_unattended_v1_admin_requests_release_unattended_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasedOut"];
+                };
+            };
+            /** @description invalid_token: missing, invalid or expired token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description forbidden: only admins. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request is invalid. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16934,7 +17328,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17010,7 +17404,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17090,7 +17484,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17170,7 +17564,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17246,7 +17640,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17326,7 +17720,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17402,7 +17796,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17464,7 +17858,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins (checked again as the action is written). */
+            /** @description forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17544,7 +17938,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins; only an admin gives a follow-up to someone else. */
+            /** @description forbidden: only active agents and admins; only an admin gives a follow-up to someone else. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17571,7 +17965,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; validation_error: a note empty or over 500 characters, a bad id. */
+            /** @description followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; assignee_lacks_permission: the assignee is an agent without manage_requests; validation_error: a note empty or over 500 characters, a bad id. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17621,7 +18015,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only its assignee or an admin, an active one. */
+            /** @description forbidden: only its assignee or an admin, an active one. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17694,7 +18088,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only active agents and admins; only an admin names an assignee (their own id included). */
+            /** @description forbidden: only active agents and admins; only an admin names an assignee (their own id included). permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17741,7 +18135,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins. permission_required: an agent without manage_requests. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17763,7 +18157,10 @@ export interface operations {
     };
     staff_members_v1_admin_staff_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat), every admin included. Only an admin may send it. */
+                permission?: ("manage_requests" | "support_chat") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17788,7 +18185,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description forbidden: only agents and admins. */
+            /** @description forbidden: only agents and admins; only an admin names a permission. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17797,7 +18194,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The request is invalid. */
+            /** @description validation_error: another permission. */
             422: {
                 headers: {
                     [name: string]: unknown;

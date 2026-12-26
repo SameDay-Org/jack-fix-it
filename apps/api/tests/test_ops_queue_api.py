@@ -32,9 +32,10 @@ from app.modules.requests.models import (
     RequestStatus,
     ServiceRequest,
 )
+from app.modules.requests.queue import RequestQueueReader
 from app.modules.support.models import SupportTicket, TicketRole, TicketStatus, TicketTopic
 from app.modules.users.models import User
-from app.modules.users.types import UserRole
+from app.modules.users.types import UserRole, UserStatus
 from app.observability import JsonFormatter
 from tests.audit_helpers import AuditRow, audit_rows
 from tests.conftest import Committed, make_settings
@@ -52,10 +53,12 @@ from tests.job_world import (
     PRO_PHONE,
     JobWorld,
     Party,
+    _user,
     build_world,
     headers_for,
     make_job,
 )
+from tests.staff_helpers import grant, revoke_all
 from tests.test_pros_profile_api import FakeStorage
 
 BASE = "/v1/admin/requests"
@@ -830,6 +833,39 @@ async def test_a_release_by_the_holder_or_an_admin(
     assert all(change in written for change in expected)
 
 
+async def test_an_admin_made_an_agent_since_the_route_lets_go_of_their_own_alone(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The role is read again with the permission, under the locks: another's request is held
+    for them too now. They hold the permission, so nothing else refuses them."""
+    theirs = await make_request(db_session, world, assigned_agent_id=world.agent.id)
+    own = await make_request(db_session, world, assigned_agent_id=world.admin.id)
+    await grant(db_session, world.admin.id)
+    lock = RequestQueueReader.lock
+
+    async def demote_then_lock(self: RequestQueueReader, request_id: uuid.UUID) -> Any:
+        await db_session.execute(
+            update(User).where(User.id == world.admin.id).values(role=UserRole.AGENT)
+        )
+        return await lock(self, request_id)
+
+    monkeypatch.setattr(RequestQueueReader, "lock", demote_then_lock)
+
+    refused = await db_client.post(f"{one(theirs)}/release", headers=world.admin.headers)
+    await db_session.execute(
+        update(User).where(User.id == world.admin.id).values(role=UserRole.ADMIN)
+    )
+    released = await db_client.post(f"{one(own)}/release", headers=world.admin.headers)
+
+    assert (refused.status_code, refused.json()) == (409, HELD)
+    assert (await request_row(db_session, theirs.id)).assigned_agent_id == world.agent.id
+    assert (released.status_code, released.json()["assigned_agent"]) == (200, None)
+    assert [row.entity_id for row in await audit_rows(db_session)] == [own.id]
+
+
 @pytest.mark.parametrize("failure", ["audit_write_fails", "audit_refuses_the_actor"])
 async def test_a_claim_that_cannot_be_audited_does_not_happen(
     db_client: httpx.AsyncClient,
@@ -876,6 +912,8 @@ async def _staff(session: AsyncSession, role: UserRole) -> Party:
     user = User(email=f"{role.value}-{uuid.uuid4().hex[:8]}@x.com", password_hash="x", role=role)
     session.add(user)
     await session.flush()
+    if role is UserRole.AGENT:
+        await grant(session, user.id)
     return Party(user.id, headers_for(user.id, role))
 
 
@@ -910,6 +948,7 @@ async def racers(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> Async
         ]
         session.add_all([customer, *agents])
         await session.flush()
+        await grant(session, *(agent.id for agent in agents))
         address = Address(
             user_id=customer.id, line1="1 Race Road", city="Orlando", state="FL", zip_code="32801"
         )
@@ -933,6 +972,7 @@ async def racers(committed: Committed, monkeypatch: pytest.MonkeyPatch) -> Async
         async with committed.sessions() as session:
             await session.execute(delete(ServiceRequest).where(ServiceRequest.id == request.id))
             await session.execute(delete(Address).where(Address.id == address.id))
+            await revoke_all(session, *(agent.id for agent in agents))
             await session.execute(delete(User).where(User.id.in_([a.id for a in agents])))
             await session.commit()
 
@@ -969,6 +1009,10 @@ async def test_logs_carry_ids_only(
 ) -> None:
     request = await make_request(db_session, world)
     staff = world.agent.headers
+    gone = {"first_name": "Quetzaline", "last_name": "Gone909", "email": "gone-909@example.com"}
+    holder = await _user(db_session, UserRole.AGENT, status=UserStatus.SUSPENDED, **gone)
+    await make_request(db_session, world, assigned_agent_id=holder.id)
+    await db_session.commit()
 
     with caplog.at_level(logging.DEBUG):
         await db_client.get(BASE, params={"q": request.public_code, "zip": "32801"}, headers=staff)
@@ -976,6 +1020,7 @@ async def test_logs_carry_ids_only(
         await db_client.get(one(request), headers=staff)
         await db_client.post(f"{one(request)}/claim", headers=staff)
         await db_client.post(f"{one(request)}/release", headers=staff)
+        await db_client.post(f"{BASE}/release-unattended", headers=world.admin.headers)
 
     events = {record.getMessage(): record.__dict__ for record in caplog.records}
     read = events["request_card_read_by_staff"]
@@ -985,7 +1030,15 @@ async def test_logs_carry_ids_only(
         "new",
     )
     assert events["request_assignment_changed"]["action"] == "service_request.release"
+    let_go = events["unattended_requests_released"]
+    assert (let_go["staff_id"], let_go["released"]) == (str(world.admin.id), 1)
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     logs = "\n".join(JsonFormatter().format(r) + r.getMessage() for r in caplog.records)
-    for leak in (*CONTACT_LEAKS, CUSTOMER_FIRST, DESCRIPTION, request.public_code):
+    for leak in (
+        *CONTACT_LEAKS,
+        *gone.values(),
+        CUSTOMER_FIRST,
+        DESCRIPTION,
+        request.public_code,
+    ):
         assert leak not in logs

@@ -53,6 +53,7 @@ const QUOTE: QuoteCreate = {
   scope: "Paint the hallway.",
   duration_minutes: 60,
   proposed_start_at: "2026-10-30T13:00:00.000Z",
+  fee_rate_bps: 1500,
 };
 
 let fetchMock: FetchMock;

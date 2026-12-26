@@ -19,7 +19,7 @@ import {
 import { attachQueryClient, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
 import { ConfirmDock } from "../../jobs/FinishedJob";
-import { customerJob } from "../../jobs/__tests__/helpers";
+import { customerJob, said } from "../../jobs/__tests__/helpers";
 import type { CustomerDispute, CustomerDisputeView } from "../api";
 import { hasReport, ReportStatus } from "../ReportStatus";
 
@@ -121,14 +121,14 @@ describe("ReportStatus", () => {
   });
 
   it.each([
-    ["released", "Our team reviewed the report and the payment for this job was completed."],
+    ["released", "Our team reviewed the report and decided to pay the pro for this job."],
     [
       "partial_release",
-      "Our team reviewed the report and part of your payment went back to your payment method.",
+      "Our team reviewed the report, and we sent part of your payment back to your payment method.",
     ],
     [
       "refunded",
-      "Our team reviewed the report and your payment for this job went back to your payment method.",
+      "Our team reviewed the report, and we sent your payment for this job back to your payment method.",
     ],
   ] as const)("words a %s resolution, and no amount", async (resolution, words) => {
     answer = respond({
@@ -139,8 +139,15 @@ describe("ReportStatus", () => {
     await render(<ReportStatus job={customerJob({ status: "paid_out" })} />, { wrapper });
     await act(settle);
     expect(await screen.findByLabelText("The work isn't finished, Today, Resolved")).toBeTruthy();
-    expect(screen.getByTestId("job-report-summary-outcome")).toHaveTextContent(words);
-    expect(screen.queryByText(/\$/)).toBeNull();
+    // The outcome and nothing beside it, not even for a screen reader.
+    expect(said(screen.toJSON())).toEqual([
+      "Report sent",
+      "The work isn't finished, Today, Resolved",
+      "The work isn't finished",
+      "Today",
+      "Resolved",
+      words,
+    ]);
   });
 
   it("holds the place of its lines while loading, then fills them", async () => {
@@ -215,7 +222,7 @@ describe("ReportStatus", () => {
     await waitFor(() => expect(reads()).toBe(before + 2));
     expect(await screen.findByLabelText("The work isn't finished, Today, Resolved")).toBeTruthy();
     expect(screen.getByTestId("job-report-summary-outcome")).toHaveTextContent(
-      "Our team reviewed the report and your payment for this job went back to your payment method.",
+      "Our team reviewed the report, and we sent your payment for this job back to your payment method.",
     );
     expect(screen.queryByTestId("job-report-error")).toBeNull();
   });

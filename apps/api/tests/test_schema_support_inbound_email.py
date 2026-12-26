@@ -22,7 +22,13 @@ from app.modules.audit.types import (
 from tests.audit_helpers import audit_rows, make_staff
 from tests.job_world import build_world
 from tests.test_schema_support_ticket_replies import ticket_id_of
-from tests.test_schema_support_tickets import INBOUND_MIGRATION, migration, schema, step
+from tests.test_schema_support_tickets import (
+    INBOUND_MIGRATION,
+    READ_POSITION_MIGRATION,
+    migration,
+    schema,
+    step,
+)
 
 TABLE = "support_ticket_inbound_messages"
 INSERT = text(
@@ -239,6 +245,9 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
         AUDIT_INSERT, {"actor": None, "action": "support_ticket.inbound_message"}
     )
     connection = await db_session.connection()
+    # A later one (#783) adds a column after this one's: off first, on last.
+    whole = await connection.run_sync(schema)
+    await step(db_session, "downgrade", READ_POSITION_MIGRATION)
     at_head = await connection.run_sync(schema)
 
     def without_new(tables: dict[str, Any]) -> dict[str, Any]:
@@ -267,4 +276,6 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
             async with db_session.begin_nested():
                 await db_session.execute(text("DELETE FROM audit_log"))
     assert await connection.run_sync(schema) == at_head
+    await step(db_session, "upgrade", READ_POSITION_MIGRATION)
+    assert await connection.run_sync(schema) == whole
     assert await db_session.scalar(text(f"SELECT count(*) FROM {TABLE}")) == 0  # noqa: S608 - fixed

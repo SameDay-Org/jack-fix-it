@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState, type AppStateStatus } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { router } from "expo-router";
 
 import i18n from "@/i18n";
+import { customerJobQueryKey, customerJobQueryOptions } from "@/features/jobs/api";
 import type { CustomerJob } from "@/features/jobs/phase";
 
 import {
@@ -20,11 +21,12 @@ import {
   user,
   type FetchMock,
 } from "../../../api/__tests__/helpers";
-import { attachQueryClient, sessionStore } from "../../../api/session";
+import { attachQueryClient, sessionGeneration, sessionStore } from "../../../api/session";
 import { METRICS, SIGNED_OUT } from "../../auth/__tests__/helpers";
-import { customerJob } from "../../jobs/__tests__/helpers";
-import type { CancelPreview, Cancellation } from "../api";
+import { customerJob, said } from "../../jobs/__tests__/helpers";
+import { cancelJob, type CancelPreview, type Cancellation } from "../api";
 import { CancelJobScreen } from "../CancelJobScreen";
+import { CancellationStatus } from "../CancellationStatus";
 
 jest.mock(
   "../../../api/config",
@@ -100,6 +102,11 @@ const cancellation = (overrides: Partial<Cancellation> = {}): Cancellation => ({
 let fetchMock: FetchMock;
 let client: QueryClient;
 let job: CustomerJob;
+/** The job's next reads fail (500). */
+let jobFails = false;
+/** The job's reads the test answers itself, oldest first, while `holdJob` is on. */
+let holdJob = false;
+let heldReads: Answer[];
 /**
  * What the preview answers: the API's numbers, a refusal / failure as [status, code], or an error
  * the request throws (no connection).
@@ -156,6 +163,9 @@ beforeEach(async () => {
   mockParams.id = REQUEST_ID;
   posts = [];
   job = SCHEDULED;
+  jobFails = false;
+  holdJob = false;
+  heldReads = [];
   preview = FREE;
   fetchMock = installFetchMock();
   fetchMock.mockImplementation(async (...call) => {
@@ -171,7 +181,14 @@ beforeEach(async () => {
         ? errorResponse(preview[0], preview[1])
         : jsonResponse(200, preview);
     }
-    if (path === JOB_PATH) return jsonResponse(200, job);
+    if (path === JOB_PATH && holdJob) {
+      const read = deferred<Response>();
+      heldReads.push(read);
+      return read.promise;
+    }
+    if (path === JOB_PATH) {
+      return jobFails ? errorResponse(500, "internal_error") : jsonResponse(200, job);
+    }
     if (path === `/v1/requests/${OTHER_REQUEST_ID}/job`) return jsonResponse(200, OTHER_JOB);
     return errorResponse(404, "not_found");
   });
@@ -191,7 +208,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => {
-    posts.forEach((post) => post.resolve(errorResponse(500, "internal_error")));
+    [...posts, ...heldReads].forEach((held) => held.resolve(errorResponse(500, "internal_error")));
     await settle();
   });
   await i18n.changeLanguage("en");
@@ -207,8 +224,13 @@ describe("CancelJobScreen", () => {
       "Something else",
     ]);
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
-      "Cancelling is free: you'll get back the full $180.50.",
+      "Cancelling is free: we'll send back the full $180.50.",
     );
+    // The cost and nothing beside it, not even for a screen reader.
+    expect(said(screen.getByTestId("cancel-cost").toJSON())).toEqual([
+      "What it costs",
+      "Cancelling is free: we'll send back the full $180.50.",
+    ]);
   });
 
   it("says what cancelling costs once the pro is on the way, in the API's numbers only", async () => {
@@ -216,7 +238,7 @@ describe("CancelJobScreen", () => {
     job = { ...SCHEDULED, status: "on_the_way" };
     await renderScreen();
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
-      "Cancelling now costs $12.34 (15% of the job price). You'll get back $99.99.",
+      "Cancelling now costs $12.34 (15% of the job price). We'll send back $99.99.",
     );
   });
 
@@ -291,18 +313,76 @@ describe("CancelJobScreen", () => {
     job = { ...SCHEDULED, status: "on_the_way" };
     await renderScreen();
     const before = jobReads();
+    const announce = announced().mockClear();
     await pick();
     await confirm();
     await answer(0, jsonResponse(200, cancellation()));
     expect(await screen.findByTestId("cancel-sent")).toBeTruthy();
     expect(screen.getByText("Your job was cancelled")).toBeTruthy();
-    expect(screen.getByText("Cancelling cost $12.34.")).toBeTruthy();
-    expect(
-      screen.getByText("$99.99 is going back to your payment method. It's being processed."),
-    ).toBeTruthy();
+    // Announced: that it was cancelled, and nothing about the money.
+    expect(announce.mock.calls.map(([text]) => text)).toEqual(["Your job was cancelled"]);
+    expect(said(screen.toJSON())).toEqual([
+      "Back",
+      "Your job was cancelled",
+      "Your pro was told.",
+      "Cancelling cost $12.34.",
+      "$99.99 still has to go back to your payment method. We're working on it.",
+      "Back to the job",
+    ]);
     await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
     await fireEvent.press(screen.getByTestId("cancel-back"));
     expect(router.back).toHaveBeenCalled();
+  });
+
+  it("the money follows the job's latest read: once it was sent, 'still has to go back' never returns", async () => {
+    const PENDING = "$180.50 still has to go back to your payment method. We're working on it.";
+    const SENT = "We sent $180.50 back to your payment method.";
+    const cancelledJob = (refund_status: "pending" | "succeeded") => ({
+      ...SCHEDULED,
+      status: "cancelled" as const,
+      cancellation: {
+        cancelled_by: "customer" as const,
+        reason_code: "changed_my_mind" as const,
+        cancelled_at: new Date().toISOString(),
+        customer_total_cents: 18_050,
+        fee_cents: 0,
+        refund_cents: 18_050,
+        refund_status,
+      },
+    });
+    const readJob = async () => {
+      const before = jobReads();
+      await act(async () => {
+        await client.refetchQueries({
+          queryKey: customerJobQueryKey(REQUEST_ID, sessionGeneration()),
+          exact: true,
+        });
+        await settle();
+      });
+      expect(jobReads()).toBeGreaterThan(before);
+    };
+    const rendered = await renderScreen();
+    await pick();
+    await confirm();
+    // The cancel's own answer, and the job read after it: the money has not gone yet.
+    job = cancelledJob("pending");
+    await answer(0, jsonResponse(200, cancellation({ fee_cents: 0, refund_cents: 18_050 })));
+    expect(await screen.findByText(PENDING)).toBeTruthy();
+
+    // The job read again says it was sent, while the cancel's answer is still the pending one.
+    job = cancelledJob("succeeded");
+    await readJob();
+    expect(await screen.findByText(SENT)).toBeTruthy();
+    expect(screen.queryByText(PENDING)).toBeNull();
+    expect(screen.getByText("Your job was cancelled")).toBeTruthy();
+
+    // Drawn again, and after a read that fails, it stays sent.
+    await rendered.rerender(<CancelJobScreen />);
+    expect(screen.getByText(SENT)).toBeTruthy();
+    jobFails = true;
+    await readJob();
+    expect(screen.getByText(SENT)).toBeTruthy();
+    expect(screen.queryByText(PENDING)).toBeNull();
   });
 
   it("a cancel that finds the pro's, made first, says the pro cancelled, never that the customer did", async () => {
@@ -323,10 +403,11 @@ describe("CancelJobScreen", () => {
       ),
     );
     expect(await screen.findByText("Dan cancelled this job")).toBeTruthy();
-    const support = "This costs you nothing. You can start a new request to find another pro.";
+    const support =
+      "You don't pay a cancellation fee. You can start a new request to find another pro.";
     expect(screen.getByText(support)).toBeTruthy();
     expect(
-      screen.getByText("$180.50 is going back to your payment method. It's being processed."),
+      screen.getByText("$180.50 still has to go back to your payment method. We're working on it."),
     ).toBeTruthy();
     expect(screen.queryByText("Your job was cancelled")).toBeNull();
     expect(screen.queryByText("Your pro was told.")).toBeNull();
@@ -344,17 +425,17 @@ describe("CancelJobScreen", () => {
     await rendered.rerender(<CancelJobScreen />);
     expect(await screen.findByTestId("cancel-closed")).toBeTruthy();
     expect(screen.queryByText("Your job was cancelled")).toBeNull();
-    expect(screen.queryByText(/going back to your payment method/)).toBeNull();
+    expect(screen.queryByText(/go back to your payment method/)).toBeNull();
   });
 
   it.each([
-    ["succeeded", 0, ["$180.50 went back to your payment method."]],
+    ["succeeded", 0, ["We sent $180.50 back to your payment method."]],
     [
       "failed",
       1_234,
       [
         "Cancelling cost $12.34.",
-        "$99.99 hasn't gone back to your payment method yet. Our team is looking into it and will contact you in the app.",
+        "We couldn't send $99.99 back automatically. Talk to John about it.",
       ],
     ],
     ["none", 0, ["There was nothing to give back."]],
@@ -377,7 +458,13 @@ describe("CancelJobScreen", () => {
       await renderScreen();
       expect(await screen.findByTestId("cancel-sent")).toBeTruthy();
       expect(screen.getByText("This job was cancelled")).toBeTruthy();
-      for (const line of lines) expect(screen.getByText(line)).toBeTruthy();
+      // These lines and nothing beside them, not even for a screen reader.
+      expect(said(screen.toJSON())).toEqual([
+        "Back",
+        "This job was cancelled",
+        ...lines,
+        "Back to the job",
+      ]);
       expect(previewReads()).toBe(0);
     },
   );
@@ -504,7 +591,7 @@ describe("CancelJobScreen", () => {
     expect(screen.getByTestId("cancel-note").props.value).toBe("Running two hours late.");
     expect(screen.getByRole("radio", { name: "The pro is late" })).toBeChecked();
     expect(screen.getByTestId("cancel-cost-statement")).toHaveTextContent(
-      "Cancelling is free: you'll get back the full $180.50.",
+      "Cancelling is free: we'll send back the full $180.50.",
     );
     expect(previewReads()).toBe(reads);
     await confirm();
@@ -609,7 +696,254 @@ describe("CancelJobScreen", () => {
     expect(screen.getByText("¿Cancelar este trabajo?")).toBeTruthy();
     expect(screen.getByRole("radio", { name: "El profesional llega tarde" })).toBeTruthy();
     expect(await screen.findByTestId("cancel-cost-statement")).toHaveTextContent(
-      /^Cancelar ahora cuesta .*12,34.* \(15\s?%.* del precio del trabajo\)\. Recibes de vuelta .*99,99.*\.$/,
+      /^Cancelar ahora cuesta .*12,34.* \(15\s?%.* del precio del trabajo\)\. Te enviaremos de vuelta .*99,99.*\.$/,
     );
+  });
+});
+
+/**
+ * The API commits a cancel before it answers it, so a read of the job can land first, and either
+ * of the two can be the one that knows how the refund ended (#903).
+ */
+describe("the cancel's answer and a read of the job, whichever lands first", () => {
+  type RefundStatus = "pending" | "succeeded" | "failed";
+  const LINES: Record<RefundStatus, string> = {
+    pending: "$180.50 still has to go back to your payment method. We're working on it.",
+    succeeded: "We sent $180.50 back to your payment method.",
+    failed: "We couldn't send $180.50 back automatically. Talk to John about it.",
+  };
+  const AT = "2026-12-25T15:00:00Z";
+  const NBSP = "\u00A0";
+  const MONEY = { fee_cents: 0, refund_cents: 18_050, cancelled_at: AT };
+  const cancelledJob = (refund_status: RefundStatus): CustomerJob => ({
+    ...SCHEDULED,
+    status: "cancelled",
+    cancellation: {
+      ...MONEY,
+      cancelled_by: "customer",
+      reason_code: "pro_late",
+      customer_total_cents: 18_050,
+      refund_status,
+    },
+  });
+  const jobKey = () => customerJobQueryKey(REQUEST_ID, sessionGeneration());
+
+  const listeners = new Set<(state: AppStateStatus) => void>();
+  const appState = Object.getOwnPropertyDescriptor(AppState, "currentState");
+  const setAppState = (value: AppStateStatus) =>
+    Object.defineProperty(AppState, "currentState", { value, configurable: true, writable: true });
+  let subscribe: jest.SpyInstance;
+
+  beforeEach(() => {
+    listeners.clear();
+    setAppState("active");
+    subscribe = jest.spyOn(AppState, "addEventListener").mockImplementation((_, listener) => {
+      const heard = listener as (state: AppStateStatus) => void;
+      listeners.add(heard);
+      return { remove: () => listeners.delete(heard) } as never;
+    });
+  });
+  afterEach(() => {
+    subscribe.mockRestore();
+    if (appState) Object.defineProperty(AppState, "currentState", appState);
+  });
+
+  /** The customer leaves the app and comes back: the job is read again. */
+  async function leaveAndReturn() {
+    const before = jobReads();
+    for (const state of ["background", "active"] as const) {
+      await act(async () => {
+        setAppState(state);
+        listeners.forEach((listener) => listener(state));
+        await settle();
+      });
+    }
+    await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
+  }
+  const readsDone = () =>
+    waitFor(() => expect(client.getQueryState(jobKey())?.fetchStatus).toBe("idle"));
+  /** The cancel's own answer, then the read of the job it asks for. */
+  async function answerCancel(refund_status: RefundStatus) {
+    const before = jobReads();
+    await answer(0, jsonResponse(200, cancellation({ ...MONEY, refund_status })));
+    await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
+  }
+  /** The refund lines on screen after one more draw, and what the job screen under it will say. */
+  async function expectOutcome(
+    rendered: Awaited<ReturnType<typeof renderScreen>>,
+    outcome: RefundStatus,
+  ) {
+    expect(await screen.findByText("Your job was cancelled")).toBeTruthy();
+    await rendered.rerender(<CancelJobScreen />);
+    expect(Object.values(LINES).filter((line) => screen.queryByText(line))).toEqual([
+      LINES[outcome],
+    ]);
+    expect(client.getQueryData<CustomerJob>(jobKey())?.cancellation?.refund_status).toBe(outcome);
+    expect(postCalls()).toHaveLength(1);
+  }
+
+  it.each<{ read: RefundStatus; sent: RefundStatus; says: RefundStatus }>([
+    { read: "pending", sent: "succeeded", says: "succeeded" },
+    { read: "pending", sent: "failed", says: "failed" },
+    { read: "succeeded", sent: "pending", says: "succeeded" },
+    { read: "failed", sent: "pending", says: "failed" },
+    { read: "pending", sent: "pending", says: "pending" },
+    // Both know an end, and nothing says which is newer: a failure stays, the safe side.
+    { read: "succeeded", sent: "failed", says: "failed" },
+    { read: "failed", sent: "succeeded", says: "failed" },
+  ])(
+    "a read says $read, then the cancel answers $sent and the next read fails: it says $says",
+    async ({ read, sent, says }) => {
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = cancelledJob(read);
+      await leaveAndReturn();
+      expect(await screen.findByText(LINES[read])).toBeTruthy();
+
+      jobFails = true;
+      await answerCancel(sent);
+      await readsDone();
+      expect(client.getQueryState(jobKey())?.status).toBe("error");
+      await expectOutcome(rendered, says);
+    },
+  );
+
+  it.each<{ read: RefundStatus; sent: RefundStatus; later: RefundStatus }>([
+    { read: "pending", sent: "succeeded", later: "failed" },
+    { read: "pending", sent: "failed", later: "succeeded" },
+    { read: "pending", sent: "pending", later: "succeeded" },
+    { read: "pending", sent: "succeeded", later: "pending" },
+    { read: "succeeded", sent: "failed", later: "failed" },
+    { read: "succeeded", sent: "failed", later: "succeeded" },
+    { read: "failed", sent: "succeeded", later: "succeeded" },
+  ])(
+    "a read says $read, the cancel answers $sent, and a read after it says $later: that one wins",
+    async ({ read, sent, later }) => {
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = cancelledJob(read);
+      await leaveAndReturn();
+      expect(await screen.findByText(LINES[read])).toBeTruthy();
+      job = cancelledJob(later);
+      await answerCancel(sent);
+      await readsDone();
+      await expectOutcome(rendered, later);
+    },
+  );
+
+  it.each<RefundStatus>(["succeeded", "failed"])(
+    "a read sent before the cancel answered %s and landing after it is dropped",
+    async (sent) => {
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = cancelledJob("pending");
+      await leaveAndReturn();
+      holdJob = true;
+      await leaveAndReturn();
+      expect(heldReads).toHaveLength(1);
+
+      holdJob = false;
+      jobFails = true;
+      await answerCancel(sent);
+      await act(async () => {
+        heldReads[0]!.resolve(jsonResponse(200, cancelledJob("pending")));
+        await settle();
+      });
+      await readsDone();
+      await expectOutcome(rendered, sent);
+    },
+  );
+
+  const FAILED_WITH_FEE = {
+    en: [
+      "Cancelling cost $12.34.",
+      "We couldn't send $99.99 back automatically. Talk to John about it.",
+    ],
+    es: [
+      `Cancelar costó 12,34${NBSP}US$.`,
+      `No pudimos enviar 99,99${NBSP}US$ de vuelta automáticamente. Habla con John al respecto.`,
+    ],
+  } as const;
+  it.each([
+    { read: "pending", language: "en" },
+    { read: "pending", language: "es" },
+    { read: "succeeded", language: "en" },
+    { read: "succeeded", language: "es" },
+  ] as const)(
+    "with a fee, a read says $read and the cancel answers failed: both screens say to talk to John ($language)",
+    async ({ read, language }) => {
+      const kept = { fee_cents: 1_234, refund_cents: 9_999, cancelled_at: AT };
+      const withFee = (refund_status: RefundStatus): CustomerJob => {
+        const free = cancelledJob(refund_status);
+        return {
+          ...free,
+          cancellation: { ...free.cancellation!, ...kept, customer_total_cents: 11_233 },
+        };
+      };
+      job = { ...SCHEDULED, status: "on_the_way" };
+      preview = FEE;
+      const rendered = await renderScreen();
+      await pick();
+      await confirm();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      job = withFee(read);
+      await leaveAndReturn();
+      jobFails = true;
+      await answer(0, jsonResponse(200, cancellation({ ...kept, refund_status: "failed" })));
+      await screen.findByText("Your job was cancelled");
+      await readsDone();
+      expect(client.getQueryState(jobKey())?.status).toBe("error");
+
+      await act(async () => {
+        await i18n.changeLanguage(language);
+        await settle();
+      });
+      await rendered.rerender(<CancelJobScreen />);
+      const lines = () =>
+        said(screen.toJSON()).filter((text) => /\d/.test(text) || /John/.test(text));
+      expect(lines()).toEqual(FAILED_WITH_FEE[language]);
+      // Only the outcome moved: the amounts are the ones the API gave.
+      const held = client.getQueryData<CustomerJob>(jobKey());
+      expect(held).toEqual(withFee("failed"));
+
+      // The job screen's own card, over the same cached job.
+      await rendered.unmount();
+      await render(<CancellationStatus cancellation={held!.cancellation!} />, { wrapper });
+      expect(lines()).toEqual(FAILED_WITH_FEE[language]);
+      expect(postCalls()).toHaveLength(1);
+    },
+  );
+
+  it("drops that read too when no screen shows the job any more (the tabs' banner asked for it)", async () => {
+    const generation = sessionGeneration();
+    client.setQueryData(jobKey(), cancelledJob("pending"));
+    holdJob = true;
+    const read = client
+      .fetchQuery({ ...customerJobQueryOptions(REQUEST_ID, generation), staleTime: 0 })
+      .catch(() => undefined);
+    await waitFor(() => expect(heldReads).toHaveLength(1));
+
+    const sent = cancelJob(
+      client,
+      {
+        jobId: SCHEDULED.id,
+        requestId: REQUEST_ID,
+        body: { reason_code: "pro_late", note: null, expected_fee_cents: 0 },
+        idempotencyKey: "00000000-0000-4000-8000-000000000925",
+      },
+      generation,
+    );
+    await answer(0, jsonResponse(200, cancellation({ ...MONEY, refund_status: "succeeded" })));
+    await sent;
+    heldReads[0]!.resolve(jsonResponse(200, cancelledJob("pending")));
+    await read;
+    await settle();
+    expect(client.getQueryData(jobKey())).toEqual(cancelledJob("succeeded"));
   });
 });

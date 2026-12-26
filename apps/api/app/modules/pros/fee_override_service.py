@@ -1,18 +1,23 @@
 """Staff set, change or clear one pro's fee override (#716, fee override part 2): the only
-writer of `pro_profiles.fee_override_bps`. What each role may set is pros/fee_override.py.
+writer of `pro_profiles.fee_override_bps`. What each role may set is pros/fee_override.py; the
+route takes an admin, or an agent with edit_pro_fee (#724).
 
 One transaction, in this order:
 1. the profile's row, FOR UPDATE (404 without one): two changes of one pro take turns, and
    the stored value the role rule reads cannot change before the commit;
-2. the caller's account as last committed, share-locked until the commit
-   (AuditService.current_staff): one suspended or demoted since they were authenticated gets
-   403 and nothing is written, and the role decided with is that read's, never the token's
-   (an admin demoted to agent since is an agent);
-3. the role rule (403 `fee_override_not_allowed`), on the new value and on the stored one;
-4. a deleted pro (#97) is never changed again: 409 `pro_deleted`, the same value included.
+2. the caller's account and permission as last committed, share-locked until the commit
+   (AgentPermissions.current_holder): one suspended, demoted or left without edit_pro_fee
+   since the route let them in, while this waited for the profile, gets 403 and nothing is
+   written (#909). The role decided with is that read's, never the token's (an admin demoted
+   to agent since is an agent);
+3. nobody changes their own fee (#724): a pro who became staff keeps their pro profile, and
+   on that one they get 403 `own_pro_profile_not_allowed`, whatever the value and whatever
+   their role, an admin's too (as in pros/review.py);
+4. the role rule (403 `fee_override_not_allowed`), on the new value and on the stored one;
+5. a deleted pro (#97) is never changed again: 409 `pro_deleted`, the same value included.
    Their override stays as it was (pros/erasure.py);
-5. the same value again changes and writes nothing: 200, no audit row;
-6. otherwise the column and one audit_log row (the actor, the old and the new rate, the reason
+6. the same value again changes and writes nothing: 200, no audit row;
+7. otherwise the column and one audit_log row (the actor, the old and the new rate, the reason
    with its contact details masked), flushed together: a failed audit write changes nothing.
 
 The change applies to quotes created after its commit: a quote stores its rate when it is
@@ -39,12 +44,15 @@ from app.modules.audit.types import (
 )
 from app.modules.pros.errors import (
     FeeOverrideNotAllowedError,
+    OwnProProfileError,
     ProDeletedError,
     ProNotFoundError,
 )
 from app.modules.pros.fee_override import may_change
 from app.modules.pros.repository import ProProfileRepository
 from app.modules.pros.schemas import ProFeeOverrideIn, ProFeeOverrideOut
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserStatus
 
@@ -60,6 +68,7 @@ class ProFeeOverrideService:
         self._session = session
         self._profiles = ProProfileRepository(session)
         self._users = UserService(session)
+        self._permissions = AgentPermissions(session)
         self._audit = AuditService(session)
 
     async def set(
@@ -69,10 +78,18 @@ class ProFeeOverrideService:
         profile = await self._profiles.get_by_id(pro_id, lock=True)
         if profile is None:
             raise ProNotFoundError
-        actor = await self._audit.current_staff(staff.id)
-        if actor is None:
+        try:
+            actor = await self._permissions.current_holder(staff.id, Permission.EDIT_PRO_FEE)
+        except ForbiddenError:
             await self._session.rollback()
-            raise ForbiddenError
+            raise
+        if profile.user_id == actor.id:
+            await self._session.rollback()
+            logger.info(
+                "pro_fee_override_refused",
+                extra={"pro_id": str(pro_id), "staff_id": str(actor.id), "why": "own_profile"},
+            )
+            raise OwnProProfileError
         current, new = profile.fee_override_bps, data.fee_override_bps
         if not may_change(actor.role, current, new):
             await self._session.rollback()

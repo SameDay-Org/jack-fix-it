@@ -1,7 +1,8 @@
 """The lock order of a support reply's writers, with real commits (#833).
 
 Every writer of a reply takes its locks in ONE order: the row (the ticket's for a send, the
-reply's for a resend), then the staff member's budget, then the day's cap for all staff. A send and
+reply's for a resend), then the staff member's own users row, shared (#909: their permission is
+asked again), then the staff member's budget, then the day's cap for all staff. A send and
 a resend of the SAME staff member that took the last two in opposite orders would each hold one and
 wait for the other: a deadlock, which Postgres ends by killing one request after a second (a 500).
 The Vault's probe on PR #832 (N5): with the order reversed in the resend, 23 of 32 concurrent
@@ -60,6 +61,7 @@ from tests.conftest import (
     wait_until_blocked,
 )
 from tests.job_world import Party, headers_for
+from tests.staff_helpers import revoke_all
 from tests.test_account_deletion import World, delete_account, world
 from tests.test_support_replies_api import (
     REPLY,
@@ -90,19 +92,24 @@ def settings() -> Settings:
     )
 
 
-async def advisory_locks_waiting(committed: Committed) -> int:
+async def advisory_locks(committed: Committed, *, granted: bool) -> int:
     async with committed.sessions() as session:
         return int(
             await session.scalar(
                 # This database's only: another test run on the same server is not counted.
                 text(
-                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
-                    "AND database = "
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                    "AND granted = :granted AND database = "
                     "(SELECT oid FROM pg_database WHERE datname = current_database())"
-                )
+                ),
+                {"granted": granted},
             )
             or 0
         )
+
+
+async def advisory_locks_waiting(committed: Committed) -> int:
+    return await advisory_locks(committed, granted=False)
 
 
 @pytest.mark.parametrize("held", ["send", "resend"])
@@ -330,6 +337,7 @@ async def other_staff(
             await session.execute(
                 delete(SupportTicketReply).where(SupportTicketReply.staff_user_id == staff_id)
             )
+            await revoke_all(session, staff_id)
             await session.execute(delete(User).where(User.id == staff_id))
             await session.commit()
 
@@ -471,11 +479,10 @@ async def test_a_held_lock_on_the_staff_members_own_row_never_deadlocks_their_re
 ) -> None:
     """Another transaction holds the staff member's users row while that member's send and
     resend start: FOR UPDATE (what an account deletion takes) or FOR NO KEY UPDATE (a
-    deactivation, #722). A reply's insert references the member, so under FOR UPDATE the send
-    waits for the row, holding its ticket, the member's budget and the cap, and the resend
-    queues behind that budget; both are seen waiting, as Postgres reports. Under FOR NO KEY
-    UPDATE a reference only needs the key, so they may not wait at all: the test takes either.
-    Whatever waited, nothing waits in a circle: the row let go, both answer."""
+    deactivation, #722, and a permission's change, #723). Each asks for that row right after
+    its own (#909), so each waits for the holder, as Postgres reports, with neither the
+    member's budget nor the cap in hand: nobody else's email waits behind them. Nothing waits
+    in a circle: the row let go, both answer."""
     staff, send_ticket = committed_world
     resend_ticket = await committed_ticket(committed)
     failed_id = await failed_reply(committed, staff, resend_ticket, sender)
@@ -495,16 +502,16 @@ async def test_a_held_lock_on_the_staff_members_own_row_never_deadlocks_their_re
             resend_waits_for = await blockers_once_settled(
                 committed, requests[1], await backends.of(failed_id)
             )
+            in_hand = await advisory_locks(committed, granted=True)
         finally:
             await holder.rollback()
     answers = await answers_of(*requests)
 
     assert [answer.status_code for answer in answers] == [201, 200]
     assert len(sender.sent) == 2
-    if lock == "FOR UPDATE":
-        # The contention was real: the send waited for the row, the resend for the send.
-        assert send_waits_for == {holder_pid}
-        assert resend_waits_for == {send_pid}
+    # The contention was real, and the resend did not queue behind the send.
+    assert send_waits_for == resend_waits_for == {holder_pid}
+    assert in_hand == 0  # neither had a budget or the cap
 
 
 # --- The writer's account deletion: an erase takes no advisory lock ----------------------------
@@ -564,6 +571,7 @@ async def erasable(world: World, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
                     SupportTicketReply.ticket_id.in_([ticket.id for ticket in tickets])
                 )
             )
+            await revoke_all(session, second_id)
             await session.execute(delete(User).where(User.id == second_id))
             await session.commit()
 

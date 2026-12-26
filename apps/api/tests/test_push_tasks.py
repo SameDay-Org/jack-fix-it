@@ -772,20 +772,26 @@ async def test_muting_messages_silences_the_chat_and_not_the_jobs_steps(
     redis: Redis,
     prefix: str,
 ) -> None:
-    """The messages group (#73) is the chat's alone: a user who mutes it still hears the job."""
+    """The messages group is the chat's (#73) and the team's answers' (#783): a user who mutes
+    it still hears the job."""
     user = await make_user(db_session, "en", OK)
     await set_preference(db_session, user, "messages", False)
 
     await push(ctx, user, "chat_message:1", **kind_keys("chat_message"))
+    ticket = f"/support/tickets/{uuid.uuid4()}"
+    answer = {**kind_keys("support_reply"), "params": {}, "deep_link": ticket}
+    await push(ctx, user, "support_reply:1", **answer)
     await push(ctx, user, "job_on_the_way:1", **kind_keys("job_on_the_way"))
 
     assert await statuses(redis, prefix, "chat_message:1") == ["failed"]  # muted
+    assert await statuses(redis, prefix, "support_reply:1") == ["failed"]  # muted
     assert sent_to(sender) == {OK: 1}  # the job's step only
     await set_preference(db_session, user, "job_updates", False)
     await set_preference(db_session, user, "messages", True)
     await push(ctx, user, "chat_message:2", **kind_keys("chat_message"))
+    await push(ctx, user, "support_reply:2", **answer)
     await push(ctx, user, "job_on_the_way:2", **kind_keys("job_on_the_way"))
-    assert sent_to(sender) == {OK: 2}  # the chat's, the step muted now
+    assert sent_to(sender) == {OK: 3}  # the chat's and the answer's, the step muted now
 
 
 async def test_receipt_resend_while_muted_sends_nothing(

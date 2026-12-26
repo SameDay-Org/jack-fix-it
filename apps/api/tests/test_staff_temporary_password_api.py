@@ -717,10 +717,11 @@ async def test_an_inactive_agent_gets_one_and_stays_inactive(
         "suspended",
         "temporary",
     )
-    # Active again, the same password signs in, still to be changed.
-    on = await db_client.post(f"{PATH}/{agent_id}/reactivate", headers=headers)
-    assert on.status_code == 200
-    assert (await signed_in(db_client, EMAIL, NEXT_TEMPORARY))["user"]["password_change_required"]
+    # Active again only with one more (#885): this one is the password the account has now.
+    again = {"temporary_password": NEXT_TEMPORARY}
+    on = await db_client.post(f"{PATH}/{agent_id}/reactivate", json=again, headers=headers)
+    assert (on.status_code, on.json()["error"]["code"]) == (422, "same_password")
+    assert (await account(db_session, agent_id)).status is UserStatus.SUSPENDED
 
 
 @pytest.mark.parametrize(
@@ -1037,7 +1038,10 @@ async def test_a_temporary_password_is_kept_nowhere_but_as_its_hash(
     for secret in typed:
         assert secret not in everything
     assert first_hash not in everything  # replaced, not kept
-    assert [column for column, values in stored.items() if agent.password_hash in values] == [
-        "password_hash"
+    holding = [
+        column
+        for column, values in stored.items()
+        if any(agent.password_hash in value for value in values)
     ]
+    assert holding == ["password_hash"]
     assert await db_session.scalar(select(func.count()).select_from(User)) == 2

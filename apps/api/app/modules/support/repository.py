@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
 
-from sqlalchemy import Select, Subquery, delete, func, select, tuple_, update
+from sqlalchemy import Select, Subquery, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +51,14 @@ class JobRequest:
 
     request_id: uuid.UUID
     public_code: str
+
+
+@dataclass(frozen=True)
+class ReplyStats:
+    """A ticket's staff replies, counted, and when the newest was written."""
+
+    count: int
+    latest_at: datetime
 
 
 @dataclass(frozen=True)
@@ -169,6 +177,35 @@ class SupportTicketRepository:
     async def get(self, ticket_id: uuid.UUID) -> SupportTicket | None:
         return await self._session.get(SupportTicket, ticket_id)
 
+    async def get_of_user(self, ticket_id: uuid.UUID, user_id: uuid.UUID) -> SupportTicket | None:
+        """The ticket as last committed, only when the user wrote it: the user is part of the
+        statement, so nothing of anybody else's ticket is ever loaded (#783)."""
+        statement = (
+            select(SupportTicket)
+            .where(SupportTicket.id == ticket_id, SupportTicket.user_id == user_id)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.scalars(statement)).one_or_none()
+
+    async def move_read(self, ticket_id: uuid.UUID, user_id: uuid.UUID, up_to: datetime) -> None:
+        """Moves the writer's read position on their ticket to `up_to`, only forward: one
+        statement, so two at once cannot move it back (#783). `updated_at` stays: staff read it
+        as the ticket's last change, and reading changes nothing of the ticket."""
+        statement = (
+            update(SupportTicket)
+            .where(
+                SupportTicket.id == ticket_id,
+                SupportTicket.user_id == user_id,
+                or_(
+                    SupportTicket.user_last_read_reply_at.is_(None),
+                    SupportTicket.user_last_read_reply_at < up_to,
+                ),
+            )
+            .values(user_last_read_reply_at=up_to, updated_at=SupportTicket.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+        await self._session.execute(statement)
+
     async def by_reply_token(self, token: str) -> SupportTicket | None:
         """The ticket a reply token names (#878), as last committed; None for a token no
         ticket has (never issued, or cleared when its writer's account was deleted)."""
@@ -276,6 +313,9 @@ class SupportInboundRepository:
                 body=message.body,
                 truncated=message.truncated,
                 attachment_count=message.attachment_count,
+                # The clock now, under the ticket's lock the caller holds, as a reply's: the
+                # later of the two in the thread has the later time (who wrote last).
+                created_at=func.clock_timestamp(),
                 # Never ahead of the database's clock, whatever the provider's says.
                 received_at=func.least(func.coalesce(message.received_at, func.now()), func.now()),
             )
@@ -434,7 +474,7 @@ class SupportReplyRepository:
     ) -> dict[uuid.UUID, datetime]:
         """When each ticket's newest reply was written, in one statement; a ticket with none is
         not in it (#878: whether the person wrote last). A reply whose email the provider refused
-        does not count: it reached nobody."""
+        does not count: its email is still owed, even when its writer reads it in the app."""
         if not ticket_ids:
             return {}
         statement = (
@@ -446,6 +486,36 @@ class SupportReplyRepository:
             .group_by(SupportTicketReply.ticket_id)
         )
         return {row[0]: row[1] for row in await self._session.execute(statement)}
+
+    async def stats_for_tickets(
+        self, ticket_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ReplyStats]:
+        """Each ticket's replies, counted, with the time of the newest, in one statement; a
+        ticket with none is not in it. Every reply counts, one whose email was refused too: its
+        writer reads it in the app (#783). `latest_for_tickets` is the team's question."""
+        if not ticket_ids:
+            return {}
+        statement = (
+            select(
+                SupportTicketReply.ticket_id,
+                func.count(),
+                func.max(SupportTicketReply.created_at),
+            )
+            .where(SupportTicketReply.ticket_id.in_(ticket_ids))
+            .group_by(SupportTicketReply.ticket_id)
+        )
+        return {
+            row[0]: ReplyStats(count=int(row[1]), latest_at=row[2])
+            for row in await self._session.execute(statement)
+        }
+
+    async def written_at(self, ticket_id: uuid.UUID, reply_id: uuid.UUID) -> datetime | None:
+        """When the reply was written, only when it is on the ticket (#783)."""
+        statement = select(SupportTicketReply.created_at).where(
+            SupportTicketReply.id == reply_id, SupportTicketReply.ticket_id == ticket_id
+        )
+        written: datetime | None = await self._session.scalar(statement)
+        return written
 
     async def newest_for_ticket(self, ticket_id: uuid.UUID, limit: int) -> list[SupportTicketReply]:
         """The ticket's latest `limit` replies, oldest first."""
@@ -461,7 +531,8 @@ class SupportReplyRepository:
     async def lock_staff_budget(self, staff_id: uuid.UUID) -> None:
         """Serializes the staff member's reply limit check and insert across tickets (#775): a
         transaction-scoped advisory lock keyed by the staff id, released at commit or rollback.
-        Taken after the ticket's row lock, always in that order, by the one writer of replies."""
+        Taken after the row locks (the ticket's or the reply's, then the staff member's own, #909),
+        always in that order, by the one writer of replies."""
         await self._session.execute(
             select(
                 func.pg_advisory_xact_lock(func.hashtextextended(f"support_reply:{staff_id}", 0))
@@ -471,8 +542,8 @@ class SupportReplyRepository:
     async def lock_daily_cap(self) -> None:
         """Serializes the global daily cap's check and insert across ALL staff (#818): a
         transaction-scoped advisory lock, released at commit or rollback. Taken last of the reply
-        writer's locks (the ticket's row, the staff member's budget, then this one), always in
-        that order."""
+        writer's locks (the ticket's or the reply's row, the staff member's own, their budget, then
+        this one), always in that order."""
         await self._session.execute(
             select(func.pg_advisory_xact_lock(func.hashtextextended("support_reply_daily_cap", 0)))
         )

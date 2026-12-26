@@ -16,8 +16,10 @@ import {
   callHeader,
   callPath,
   callsTo,
+  configMock,
   deferred,
   errorResponse,
+  heldBody,
   installFetchMock,
   jsonResponse,
   resetSecureStore,
@@ -101,6 +103,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   consoleWatch.assertNoTokenLogged();
   consoleWatch.restore();
 });
@@ -195,6 +198,34 @@ describe("refresh", () => {
 
     expect(storedRefreshToken()).toBe("refresh-1");
     expect(sessionStore.getState().status).toBe("signedIn");
+  });
+
+  it("a refresh whose body stalls holds the calls that wait for it until the timeout, not for ever; the next call refreshes again (#933)", async () => {
+    jest.useFakeTimers();
+    signedInWithStaleAccessToken();
+    serve();
+    const serveNow = fetchMock.getMockImplementation();
+    let stalls = true;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!serveNow) throw new Error("no server");
+      const answer = await serveNow(url, init);
+      return stalls && new URL(url).pathname === REFRESH ? heldBody(answer, init) : answer;
+    });
+
+    const failures: unknown[] = [];
+    for (let call = 0; call < 3; call += 1) {
+      apiGet(ME, { auth: true }).catch((error: unknown) => failures.push(error));
+    }
+    await jest.advanceTimersByTimeAsync(configMock.apiConfig.timeoutMs);
+
+    expect(failures).toEqual(Array(3).fill(expect.any(NetworkError)));
+    expect(callsTo(fetchMock, REFRESH)).toHaveLength(1);
+    expect(sessionStore.getState().status).toBe("signedIn");
+    expect(storedRefreshToken()).toBe("refresh-1");
+
+    stalls = false;
+    await expect(apiGet(ME, { auth: true })).resolves.toEqual(user);
+    expect(callsTo(fetchMock, REFRESH)).toHaveLength(2);
   });
 
   it("a request that still gets 401 after the retry does not loop", async () => {

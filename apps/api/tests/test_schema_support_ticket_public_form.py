@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tests.job_world import build_world
 from tests.test_schema_support_tickets import (
     INBOUND_MIGRATION,
+    READ_POSITION_MIGRATION,
     VERSIONS,
     migration,
     schema,
@@ -108,6 +109,7 @@ async def test_downgrade_restores_the_previous_table_and_upgrade_this_one(
     await db_session.execute(INSERT_AS_BEFORE, {"user_id": world.customer.id})
     connection = await db_session.connection()
     at_head = await connection.run_sync(schema)
+    await step(db_session, "downgrade", READ_POSITION_MIGRATION)
     await step(db_session, "downgrade", INBOUND_MIGRATION)
     await step(db_session, "downgrade", REPLIES_MIGRATION)
 
@@ -127,6 +129,7 @@ async def test_downgrade_restores_the_previous_table_and_upgrade_this_one(
         assert await count(db_session) == 1
     await step(db_session, "upgrade", REPLIES_MIGRATION)
     await step(db_session, "upgrade", INBOUND_MIGRATION)
+    await step(db_session, "upgrade", READ_POSITION_MIGRATION)
     assert await connection.run_sync(schema) == at_head
 
 

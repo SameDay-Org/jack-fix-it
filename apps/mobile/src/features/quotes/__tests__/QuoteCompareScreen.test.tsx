@@ -339,6 +339,7 @@ describe("QuoteCompareScreen", () => {
     expect(router.back).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("accept-quote-sheet")).toBeNull();
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith("Quote accepted.");
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
     // The card pays next, in the session the confirm started in (#59).
     expect(requestAutoPay).toHaveBeenCalledTimes(1);
     expect(requestAutoPay).toHaveBeenCalledWith(WITHHELD.id, 1);
@@ -410,6 +411,7 @@ describe("QuoteCompareScreen", () => {
 
     expect(router.back).toHaveBeenCalledTimes(1);
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith("Quote accepted.");
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(fetches + 1));
     await waitFor(() =>
       expect(client.getQueryState(quotesQueryKey(REQUEST_ID))?.status).toBe("error"),

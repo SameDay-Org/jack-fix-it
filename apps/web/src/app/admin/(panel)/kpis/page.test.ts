@@ -24,7 +24,7 @@ vi.mock("next/navigation", async () => {
 
 import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../support/support-test-helpers";
 import { classesAt, layout } from "../loading-test-helpers";
-import { emptyMetrics, metrics } from "./kpis-test-helpers";
+import { emptyMetrics, metrics, withoutAmounts } from "./kpis-test-helpers";
 import KpisLoading from "./loading";
 import KpisPage from "./page";
 
@@ -235,15 +235,67 @@ describe("the KPI page", () => {
     expect(html).toContain(`aria-label="${en.admin.kpis.series.gmv}"`);
   });
 
-  it("says so when nothing happened in the range, with no cards or charts", async () => {
-    api(() => Response.json(emptyMetrics()));
+  it.each([
+    ["en", en],
+    ["es", es],
+  ] as const)(
+    "has no amount anywhere for a staff member the API gives none to (%s)",
+    async (locale, text) => {
+      const kpis = text.admin.kpis;
+      api(() => Response.json(withoutAmounts(metrics({ refunds_netted: false }))), locale);
 
-    const html = await render();
+      const html = await render();
 
-    expect(html).toContain(en.admin.kpis.empty);
-    expect(html).not.toContain(en.admin.kpis.figures);
-    expect(html).not.toContain("<table");
-  });
+      expect(html.match(/<h3 id="kpi-/g)).toHaveLength(8);
+      expect(count(html, "<summary")).toBe(9); // eight cards and the table
+      // One chart, and a table of the day and the two counts.
+      expect(html).toContain(`aria-label="${kpis.series.activity}"`);
+      expect(html).not.toContain(`aria-label="${kpis.series.gmv}"`);
+      const head = /<thead>(.*?)<\/thead>/.exec(html)?.[1] ?? "";
+      expect([...head.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((cell) => cell[1])).toEqual([
+        kpis.series.day,
+        kpis.series.requestsCreated,
+        kpis.series.jobsCompleted,
+      ]);
+      const body = /<tbody>(.*?)<\/tbody>/.exec(html)?.[1] ?? "";
+      const cells = [...body.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((cell) => cell[1]);
+      expect(cells.filter((_, index) => index % 3 !== 0)).toEqual([
+        "14",
+        "3",
+        "12",
+        "5",
+        "14",
+        "4",
+      ]);
+      // Neither the money nor a word of it: not a $0.00, not an empty card, not its formula.
+      expect(html).not.toMatch(/\$|US\$/);
+      for (const words of [
+        kpis.cards.gmv.title,
+        kpis.cards.revenue.title,
+        kpis.formula.gmv,
+        kpis.formula.revenue_net_of_refunds,
+        kpis.beforeRefunds,
+      ]) {
+        expect(html).not.toContain(words);
+      }
+    },
+  );
+
+  it.each([
+    ["with the amounts", emptyMetrics()],
+    ["without the amounts", withoutAmounts(emptyMetrics())],
+  ])(
+    "says so when nothing happened in the range, with no cards or charts (%s)",
+    async (_, answer) => {
+      api(() => Response.json(answer));
+
+      const html = await render();
+
+      expect(html).toContain(en.admin.kpis.empty);
+      expect(html).not.toContain(en.admin.kpis.figures);
+      expect(html).not.toContain("<table");
+    },
+  );
 
   it("speaks Spanish to a Spanish-speaking staff member", async () => {
     api(() => Response.json(metrics()), "es");
@@ -281,7 +333,7 @@ describe("the KPI page while it loads", () => {
   ] as const)(
     "holds the page's frame in the page's words, and says so (%s)",
     async (locale, text) => {
-      api(() => Response.json(metrics()), locale);
+      api(() => Response.json(metrics()), locale, "admin");
 
       const html = decoded(renderToStaticMarkup(await KpisLoading()));
 
@@ -326,8 +378,27 @@ describe("the KPI page while it loads", () => {
     );
   });
 
+  it.each([
+    ["admin", metrics(), 10, 2],
+    // An agent has no amounts until an admin turns financial_actions on for them.
+    ["agent", withoutAmounts(metrics()), 8, 1],
+  ] as const)(
+    "draws as many cards and charts as the page will have (%s)",
+    async (role, answer, cards, charts) => {
+      api(() => Response.json(answer), "en", role);
+
+      const loading = decoded(renderToStaticMarkup(await KpisLoading()));
+      const page = await render();
+
+      expect(loading.match(/data-skeleton="stat"/g)).toHaveLength(cards);
+      expect(page.match(/<article/g)).toHaveLength(cards);
+      expect(loading.match(/data-skeleton="chart"/g)).toHaveLength(charts);
+      expect(page.match(/role="group"[^>]*aria-label=/g)).toHaveLength(charts);
+    },
+  );
+
   it("is laid out as the page is, so nothing moves when the figures arrive", async () => {
-    api(() => Response.json(metrics()));
+    api(() => Response.json(metrics()), "en", "admin");
     const loading = decoded(renderToStaticMarkup(await KpisLoading()));
     const page = await render();
 

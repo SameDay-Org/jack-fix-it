@@ -45,6 +45,15 @@ export function metrics(
   };
 }
 
+/** The same answer as the API gives it to an agent without financial_actions (#909). */
+export function withoutAmounts(data: MetricsOut): MetricsOut {
+  return {
+    ...data,
+    series: data.series.map((point) => ({ ...point, gmv_cents: null })),
+    metrics: { ...data.metrics, gmv_cents: null, revenue_cents: null },
+  };
+}
+
 /** A range in which nothing happened: every count 0, every average and ratio null. */
 export function emptyMetrics(): MetricsOut {
   const ratio = (formula: Metrics["contact_rate"]["formula"]) => ({

@@ -540,6 +540,29 @@ async def push_support_chat_message(
     )
 
 
+async def push_support_reply(
+    queue: JobQueue,
+    *,
+    writer_id: uuid.UUID,
+    reply_id: uuid.UUID,
+    ticket_id: uuid.UUID,
+    timeout_seconds: float,
+) -> None:
+    """To the customer or the pro who wrote a support ticket, for the team's answer (#783,
+    support.replies), named by the reply's id. Only the request that wrote the answer calls it:
+    the worker forgets an id after PUSH_TICKET_TTL_SECONDS and would then push it again. Fixed
+    words only: never the text, the topic or who on the team wrote it. Opens the ticket."""
+    await _push(
+        queue,
+        writer_id,
+        message_id=f"support_reply:{reply_id}",
+        kind="support_reply",
+        params={},
+        deep_link=f"/support/tickets/{ticket_id}",
+        timeout_seconds=timeout_seconds,
+    )
+
+
 async def push_tip_received(
     queue: JobQueue,
     *,

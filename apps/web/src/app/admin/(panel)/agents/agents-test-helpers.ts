@@ -32,10 +32,14 @@ export const OTHER: Person = {
 export const KEYS = ((key: string, room: Record<string, unknown> = {}) =>
   [key.replace("admin.agents.", ""), ...Object.values(room)].join(" ")) as unknown as TFunction;
 
+/** The server's clock: every list that is read, and every answer, is later than the last. */
+let clock = 0;
+export const now = (): number => (clock += 1);
+
 export type Act<Args extends unknown[], Done> = Mock<(...args: Args) => Promise<Answer<Done>>>;
-export const ok = <Done>(done: Done): Answer<Done> => ({ done, problem: null });
+export const ok = <Done>(done: Done): Answer<Done> => ({ done, problem: null, at: now() });
 export const refusedWith = (error: Problem["error"], amount: number | null = null) =>
-  ({ done: null, problem: { error, amount } }) as const;
+  ({ done: null, problem: { error, amount }, at: now() }) as const;
 
 /** A server action held until the test answers it. */
 export function held<Args extends unknown[], Done>(action: Act<Args, Done>) {

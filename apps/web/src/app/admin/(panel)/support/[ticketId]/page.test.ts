@@ -486,7 +486,9 @@ describe("support ticket page: the conversation and the reply (#776)", () => {
     const page = await render();
 
     expect(page.split("Address typed by the visitor, not verified.")).toHaveLength(3);
-    expect(page).toContain(
+    // As it reads, and as a screen reader says it of the field and the button: the box round the
+    // address (#924) adds and takes away nothing.
+    expect(page.replaceAll(/<[^>]*>/g, "")).toContain(
       "Sent by email to rosa@example.com. Address typed by the visitor, not verified.",
     );
     expect(entries(page)[0]).toMatch(/^ticket-message: Rosa /);
@@ -642,15 +644,18 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     [
       "en",
       "Email received Nov 7, 2026, 4:10 PM UTC From (as the email says): ana@example.com Not verified It works now. Thank you!",
+      "Reached this ticket: Nov 8, 2026, 9:00 AM UTC",
     ],
     [
       "es",
       "Correo recibido 7 nov 2026, 16:10 UTC De (según el correo): ana@example.com Sin verificar It works now. Thank you!",
+      "Llegó a este ticket: 8 nov 2026, 9:00 UTC",
     ],
   ] as const)(
     "says when each came and from what address, which nobody verified, and names no author (%s)",
-    async (locale, said) => {
-      // Stored the next day: what shows is when it was written, not when the panel got it.
+    async (locale, said, reached) => {
+      // Stored the next day: first is when it was received, and a line says when it reached the ticket,
+      // where it stands (#922).
       const late = inbound({ created_at: "2026-11-08T09:00:00Z" });
       api(() => Response.json(ticket({ inbound_messages: [late] })), locale);
 
@@ -659,7 +664,7 @@ describe("support ticket page: the answers that came by email (#878)", () => {
 
       expect(more).toEqual([]);
       expect(answer?.replaceAll(/[\u00a0\u202f]/g, " ")).toBe(
-        `inbound-${INBOUND_ID}: ${said} ${NOTE[locale]}`,
+        `inbound-${INBOUND_ID}: ${said} ${reached} ${NOTE[locale]}`,
       );
       expect(answer).not.toContain("Ana");
       expect(html.split(`id="inbound-${INBOUND_ID}"`)).toHaveLength(2);
@@ -667,6 +672,48 @@ describe("support ticket page: the answers that came by email (#878)", () => {
       expect(html).toMatch(/<bdi [^>]*><span [^>]*>ana@example\.com<\/span><\/bdi>/);
     },
   );
+
+  // It counts every digit that the API gives, as the order of the entries does: a Date drops the last
+  // three, and an email a microsecond over the minute would say nothing.
+  it.each([
+    ["seconds after it", "10:00.345678Z", "10:02.345678Z", false],
+    ["a microsecond less than a minute after it", "10:00.345679Z", "11:00.345678Z", false],
+    ["a minute after it", "10:00Z", "11:00Z", false],
+    ["a minute after it, to the microsecond", "10:00.345678Z", "11:00.345678Z", false],
+    ["a minute and a microsecond after it", "10:00.345678Z", "11:00.345679Z", true],
+    ["the same, from a whole second", "10:00Z", "11:00.000001Z", true],
+    ["the same, to a whole second", "10:00.999999Z", "11:01Z", true],
+    ["61 seconds after it", "10:00Z", "11:01Z", true],
+  ])(
+    "says when an email reached the ticket only if that was late: %s (#922)",
+    async (_, received, reached, says) => {
+      const [received_at, created_at] = [`2026-11-07T16:${received}`, `2026-11-07T16:${reached}`];
+      api(() =>
+        Response.json(ticket({ inbound_messages: [inbound({ received_at, created_at })] })),
+      );
+
+      const [, answer] = entries(await markup());
+
+      expect(answer?.includes("Reached this ticket")).toBe(says);
+    },
+  );
+
+  it("says so of one with files alone too, in the reader's own time and outside its box", async () => {
+    const created_at = "2026-11-08T09:00:00Z";
+    // On a first page the server writes UTC, and the browser puts the reader's own time there. That
+    // may be longer ("GMT-3"): on a phone it has a line to itself, or the note under it would move down
+    // as the browser takes over.
+    const line = new RegExp(
+      `<p class="flex flex-col text-xs text-gray-500 md:block">Reached this ticket: <time [^>]*"${created_at}"`,
+    );
+
+    const { html, quoted } = await told({ created_at });
+    const files = await told({ created_at, body: null, attachment_count: 2 });
+
+    expect(html).toMatch(line);
+    expect(quoted).toEqual(["It works now.\nThank you!"]);
+    expect(files.html).toMatch(line);
+  });
 
   it("draws what a stranger wrote as text, with no markup and no link", async () => {
     const body =
@@ -727,6 +774,30 @@ describe("support ticket page: the answers that came by email (#878)", () => {
     expect([...html.matchAll(name)].map(([, tag]) => tag)).toEqual(["dd", "p"]);
     expect(html).toMatch(new RegExp(`<p class="${cut}">The app froze`));
   });
+
+  it.each([
+    ["en", "Sent by email to ", " Address typed by the visitor, not verified."],
+    ["es", "Se envía por correo a ", " Dirección escrita por el visitante, sin verificar."],
+  ] as const)(
+    "keeps a visitor's accents off the sentence that says where a reply goes (%s)",
+    async (locale, before, after) => {
+      // The public form takes accents after the @, and U+11363 is drawn sideways, over what follows on
+      // the line (#924).
+      const email = `rosa@e${"\u{11363}\u0333".repeat(20)}xample.com`;
+      const visitor = { role: "visitor", user_id: null, contact_email: email } as const;
+      api(() => Response.json(ticket(visitor)), locale);
+
+      const hint = /<p id="[^"]*-to" class="([^"]*)">(.*?)<\/p>/.exec(await markup());
+
+      // A long address wraps in its box, which has that from the sentence.
+      expect(hint?.[1]).toBe("min-w-0 wrap-anywhere");
+      // The box cuts them, and holds no word of the panel's. The spaces beside it are the sentence's:
+      // it takes its room from them, and a screen reader hears the words apart.
+      expect(hint?.[2]).toBe(
+        `${before}<span class="-mx-0.5 inline-flex max-w-full overflow-hidden px-0.5 py-1 leading-[normal]">${email}.</span>${after}`,
+      );
+    },
+  );
 
   it("draws the edge of what a stranger wrote, and says that it is quoted", async () => {
     api(() => Response.json(ticket({ inbound_messages: [inbound()] })));

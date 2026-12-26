@@ -24,6 +24,7 @@ from app.modules.users.models import User
 from app.modules.users.service import UserService
 from app.modules.users.types import UserRole, UserStatus
 from tests.conftest import TEST_JWT_SECRET, Committed
+from tests.staff_helpers import grant, revoke_all
 from tests.test_auth_api import assert_invalid_token, login, me, register
 from tests.test_auth_refresh import get_row, logout, refresh
 
@@ -166,11 +167,15 @@ async def test_a_demoted_account_loses_the_role_at_the_next_request(
     staff_route = f"/v1/admin/jobs/{uuid.uuid4()}/messages"
     async with committed.sessions() as session:
         await set_role(session, user_id, UserRole.AGENT, expected=UserRole.CUSTOMER)
+        await grant(session, user_id)
+        await session.commit()
 
-    # An agent: past the role check, and no such job.
+    # An agent with manage_requests: past the role check, and no such job.
     assert (await client.get(staff_route, headers=headers)).status_code == 404
     async with committed.sessions() as session:
         await set_role(session, user_id, UserRole.CUSTOMER, expected=UserRole.AGENT)
+        await revoke_all(session, user_id)
+        await session.commit()
 
     demoted = await client.get(staff_route, headers=headers)
     assert demoted.status_code == 403

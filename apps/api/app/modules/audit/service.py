@@ -32,7 +32,7 @@ before and after carry ids, statuses, Stripe object ids and ISO timestamps only:
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, Select
@@ -44,6 +44,7 @@ from app.modules.audit.types import (
     ActorNotStaffError,
     AuditAction,
     AuditEntity,
+    AuditEntityType,
     AuditMatch,
     AuditState,
     Operator,
@@ -106,6 +107,16 @@ class AuditService:
         another module's query (#829: one member's share of the support replies' daily emails).
         A count only: no row, value or reason leaves the log."""
         return AuditRepository.count_by_actor_since(actor_user_id, since, actions)
+
+    async def entities_with(
+        self,
+        action: AuditAction,
+        entity_type: AuditEntityType,
+        entity_ids: Collection[uuid.UUID],
+    ) -> set[uuid.UUID]:
+        """Which of these entities `action` was ever taken on, by anyone (#724: the agents whose
+        permissions an admin has set). Ids only: no row, value or reason leaves the log."""
+        return await self._audit.entities_with(action, entity_type, entity_ids)
 
     @staticmethod
     def count_for_entity_since(

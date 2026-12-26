@@ -1,8 +1,8 @@
 """The live support chat, what the team does with a conversation (#736): accept a requested one
 with the first message (POST /v1/admin/support/chats/{id}/accept), write in it (POST
 .../messages), close it (POST .../close) and hand it over (PATCH .../assignee, admins only),
-each audited; and an admin's badge for the open conversations whose assignee is no longer
-active staff (the Vault's N1 on #838). Races on real commits: test_support_chat_action_races."""
+each audited; and an admin's badge for the open conversations whose assignee cannot attend
+them (the Vault's N1 on #838; #724). Races on real commits: test_support_chat_action_races."""
 
 import json
 import logging
@@ -23,6 +23,7 @@ from app.errors import ForbiddenError
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import ActorNotStaffError
+from app.modules.staff.types import ALL_PERMISSIONS, Permission
 from app.modules.support_chat.actions import SupportChatActionService
 from app.modules.support_chat.errors import (
     InvalidSupportChatInputError,
@@ -36,10 +37,12 @@ from app.observability import JsonFormatter
 from app.rate_limit import get_rate_limiter
 from tests.conftest import InMemoryRateLimiter, make_settings, quiet_support_chat_notifier
 from tests.job_world import JobWorld, Party, _user
+from tests.staff_helpers import grant, revoke_all
 from tests.test_chat_originals import _app, _client
 from tests.test_quote_list_api import counted_statements
 from tests.test_sentry_scrubbing import TEST_DSN, MemoryTransport, _payloads, sentry_transport
 from tests.test_staff_deactivation_api import deactivate
+from tests.test_staff_permissions_api import put as set_permission
 from tests.test_support_chat_api import (
     BODY,
     CLOSED,
@@ -92,6 +95,12 @@ INVALID_ASSIGNEE = {
     "error": {
         "code": "invalid_assignee",
         "message": "The conversation can only go to an active agent or admin.",
+    }
+}
+LACKS_PERMISSION = {
+    "error": {
+        "code": "assignee_lacks_permission",
+        "message": "That agent does not have the permission this needs.",
     }
 }
 INVALID_TOKEN = "invalid_token"
@@ -203,8 +212,9 @@ def stamp(value: str | None) -> datetime | None:
 async def test_a_staff_member_accepts_a_requested_chat_with_the_first_message(
     db_client: httpx.AsyncClient, db_session: AsyncSession, team: Team, who: str, name: str
 ) -> None:
-    """Any agent may accept, an admin too: the chat is open, assigned to the caller, with the
-    first message, accepted_at and last_message_at at one clock read; one audit row."""
+    """An agent with support_chat may accept, an admin too: the chat is open, assigned to the
+    caller, with the first message, accepted_at and last_message_at at one clock read; one
+    audit row."""
     at = await clock(db_session)
     [pro] = await pros(db_session, 1)
     chat = await chat_of(db_session, pro, REQUESTED, at=at(0))
@@ -685,6 +695,35 @@ async def test_the_new_assignee_is_an_active_agent_or_admin(
     assert await snapshot(db_session, chat.id) == before
 
 
+async def test_a_chat_is_not_handed_to_an_agent_without_support_chat(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, team: Team
+) -> None:
+    """The routes would refuse them, so nobody would answer the pro (#909). The other six
+    permissions do not make up for it, nor does being the chat's assignee already; an admin,
+    who has no row, always may."""
+    at = await clock(db_session)
+    first, second = await pros(db_session, 2)
+    chat = await chat_of(db_session, first, OPEN, at=at(0), agent=team.lucia)
+    lost = await chat_of(db_session, second, OPEN, at=at(0), agent=team.tomas)
+    await revoke_all(db_session, team.tomas.id)
+    await grant(db_session, team.tomas.id, permissions=ALL_PERMISSIONS - {Permission.SUPPORT_CHAT})
+    before = [await snapshot(db_session, chat_id) for chat_id in (chat.id, lost.id)]
+
+    refused = [
+        await reassign(db_client, team.rosa, chat_id, team.tomas.id)
+        for chat_id in (chat.id, lost.id)
+    ]
+
+    for response in refused:
+        assert (response.status_code, response.json()) == (422, LACKS_PERMISSION)
+    assert [await snapshot(db_session, chat_id) for chat_id in (chat.id, lost.id)] == before
+    to_an_admin = await reassign(db_client, team.rosa, lost.id, team.rosa.id)
+    assert to_an_admin.status_code == 200, to_an_admin.text
+    await grant(db_session, team.tomas.id, permissions=[Permission.SUPPORT_CHAT])
+    given_back = await reassign(db_client, team.rosa, chat.id, team.tomas.id)
+    assert given_back.status_code == 200, given_back.text
+
+
 async def test_a_hand_over_to_the_current_assignee_writes_nothing(
     db_client: httpx.AsyncClient, db_session: AsyncSession, team: Team
 ) -> None:
@@ -817,7 +856,7 @@ async def test_the_service_decides_on_the_account_as_last_committed(
 ) -> None:
     """The caller's role and status are read now, never the ones a token or an earlier read
     carried: an agent suspended since is refused; an admin demoted to agent since hands
-    nothing over and closes only their own chats."""
+    nothing over and closes only their own chats, with support_chat and all."""
     at = await clock(db_session)
     first, second = await pros(db_session, 2)
     waiting = await chat_of(db_session, first, REQUESTED, at=at(0))
@@ -831,6 +870,7 @@ async def test_the_service_decides_on_the_account_as_last_committed(
     await db_session.execute(
         update(User).where(User.id == team.rosa.id).values(role=UserRole.AGENT)
     )
+    await grant(db_session, team.rosa.id)
     before = [await snapshot(db_session, chat.id) for chat in (waiting, opened)]
     data = SupportChatMessageIn(body=REPLY)
 
@@ -894,6 +934,8 @@ def lock_trail(statements: list[str]) -> list[str]:
             trail.append("pro FOR KEY SHARE")
         elif text.startswith("SELECT") and "FROM staff_invites" in text:
             trail.append("invites read")
+        elif text.startswith("SELECT") and "FROM staff_permissions" in text:
+            trail.append("permissions read")
         elif text.startswith("SELECT") and "FROM support_chats" in text:
             trail.append("chat FOR NO KEY UPDATE" if "FOR NO KEY UPDATE" in text else "chat read")
         elif "clock_timestamp()" in text:
@@ -909,11 +951,14 @@ async def test_every_action_locks_in_the_deletions_order_and_reads_the_clock_und
     """The caller's users row (and a new assignee's) first, then the pro's FOR KEY SHARE, then
     the chat's FOR NO KEY UPDATE; the clock is read after the chat's lock, then the writes. The
     assignee's invites are read after their users row is share-locked: an invite's accept
-    locks that row first (FOR UPDATE), so it went first and is seen, or it waits."""
+    locks that row first (FOR UPDATE), so it went first and is seen, or it waits. So are the
+    permissions of an agent, the caller's (which the route has read before) and the new
+    assignee's (#909): a change of one locks that row first too."""
     at = await clock(db_session)
     [pro] = await pros(db_session, 1)
     chat = await chat_of(db_session, pro, REQUESTED, at=at(0))
-    locks = ["users FOR SHARE", "chat read", "pro FOR KEY SHARE", "chat FOR NO KEY UPDATE"]
+    agent = ["permissions read", "users FOR SHARE", "permissions read"]
+    locks = ["chat read", "pro FOR KEY SHARE", "chat FOR NO KEY UPDATE"]
     message = ["clock", "INSERT INTO support_chat_messages"]
     chat_update = ["UPDATE support_chats SET"]
     audit = ["INSERT INTO audit_log"]
@@ -931,19 +976,20 @@ async def test_every_action_locks_in_the_deletions_order_and_reads_the_clock_und
         trails[route] = lock_trail(statements)
 
     assert trails == {
-        "accept": [locks[0], "invites read", *locks[1:], *message, *chat_update, *audit],
-        "send": [*locks, *message, *chat_update, *audit],
+        "accept": [*agent, "invites read", *locks, *message, *chat_update, *audit],
+        "send": [*agent, *locks, *message, *chat_update, *audit],
         "reassign": [
             "users FOR SHARE",
             "chat read",
             "users FOR SHARE",
             "invites read",
+            "permissions read",
             "pro FOR KEY SHARE",
             "chat FOR NO KEY UPDATE",
             *chat_update,
             *audit,
         ],
-        "close": [*locks, "clock", *chat_update, *audit],
+        "close": [*agent, *locks, "clock", *chat_update, *audit],
     }
 
 
@@ -1058,7 +1104,7 @@ async def test_a_failed_action_sends_no_text_to_sentry_or_the_logs(
         assert leak not in logs
 
 
-# --- The admins' badge: a deactivated assignee's chats (N1) ---------------------------------
+# --- The admins' badge: the chats whose assignee cannot attend them (N1, #724) ---------------
 
 
 async def test_a_deactivated_agents_chats_reach_every_admins_badge(
@@ -1100,6 +1146,56 @@ async def test_a_deactivated_agents_chats_reach_every_admins_badge(
     assert await summary(db_client, team.rosa) == {"requested": 0, "unread_chats": 1}
     assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
     assert await summary(db_client, team.tomas) == {"requested": 0, "unread_chats": 2}
+
+
+async def test_the_chats_of_an_agent_without_support_chat_reach_every_admins_badge(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, team: Team
+) -> None:
+    """An agent keeps their open chats when support_chat is turned off, and the routes refuse
+    them (#724): what the pro writes then is on each admin's badge, not on nobody's, until the
+    permission is back or an admin hands the chat over. The other six permissions, which the
+    agent may keep, say nothing here."""
+    at = await clock(db_session)
+    first, second, third = await pros(db_session, 3)
+    lucias = await chat_of(db_session, first, OPEN, at=at(0), agent=team.lucia)
+    tomas = await chat_of(db_session, second, OPEN, at=at(0), agent=team.tomas)
+    rosas = await chat_of(db_session, third, OPEN, at=at(0), agent=team.rosa)
+    for chat, pro in ((tomas, second), (rosas, third)):
+        await write(db_session, chat, pro, 1, team=False)
+    other_admin = await _user(db_session, UserRole.ADMIN, first_name="Olga")
+
+    async def turn(granted: bool) -> None:
+        response = await set_permission(
+            db_client, team.rosa.headers, team.lucia.id, "support_chat", granted
+        )
+        assert response.status_code == 200, response.text
+
+    await turn(False)
+    # Nothing of the pro's to answer yet.
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
+    written = await db_client.post(
+        f"{PRO_BASE}/{lucias.id}/messages", json={"body": BODY}, headers=first.headers
+    )
+    assert written.status_code == 201, written.text
+
+    refused = await db_client.get(f"{BASE}/summary", headers=team.lucia.headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (
+        403,
+        "permission_required",
+    )
+    assert await summary(db_client, team.rosa) == {"requested": 0, "unread_chats": 2}
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 1}
+    # An agent's badge stays their own chats.
+    assert await summary(db_client, team.tomas) == {"requested": 0, "unread_chats": 1}
+    # Turned on again: the chat is Lucía's, and on her badge alone.
+    await turn(True)
+    assert await summary(db_client, team.lucia) == {"requested": 0, "unread_chats": 1}
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
+    # Turned off once more and handed over to Tomás: on his.
+    await turn(False)
+    assert (await reassign(db_client, team.rosa, lucias.id, team.tomas.id)).status_code == 200
+    assert await summary(db_client, team.tomas) == {"requested": 0, "unread_chats": 2}
+    assert await summary(db_client, other_admin) == {"requested": 0, "unread_chats": 0}
 
 
 @pytest.mark.parametrize("change", ["suspended", "deleted", "no-longer-staff", "active-admin"])
@@ -1151,7 +1247,8 @@ def test_openapi_documents_the_actions(app: FastAPI) -> None:
     assert "Retry-After" in send_route["responses"]["429"]["headers"]
     assert {"200", "401", "403", "404", "409"} <= set(close_route["responses"])
     assert {"200", "401", "403", "404", "409", "422"} <= set(reassign_route["responses"])
-    assert "invalid_assignee" in reassign_route["responses"]["422"]["description"]
+    for code in ("invalid_assignee", "assignee_lacks_permission"):
+        assert code in reassign_route["responses"]["422"]["description"]
     components = schema["components"]["schemas"]
     assignee = components["SupportChatAssigneeIn"]
     assert (set(assignee["properties"]), assignee["required"]) == ({"agent_id"}, ["agent_id"])

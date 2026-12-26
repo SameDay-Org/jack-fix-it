@@ -64,7 +64,12 @@ async def refused(session: AsyncSession, *rows: StaffPermission) -> str:
 
 
 async def agent(session: AsyncSession, name: str = "agent") -> uuid.UUID:
-    return await make_staff(session, email=f"{name}.schema723@example.com", role=UserRole.AGENT)
+    return await make_staff(
+        session,
+        email=f"{name}.schema723@example.com",
+        role=UserRole.AGENT,
+        permissions=(),
+    )
 
 
 async def test_a_permission_is_held_once(db_session: AsyncSession) -> None:
@@ -156,6 +161,7 @@ async def test_the_migration_gives_every_existing_agent_the_defaults(
             email=f"{status.value}.agent.schema723@example.com",
             role=UserRole.AGENT,
             status=status,
+            permissions=(),
         )
         # A deleted account is anonymised and never an agent (#97): the other three are.
         for status in UserStatus

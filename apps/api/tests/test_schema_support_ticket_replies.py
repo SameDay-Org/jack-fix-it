@@ -15,6 +15,7 @@ from app.db import violated_constraint
 from tests.job_world import JobWorld, build_world
 from tests.test_schema_support_tickets import (
     INBOUND_MIGRATION,
+    READ_POSITION_MIGRATION,
     VERSIONS,
     migration,
     schema,
@@ -208,8 +209,9 @@ async def test_the_previous_api_still_writes_its_tickets(db_session: AsyncSessio
 async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession) -> None:
     # On the test session's transaction, which is rolled back: Postgres DDL is transactional.
     connection = await db_session.connection()
-    # A later one (#878) adds a column after this one's: off first, on last.
+    # Later ones (#878, #783) add a column after this one's: off first, on last.
     whole = await connection.run_sync(schema)
+    await step(db_session, "downgrade", READ_POSITION_MIGRATION)
     await step(db_session, "downgrade", INBOUND_MIGRATION)
     at_head = await connection.run_sync(schema)
 
@@ -232,4 +234,5 @@ async def test_the_round_trip_touches_only_what_it_adds(db_session: AsyncSession
         assert without_new(now) == without_new(at_head)
     assert await connection.run_sync(schema) == at_head
     await step(db_session, "upgrade", INBOUND_MIGRATION)
+    await step(db_session, "upgrade", READ_POSITION_MIGRATION)
     assert await connection.run_sync(schema) == whole

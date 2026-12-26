@@ -8,7 +8,8 @@ from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
 from app.middleware import NoStoreRoute
-from app.modules.auth.permissions import AdminUser, PanelUser, ProUser
+from app.modules.auth.permissions import AdminUser, ProUser
+from app.modules.staff.permissions import SupportStaff
 from app.modules.support_chat.actions import SupportChatActionService
 from app.modules.support_chat.inbox import SupportChatInboxService
 from app.modules.support_chat.models import (
@@ -127,15 +128,15 @@ async def limit_chat_messages(
 
 async def limit_staff_chat_messages(
     chat_id: uuid.UUID,
-    user: PanelUser,
+    user: SupportStaff,
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
     """SUPPORT_CHAT_STAFF_MESSAGE_RATE_LIMIT messages per staff member per chat per
     SUPPORT_CHAT_STAFF_MESSAGE_RATE_WINDOW_SECONDS (#736). It counts every attempt whose body
     was parsed, a refused one too (a body's 422, a 403, a 404, a 409), as the pro's limit does.
-    A body the JSON parser refuses spends no slot, and another role is refused before anything
-    is counted."""
+    A body the JSON parser refuses spends no slot, and another role, or an agent without the
+    permission (#724), is refused before anything is counted."""
     await enforce_limit(
         limiter,
         "support_chat_staff_message",
@@ -302,9 +303,12 @@ async def mark_my_chat_read(
 
 # --- The team's side (#735) -------------------------------------------------------------
 
+_NEEDS = "permission_required: an agent without support_chat."
 _STAFF_ACCESS: dict[int | str, dict[str, Any]] = {
     status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing, invalid or expired token."),
-    status.HTTP_403_FORBIDDEN: _error("forbidden: only the team (agents and admins) works here."),
+    status.HTTP_403_FORBIDDEN: _error(
+        f"forbidden: only the team (agents and admins) works here. {_NEEDS}"
+    ),
 }
 _ANY_CHAT: dict[int | str, dict[str, Any]] = {
     **_STAFF_ACCESS,
@@ -325,7 +329,7 @@ _ANY_CHAT: dict[int | str, dict[str, Any]] = {
     },
 )
 async def staff_list_chats(
-    user: PanelUser,
+    user: SupportStaff,
     inbox: Inbox,
     group: Annotated[
         SupportChatStatus,
@@ -337,7 +341,8 @@ async def staff_list_chats(
     """One group of the conversations: requested oldest first (the queue to accept), open with
     the latest message first, closed with the latest closed first. Each names the pro, the
     assignee and the closer by first name alone, with the caller's own unread count (the pro's
-    messages after the caller's read position). Every staff member sees every conversation."""
+    messages after the caller's read position). Everyone who works the chat sees every
+    conversation."""
     return await inbox.inbox(user, group, limit=limit, cursor=cursor)
 
 
@@ -347,7 +352,7 @@ async def staff_list_chats(
     summary="Count the live chat inbox (staff)",
     responses=_STAFF_ACCESS,
 )
-async def staff_chat_summary(user: PanelUser, inbox: Inbox) -> SupportChatInboxSummary:
+async def staff_chat_summary(user: SupportStaff, inbox: Inbox) -> SupportChatInboxSummary:
     """The conversations waiting to be accepted, and the caller's own open conversations with
     an unread message of the pro: the panel's badge and tab title."""
     return await inbox.summary(user)
@@ -366,7 +371,7 @@ async def staff_chat_summary(user: PanelUser, inbox: Inbox) -> SupportChatInboxS
 )
 async def staff_read_chat(
     chat_id: uuid.UUID,
-    user: PanelUser,
+    user: SupportStaff,
     inbox: Inbox,
     limit: Limit = None,
     cursor: Cursor = None,
@@ -392,7 +397,7 @@ async def staff_read_chat(
     },
 )
 async def staff_mark_chat_read(
-    chat_id: uuid.UUID, data: SupportChatReadIn, user: PanelUser, inbox: Inbox
+    chat_id: uuid.UUID, data: SupportChatReadIn, user: SupportStaff, inbox: Inbox
 ) -> SupportChatReadOut:
     """Moves the caller's own read position to the message, only forward: an older one, or the
     same again, changes nothing, and another staff member's position never moves. Allowed in
@@ -427,7 +432,7 @@ _BODY_422 = _error(
     },
 )
 async def staff_accept_chat(
-    chat_id: uuid.UUID, data: SupportChatMessageIn, user: PanelUser, actions: Actions
+    chat_id: uuid.UUID, data: SupportChatMessageIn, user: SupportStaff, actions: Actions
 ) -> SupportChatAcceptOut:
     """Takes a waiting conversation: it becomes open and assigned to the caller, with the
     caller's first message (required). The first accept wins. Audited. The pro gets a push
@@ -445,7 +450,8 @@ async def staff_accept_chat(
         **_ANY_CHAT,
         status.HTTP_403_FORBIDDEN: _error(
             "forbidden: only the team works here; support_chat_not_assignee: the conversation "
-            "is assigned to someone else (an admin who is not the assignee reads only)."
+            "is assigned to someone else (an admin who is not the assignee reads only). "
+            f"{_NEEDS}"
         ),
         status.HTTP_409_CONFLICT: _error(
             "support_chat_not_accepted: nobody accepted it yet; support_chat_closed: it is "
@@ -456,7 +462,7 @@ async def staff_accept_chat(
     },
 )
 async def staff_write_in_chat(
-    chat_id: uuid.UUID, data: SupportChatMessageIn, user: PanelUser, actions: Actions
+    chat_id: uuid.UUID, data: SupportChatMessageIn, user: SupportStaff, actions: Actions
 ) -> SupportChatStaffMessageOut:
     """Stores the assignee's message, trimmed, while the conversation is open, and answers it
     as stored. Audited (the message's id only). The pro gets a push unless they have the
@@ -472,7 +478,7 @@ async def staff_write_in_chat(
         **_ANY_CHAT,
         status.HTTP_403_FORBIDDEN: _error(
             "forbidden: only the team works here; support_chat_not_assignee: an agent who is "
-            "not the assignee."
+            f"not the assignee. {_NEEDS}"
         ),
         status.HTTP_409_CONFLICT: _error(
             "support_chat_not_accepted: accept it first, so the pro always gets an answer. "
@@ -481,7 +487,7 @@ async def staff_write_in_chat(
     },
 )
 async def staff_close_chat(
-    chat_id: uuid.UUID, user: PanelUser, actions: Actions
+    chat_id: uuid.UUID, user: SupportStaff, actions: Actions
 ) -> SupportChatInboxItem:
     """Closes an open conversation, by its assignee or an admin, recording who and when:
     read-only for good. Closing a closed one answers it as it is and writes nothing. Audited."""
@@ -499,7 +505,8 @@ async def staff_close_chat(
             "closed. Nothing was written."
         ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error(
-            "invalid_assignee: not an active agent or admin; validation_error: a bad body."
+            "invalid_assignee: not an active agent or admin; assignee_lacks_permission: an "
+            "agent without support_chat; validation_error: a bad body."
         ),
     },
 )

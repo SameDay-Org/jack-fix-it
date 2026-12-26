@@ -1814,7 +1814,7 @@
           "pros"
         ],
         "summary": "List pros by verification status (staff)",
-        "description": "The pros in one verification status (pending when left out), newest profile first, for\nthe BDC and admins: first name and last initial, categories, how many ZIPs they serve and\ntheir documents by status, plus how many pros each status has. Pending, the work to do,\nleaves out pros who deleted their account, in its items and its count; approved and\nrejected keep them (`pro_deleted`). Never an email, a phone, a last name or an address.",
+        "description": "The pros in one verification status (pending when left out), newest profile first, for\nadmins and the agents with approve_pros or review_documents: first name and last initial,\ncategories, how many ZIPs they serve and their documents by status, plus how many pros each\nstatus has. Pending, the work to do, leaves out pros who deleted their account, in its\nitems and its count; approved and rejected keep them (`pro_deleted`). Never an email, a\nphone, a last name or an address.",
         "operationId": "staff_list_pros_v1_admin_pros_get",
         "security": [
           {
@@ -1902,7 +1902,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without approve_pros or review_documents.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1971,7 +1971,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without approve_pros or review_documents.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1999,7 +1999,7 @@
           "pros"
         ],
         "summary": "Approve or reject a pro's document (staff)",
-        "description": "Reviews a pending document. A rejection needs a reason, which the pro reads. The same\ndecision again answers the document as first decided and changes nothing. Each review is\nrecorded in the audit log with the staff member who made it.",
+        "description": "Reviews a pending document. A rejection needs a reason, which the pro reads. The same\ndecision again answers the document as first decided and changes nothing. Nobody reviews\nthe documents of their own pro profile. Each review is recorded in the audit log with the\nstaff member who made it.",
         "operationId": "staff_review_document_v1_admin_pros__pro_id__documents__document_id__review_post",
         "security": [
           {
@@ -2070,7 +2070,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without review_documents. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2108,7 +2108,7 @@
           "pros"
         ],
         "summary": "Approve or reject a pro (staff)",
-        "description": "Approves or rejects the profile. Only an approved pro (with payouts enabled) receives\nrequests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected\npro can be approved later. The same decision again changes nothing. Each decision is\nrecorded in the audit log with the staff member who made it.",
+        "description": "Approves or rejects the profile. Only an approved pro (with payouts enabled) receives\nrequests. A rejection needs a reason, which the pro reads in GET /v1/pros/me; a rejected\npro can be approved later. The same decision again changes nothing. Nobody decides on\ntheir own pro profile. Each decision is recorded in the audit log with the staff member\nwho made it.",
         "operationId": "staff_decide_pro_v1_admin_pros__pro_id__decision_post",
         "security": [
           {
@@ -2169,7 +2169,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without approve_pros. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2207,7 +2207,7 @@
           "pros"
         ],
         "summary": "Set or clear a pro's platform fee override (staff)",
-        "description": "Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes\nbefore the pro's tier and the default rate, and applies to quotes created after the\nchange: a quote already made keeps the rate it was created with. Each role has its own\nrange, and an agent changes or clears only an override inside theirs. The same value again\nchanges nothing. Each change is recorded in the audit log with the staff member, the old\nand the new rate and the reason. Nobody is notified, and no answer to the pro says that\nstaff changed their fee: a quote sent with the rate they were shown before is refused with\nthe new one (409 `fee_rate_changed`).",
+        "description": "Sets, changes or clears (null) the platform fee of one pro, in basis points. It comes\nbefore the pro's tier and the default rate, and applies to quotes created after the\nchange: a quote already made keeps the rate it was created with. Each role has its own\nrange, and an agent changes or clears only an override inside theirs. Nobody changes\nthe fee of their own pro profile. The same value again changes nothing. Each change is\nrecorded in the audit log with the staff member, the old and the new rate and the\nreason. Nobody is notified, and no answer to the pro says that staff changed their fee: a\nquote sent with the rate they were shown before is refused with the new one (409\n`fee_rate_changed`).",
         "operationId": "staff_set_fee_override_v1_admin_pros__pro_id__fee_override_post",
         "security": [
           {
@@ -2268,7 +2268,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins, as their account is now. fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear.",
+            "description": "forbidden: only agents and admins, as their account is now. permission_required: an agent without edit_pro_fee. own_pro_profile_not_allowed: the pro profile is the caller's own (an admin's too). fee_override_not_allowed: the caller's role may not make this change: the value is outside what the role sets, or the stored override is outside what the role may change or clear.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3230,7 +3230,7 @@
           "payments"
         ],
         "summary": "Read a job's transfer to its pro (staff)",
-        "description": "Any job's transfer to its pro, for the BDC and admins: the amount (the pro's payout\nfrozen at payment), the status, Stripe's transfer id once it is made, the attempts so far\nand the last error code. `transfer` is null until the job's first release, which follows\nits confirmation. Read-only: nothing here releases, retries or reverses a transfer. Every\nread is recorded in the audit log.",
+        "description": "Any job's transfer to its pro, for admins and the agents with financial_actions: the\namount (the pro's payout frozen at payment), the status, Stripe's transfer id once it is\nmade, the attempts so far and the last error code. `transfer` is null until the job's\nfirst release, which follows its confirmation. A disputed job's is also in the dispute's\ndetail, for any staff member. Read-only: nothing here releases, retries or reverses a\ntransfer. Every read is recorded in the audit log.",
         "operationId": "read_job_transfer_v1_admin_jobs__job_id__transfer_get",
         "security": [
           {
@@ -3281,7 +3281,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without financial_actions.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5338,7 +5338,7 @@
           "chat"
         ],
         "summary": "Read a job's chat (staff)",
-        "description": "Any job's messages, newest first, for the BDC and admins, with the original of each\nredacted message while it is kept, and every message's receipt. Read-only: no marker moves,\nand the parties' unread counts and receipts do not change. A response that carries an\noriginal is recorded in the audit log.",
+        "description": "Any job's messages, newest first, for admins and the agents with manage_requests, with\nthe original of each redacted message while it is kept, and every message's receipt.\nRead-only: no marker moves, and the parties' unread counts and receipts do not change. A\nresponse that carries an original is recorded in the audit log.",
         "operationId": "staff_list_messages_v1_admin_jobs__job_id__messages_get",
         "security": [
           {
@@ -5425,7 +5425,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5542,7 +5542,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6772,7 +6772,7 @@
           "support"
         ],
         "summary": "Write to the team (Talk to Jack)",
-        "description": "Opens a support ticket for the team. The message is kept as typed and read by the team\nonly. `job_id` ties the ticket to one of the caller's jobs.",
+        "description": "Opens a support ticket for the team. The message is kept as typed and read by the team,\nand by the caller in GET /v1/support/tickets/{ticket_id}. `job_id` ties the ticket to one of\nthe caller's jobs.",
         "operationId": "create_ticket_v1_support_tickets_post",
         "security": [
           {
@@ -6898,7 +6898,7 @@
           "support"
         ],
         "summary": "List my support tickets",
-        "description": "The caller's own tickets, newest first: the topic, the job, the status and the dates,\nwhat the app shows after a ticket was sent. Never the message, and never anyone else's.",
+        "description": "The caller's own tickets, newest first: the topic, the job, the status and the dates,\nhow many times the team answered and whether an answer is unread. Never the message or an\nanswer's text (the ticket's own read has them), and never anyone else's.",
         "operationId": "list_my_tickets_v1_support_tickets_mine_get",
         "security": [
           {
@@ -6987,6 +6987,174 @@
         }
       }
     },
+    "/v1/support/tickets/{ticket_id}": {
+      "get": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Read one of my support tickets, with the team's answers",
+        "description": "One ticket the caller wrote: their own message and the team's answers, oldest first,\neach with the first name of who wrote it. An answer is here as soon as the team sends it,\nwhether or not its email arrived. What the caller answered by email is not listed. Reading\nmarks nothing read: POST .../read does.",
+        "operationId": "read_my_ticket_v1_support_tickets__ticket_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySupportTicketDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only customers and pros write tickets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/support/tickets/{ticket_id}/read": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "Mark one of my tickets read up to an answer",
+        "description": "Moves the caller's read position on their ticket to the answer, only forward: an older\none, or the same again, changes nothing. Send the newest answer the app has shown: one that\ncame meanwhile stays unread. Allowed in every status.",
+        "operationId": "mark_my_ticket_read_v1_support_tickets__ticket_id__read_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportTicketReadIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportTicketReadOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_reply: up_to is not an answer on this ticket; validation_error: a bad body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only customers and pros write tickets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ticket_not_found: the caller wrote no ticket with this id; somebody else's answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/support/public-tickets": {
       "post": {
         "tags": [
@@ -7063,7 +7231,7 @@
           "support"
         ],
         "summary": "List support tickets (staff)",
-        "description": "Every ticket, newest first, for the BDC and admins: the writer's first name and role,\nthe topic, the job and the status. The message is in the ticket's detail only.",
+        "description": "Every ticket, newest first, for admins and the agents with support_chat: the writer's\nfirst name and role, the topic, the job and the status. The message is in the ticket's\ndetail only.",
         "operationId": "staff_list_tickets_v1_admin_support_tickets_get",
         "security": [
           {
@@ -7158,7 +7326,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7227,7 +7395,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7314,7 +7482,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7342,7 +7510,7 @@
           "support"
         ],
         "summary": "Reply to a support ticket by email (staff)",
-        "description": "Stores the reply and sends it by email to the person who wrote the ticket: a visitor's\naddress, or an app user's account email, from the support sender with Reply-To the support\nmailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.\nThe reply is committed (`sending`) before the email goes. If the provider refuses it the\nreply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if\nthe answer is lost it stays `sending`. Each reply is recorded in the audit log, without its\ntext.",
+        "description": "Stores the reply and sends it by email to the person who wrote the ticket: a visitor's\naddress, or an app user's account email, from the support sender with Reply-To the support\nmailbox. Plain text only. An open ticket moves to in_progress; a closed one stays closed.\nThe reply is committed (`sending`) before the email goes. If the provider refuses it the\nreply is still stored: 201 with `email_status` failed, and POST .../resend tries again; if\nthe answer is lost it stays `sending`. An app user reads the reply in the app as well, and\ngets a push that never shows its text. Each reply is recorded in the audit log, without its\ntext.",
         "operationId": "staff_reply_to_ticket_v1_admin_support_tickets__ticket_id__replies_post",
         "security": [
           {
@@ -7432,7 +7600,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7558,7 +7726,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8130,7 +8298,7 @@
           "support"
         ],
         "summary": "List one group of the live chat inbox (staff)",
-        "description": "One group of the conversations: requested oldest first (the queue to accept), open with\nthe latest message first, closed with the latest closed first. Each names the pro, the\nassignee and the closer by first name alone, with the caller's own unread count (the pro's\nmessages after the caller's read position). Every staff member sees every conversation.",
+        "description": "One group of the conversations: requested oldest first (the queue to accept), open with\nthe latest message first, closed with the latest closed first. Each names the pro, the\nassignee and the closer by first name alone, with the caller's own unread count (the pro's\nmessages after the caller's read position). Everyone who works the chat sees every\nconversation.",
         "operationId": "staff_list_chats_v1_admin_support_chats_get",
         "security": [
           {
@@ -8217,7 +8385,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only the team (agents and admins) works here.",
+            "description": "forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8269,7 +8437,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only the team (agents and admins) works here.",
+            "description": "forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8396,7 +8564,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only the team (agents and admins) works here.",
+            "description": "forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8483,7 +8651,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only).",
+            "description": "forbidden: only the team works here; support_chat_not_assignee: the conversation is assigned to someone else (an admin who is not the assignee reads only). permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8600,7 +8768,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only the team (agents and admins) works here.",
+            "description": "forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8689,7 +8857,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only the team (agents and admins) works here.",
+            "description": "forbidden: only the team (agents and admins) works here. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8778,7 +8946,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee.",
+            "description": "forbidden: only the team works here; support_chat_not_assignee: an agent who is not the assignee. permission_required: an agent without support_chat.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8857,7 +9025,7 @@
             }
           },
           "422": {
-            "description": "invalid_assignee: not an active agent or admin; validation_error: a bad body.",
+            "description": "invalid_assignee: not an active agent or admin; assignee_lacks_permission: an agent without support_chat; validation_error: a bad body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9134,7 +9302,7 @@
           "staff"
         ],
         "summary": "Set a new temporary password for an agent",
-        "description": "Replaces the agent's password with the one the admin typed (#856), valid 7 days. Every\nsession of the agent ends at once (access and refresh tokens), and at their next sign-in\nthey can only choose their own password. An invite the agent never accepted is removed:\nits link stops working and it cannot be sent again (409 invite_not_pending). A suspended\nagent gets the password and stays suspended. Audited (`staff.set_temporary_password`).",
+        "description": "Replaces the agent's password with the one the admin typed (#856), valid 7 days. Every\nsession of the agent ends at once (access and refresh tokens), and at their next sign-in\nthey can only choose their own password. An invite the agent never accepted is removed:\nits link stops working and it cannot be sent again (409 invite_not_pending). A suspended\nagent gets the password and stays suspended, and the reactivation then takes another one.\nAudited (`staff.set_temporary_password`).",
         "operationId": "set_agent_temporary_password_v1_admin_agents__user_id__temporary_password_put",
         "security": [
           {
@@ -9325,7 +9493,7 @@
           "staff"
         ],
         "summary": "Deactivate an agent",
-        "description": "Suspends the agent: every session of theirs ends at once (access and refresh tokens),\nthey cannot sign in, and an open invite link stops working. Audited with the optional\nreason. The agent can be activated again.",
+        "description": "Suspends the agent: every session of theirs ends at once (access and refresh tokens),\nthey cannot sign in, and an open invite link stops working. Audited with the optional\nreason. The agent can be activated again, with a new temporary password.",
         "operationId": "deactivate_agent_v1_admin_agents__user_id__deactivate_post",
         "security": [
           {
@@ -9430,8 +9598,8 @@
         "tags": [
           "staff"
         ],
-        "summary": "Reactivate an agent",
-        "description": "Makes a suspended agent active again, audited with the optional reason. No session is\nrestored: the agent signs in again. An agent who never accepted an invite needs a new one\n(POST /v1/admin/agents/{id}/invite).",
+        "summary": "Reactivate an agent with a new temporary password",
+        "description": "Makes a suspended agent active again with the temporary password the admin typed (#885),\nvalid 7 days: the agent signs in with it and can only choose their own. The password the\naccount had stops working, and typed here again it is refused. No session is restored, and\nan invite the agent never accepted is removed, as when a new temporary password is set (PUT\n/v1/admin/agents/{id}/temporary-password). An active agent is a 409 and keeps the password\nthey have. Audited (`staff.reactivate`) with the optional reason.",
         "operationId": "reactivate_agent_v1_admin_agents__user_id__reactivate_post",
         "security": [
           {
@@ -9451,18 +9619,11 @@
           }
         ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/AgentStatusChangeIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Data"
+                "$ref": "#/components/schemas/AgentReactivateIn"
               }
             }
           }
@@ -9479,11 +9640,11 @@
             }
           },
           "422": {
-            "description": "validation_error: a reason that is empty or longer than 500 characters, or any other field.",
+            "description": "validation_error: no body or no temporary password, a password shorter than PASSWORD_MIN_LENGTH or longer than 128 characters, a reason that is empty or longer than 500 characters, or any other field. For the password's length alone the error also says the limit: `min_length` or `max_length`. same_password: it is the password the account already has.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/PasswordLengthErrorResponse"
                 }
               }
             }
@@ -9746,7 +9907,7 @@
           "ops"
         ],
         "summary": "The operations queue (staff)",
-        "description": "The requests for the BDC and admins. Each is in one bucket, by precedence: problems,\nurgent, new, waiting_customer, waiting_pro, quote_ready, scheduled_today. Inside a bucket\nthe request waiting longest comes first; `all` lists every request, newest first. Never a\nphone, an email, a last name or a street.",
+        "description": "The requests, for admins and the agents with manage_requests. Each is in one bucket, by\nprecedence: problems, urgent, new, waiting_customer, waiting_pro, quote_ready,\nscheduled_today. Inside a bucket the request waiting longest comes first; `all` lists every\nrequest, newest first. Never a phone, an email, a last name or a street.",
         "operationId": "staff_list_requests_v1_admin_requests_get",
         "security": [
           {
@@ -9918,7 +10079,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9970,7 +10131,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10044,7 +10205,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10123,7 +10284,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10212,7 +10373,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10242,6 +10403,63 @@
             }
           }
         }
+      }
+    },
+    "/v1/admin/requests/release-unattended": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Let go of the requests nobody can work (admin)",
+        "description": "Unassigns every open request held by an agent without manage_requests or by a deactivated\none, so anyone may claim them: the ones the home card requests_unattended counts. One that\nsomeone is acting on at that moment is skipped, and a very long list takes more than one\ncall: call again while the card still counts some. Each release is recorded in the audit\nlog.",
+        "operationId": "staff_release_unattended_v1_admin_requests_release_unattended_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_token: missing, invalid or expired token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: only admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/admin/requests/{request_id}/notes": {
@@ -10311,7 +10529,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written).",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10410,7 +10628,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written).",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10519,7 +10737,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written).",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10628,7 +10846,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written).",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10727,7 +10945,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written).",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10836,7 +11054,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written).",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10935,7 +11153,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11024,7 +11242,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins (checked again as the action is written).",
+            "description": "forbidden: only active agents and admins. permission_required: an agent without manage_requests. Both are checked again as the action is written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11113,7 +11331,7 @@
             }
           },
           "422": {
-            "description": "followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; validation_error: a note empty or over 500 characters, a bad id.",
+            "description": "followup_due_out_of_range: due in the past or more than OPS_FOLLOWUP_MAX_DAYS ahead; assignee_not_staff: the assignee is not an active agent or admin; assignee_lacks_permission: the assignee is an agent without manage_requests; validation_error: a note empty or over 500 characters, a bad id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11133,7 +11351,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins; only an admin gives a follow-up to someone else.",
+            "description": "forbidden: only active agents and admins; only an admin gives a follow-up to someone else. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11242,7 +11460,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only its assignee or an admin, an active one.",
+            "description": "forbidden: only its assignee or an admin, an active one. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11387,7 +11605,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only active agents and admins; only an admin names an assignee (their own id included).",
+            "description": "forbidden: only active agents and admins; only an admin names an assignee (their own id included). permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11439,7 +11657,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins. permission_required: an agent without manage_requests.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11462,8 +11680,37 @@
           "ops"
         ],
         "summary": "The active agents and admins (staff)",
-        "description": "Id, first name and role of every active agent and admin, for assigning a follow-up and\nfiltering the follow-ups list. No contact.",
+        "description": "Id, first name and role of every active agent and admin, for assigning a follow-up or a\nchat and filtering the follow-ups list. No contact.",
         "operationId": "staff_members_v1_admin_staff_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "permission",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "manage_requests",
+                    "support_chat"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat), every admin included. Only an admin may send it.",
+              "title": "Permission"
+            },
+            "description": "Only who can be given the work this permission opens: a follow-up (manage_requests) or a support chat (support_chat), every admin included. Only an admin may send it."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -11476,7 +11723,7 @@
             }
           },
           "422": {
-            "description": "The request is invalid.",
+            "description": "validation_error: another permission.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11496,7 +11743,7 @@
             }
           },
           "403": {
-            "description": "forbidden: only agents and admins.",
+            "description": "forbidden: only agents and admins; only an admin names a permission.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11505,12 +11752,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/v1/jobs/{job_id}/reviews": {
@@ -12951,7 +13193,7 @@
           "metrics"
         ],
         "summary": "The dashboard's metrics (staff)",
-        "description": "The MVP exit metrics over whole days, both inclusive (default: the last\nMETRICS_DEFAULT_RANGE_DAYS days, today included). Ratios come with their numerator and\ndenominator (null when the denominator is 0), each figure with its formula's key\n(docs/kpis.md), and a per-day series. Aggregates only: no name, contact, address or id.\nRevenue is gross of refunds until they are recorded (`refunds_netted`).",
+        "description": "The MVP exit metrics over whole days, both inclusive (default: the last\nMETRICS_DEFAULT_RANGE_DAYS days, today included). Ratios come with their numerator and\ndenominator (null when the denominator is 0), each figure with its formula's key\n(docs/kpis.md), and a per-day series. Aggregates only: no name, contact, address or id.\nRevenue is gross of refunds until they are recorded (`refunds_netted`). The amounts are for\nadmins and the agents with financial_actions: null to anyone else.",
         "operationId": "read_metrics_v1_admin_metrics_get",
         "security": [
           {
@@ -13078,7 +13320,7 @@
           "admin-home"
         ],
         "summary": "What needs the team now (staff)",
-        "description": "The panel's home board in one read: per work area how many rows wait, since when and\nthe few to show, plus the reader's own numbers. A row is named by safe facts (`label`),\nnever by a contact or by text someone typed. A card that cannot be read answers\n`available` false and the rest still answer. Read-only.",
+        "description": "The panel's home board in one read: per work area the reader may open, how many rows\nwait, since when and the few to show, plus the reader's own numbers. A row is named by\nsafe facts (`label`), never by a contact or by text someone typed. A card that cannot\nbe read answers `available` false and the rest still answer. Read-only.",
         "operationId": "staff_home_v1_admin_home_get",
         "responses": {
           "200": {
@@ -13962,7 +14204,7 @@
             },
             "type": "array",
             "title": "Cards",
-            "description": "The cards the reader may see, in a fixed order. A card left out is one the reader has no access to."
+            "description": "The cards the reader may see, in a fixed order. A card left out is one the reader has no access to: requests_unattended is for admins."
           },
           "me": {
             "$ref": "#/components/schemas/HomeMe"
@@ -14079,6 +14321,38 @@
         "title": "AgentIn",
         "description": "The only thing this route can create is an agent: the role is not a field."
       },
+      "AgentReactivateIn": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1,
+                "pattern": "^[^\\x00]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why, in the staff's own words, up to 500 characters: kept in the audit log only, never shown to the agent."
+          },
+          "temporary_password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Temporary Password",
+            "description": "Between the server's minimum (setting PASSWORD_MIN_LENGTH, 10 by default) and 128 characters, as at registration. It works for 7 days, and the agent must replace it at their first sign-in. Outside that length the 422 says the limit: `error.min_length` or `error.max_length`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "temporary_password"
+        ],
+        "title": "AgentReactivateIn",
+        "description": "The body of a reactivation (#885): the password the account had does not come back, so a\nnew temporary one is required."
+      },
       "AgentStatusChangeIn": {
         "properties": {
           "reason": {
@@ -14100,7 +14374,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AgentStatusChangeIn",
-        "description": "The body of a deactivation or a reactivation (#722); the whole body is optional."
+        "description": "The body of a deactivation (#722); the whole body is optional."
       },
       "AmountMetric": {
         "properties": {
@@ -16983,7 +17257,7 @@
             },
             "type": "array",
             "title": "Items",
-            "description": "At most five. requests_waiting and disputes_open: the one waiting longest first. followups_due: the most overdue first. The others: the newest first."
+            "description": "At most five. requests_waiting and disputes_open: the one waiting longest first; requests_unattended: the oldest first. followups_due: the most overdue first. The others: the newest first."
           }
         },
         "type": "object",
@@ -17003,6 +17277,7 @@
         "enum": [
           "requests_waiting",
           "requests_stalled",
+          "requests_unattended",
           "followups_due",
           "pros_pending",
           "documents_review",
@@ -17080,7 +17355,7 @@
                 "type": "null"
               }
             ],
-            "description": "requests_waiting: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none."
+            "description": "requests_waiting and requests_unattended: the request's category, null until it is classified. pros_pending: the pro's first category by slug, null with none."
           },
           "city": {
             "anyOf": [
@@ -17092,7 +17367,7 @@
               }
             ],
             "title": "City",
-            "description": "requests_waiting: the official city of the address's ZIP, never the one the customer typed; null outside the served areas."
+            "description": "requests_waiting and requests_unattended: the official city of the address's ZIP, never the one the customer typed; null outside the served areas."
           },
           "request_code": {
             "anyOf": [
@@ -17127,7 +17402,7 @@
               }
             ],
             "title": "First Name",
-            "description": "pros_pending and documents_review: the pro's first name alone; null when it is missing or shows a contact detail."
+            "description": "pros_pending and documents_review: the pro's first name alone. requests_unattended: the first name of who holds the request. Null when it is missing or shows a contact detail."
           },
           "document_type": {
             "anyOf": [
@@ -17165,7 +17440,7 @@
               }
             ],
             "title": "Claimed Open",
-            "description": "Requests the reader holds that are received, reviewing, finding a pro or quote ready."
+            "description": "Requests the reader holds that are received, reviewing, finding a pro or quote ready; null to an agent without manage_requests."
           },
           "followups_due": {
             "anyOf": [
@@ -17177,7 +17452,7 @@
               }
             ],
             "title": "Followups Due",
-            "description": "The followups_due card's count."
+            "description": "The followups_due card's count; null without that card."
           },
           "resolved_today": {
             "anyOf": [
@@ -17199,7 +17474,7 @@
           "resolved_today"
         ],
         "title": "HomeMe",
-        "description": "The reader's own numbers. Null: that number could not be read this time."
+        "description": "The reader's own numbers. Null: that number could not be read this time, or it counts\nwhat the reader has no access to."
       },
       "IntegerQuestion": {
         "properties": {
@@ -18046,10 +18321,26 @@
             "$ref": "#/components/schemas/RatioMetric"
           },
           "gmv_cents": {
-            "$ref": "#/components/schemas/AmountMetric"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AmountMetric"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null to an agent without financial_actions."
           },
           "revenue_cents": {
-            "$ref": "#/components/schemas/AmountMetric"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AmountMetric"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null to an agent without financial_actions."
           }
         },
         "additionalProperties": false,
@@ -18278,6 +18569,145 @@
         ],
         "title": "MyReviewOut"
       },
+      "MySupportReplyOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body",
+            "description": "The answer as written, plain text: never markup."
+          },
+          "staff_first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff First Name",
+            "description": "The first name alone of who wrote it; null when they have none or it shows a contact detail."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "body",
+          "staff_first_name",
+          "created_at"
+        ],
+        "title": "MySupportReplyOut",
+        "description": "One answer of the team, as the ticket's writer reads it in the app (#783)."
+      },
+      "MySupportTicketDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "topic": {
+            "$ref": "#/components/schemas/TicketTopic"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At",
+            "description": "Set while the ticket is closed."
+          },
+          "reply_count": {
+            "type": "integer",
+            "title": "Reply Count",
+            "description": "How many answers the team wrote on the ticket (#783)."
+          },
+          "last_reply_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reply At",
+            "description": "When the team's newest answer was written; null without one (#783)."
+          },
+          "has_unread_reply": {
+            "type": "boolean",
+            "title": "Has Unread Reply",
+            "description": "True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783)."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "The caller's own message, as they typed it."
+          },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/MySupportReplyOut"
+            },
+            "type": "array",
+            "title": "Replies",
+            "description": "The team's answers, oldest first; at most 100, the newest kept."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "topic",
+          "job_id",
+          "status",
+          "created_at",
+          "closed_at",
+          "reply_count",
+          "last_reply_at",
+          "has_unread_reply",
+          "message",
+          "replies"
+        ],
+        "title": "MySupportTicketDetailOut",
+        "description": "One of the caller's tickets, with what they wrote and what the team answered (#783)."
+      },
       "MySupportTicketOut": {
         "properties": {
           "id": {
@@ -18320,6 +18750,29 @@
             ],
             "title": "Closed At",
             "description": "Set while the ticket is closed."
+          },
+          "reply_count": {
+            "type": "integer",
+            "title": "Reply Count",
+            "description": "How many answers the team wrote on the ticket (#783)."
+          },
+          "last_reply_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reply At",
+            "description": "When the team's newest answer was written; null without one (#783)."
+          },
+          "has_unread_reply": {
+            "type": "boolean",
+            "title": "Has Unread Reply",
+            "description": "True while an answer of the team is newer than the caller's read position on the ticket (POST /v1/support/tickets/{ticket_id}/read moves it): the dot in the list (#783)."
           }
         },
         "additionalProperties": false,
@@ -18330,10 +18783,13 @@
           "job_id",
           "status",
           "created_at",
-          "closed_at"
+          "closed_at",
+          "reply_count",
+          "last_reply_at",
+          "has_unread_reply"
         ],
         "title": "MySupportTicketOut",
-        "description": "One of the caller's tickets in their list: no free text, so never the message."
+        "description": "One of the caller's tickets in their list: no free text, so never the message or an\nanswer of the team."
       },
       "MySupportTicketPage": {
         "properties": {
@@ -21915,6 +22371,21 @@
         ],
         "title": "RegisterRequest"
       },
+      "ReleasedOut": {
+        "properties": {
+          "released": {
+            "type": "integer",
+            "title": "Released",
+            "description": "How many requests nobody holds any more."
+          }
+        },
+        "type": "object",
+        "required": [
+          "released"
+        ],
+        "title": "ReleasedOut",
+        "description": "What letting go of the unattended requests did (#909)."
+      },
       "ReplyEmailStatus": {
         "type": "string",
         "enum": [
@@ -23364,8 +23835,16 @@
             "title": "Jobs Completed"
           },
           "gmv_cents": {
-            "type": "integer",
-            "title": "Gmv Cents"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gmv Cents",
+            "description": "Null to an agent without financial_actions."
           }
         },
         "additionalProperties": false,
@@ -25459,7 +25938,7 @@
           "unread_chats": {
             "type": "integer",
             "title": "Unread Chats",
-            "description": "The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee is no longer an active agent or admin, which only an admin can hand over."
+            "description": "The caller's own open conversations (assigned to them) with a message of the pro after the caller's read position: the panel's badge and tab title. For an admin, also the open conversations whose assignee cannot attend them (no longer an active agent or admin, or an agent without support_chat), which only an admin can hand over."
           }
         },
         "additionalProperties": false,
@@ -26098,7 +26577,7 @@
             "minLength": 1,
             "pattern": "^[^\\x00]*$",
             "title": "Message",
-            "description": "The text, trimmed. Stored as typed and read by the team only: a phone or an email written here is kept, so the team can reach the writer."
+            "description": "The text, trimmed. Stored as typed and read by the team, and by its writer in the app: a phone or an email written here is kept, so the team can reach the writer."
           },
           "job_id": {
             "anyOf": [
@@ -26147,6 +26626,37 @@
           "message"
         ],
         "title": "SupportTicketIn"
+      },
+      "SupportTicketReadIn": {
+        "properties": {
+          "up_to": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Up To",
+            "description": "The newest answer on this ticket the caller has seen. The read position only moves forward: an older answer changes nothing."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "up_to"
+        ],
+        "title": "SupportTicketReadIn"
+      },
+      "SupportTicketReadOut": {
+        "properties": {
+          "has_unread_reply": {
+            "type": "boolean",
+            "title": "Has Unread Reply",
+            "description": "Whether the team wrote a newer answer, once the position moved."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "has_unread_reply"
+        ],
+        "title": "SupportTicketReadOut"
       },
       "SupportTicketStatusIn": {
         "properties": {
@@ -26236,7 +26746,7 @@
                 "type": "null"
               }
             ],
-            "description": "The latest invite, or null for an account that never had one."
+            "description": "The latest invite. Null for an account with none: it never had one, or an admin set a temporary password, which removes the invites that were never accepted."
           },
           "password_state": {
             "$ref": "#/components/schemas/PasswordState",

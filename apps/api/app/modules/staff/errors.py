@@ -1,4 +1,22 @@
-from app.errors import AppError, BadRequestError, ConflictError
+from app.errors import AppError, BadRequestError, ConflictError, ForbiddenError
+
+
+class PermissionRequiredError(ForbiddenError):
+    """An agent who does not hold a permission the panel route asks for (#724). The body
+    does not say which one."""
+
+    code = "permission_required"
+    message = "You do not have the permission this needs."
+
+
+class AssigneeLacksPermissionError(AppError):
+    """Work given to an agent who does not hold the permission it takes (#909): the routes would
+    refuse them, so nobody would do it. A support chat (support_chat) and a follow-up
+    (manage_requests) answer the same."""
+
+    status_code = 422
+    code = "assignee_lacks_permission"
+    message = "That agent does not have the permission this needs."
 
 
 class InvalidInviteError(BadRequestError):
@@ -18,7 +36,8 @@ class InvitesUnavailableError(AppError):
 
 
 class InviteNotPendingError(ConflictError):
-    """The agent's latest invite was accepted, or they have none (made by the CLI)."""
+    """The agent's latest invite was accepted, or they have none: the CLI made the account, or
+    an admin gave it a temporary password (#856, #885)."""
 
     code = "invite_not_pending"
     message = "This agent has no pending invite to send again."

@@ -6,12 +6,13 @@ takes, so two staff members acting on one request take turns), and in that trans
 - the holder rule of #81: an agent acts on a request nobody holds or they hold; one another
   agent holds is a 409 request_held (read it, claim it when it is released, or ask an admin);
   an admin acts on any request;
-- the actor is checked again as an active agent or admin, read as last committed and
-  share-locked until the commit (AuditService.current_staff): one demoted or suspended since
-  they were authenticated gets 403 and nothing is written. Every decision a role makes (the
-  holder rule, a follow-up for someone else, marking another's done) takes the role of that
-  read, never the one the token was issued with: an admin demoted to agent since is an agent
-  (#499 round 1). Each check comes before anything is written;
+- the actor is checked again as an active admin or agent with manage_requests, read as last
+  committed and share-locked until the commit (AgentPermissions.current_holder): one demoted,
+  suspended or left without the permission since they were authenticated gets 403 and nothing
+  is written. Every decision a role makes (the holder rule, a follow-up for someone else,
+  marking another's done) takes the role of that read, never the one the token was issued with:
+  an admin demoted to agent since is an agent (#499 round 1). Each check comes before anything
+  is written;
 - one audit_log row with the actor and a before and after of ids, statuses and counts: never
   a note's text or a contact. An audit write that fails changes nothing.
 
@@ -23,14 +24,15 @@ takes, so two staff members acting on one request take turns), and in that trans
   to an active category (422 otherwise). It runs nothing else: dispatch reads the category
   when the request moves on.
 - Follow-up: due in the future and at most OPS_FOLLOWUP_MAX_DAYS ahead; the caller's by
-  default, someone else's only when an admin gives it, and only to an active agent or admin
-  (also read share-locked, so the assignee cannot be demoted before the commit). Done by its
+  default, someone else's only when an admin gives it, and only to an active admin or agent
+  with manage_requests (also read share-locked, so the assignee can be neither demoted nor
+  left without the permission before the commit, #909). Done by its
   assignee or an admin, once: again changes nothing, but the actor is checked first, so one
   revoked since gets 403 and no follow-up (#499 round 1 B3). The request's holder rule does
   not apply to marking one done: the follow-up is its assignee's.
 - Who reads a follow-up (#499 round 1 B2): an agent only those assigned to them, an admin
   every one, on the request's card and in the list alike (repository.followups_visible_to).
-  Internal notes stay shared by all staff.
+  Internal notes stay shared by everyone who may open the request.
 - Due: the caller's follow-ups not done, due before the end of today in BUSINESS_TIME_ZONE
   (overdue included) or whenever, by due time, cursor paged. Only an admin may name an
   assignee (another staff member's, or their own): an agent naming one, even themselves, gets
@@ -128,7 +130,9 @@ from app.modules.requests.queue import LockedRequest, RequestQueueReader, Reques
 from app.modules.requests.service import CustomerRequestReader
 from app.modules.requests.state_machine import RequestStateMachine, staff_moves
 from app.modules.reviews.service import ReviewConfig
-from app.modules.staff.service import InviteAcceptanceService
+from app.modules.staff.errors import AssigneeLacksPermissionError
+from app.modules.staff.service import AgentPermissions, InviteAcceptanceService
+from app.modules.staff.types import Permission
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole
 from app.queue import JobQueue
@@ -265,6 +269,7 @@ class OpsActions:
         self._categories = CategoryService(session)
         self._users = UserService(session)
         self._invites = InviteAcceptanceService(session)
+        self._permissions = AgentPermissions(session)
         self._audit = AuditService(session)
         self._records = OpsRecords(session)
         self._dispatch = DispatchService(session, config.review_publish_after)
@@ -474,13 +479,18 @@ class OpsActions:
             if actor.role is not UserRole.ADMIN:
                 await self._session.rollback()
                 raise ForbiddenError
-            # Share-locked as the actor is: the assignee cannot be demoted before the commit.
-            if await self._audit.current_staff(assignee) is None:
+            # Share-locked as the actor is, and before their permissions are read: neither
+            # their role nor a permission of theirs changes before the commit.
+            member = await self._audit.current_staff(assignee)
+            if member is None:
                 await self._session.rollback()
                 raise AssigneeNotStaffError
             if await self._invites.never_accepted([assignee]):
                 await self._session.rollback()
                 raise AssigneeInviteNotAcceptedError
+            if Permission.MANAGE_REQUESTS not in await self._permissions.of(member):
+                await self._session.rollback()
+                raise AssigneeLacksPermissionError
         followup = await self._followups.add(
             RequestFollowup(
                 request_id=locked.id,
@@ -536,19 +546,27 @@ class OpsActions:
         )
         return out
 
-    async def staff_members(self, staff: UserAccount) -> StaffList:
+    async def staff_members(self, staff: UserAccount, permission: Permission | None) -> StaffList:
         """The active agents and admins, for the panel's assignee pickers, without an invited
-        agent who never accepted the invite (#722: not a team member yet). The caller must be
-        active staff now. Ends its transaction."""
+        agent who never accepted the invite (#722: not a team member yet). With `permission`,
+        only who can be given the work it opens (#909): an admin's question, as only an admin
+        gives work to someone else and reads what each agent may do. The caller must be active
+        staff now. Ends its transaction."""
         try:
-            await self._active(staff)
+            may_ask = self._audit.active_staff if permission is None else self._audit.active_admin
+            if not await may_ask(staff.id):
+                raise ForbiddenError
             members = await self._users.active_staff()
-            pending = await self._invites.never_accepted([member[0] for member in members])
+            if permission is None:
+                ids = {member[0] for member in members}
+                listed = ids - await self._invites.never_accepted(ids)
+            else:
+                listed = await self._permissions.attending(permission)
             return StaffList(
                 staff=[
                     StaffMemberOut(id=user_id, first_name=first, role=role)
                     for user_id, first, role in members
-                    if user_id not in pending
+                    if user_id in listed
                 ]
             )
         finally:
@@ -631,17 +649,15 @@ class OpsActions:
         )
 
     async def _current(self, staff: UserAccount) -> UserAccount:
-        """The caller's account as last committed, an active agent or admin, share-locked
-        until the transaction ends (AuditService.current_staff); 403, rolled back, for anyone
-        else. Decide with ITS role, never `staff.role` (the token's)."""
-        actor = await self._audit.current_staff(staff.id)
-        if actor is None:
+        """The caller's account as last committed, an active admin or agent with
+        manage_requests, share-locked until the transaction ends
+        (AgentPermissions.current_holder); 403, rolled back, for anyone else. Decide with ITS
+        role, never `staff.role` (the token's)."""
+        try:
+            return await self._permissions.current_holder(staff.id, Permission.MANAGE_REQUESTS)
+        except ForbiddenError:
             await self._session.rollback()
-            raise ForbiddenError
-        return actor
-
-    async def _active(self, staff: UserAccount) -> None:
-        await self._current(staff)
+            raise
 
     async def _audited(
         self,

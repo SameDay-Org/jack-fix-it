@@ -8,7 +8,7 @@ from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.errors import ErrorResponse
 from app.integrations.storage import StorageProvider, get_storage_provider
-from app.modules.auth.permissions import AppUser, PanelUser
+from app.modules.auth.permissions import AppUser
 from app.modules.chat.notify import ChatNotifier, get_chat_notifier
 from app.modules.chat.schemas import (
     ChatMessageIn,
@@ -20,6 +20,7 @@ from app.modules.chat.schemas import (
     StaffChatPage,
 )
 from app.modules.chat.service import ChatConfig, ChatService
+from app.modules.staff.permissions import RequestsStaff
 from app.modules.uploads.party_photos import PartyPhotoSigner
 from app.rate_limit import RateLimiter, enforce_limit, get_rate_limiter
 
@@ -172,18 +173,21 @@ async def mark_read(job_id: uuid.UUID, data: ChatReadIn, user: AppUser, chat: Ch
     summary="Read a job's chat (staff)",
     responses={
         status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing or expired."),
-        status.HTTP_403_FORBIDDEN: _error("forbidden: only agents and admins."),
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only agents and admins. permission_required: an agent without "
+            "manage_requests."
+        ),
         status.HTTP_404_NOT_FOUND: _error("not_found: no job with this id."),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error("validation_error: a bad cursor or limit."),
     },
 )
 async def staff_list_messages(
-    job_id: uuid.UUID, user: PanelUser, chat: Chat, limit: Limit = None, cursor: Cursor = None
+    job_id: uuid.UUID, user: RequestsStaff, chat: Chat, limit: Limit = None, cursor: Cursor = None
 ) -> StaffChatPage:
-    """Any job's messages, newest first, for the BDC and admins, with the original of each
-    redacted message while it is kept, and every message's receipt. Read-only: no marker moves,
-    and the parties' unread counts and receipts do not change. A response that carries an
-    original is recorded in the audit log."""
+    """Any job's messages, newest first, for admins and the agents with manage_requests, with
+    the original of each redacted message while it is kept, and every message's receipt.
+    Read-only: no marker moves, and the parties' unread counts and receipts do not change. A
+    response that carries an original is recorded in the audit log."""
     return await chat.staff_messages(user, job_id, limit=limit, cursor=cursor)
 
 
@@ -193,12 +197,15 @@ async def staff_list_messages(
     summary="List repeat-offender flags (staff)",
     responses={
         status.HTTP_401_UNAUTHORIZED: _error("invalid_token: missing or expired."),
-        status.HTTP_403_FORBIDDEN: _error("forbidden: only agents and admins."),
+        status.HTTP_403_FORBIDDEN: _error(
+            "forbidden: only agents and admins. permission_required: an agent without "
+            "manage_requests."
+        ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: _error("validation_error: a bad cursor or limit."),
     },
 )
 async def list_offender_flags(
-    user: PanelUser,
+    user: RequestsStaff,
     chat: Chat,
     open: Annotated[
         bool, Query(description="true: flags not resolved yet; false: resolved ones.")

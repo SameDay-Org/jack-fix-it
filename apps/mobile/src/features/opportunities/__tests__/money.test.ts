@@ -1,4 +1,4 @@
-import { MAX_AMOUNT_CENTS, parsePriceCents, priceText, split } from "../money";
+import { isRateBps, MAX_AMOUNT_CENTS, parsePriceCents, priceText, split } from "../money";
 
 describe("split", () => {
   // The server's examples (apps/api tests of split_amount at the 15% take rate).
@@ -39,6 +39,18 @@ describe("split", () => {
     [100, 15.5],
   ])("refuses %p cents at %p bps", (amount, bps) => {
     expect(() => split(amount, bps)).toThrow(RangeError);
+  });
+});
+
+describe("isRateBps", () => {
+  it.each([0, 1, 1250, 1500, 10_000])("takes %s", (rate) => {
+    expect(isRateBps(rate)).toBe(true);
+    expect(() => split(100, rate)).not.toThrow();
+  });
+
+  it.each([-1, 10_001, 12.5, Number.NaN, Number.POSITIVE_INFINITY])("refuses %s", (rate) => {
+    expect(isRateBps(rate)).toBe(false);
+    expect(() => split(100, rate)).toThrow(RangeError);
   });
 });
 

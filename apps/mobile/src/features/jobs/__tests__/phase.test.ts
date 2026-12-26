@@ -351,12 +351,12 @@ describe("jobText", () => {
     expect(jobPhase(refunded)).toBe("cancelled");
     expect(jobText(t, refunded, NOW, CLOSE, EN)).toEqual({
       headline: "Your report was resolved",
-      support: "Your payment for this job went back to your payment method.",
+      support: "We sent your payment for this job back to your payment method.",
     });
     await i18n.changeLanguage("es");
     expect(jobText(t, refunded, NOW, CLOSE, "es")).toEqual({
       headline: "Tu reporte se resolvió",
-      support: "Tu pago de este trabajo volvió a tu método de pago.",
+      support: "Enviamos tu pago de este trabajo de vuelta a tu método de pago.",
     });
   });
 
@@ -375,7 +375,7 @@ describe("jobText", () => {
     });
     expect(jobText(t, byPro, NOW, CLOSE, EN)).toEqual({
       headline: "Dan cancelled this job",
-      support: "This costs you nothing. You can start a new request to find another pro.",
+      support: "You don't pay a cancellation fee. You can start a new request to find another pro.",
     });
     expect(
       jobText(t, { ...byPro, pro: { ...byPro.pro, name: null } }, NOW, CLOSE, EN).headline,
@@ -384,7 +384,7 @@ describe("jobText", () => {
     expect(jobText(t, byPro, NOW, CLOSE, "es")).toEqual({
       headline: "Dan canceló este trabajo",
       support:
-        "Esto no te cuesta nada. Puedes empezar una nueva solicitud para encontrar otro profesional.",
+        "No pagas ningún cargo por cancelación. Puedes empezar una nueva solicitud para encontrar otro profesional.",
     });
   });
 
