@@ -20,6 +20,7 @@ import { Button } from "@/components/panel/button";
 import { Input, Label, Select, Textarea } from "@/components/panel/field";
 import { useRunning } from "@/lib/public-form/running";
 
+import { knowMark } from "../../agents/mark";
 import { FOLLOWUP_NOTE_MAX_LENGTH, NOTE_MAX_LENGTH, type OpsError, type OpsState } from "../ops";
 import { keepRefused, useRefusedSince } from "../refused";
 
@@ -203,6 +204,8 @@ export function ActionBar({
   const returnTo = useRef<Panel | null>(null);
   const id = useId();
 
+  // Here and not in the form: a list may come while that is closed and its answer still out.
+  useEffect(() => knowMark(staffMark), [staffMark]);
   useEffect(() => {
     const panel = returnTo.current;
     if (panel === null || open !== null) return;

@@ -14,12 +14,26 @@ export function markOf(cookie: string | undefined): number {
 }
 
 /**
+ * The highest mark that this page's script knows of. The cookie does not always tell: in Chromium
+ * `document.cookie` stays that of the page that was loaded, so once a link has gone from the queue
+ * to a request it does not show the one that goes with the request. The server never writes here.
+ */
+let highest = 0;
+
+/** Takes note of the mark that a list came with: the next one is to be higher. */
+export function knowMark(mark: number): void {
+  highest = Math.max(highest, mark);
+}
+
+/**
  * Marks the requests for the pages under `path`, the one that is open, from here on: higher than
- * any before, whatever the browser's clock says.
+ * any that is known, whatever the browser's clock says.
  */
 export function markRequests(path: string = AGENTS_PATH): number {
   const last = new RegExp(`(?:^|; )${MARK_COOKIE}=([^;]*)`).exec(document.cookie)?.[1];
-  const mark = Math.max(Date.now(), markOf(last) + 1);
+  knowMark(markOf(last));
+  const mark = Math.max(Date.now(), highest + 1);
+  knowMark(mark);
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${MARK_COOKIE}=${mark}; Path=${path}; SameSite=Lax${secure}`;
   return mark;

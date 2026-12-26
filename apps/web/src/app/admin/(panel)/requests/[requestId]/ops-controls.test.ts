@@ -97,8 +97,11 @@ function barProps(): Parameters<typeof ActionBar>[0] {
   };
 }
 
+/** The bar of the page's script: another one after a page is loaded anew. */
+let Bar = ActionBar;
+
 async function mount(props: Partial<Parameters<typeof ActionBar>[0]> = {}): Promise<void> {
-  await act(async () => root.render(createElement(ActionBar, { ...barProps(), ...props })));
+  await act(async () => root.render(createElement(Bar, { ...barProps(), ...props })));
 }
 
 function button(label: string): HTMLButtonElement {
@@ -258,6 +261,9 @@ describe("a follow-up", () => {
   });
 });
 
+/** The page these tests run in, as Vitest hands it over. */
+declare const jsdom: { reconfigure(settings: { url: string }): void };
+
 describe("whom a follow-up can be given to, once the API has refused someone (#726)", () => {
   const SAM = { id: "a9e07f3a-1111-4222-8333-944455556681", name: "Sam" };
   const JO = { id: "b9e07f3a-1111-4222-8333-944455556682", name: "Jo" };
@@ -409,6 +415,110 @@ describe("whom a follow-up can be given to, once the API has refused someone (#7
     expect(picker().selectedOptions[0]!.disabled).toBe(false);
     expect(written()).toEqual(WRITTEN);
     expect(asked()).toEqual([SAM.id]);
+  });
+
+  describe("again, after a list that had them back", () => {
+    const LOADED = [
+      ["the queue", "/admin/queue?tab=all"],
+      ["the card itself", "/admin/requests/r1"],
+      ["another request's card", "/admin/requests/r2"],
+      ["the team's page", "/admin/agents"],
+    ] as const;
+    const CLOCK = [
+      ["set back", -60_000],
+      ["standing still", 0],
+      ["going on", 60_000],
+    ] as const;
+    const START = 1_900_000_000_000;
+
+    /**
+     * A page loaded from the server, with a script that knows nothing yet. In Chromium, what
+     * `document.cookie` shows is that page's from then on, whatever its links open.
+     */
+    async function load(path: string) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      jsdom.reconfigure({ url: `http://localhost${path}` });
+      vi.resetModules();
+      Bar = (await import("./ops-controls")).ActionBar;
+    }
+    /** The card as it is asked for now: with the mark the browser sends, seen by the page or not. */
+    function asked(): Props {
+      const here = window.location.href;
+      jsdom.reconfigure({ url: "http://localhost/admin/requests/r1" });
+      const { staffMark } = barProps();
+      jsdom.reconfigure({ url: here });
+      return { staff: ALL, staffMark };
+    }
+    const offers = async (list: Props) => {
+      await again(list);
+      return offered().includes("Sam");
+    };
+
+    beforeEach(() => {
+      jsdom.reconfigure({ url: "http://localhost/admin/requests/r1" });
+      document.cookie = `${MARK_COOKIE}=; Path=/admin/requests; Max-Age=0`;
+      vi.useFakeTimers({ toFake: ["Date"], now: START });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      jsdom.reconfigure({ url: "http://localhost/admin/requests/r1" });
+      Bar = ActionBar;
+    });
+
+    describe.each(LOADED)("from %s", (_, path) => {
+      it.each(
+        CLOCK.flatMap(([clock, moved]) => [
+          [clock, "", moved, false] as const,
+          [clock, ", the queue loaded again in between", moved, true] as const,
+        ]),
+      )("they are not offered, the clock %s%s", async (_clock, _reload, moved, reload) => {
+        await load(path);
+        const first = asked();
+        await (await sent(first)).refuse();
+        expect(offered()).toEqual(["Me", "Jo"]);
+        const second = asked();
+        expect(await offers(second)).toBe(true);
+        if (reload) await load("/admin/queue");
+        await act(async () => root.unmount());
+        root = createRoot(container);
+
+        // Twice, for the clock that stays where it is put.
+        const lists = [first, second];
+        for (const time of [START + moved, START + moved]) {
+          const { refuse } = await sent(lists.at(-1));
+          await pick(SELF);
+          vi.setSystemTime(time);
+          await refuse();
+          expect(offered()).toEqual(["Me", "Jo"]);
+          expect(written()).toEqual(WRITTEN);
+          await form();
+          await form();
+          expect(offered()).toEqual(["Me", "Jo"]);
+          // Back, to any of the lists from before, on this card or another one's.
+          for (const list of lists) {
+            expect(await offers(list)).toBe(false);
+            expect(await offers({ ...list, heldText: "another card" })).toBe(false);
+          }
+          lists.push(asked());
+          expect(await offers(lists.at(-1)!)).toBe(true);
+          await act(async () => root.unmount());
+          root = createRoot(container);
+        }
+      });
+    });
+
+    it("goes by a list that came once the form was closed too: another tab has marked its request", async () => {
+      await load("/admin/queue");
+      const { refuse } = await sent(asked());
+      await form();
+      document.cookie = `${MARK_COOKIE}=${START + 60_000}; Path=/admin/requests`;
+      const newer = asked();
+      await mount(newer);
+      await refuse();
+      expect(await offers(newer)).toBe(false);
+      expect(await offers(asked())).toBe(true);
+    });
   });
 });
 
