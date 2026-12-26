@@ -1,6 +1,7 @@
 import type { components } from "@jack/shared";
 import type { TFunction } from "i18next";
 import { ExternalLink, Mail, MessageSquare, Phone, TriangleAlert } from "lucide-react";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -15,6 +16,7 @@ import { ApiError, apiGet, lacksPermission } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
+import { MARK_COOKIE, markOf } from "../../agents/mark";
 import { LocalTime } from "../../local-time";
 import { NoAccess } from "../../no-access";
 import { ContactTimer } from "../../queue/contact-timer";
@@ -85,10 +87,14 @@ async function loadCategories(): Promise<CatalogCategory[]> {
   }
 }
 
-/** The active staff an admin may give a follow-up to; null (no picker) when unreadable. */
+/**
+ * Who an admin may give a follow-up to: the active admins, and the agents who may work it (#945);
+ * null (no picker) when unreadable.
+ */
 async function loadStaff(auth: RequestInit): Promise<{ id: string; name: string | null }[] | null> {
   try {
-    const { staff } = await apiGet("/v1/admin/staff", auth);
+    const query = { permission: "manage_requests" } as const;
+    const { staff } = await apiGet("/v1/admin/staff", { ...auth, query });
     return staff.map((member) => ({ id: member.id, name: member.first_name }));
   } catch {
     return null;
@@ -186,6 +192,7 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
   const maxDays = followupMaxDays();
   const canClassify = card.actions_allowed && classifiable(card.status);
   const hasAnswers = Object.keys(card.intake_answers).length > 0;
+  const staffMark = markOf((await cookies()).get(MARK_COOKIE)?.value);
   const [catalog, staff] = await Promise.all([
     canClassify || hasAnswers ? loadCategories() : Promise.resolve([]),
     card.actions_allowed && user.role === "admin"
@@ -295,6 +302,7 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
               categories={categories}
               currentCategoryId={card.category?.id ?? null}
               staff={staff}
+              staffMark={staffMark}
               selfId={user.id}
               days={{
                 min: dayIn(now, zone),
