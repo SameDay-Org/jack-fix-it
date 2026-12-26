@@ -21,10 +21,12 @@ type SwitchesProps = {
   action: SetPermission;
   /** One more change is out (1), or one less (-1): the row stays open for what comes of it. */
   onOut: (by: 1 | -1) => void;
-  /** Everything the agent has now, by the API's answer. */
-  onSet: (permissions: Permission[], at: number) => void;
-  /** A change got no answer: the list is to be read again, once nothing is open. */
-  onDoubt: () => void;
+  /** Everything the agent has now, by the API's answer to a change of `permission`. */
+  onSet: (permission: Permission, permissions: Permission[], at: number) => void;
+  /** The permissions with a change that got no answer: it may have been made. */
+  doubts: readonly Permission[];
+  /** One more, with what was asked for. The row keeps it: the switches go when it is closed. */
+  onDoubt: (permission: Permission, asked: boolean) => void;
   /** There is nothing left to change here: the row says why. */
   onOver: (error: AgentError, at: number) => void;
   text: AgentRowText;
@@ -65,6 +67,7 @@ function PermissionSwitch({
   action,
   onOut,
   onSet,
+  doubts,
   onDoubt,
   onOver,
   text,
@@ -74,9 +77,10 @@ function PermissionSwitch({
   const [asked, setAsked] = useState(false);
   const [error, setError] = useState<AgentError | null>(null);
   const granted = permissions.includes(permission);
-  // Why a change was not made, or may not have been, stays until it is seen to be made. Not until
-  // any newer list: one that another change brought may be from before this one was tried.
+  // Why a change was not made stays until it is seen to be made, by another admin.
   if (error !== null && granted === asked) setError(null);
+  const inDoubt = doubts.includes(permission);
+  const told = pending ? null : (error ?? (inDoubt ? "unconfirmed" : null));
   const on = pending ? asked : granted;
 
   const press = () => {
@@ -89,12 +93,11 @@ function PermissionSwitch({
       () => action(id, permission, !on),
       ({ done, problem, at }) => {
         onOut(-1);
-        if (problem === null) onSet(done, at);
+        if (problem === null) onSet(permission, done, at);
         else if (problem.error === "not_found") onOver(problem.error, at);
-        else {
-          setError(problem.error);
-          if (problem.error === "unconfirmed") onDoubt();
-        }
+        else if (problem.error === "unconfirmed") onDoubt(permission, !on);
+        // Nothing changed with this try: the one before it may still have.
+        else if (problem.error !== "unavailable" || !inDoubt) setError(problem.error);
       },
     );
   };
@@ -117,7 +120,7 @@ function PermissionSwitch({
       <p id={hint} className="text-xs text-panel-muted">
         {text.permissions.hints[permission]}
       </p>
-      {error !== null ? <ErrorLine>{fill(text.errors[error], name)}</ErrorLine> : null}
+      {told !== null ? <ErrorLine>{fill(text.errors[told], name)}</ErrorLine> : null}
     </>
   );
 }

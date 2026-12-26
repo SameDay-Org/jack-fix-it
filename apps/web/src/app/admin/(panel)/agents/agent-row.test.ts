@@ -468,6 +468,123 @@ describe("what an agent may do in the panel (#726)", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["was made", [...PERSON.permissions, "support_chat"]],
+    ["was not made", PERSON.permissions],
+  ] as [string, Permission[]][])(
+    "still says so when the row is opened again with no network, until a list from after it: it %s",
+    async (_, now) => {
+      await read(PERSON);
+      await press(manage());
+      actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await press(toggle("support_chat"));
+      const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      // Told once: by the switch while it is there, or else beside the number, which may be wrong.
+      const beside = () => host.querySelector('[data-part="doubt"]')?.textContent;
+      expect(beside()).toBeUndefined();
+      await press(manage());
+      expect(beside()).toBe("errors.unconfirmed.status");
+      await press(manage());
+      expect(beside()).toBeUndefined();
+      // It may be on for the API by now, and nothing has been read since.
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+      expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+      expect(toggle("support_chat").closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
+
+      online.mockReturnValue(true);
+      await press(buttonIn(opened()!, "setPassword.action"));
+      expect(beside()).toBe("errors.unconfirmed.status");
+      await press(buttonIn(host, "cancel"));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await read({ ...PERSON, permissions: now });
+      expect(beside()).toBeUndefined();
+      await press(manage());
+      expect(alerts(host)).toEqual([]);
+      expect(on()).toEqual(PERMISSIONS.filter((one) => now.includes(one)));
+    },
+  );
+
+  const turned = ["support_chat", "approve_pros"] as const;
+  it.each(
+    turned.flatMap((one) =>
+      (["before the list is read again", "with an older list", "after another step"] as const).map(
+        (how) => [one, how] as const,
+      ),
+    ),
+  )("still says so of %s when the row is opened again %s", async (one, how) => {
+    const earlier = now();
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(refusedWith("unconfirmed"));
+    await press(toggle(one));
+    if (how === "after another step") {
+      await press(buttonIn(opened()!, "deactivate.action"));
+      await press(buttonIn(host, "cancel"));
+    } else await press(manage());
+    expect(opened()).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    if (how === "with an older list") await draw(earlier, PERSON);
+    await press(manage());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    expect(toggle(one).closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
+    // Nothing is sent again by itself.
+    expect(actions.setPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it("is settled by its next try only if that goes through, and by no other one's", async () => {
+    await read(PERSON);
+    await press(manage());
+    const lost = async (one: Permission) => {
+      actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await press(toggle(one));
+    };
+    await lost("support_chat");
+    await lost("edit_pro_fee");
+    expect(alerts(host)).toHaveLength(2);
+    actions.setPermission.mockResolvedValueOnce(refusedWith("forbidden"));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.forbidden"]);
+    await press(manage());
+    await press(manage());
+    // The refusal was about that try alone: the one before it may still have gone through.
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
+    actions.setPermission.mockResolvedValueOnce(refusedWith("unavailable"));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toHaveLength(2);
+    // Its own answer settles it, also when another admin has turned it off since; not the other one.
+    actions.setPermission.mockResolvedValueOnce(ok([...PERSON.permissions]));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    expect(toggle("edit_pro_fee").closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it.each([
+    ["it went through", () => ok<Permission[]>(["manage_requests"]), []],
+    ["they are no agent", () => refusedWith("not_found"), ["errors.not_found"]],
+    ["it got no answer", () => refusedWith("unconfirmed"), []],
+  ] as const)(
+    "someone who becomes an admin while one is out has no switch from then on: %s",
+    async (_, answered, told) => {
+      await read(PERSON);
+      await press(manage());
+      const answer = held(actions.setPermission);
+      await press(toggle("approve_pros"));
+      await read({ ...PERSON, role: "admin", permissions: PERMISSIONS, manageable: false });
+      expect(switches()).toEqual([]);
+      expect(opened()).toBeNull();
+      await answer(answered());
+      expect(switches()).toEqual([]);
+      expect(granted()).toBe("permissions.all");
+      expect(alerts(host)).toEqual(told);
+
+      // An agent again: nothing is left waiting.
+      await read(PERSON);
+      if (!opened()) await press(manage());
+      expect(manage().hasAttribute("aria-disabled")).toBe(false);
+      expect(switches().some((one) => one.hasAttribute("aria-disabled"))).toBe(false);
+    },
+  );
+
   it("someone who is no longer an agent: the row closes and says so", async () => {
     await read(PERSON);
     await press(manage());

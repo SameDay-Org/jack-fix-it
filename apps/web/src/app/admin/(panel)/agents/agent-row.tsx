@@ -7,6 +7,7 @@ import { Button } from "@/components/panel/button";
 import { ListFact } from "@/components/panel/work-list";
 import { cn } from "@/lib/utils";
 
+import type { Permission } from "../permissions";
 import { type AgentError, type Answer, fill, type PasswordShown, type Person } from "./agents";
 import { FACT_BADGE, FACTS, LINE, MANAGE, NAMED, WHO } from "./frame";
 import { ErrorLine, takeFocus } from "./parts";
@@ -40,6 +41,14 @@ const PASSWORD_TONE: Record<Exclude<PasswordShown, "own">, BadgeTone> = {
  */
 type Open =
   "actions" | "password" | "given" | "deactivate" | "reactivate" | "reactivated" | "already";
+
+/** A change of a permission that got no answer (#726). */
+type Doubt = {
+  permission: Permission;
+  asked: boolean;
+  /** When the list on the page was read as the row was closed over it: a newer one knows. */
+  closedAt: number | null;
+};
 
 /** What an answer of the API says of an account. */
 type Facts = Partial<Pick<Person, "active" | "password" | "permissions">>;
@@ -89,6 +98,18 @@ export function AgentRow({
   /** The permissions being changed: like a step's, their answers need the row open. */
   const [out, setOut] = useState(0);
   const busy = pending || out > 0;
+  /**
+   * The changes that may have been made. Each is told under its switch, however often the row is
+   * closed and opened, until the permission is as was asked, its next try goes through, or a list
+   * is read after the row was closed over it. A newer list is not enough while the row is open: one
+   * that another change brought may be from before this one was tried.
+   */
+  const [doubts, setDoubts] = useState<readonly Doubt[]>([]);
+  const inDoubt = doubts.filter(
+    ({ permission, asked, closedAt }) =>
+      permissions.includes(permission) !== asked && (closedAt === null || readAt <= closedAt),
+  );
+  if (inDoubt.length < doubts.length) setDoubts(inDoubt);
   const button = useRef<HTMLButtonElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
 
@@ -96,6 +117,8 @@ export function AgentRow({
     setDone("");
     setRefusal("");
     setOpen(next);
+    if (next !== null) return;
+    setDoubts((before) => before.map((one) => ({ ...one, closedAt: one.closedAt ?? readAt })));
   };
   const close = () => {
     if (!busy) show(null);
@@ -161,6 +184,12 @@ export function AgentRow({
                 ? text.permissions.none
                 : fill(text.permissions.some, name, permissions.length)}
           </p>
+          {/* The number may be wrong: said here while the switch that says so is not on the page. */}
+          {manageable && inDoubt.length > 0 && open !== "actions" ? (
+            <ErrorLine quiet data-part="doubt" className="text-xs">
+              {fill(text.errors.unconfirmed, name)}
+            </ErrorLine>
+          ) : null}
         </div>
         {/* A badge only where something is off or under way: a team that is well shows none. */}
         <div data-part="facts" className={cn(FACTS, "text-panel-ink")}>
@@ -196,7 +225,7 @@ export function AgentRow({
         ) : null}
       </div>
       {/* Whatever their role is by now, a password that is on its way is shown, until Done. */}
-      {(manageable || busy || given) && open !== null ? (
+      {(manageable || pending || given) && open !== null ? (
         <div id={id} data-part="open" className="mt-3 border-t border-panel-line pt-4">
           {open === "actions" ? (
             <div className="flex flex-col gap-4">
@@ -214,8 +243,18 @@ export function AgentRow({
                 person={person}
                 action={actions.setPermission}
                 onOut={(by) => setOut((before) => before + by)}
-                onSet={(now, at) => learn({ permissions: now }, at)}
-                onDoubt={doubt}
+                onSet={(permission, now, at) => {
+                  learn({ permissions: now }, at);
+                  setDoubts((before) => before.filter((one) => one.permission !== permission));
+                }}
+                doubts={inDoubt.map(({ permission }) => permission)}
+                onDoubt={(permission, asked) => {
+                  doubt();
+                  setDoubts((before) => [
+                    ...before.filter((one) => one.permission !== permission),
+                    { permission, asked, closedAt: null },
+                  ]);
+                }}
                 onOver={over}
                 text={text}
               />
