@@ -646,6 +646,10 @@ them idempotent: they can run twice.
     the status the action set, the reason, and a subject built from the owning modules' by-id
     reads (`subjects.py`, at most eight statements a page). A row whose thing is gone, or that
     was recorded by hand (docs/stripe-money.md), still lists.
+  - **Order.** Newest first by `created_at`: the clock when the row is written, not the
+    transaction's start (`AuditRepository.add`). A change that waited for another's lock writes
+    its row after that one's, so it is listed as the later (#871). A row recorded by hand, or
+    before that change, has its transaction's start.
   - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive. The lists run on
     `ix_audit_log_actor_user_id_created_at` and `ix_audit_log_created_at`, which also bound the
     counts of a day (`count_since`, #795). A page of one person's rows is ordered by the person

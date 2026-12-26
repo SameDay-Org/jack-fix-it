@@ -4,12 +4,14 @@ test_resolve_payout_account.py. Staff actions the BDC takes too (#274) go throug
 record_staff_action."""
 
 import uuid
+from datetime import datetime
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import (
     ActorNotStaffError,
@@ -22,8 +24,12 @@ from app.modules.audit.types import (
 )
 from app.modules.users.types import UserRole, UserStatus
 from tests.audit_helpers import OPERATOR_DOMAIN, OPERATOR_EMAIL, AuditRow, audit_rows, make_staff
+from tests.conftest import Committed
 
 ENTITY = AuditEntity(AuditEntityType.PAYMENT, uuid.UUID("3f0c6a2e-1111-4222-8333-444455556666"))
+TICKET = AuditEntity(
+    AuditEntityType.SUPPORT_TICKET, uuid.UUID("9b1d4c7e-2222-4333-8444-555566667777")
+)
 BEFORE: dict[str, AuditValue] = {"payment_intent_requested_at": "2026-11-05T10:00:00+00:00"}
 AFTER: dict[str, AuditValue] = {"payment_intent_requested_at": None}
 
@@ -38,6 +44,26 @@ async def test_record_adds_one_row_in_the_callers_transaction(db_session: AsyncS
     assert await audit_rows(db_session) == [
         AuditRow(admin, "payment.allow_new_intent", "payment", ENTITY.id, BEFORE, AFTER, "Ticket 1")
     ]
+
+
+async def test_of_two_changes_at_once_the_one_made_last_has_the_later_time(
+    committed: Committed,
+) -> None:
+    """A transaction begins before it waits for the row it changes. Of two at once, the one that
+    began first can be the one that waits, and so the one made last: the log's time says so too
+    (#871). Two real transactions, neither committed: a row of the log could never be deleted."""
+    made: list[datetime] = []
+    async with committed.sessions() as began_first, committed.sessions() as began_last:
+        for session in (began_first, began_last):
+            await session.execute(select(func.now()))
+        for session in (began_last, began_first):
+            await AuditService(session).record_system_event(
+                AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE, TICKET, {}, {}
+            )
+            statement = select(AuditLog.created_at).where(AuditLog.entity_id == TICKET.id)
+            made.append((await session.scalars(statement)).one())
+
+    assert made[0] < made[1]
 
 
 @pytest.mark.parametrize("who", ["unknown", "agent", "suspended admin"])
@@ -58,11 +84,6 @@ async def test_record_refuses_an_operator_who_is_no_longer_an_active_admin(
         )
 
     assert await audit_rows(db_session) == []
-
-
-TICKET = AuditEntity(
-    AuditEntityType.SUPPORT_TICKET, uuid.UUID("9b1d4c7e-2222-4333-8444-555566667777")
-)
 
 
 @pytest.mark.parametrize("role", [UserRole.AGENT, UserRole.ADMIN])

@@ -1502,7 +1502,7 @@ async def test_staff_read_the_transfer_and_each_read_is_audited(
             )
         )
     ).all()
-    # One transaction in this test: both rows share created_at, so they are told apart by reader.
+    # Told apart by reader.
     by_reader = {a.actor_user_id: a for a in audits}
     assert len(audits) == 2
     assert set(by_reader) == {world.agent.id, world.admin.id}
