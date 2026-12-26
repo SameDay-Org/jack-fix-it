@@ -301,7 +301,11 @@ describe("the badge of one pro (#955)", () => {
       api(() => Response.json(pro({ verification_status })), locale);
       expect(badge(await page())).toBe(names[nth]);
     }
-    expect(await loading()).toContain(`<span class="invisible">${names[0]}</span>`);
+    // The header's only: the place of each document below holds the same word.
+    const places = between(await loading(), "header", "facts").matchAll(
+      /data-skeleton="control"[^>]*><span class="invisible">([^<]*)</g,
+    );
+    expect([...places].map(([, name]) => name)).toEqual([names[0]]);
   });
 });
 
