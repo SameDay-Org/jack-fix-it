@@ -84,7 +84,10 @@ function refreshOps(requestId: string): void {
   revalidatePath(QUEUE_PATH);
 }
 
-/** The refusals that leave the card as it was: nothing to read again. */
+/**
+ * The refusals that leave the card as it was: nothing to read again, which could cost what was
+ * written. The form itself remembers whom one was about (`refused.ts`).
+ */
 const UNCHANGED: readonly OpsError[] = [
   "validation_error",
   "category_inactive",

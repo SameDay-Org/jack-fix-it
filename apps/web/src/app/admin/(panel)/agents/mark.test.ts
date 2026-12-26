@@ -39,6 +39,19 @@ describe("the mark of this browser's requests (#726)", () => {
     expect(document.cookie).toBe(`${MARK_COOKIE}=${mark}`);
   });
 
+  it("goes with a request's page when that is where it is set, and not with the team's", () => {
+    jsdom.reconfigure({ url: "https://panel.test/admin/requests/r1" });
+    const written = vi.spyOn(document, "cookie", "set");
+    const marks = [markRequests("/admin/requests"), markRequests("/admin/requests")];
+    expect(marks[1]).toBeGreaterThan(marks[0]!);
+    expect(written.mock.calls[1]).toEqual([
+      `${MARK_COOKIE}=${marks[1]}; Path=/admin/requests; SameSite=Lax; Secure`,
+    ]);
+    expect(document.cookie).toBe(`${MARK_COOKIE}=${marks[1]}`);
+    jsdom.reconfigure({ url: "https://panel.test/admin/agents" });
+    expect(document.cookie).toBe("");
+  });
+
   it.each([undefined, "", "-5", "1.5", "1e9", "9".repeat(16), "x"])(
     "is older than any doubt when it is no mark: %s",
     (cookie) => {
