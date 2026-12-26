@@ -4,6 +4,8 @@ from fastapi import APIRouter
 
 from app.errors import ErrorResponse
 from app.modules.accounts.router import router as account_router
+from app.modules.activity.router import audit_router as audit_search_router
+from app.modules.activity.router import staff_router as staff_activity_router
 from app.modules.addresses.router import router as addresses_router
 from app.modules.adminhome.router import staff_router as staff_home_router
 from app.modules.auth.router import router as auth_router
@@ -104,6 +106,8 @@ v1_router.include_router(staff_support_router)
 v1_router.include_router(support_chat_router)
 v1_router.include_router(staff_support_chat_router)
 v1_router.include_router(staff_router)
+v1_router.include_router(staff_activity_router)
+v1_router.include_router(audit_search_router)
 v1_router.include_router(staff_me_router)
 v1_router.include_router(public_staff_router)
 v1_router.include_router(staff_ops_router)

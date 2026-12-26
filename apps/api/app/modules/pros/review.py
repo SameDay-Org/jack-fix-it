@@ -98,6 +98,7 @@ from app.modules.pros.schemas import (
     StaffProItem,
     StaffProOut,
     StaffProPage,
+    StaffProReviewer,
     StaffProStatusCounts,
 )
 from app.modules.service_areas.service import ServiceAreaService
@@ -402,6 +403,7 @@ class ProReviewService:
             )
         return StaffProOut(
             **_decision_out(profile).model_dump(),
+            reviewed_by=await self._reviewer(profile),
             user_id=profile.user_id,
             name=names.get(profile.user_id),
             legal_name=await self._users.legal_name(profile.user_id),
@@ -426,6 +428,14 @@ class ProReviewService:
             ),
             created_at=profile.created_at,
         )
+
+    async def _reviewer(self, profile: ProProfile) -> StaffProReviewer | None:
+        """Who made the profile's last decision, by first name alone as the panel names staff;
+        None before any."""
+        if profile.reviewed_by is None:
+            return None
+        names = await self._users.first_names({profile.reviewed_by})
+        return StaffProReviewer(id=profile.reviewed_by, name=names.get(profile.reviewed_by))
 
 
 def _blockers(
