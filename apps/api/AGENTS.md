@@ -504,7 +504,7 @@ them idempotent: they can run twice.
     (`review_documents`), `ProReviewStaff` (either of the last two). An admin passes; an agent
     passes with ANY of the ones listed, else 403 `permission_required`;
   - `AdminUser`: the team (`/agents`), the resolution of a dispute, the hand-over of a chat, the
-    release of the unattended requests;
+    release of the unattended requests, the search of the audit log (`/audit`);
   - `PanelUser` for any active staff member, and then the route is in `OPEN_TO_ANY_STAFF` with
     its reason: `me`, `home`, `staff`, `metrics`, the disputes' list and detail.
 
