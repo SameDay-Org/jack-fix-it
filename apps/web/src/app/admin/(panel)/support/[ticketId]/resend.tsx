@@ -6,6 +6,7 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 
 import { resendReply, type ResendError, type ResendState } from "../actions";
+import { useTell } from "./keep-ticket";
 
 export type ResendText = {
   failed: string;
@@ -39,6 +40,8 @@ export function Resend({
     resendReply.bind(null, ticketId, replyId),
     initialState,
   );
+  // Whatever the answer, the thread on screen may not say what became of that email.
+  useTell(state, state.error || state.email ? { lost: true } : null);
   const offered = state.error === null || state.error === "unavailable";
 
   return (

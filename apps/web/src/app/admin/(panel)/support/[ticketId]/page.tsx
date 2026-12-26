@@ -19,6 +19,7 @@ import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
 import { Boxed, Conversation } from "./conversation";
+import { AsRead, KeepTicket } from "./keep-ticket";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
@@ -100,6 +101,8 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         : visitor && !email
           ? t("admin.support.reply.noAddress")
           : null;
+  // The same one in both branches below, so the ticket it holds outlives a read that failed.
+  const kept = `${user.id} ${ticketId}`;
 
   return (
     <div className="flex flex-col gap-6">
@@ -111,18 +114,22 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         {t("admin.support.detail.back")}
       </Link>
       {ticket === "error" ? (
-        <Card role="alert">
-          <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
-        </Card>
+        <KeepTicket key={kept}>
+          <Card role="alert">
+            <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
+          </Card>
+        </KeepTicket>
       ) : (
-        <>
+        <KeepTicket key={kept} read>
           <Card className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <PanelCrumb label={t(`admin.support.topic.${ticket.topic}`)} />
               <h1 className="text-2xl font-bold">{t(`admin.support.topic.${ticket.topic}`)}</h1>
-              <StatusBadge status={ticket.status}>
-                {t(`admin.support.status.${ticket.status}`)}
-              </StatusBadge>
+              <AsRead>
+                <StatusBadge status={ticket.status}>
+                  {t(`admin.support.status.${ticket.status}`)}
+                </StatusBadge>
+              </AsRead>
             </div>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
               <dt className="text-gray-500">{t("admin.support.detail.from")}</dt>
@@ -158,12 +165,12 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 <LocalTime iso={ticket.created_at} locale={locale} />
               </dd>
               {ticket.closed_at ? (
-                <>
+                <AsRead>
                   <dt className="text-gray-500">{t("admin.support.detail.closed")}</dt>
                   <dd>
                     <LocalTime iso={ticket.closed_at} locale={locale} />
                   </dd>
-                </>
+                </AsRead>
               ) : null}
               {/* The job by its request code, a link to the request's card (#503) for who may open
                   it (#726); nothing when the API names none. Never the raw job id: staff cannot
@@ -303,12 +310,13 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 errors: {
                   not_found: t("admin.support.detail.errors.not_found"),
                   forbidden: t("admin.support.detail.errors.forbidden"),
+                  unconfirmed: t("admin.support.detail.errors.unconfirmed"),
                   unavailable: t("admin.support.detail.errors.unavailable"),
                 },
               }}
             />
           </Card>
-        </>
+        </KeepTicket>
       )}
     </div>
   );

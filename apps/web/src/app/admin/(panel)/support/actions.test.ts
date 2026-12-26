@@ -88,6 +88,23 @@ function paths(): string[] {
   return fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname);
 }
 
+/** What says nothing of whether the change was saved: an error may come after it (#953). */
+const DOUBTS: ReadonlyArray<[string, () => Response]> = [
+  [
+    "no answer",
+    () => {
+      throw new TypeError("fetch failed");
+    },
+  ],
+  [
+    "500",
+    () => Response.json({ error: { code: "internal_error", message: "x" } }, { status: 500 }),
+  ],
+  // Not even the API's own answer.
+  ["502", () => new Response("<html>Bad gateway</html>", { status: 502 })],
+  ["503", () => Response.json({ error: { code: "forbidden", message: "x" } }, { status: 503 })],
+];
+
 describe("setTicketStatus", () => {
   it.each(["open", "in_progress", "closed"])(
     "changes the status through the API with the staff token (%s)",
@@ -133,7 +150,7 @@ describe("setTicketStatus", () => {
     [403, "forbidden"],
     [401, "unavailable"],
     [422, "unavailable"],
-    [500, "unavailable"],
+    [429, "unavailable"],
   ] as const)("reports a refusal of the API (%i) and refreshes nothing", async (status, error) => {
     api(() => Response.json({ error: { code: "x", message: "x" } }, { status }));
 
@@ -141,13 +158,17 @@ describe("setTicketStatus", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("reports a network failure", async () => {
-    api(() => {
-      throw new TypeError("fetch failed");
-    });
+  it.each(DOUBTS)(
+    "says it is not known whether it was saved (%s), asked once, and leaves the page as it is",
+    async (_, answer) => {
+      api(answer);
 
-    expect(await submit("closed")).toEqual({ error: "unavailable", saved: false });
-  });
+      expect(await submit("closed")).toEqual({ error: "unconfirmed", saved: false });
+      expect(requestsTo(fetchMock.mock.calls, TICKET)).toHaveLength(1);
+      // A page that cannot be read again would take a reply being written along with it.
+      expect(revalidatePath).not.toHaveBeenCalled();
+    },
+  );
 
   it("renews an expired access token in place and still changes the status", async () => {
     // Fifteen minutes on a ticket: the access cookie is gone, the refresh cookie is not.

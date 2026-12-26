@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/input";
 
 import { type ReplyError, type ReplyState, sendReply } from "../actions";
 import { REPLY_MAX_LENGTH, type Reply, type ReplyEmailStatus } from "../tickets";
+import { AsRead, useTell } from "./keep-ticket";
 
 export type ReplyFormText = {
   label: string;
@@ -141,6 +142,10 @@ function ReplyFields({
   // that "was not delivered" may since have gone out (Try again), and one "being sent" ends.
   const shown = thread.find((reply) => reply.id === state.replyId)?.email_status ?? state.email;
   const done = state.email !== null && shown === state.email ? text.done[state.email] : "";
+  // A reply that was stored is not in a thread read before it. One that may have been has its text
+  // here still, and may have moved the ticket's status.
+  const doubt = state.error === "unavailable" ? { status: null } : null;
+  useTell(state, state.email ? { lost: true } : doubt);
   const idle = pending || body.trim() === "";
   // Not while a new try is on its way: the same refusal again is then said again.
   const error = state.error && !pending ? text.errors[state.error] : null;
@@ -174,7 +179,11 @@ function ReplyFields({
           </p>
         </div>
       </div>
-      {text.closedNote ? <p className="text-sm text-gray-500">{text.closedNote}</p> : null}
+      {text.closedNote ? (
+        <AsRead>
+          <p className="text-sm text-gray-500">{text.closedNote}</p>
+        </AsRead>
+      ) : null}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Button
           type="submit"
