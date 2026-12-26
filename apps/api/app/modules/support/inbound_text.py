@@ -314,14 +314,19 @@ def message_text(
     text = text or ""
     unread = len(text) > PARSE_INPUT_MAX
     whole = _clean(text)
+    text_cut = False
     if not _has_words(whole):
-        # The HTML part is read in its place. A text part that was cut still counts when nothing
-        # shows in that one either: the words may be in what was not read of it.
+        # The HTML part is read in its place.
+        text_cut = unread
         text, cut = html_to_text(html_body or "")
         whole = _clean(text)
-        unread = cut or len(text) > PARSE_INPUT_MAX or (unread and not _has_words(whole))
+        unread = cut or len(text) > PARSE_INPUT_MAX
     own = _without_tokens("\n".join(_own_lines(whole.split("\n"), thread)), thread)
     has_own = _has_words(own)
+    # A text part that was cut still counts, unless the HTML part holds words of the person's: that
+    # part, whole, is then the mail. With nothing in it, or only a phone's line or the quote of our
+    # mail, the person's words may be in what was not read of the text part.
+    unread = unread or (text_cut and not has_own)
     kept = own if has_own else _without_tokens(whole, thread)
     if unread:
         # What is read may end inside the token, in capitals too. (Fewer than eight characters are

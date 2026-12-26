@@ -1700,6 +1700,35 @@ def test_a_mail_read_to_its_end_in_which_nothing_shows_has_no_text(
     assert kept_of(text, html) is None
 
 
+@pytest.mark.parametrize(
+    ("html", "shown"),
+    [
+        ("<p>Sent from my iPhone</p>", "Sent from my iPhone"),
+        (f"<p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>", f"{GMAIL}\n> {OURS}"),
+        (
+            f"<p>Sent from my iPhone</p><p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>",
+            f"Sent from my iPhone\n\n{GMAIL}\n> {OURS}",
+        ),
+    ],
+    ids=["device_line", "quote", "device_line_and_quote"],
+)
+def test_a_cut_text_part_counts_until_the_html_part_holds_the_persons_words(
+    html: str, shown: str
+) -> None:
+    """The HTML part is read in the place of a text part in which nothing shows. When that text
+    part was cut, and the HTML part has only what a mail app writes, the answer may be in what was
+    not read: the mail is one that was cut, never one read whole with nothing of the person's."""
+    cut = MessageText(body=shown, truncated=True, own=True)
+    assert kept_of(f"{BLANKS}It leaks.", html) == cut
+    assert kept_of("\n" * (PARSE_INPUT_MAX + 1), html) == cut  # one character was not read
+    # The text part read to its end: the HTML part is all there is, and nothing in it is theirs.
+    whole = MessageText(body=shown, truncated=False, own=False)
+    for text in (None, " \n", "\n" * PARSE_INPUT_MAX):
+        assert kept_of(text, html) == whole
+    # With words of the person's, the HTML part, whole, is the mail.
+    assert kept_of(f"{BLANKS}It leaks.", f"<p>It leaks.</p>{html}") == SEEN_WHOLE
+
+
 def test_a_quote_longer_than_what_is_kept_is_still_only_a_quote() -> None:
     """It was read to its end: sent with a photo, it is not shown as the person's words."""
     kept = kept_of(f"{GMAIL}\n" + f"> {OURS}\n" * 300)

@@ -12,6 +12,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from html import escape
 from types import SimpleNamespace
 from typing import Any, Final
 
@@ -1298,6 +1299,10 @@ LONG_QUOTE: Final = OURS_QUOTED + "\n> Old service information." * 2_300
 # Nothing but the quote is found in what is read of it: it is kept, as far as a text is.
 QUOTE_KEPT: Final = LONG_QUOTE[:10_000].rstrip()
 INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of the 10,000
+# An HTML part with nothing of the person's: the line a phone adds, or only the quote of our mail.
+PHONE_LINE: Final = "Sent from my iPhone"
+PHONE_HTML: Final = f"<p>{PHONE_LINE}</p>"
+QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
 
 
 @pytest.mark.parametrize(
@@ -1317,11 +1322,21 @@ INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of 
         (content(text=f"{LONG_QUOTE}\n{REPLY}", attachments=1), QUOTE_KEPT, True),
         (content(text=f"{LONG_QUOTE}\n{REPLY}"), QUOTE_KEPT, True),
         (content(text=f"Hi\n\n{LONG_QUOTE}\n{REPLY}"), "Hi", True),
+        # Nothing shows in what is read of the text part, and the HTML part, read in its place, has
+        # nothing of the person's: what it has, and cut.
+        (content(text=BLANK_LINES + REPLY, html=PHONE_HTML, attachments=1), PHONE_LINE, True),
+        (content(text=BLANK_LINES + REPLY, html=PHONE_HTML), PHONE_LINE, True),
+        (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML, attachments=1), OURS_QUOTED, True),
+        (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML), OURS_QUOTED, True),
         # All of it was read: the answer, whole.
         (content(text=REPLY, attachments=1), REPLY, False),
         (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>", attachments=1), REPLY, False),
         (content(text="\n" * (50_000 - len(REPLY)) + REPLY, attachments=1), REPLY, False),
         (content(text=None, html=INSIDE_THE_TAGS, attachments=1), REPLY, False),
+        # All of it was read, and nothing in it is the person's: a photo sent alone; with no file,
+        # all of it.
+        (content(text="\n" * 50_000, html=PHONE_HTML, attachments=1), None, False),
+        (content(text="\n" * 50_000, html=QUOTE_HTML), OURS_QUOTED, False),
     ],
     ids=[
         "blank_lines",
@@ -1336,10 +1351,16 @@ INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of 
         "long_quote",
         "long_quote_no_file",
         "greeting_then_long_quote_no_file",
+        "blank_lines_and_phone_line",
+        "blank_lines_and_phone_line_no_file",
+        "blank_lines_and_quote",
+        "blank_lines_and_quote_no_file",
         "short",
         "blank_lines_and_html",
         "just_inside_the_text_limit",
         "just_inside_the_tags_limit",
+        "whole_blank_text_and_phone_line",
+        "whole_blank_text_and_quote_no_file",
     ],
 )
 async def test_an_answer_past_what_is_read_is_never_lost_in_silence(
