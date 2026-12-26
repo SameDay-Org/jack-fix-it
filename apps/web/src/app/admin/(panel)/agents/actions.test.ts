@@ -26,7 +26,13 @@ vi.mock("next/navigation", async () => {
 });
 
 import { ACCESS_TOKEN, me, signIn } from "../support/support-test-helpers";
-import { createAgent, deactivateAgent, reactivateAgent, setTemporaryPassword } from "./actions";
+import {
+  createAgent,
+  deactivateAgent,
+  reactivateAgent,
+  setPermission,
+  setTemporaryPassword,
+} from "./actions";
 import type { AgentError, Answer, TeamMember } from "./agents";
 
 const AGENT_ID = "3c1e0f3a-2222-4333-8444-655566667777";
@@ -35,6 +41,7 @@ const CREATE = `${LIST}/temporary`;
 const PASSWORD = `${LIST}/${AGENT_ID}/temporary-password`;
 const DEACTIVATE = `${LIST}/${AGENT_ID}/deactivate`;
 const REACTIVATE = `${LIST}/${AGENT_ID}/reactivate`;
+const PERMISSION = `${LIST}/${AGENT_ID}/permissions/support_chat`;
 /** What was typed: spaces and signs included, since a password is sent exactly as it is. */
 const TYPED = " typed+probe&4821 ñ ";
 
@@ -135,6 +142,7 @@ function change() {
 const ACTIONS: readonly [string, string, () => Promise<Answer<unknown>>, Reply][] = [
   ["create", CREATE, () => createAgent(form(NEW)), member({}, 201)],
   ["set a password", PASSWORD, () => setTemporaryPassword(AGENT_ID, password()), nothing],
+  ["set a permission", PERMISSION, () => setPermission(AGENT_ID, "support_chat", true), member()],
   ["deactivate", DEACTIVATE, () => deactivateAgent(AGENT_ID, form({ reason: "" })), member()],
   ["reactivate", REACTIVATE, () => reactivateAgent(AGENT_ID, password()), member()],
 ];
@@ -256,6 +264,50 @@ describe("turning an account off and on", () => {
   });
 });
 
+describe("a permission of an agent (#726)", () => {
+  it.each([true, false])(
+    "is asked for as %s, and the answer is all the agent has",
+    async (granted) => {
+      api(PERMISSION, member({ permissions: ["approve_pros", "support_chat"] }));
+      expect(await setPermission(AGENT_ID, "support_chat", granted)).toEqual({
+        done: ["approve_pros", "support_chat"],
+        problem: null,
+        at: ANSWERED,
+      });
+      const { method, init } = change();
+      expect(method).toBe("PUT");
+      expect(JSON.parse(String(init?.body))).toEqual({ granted });
+      expect(revalidatePath.mock.calls).toEqual([["/admin/agents"]]);
+    },
+  );
+
+  it("is one the API has, and on or off: anything else is never sent", async () => {
+    fetchMock.mockImplementation(() => Promise.reject(new Error("nothing may be asked")));
+    // An action is a public address: its caller sends what it likes, whatever the types say.
+    const call = setPermission as (...sent: unknown[]) => ReturnType<typeof setPermission>;
+    const problem = { error: "not_accepted", amount: null };
+    for (const permission of [
+      "",
+      "all",
+      "toString",
+      "support_chat/../x",
+      7,
+      null,
+      ["support_chat"],
+    ]) {
+      expect(await call(AGENT_ID, permission, true)).toEqual({ done: null, problem, at: NOW });
+    }
+    for (const granted of ["true", 1, null, undefined]) {
+      expect(await call(AGENT_ID, "support_chat", granted)).toEqual({
+        done: null,
+        problem,
+        at: NOW,
+      });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("what every action does when it is not done", () => {
   it.each<[string, Reply, AgentError, number | null, boolean]>([
     // name, the API's answer, what the page says, the number in it, the list is read again
@@ -312,6 +364,7 @@ describe("what every action does when it is not done", () => {
 
   it.each([
     ["set a password", (id: string) => setTemporaryPassword(id, password())],
+    ["set a permission", (id: string) => setPermission(id, "support_chat", true)],
     ["deactivate", (id: string) => deactivateAgent(id, form({}))],
     ["reactivate", (id: string) => reactivateAgent(id, password())],
   ])("%s: an id that is not one never becomes part of an address", async (_, act) => {

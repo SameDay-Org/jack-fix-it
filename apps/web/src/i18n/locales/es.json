@@ -1696,6 +1696,33 @@
         "already": "Puede que la contraseña que escribiste no sea la que sirve. Para compartir una, pon una nueva contraseña temporal.",
         "later": "Ahora no"
       },
+      "permissions": {
+        "some": "{{granted}} de {{total}} permisos",
+        "none": "Sin permisos",
+        "all": "Todos los permisos (administrador)",
+        "title": "Permisos",
+        "note": "Los cambios valen de inmediato. El menú del agente se actualiza cuando recarga el panel.",
+        "on": "Activado",
+        "off": "Desactivado",
+        "names": {
+          "manage_requests": "Gestionar solicitudes",
+          "approve_pros": "Aprobar profesionales",
+          "review_documents": "Revisar documentos",
+          "edit_pro_fee": "Cambiar la comisión de la plataforma para un profesional",
+          "support_chat": "Atender soporte",
+          "resolve_disputes": "Resolver disputas",
+          "financial_actions": "Acciones financieras"
+        },
+        "hints": {
+          "manage_requests": "Abre Cola, cada solicitud y Seguimientos.",
+          "approve_pros": "Abre Profesionales, para aprobar o rechazar a un profesional.",
+          "review_documents": "Abre Profesionales, para aprobar o rechazar los documentos de un profesional.",
+          "edit_pro_fee": "Todavía no tiene efecto: el panel no tiene una página para esto.",
+          "support_chat": "Abre Soporte, para leer y responder tickets.",
+          "resolve_disputes": "Todavía no tiene efecto: solo los administradores pueden resolver disputas.",
+          "financial_actions": "Todavía no tiene efecto: el panel no tiene una página para esto."
+        }
+      },
       "reason": {
         "label": "Motivo (opcional)",
         "hint": "Solo queda en el registro de auditoría. El agente nunca lo ve. Hasta {{max}} caracteres."

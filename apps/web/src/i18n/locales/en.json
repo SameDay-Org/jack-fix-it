@@ -1696,6 +1696,33 @@
         "already": "The password you typed may not be the one that works. To share one, set a new temporary password.",
         "later": "Not now"
       },
+      "permissions": {
+        "some": "{{granted}} of {{total}} permissions",
+        "none": "No permissions",
+        "all": "All permissions (admin)",
+        "title": "Permissions",
+        "note": "A change counts at once. The agent's menu follows when they reload the panel.",
+        "on": "On",
+        "off": "Off",
+        "names": {
+          "manage_requests": "Manage requests",
+          "approve_pros": "Approve pros",
+          "review_documents": "Review documents",
+          "edit_pro_fee": "Change a pro's platform fee",
+          "support_chat": "Answer support",
+          "resolve_disputes": "Resolve disputes",
+          "financial_actions": "Financial actions"
+        },
+        "hints": {
+          "manage_requests": "Opens Queue, each request and Follow-ups.",
+          "approve_pros": "Opens Pros, to approve or reject a pro.",
+          "review_documents": "Opens Pros, to approve or reject a pro's documents.",
+          "edit_pro_fee": "No effect yet: the panel has no page for it.",
+          "support_chat": "Opens Support, to read and answer tickets.",
+          "resolve_disputes": "No effect yet: only admins can resolve disputes.",
+          "financial_actions": "No effect yet: the panel has no page for it."
+        }
+      },
       "reason": {
         "label": "Reason (optional)",
         "hint": "Only kept in the audit log. The agent never sees it. Up to {{max}} characters."

@@ -35,6 +35,7 @@ import { LiveNavBadge } from "./nav-counts";
 import { NavLink } from "./nav-link";
 import { KEYS_COOKIE, KEYS_OFF } from "./keys";
 import { ReaderZone } from "./local-time";
+import { myPermissions } from "./my-permissions";
 import { NavProgress } from "./nav-progress";
 import { RAIL_COOKIE, RAIL_ON } from "./rail";
 import { ShellBody, ShellFrame } from "./shell-frame";
@@ -81,7 +82,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
   // The single-key shortcuts are on unless the reader turned them off (WCAG 2.1.4).
   const keys = jar.get(KEYS_COOKIE)?.value !== KEYS_OFF;
   const zone = toZone(jar.get(ZONE_COOKIE)?.value);
-  const due = await dueToday();
+  const [permissions, due] = await Promise.all([myPermissions(), dueToday()]);
   // A section's live count. Follow-ups has its own on every page: the reader's, due now. The
   // others' come from the home board while it is open (`LiveNavBadge`), and from nothing else.
   const badges: Partial<Record<SectionId, ReactNode>> = {
@@ -93,7 +94,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
       />
     ),
   };
-  const groups = navFor(user.role);
+  const groups = navFor(user.role, permissions);
   const sections = groups
     .flatMap((group) => group.sections)
     .map((section) => ({
