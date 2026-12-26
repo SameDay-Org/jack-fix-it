@@ -7,6 +7,7 @@ import { ApiError, apiPost, apiPut } from "@/lib/api";
 import { staffActionAuth } from "@/lib/session";
 
 import { typedIn } from "../../change-password/change";
+import { isPermission, type Permission } from "../permissions";
 import { isUuid } from "../support/tickets";
 import { type AgentError, AGENTS_PATH, type Answer, newAgentIn } from "./agents";
 
@@ -109,6 +110,28 @@ export async function setTemporaryPassword(agentId: string, form: FormData): Pro
       { ...auth, params: { user_id: agentId } },
     );
     return true;
+  });
+}
+
+/**
+ * Turns one of an agent's permissions on or off (#726), and has the list read again. Answers all
+ * the agent has now. Asking for what is so already changes nothing, so it can be asked again.
+ */
+export async function setPermission(
+  agentId: string,
+  permission: Permission,
+  granted: boolean,
+): Promise<Answer<Permission[]>> {
+  if (!isUuid(agentId)) return refused("not_found");
+  if (!isPermission(permission) || typeof granted !== "boolean") return refused("not_accepted");
+  return send(async (auth) => {
+    const { permissions } = await apiPut(
+      "/v1/admin/agents/{user_id}/permissions/{permission}",
+      { granted },
+      { ...auth, params: { user_id: agentId, permission } },
+    );
+    revalidatePath(AGENTS_PATH);
+    return permissions;
   });
 }
 

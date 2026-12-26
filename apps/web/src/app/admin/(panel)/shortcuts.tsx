@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useTransition } from "react";
 
 import { Kbd } from "@/components/panel/kbd";
+import { Switch } from "@/components/panel/switch";
 import { cn } from "@/lib/utils";
 
 import { beginNavigation, endNavigation } from "./nav-progress";
@@ -87,34 +88,13 @@ export function ShortcutSwitch({
   const hint = useId();
   return (
     <div className={cn("flex flex-col gap-1", className)}>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={keys}
+      <Switch
+        checked={keys}
+        label={text.label}
+        state={keys ? text.on : text.off}
         aria-describedby={hint}
         onClick={() => setKeys(!keys)}
-        className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-sm text-left text-sm font-semibold text-panel-ink lg:min-h-10 ${FOCUS}`}
-      >
-        <span className="min-w-0 break-words">{text.label}</span>
-        <span aria-hidden className="flex shrink-0 items-center gap-2">
-          <span className="text-xs text-panel-muted">{keys ? text.on : text.off}</span>
-          <span
-            className={cn(
-              "relative h-6 w-10 rounded-pill ring-1 transition-colors duration-150 ease-panel ring-inset",
-              keys
-                ? "bg-panel-brand-ink ring-panel-brand-ink"
-                : "bg-panel-sunken ring-panel-control",
-            )}
-          >
-            <span
-              className={cn(
-                "absolute top-1 left-1 size-4 rounded-pill bg-panel-raised ring-1 ring-panel-control transition-[translate] duration-150 ease-panel",
-                keys && "translate-x-4",
-              )}
-            />
-          </span>
-        </span>
-      </button>
+      />
       <p id={hint} role="status" className="text-xs text-panel-muted">
         {keys ? text.onHint : text.offHint}
       </p>

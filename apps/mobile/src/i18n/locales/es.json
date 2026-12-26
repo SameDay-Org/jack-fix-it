@@ -1229,7 +1229,8 @@
     },
     "closed": {
       "goneTitle": "Esta solicitud ya no está disponible",
-      "goneBody": "Se cerró antes de que saliera tu cotización, así que no se envió nada.",
+      "goneBody": "Ya no puedes cotizarla.",
+      "notSentBody": "Se cerró antes de que saliera tu cotización, así que no se envió nada.",
       "unconfirmedBody": "No pudimos confirmar que tu cotización se envió. Si se envió, te avisaremos si el cliente la acepta.",
       "quotedTitle": "Ya cotizaste esta solicitud",
       "quotedBody": "Cada profesional envía una cotización por solicitud. Te avisaremos si el cliente la acepta.",

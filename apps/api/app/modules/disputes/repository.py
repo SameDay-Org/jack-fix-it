@@ -3,7 +3,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import Select, Subquery, select, update
+from sqlalchemy import ColumnElement, Select, Subquery, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.board import Board, board_statement, read_board
@@ -121,6 +121,48 @@ class DisputeRepository:
                 statement
             )
         ]
+
+    async def outcomes(
+        self, dispute_ids: Collection[uuid.UUID]
+    ) -> list[
+        tuple[uuid.UUID, uuid.UUID, DisputeStatus, DisputeResolution | None, int | None, int | None]
+    ]:
+        """(id, job id, status, resolution, pro_release_cents, customer_refund_cents) of each
+        dispute among `dispute_ids`, in one statement (#727). None of either side's text."""
+        if not dispute_ids:
+            return []
+        statement = select(
+            Dispute.id,
+            Dispute.job_id,
+            Dispute.status,
+            Dispute.resolution,
+            Dispute.pro_release_cents,
+            Dispute.customer_refund_cents,
+        ).where(Dispute.id.in_(dispute_ids))
+        return [
+            (dispute_id, job_id, status, resolution, release, refund)
+            for dispute_id, job_id, status, resolution, release, refund in (
+                await self._session.execute(statement)
+            )
+        ]
+
+    async def decided_by(
+        self,
+        admin_id: uuid.UUID,
+        start: ColumnElement[datetime] | None,
+        end: ColumnElement[datetime] | None,
+    ) -> tuple[int, int]:
+        """(customer_refund_cents, pro_release_cents), each summed over the disputes `admin_id`
+        resolved from `start` on and before `end` (None: no bound), in one statement (#727)."""
+        statement = select(
+            func.sum(Dispute.customer_refund_cents), func.sum(Dispute.pro_release_cents)
+        ).where(Dispute.resolved_by == admin_id)
+        if start is not None:
+            statement = statement.where(Dispute.resolved_at >= start)
+        if end is not None:
+            statement = statement.where(Dispute.resolved_at < end)
+        refunded, released = (await self._session.execute(statement)).one()
+        return refunded or 0, released or 0  # a sum of no row is NULL
 
     async def released_of_job(self, job_id: uuid.UUID) -> Dispute | None:
         """The job's dispute when an admin resolved it with a release, full or partial (#76)."""

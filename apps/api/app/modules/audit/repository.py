@@ -2,11 +2,22 @@ import uuid
 from collections.abc import Collection, Sequence
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, any_, func, literal, or_, select, tuple_
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
-from app.modules.audit.types import AuditAction, AuditEntityType, AuditMatch, AuditState
+from app.modules.audit.types import (
+    AuditAction,
+    AuditEntityType,
+    AuditEntry,
+    AuditMatch,
+    AuditRows,
+    AuditState,
+)
+
+# Where a page starts: strictly before this (created_at, id).
+Before = tuple[datetime, uuid.UUID]
 
 
 class AuditRepository:
@@ -21,7 +32,8 @@ class AuditRepository:
     ) -> Select[int]:
         """How many rows `actor_user_id` wrote from `since` on that one of `matches`
         takes, as a statement for another module's query: a number, never a row.
-        Postgres starts from the actor's rows (ix_audit_log_actor_user_id)."""
+        The two indexes of #795 let Postgres read only the rows from `since` on, the actor's
+        or everyone's, and not all the actor ever wrote."""
         taken = [
             AuditLog.action == match.action.value
             if match.after_key is None
@@ -75,6 +87,59 @@ class AuditRepository:
                 AuditLog.action.in_([action.value for action in actions]),
             )
         )
+
+    async def entries(
+        self, rows: AuditRows, *, limit: int, before: Before | None
+    ) -> list[AuditEntry]:
+        """Up to `limit` of the rows `rows` takes, newest first by (created_at, id), strictly
+        before the cursor's position. One statement."""
+        after = AuditLog.after.op("->>")
+        statement = (
+            select(
+                AuditLog.id,
+                AuditLog.created_at,
+                AuditLog.actor_user_id,
+                AuditLog.action,
+                AuditLog.entity_type,
+                AuditLog.entity_id,
+                AuditLog.reason,
+                func.coalesce(after("status"), after("verification_status")),
+                after("pro_id"),
+            )
+            .where(*_taken_by(rows))
+            .limit(limit)
+        )
+        if rows.actor_user_id is not None:
+            # The person first, which changes no page: it has Postgres read their rows by
+            # (person, time), ix_audit_log_actor_user_id_created_at. By time alone it walks
+            # everyone's newer rows to reach those of someone who left (#727: 34 ms against 0.3
+            # in a log of 250,000 rows, and more as it grows).
+            statement = statement.order_by(AuditLog.actor_user_id.desc())
+        statement = statement.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        if before is not None:
+            statement = statement.where(tuple_(AuditLog.created_at, AuditLog.id) < tuple_(*before))
+        return [
+            AuditEntry(
+                id=row[0],
+                created_at=row[1],
+                actor_user_id=row[2],
+                action=row[3],
+                entity_type=row[4],
+                entity_id=row[5],
+                reason=row[6],
+                status=row[7],
+                pro_id=_uuid_or_none(row[8]),
+            )
+            for row in (await self._session.execute(statement)).all()
+        ]
+
+    async def counts_by_action(self, rows: AuditRows) -> dict[str, int]:
+        """How many of the rows `rows` takes hold each action; an action with none is absent.
+        One statement."""
+        statement = (
+            select(AuditLog.action, func.count()).where(*_taken_by(rows)).group_by(AuditLog.action)
+        )
+        return {action: count for action, count in await self._session.execute(statement)}
 
     async def entities_with(
         self,
@@ -138,3 +203,35 @@ class AuditRepository:
             )
         )
         await self._session.flush()
+
+
+def _taken_by(rows: AuditRows) -> list[ColumnElement[bool]]:
+    """The conditions of a read of the log: one per field that is set."""
+    taken: list[ColumnElement[bool]] = []
+    if rows.actor_user_id is not None:
+        # ANY of one, not `=`: Postgres drops a column it knows to be constant from an order,
+        # and `entries` needs this one there.
+        person = literal(rows.actor_user_id, AuditLog.actor_user_id.type)
+        taken.append(AuditLog.actor_user_id == any_(array([person])))
+    if rows.actions is not None:
+        taken.append(AuditLog.action.in_(rows.actions))
+    if rows.without_actions:
+        taken.append(AuditLog.action.not_in(rows.without_actions))
+    if rows.entity_type is not None:
+        taken.append(AuditLog.entity_type == rows.entity_type.value)
+    if rows.entity_id is not None:
+        taken.append(AuditLog.entity_id == rows.entity_id)
+    if rows.start is not None:
+        taken.append(AuditLog.created_at >= rows.start)
+    if rows.end is not None:
+        taken.append(AuditLog.created_at < rows.end)
+    return taken
+
+
+def _uuid_or_none(value: str | None) -> uuid.UUID | None:
+    """An id out of `after`, whose shape nothing enforces: a row recorded by hand can hold
+    anything there and can never be corrected, so it must not fail every page it is on."""
+    try:
+        return None if value is None else uuid.UUID(value)
+    except ValueError:
+        return None

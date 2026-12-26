@@ -23,6 +23,11 @@ class AuditLog(IdTimestampsMixin, Base):
     __tablename__ = "audit_log"
     __table_args__ = (
         Index("ix_audit_log_entity", "entity_type", "entity_id"),
+        # One person's rows by time: an admin's read of their activity (#727), and the counts of
+        # what they did today (#777, #795, #829).
+        Index("ix_audit_log_actor_user_id_created_at", "actor_user_id", "created_at"),
+        # Everyone's rows by time: the audit search (#727), and the day's emails (#818).
+        Index("ix_audit_log_created_at", "created_at"),
         # No action a person took is anonymous: only a system action's row may have no actor.
         CheckConstraint(
             "actor_user_id IS NOT NULL OR action IN ("
@@ -42,5 +47,6 @@ class AuditLog(IdTimestampsMixin, Base):
     entity_id: Mapped[uuid.UUID]
     before: Mapped[dict[str, AuditValue]] = mapped_column(JSONB)
     after: Mapped[dict[str, AuditValue]] = mapped_column(JSONB)
-    # Why, as the operator typed it (optional); no PII by instruction (apps/api/AGENTS.md).
+    # Why, in staff's own words (optional). It may hold a contact: AuditService.entries masks it
+    # on a read ("Reasons" in apps/api/AGENTS.md).
     reason: Mapped[str | None] = mapped_column(Text)

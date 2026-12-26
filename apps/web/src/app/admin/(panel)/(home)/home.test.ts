@@ -31,9 +31,10 @@ describe("the cards the board draws (#778)", () => {
     ]);
   });
 
-  it("know six cards, each with the list its See all opens, in the API's order", () => {
+  it("know seven cards, each with the list its See all opens, in the API's order", () => {
     expect(SHOWN_KEYS).toEqual([
       "requests_waiting",
+      "requests_unattended",
       "followups_due",
       "pros_pending",
       "documents_review",
@@ -45,8 +46,19 @@ describe("the cards the board draws (#778)", () => {
     expect(lists.every((href) => href.startsWith("/admin/"))).toBe(true);
   });
 
-  it("give the documents no See all: no list holds every document waiting", () => {
+  it("give no See all where no list holds every row: the documents, the requests nobody can work", () => {
     expect(CARD_HREF.documents_review).toBeNull();
+    expect(CARD_HREF.requests_unattended).toBeNull();
+  });
+
+  it("draw what the admin's total counts of the requests nobody can work (#945)", () => {
+    const board = quiet();
+    board.cards[2] = card("requests_unattended", { count: 4, items: [item("r1")] });
+    const { state: shown, cards, waiting } = readBoard(board);
+    expect([shown, waiting]).toEqual(["cards", 4]);
+    expect(cards.reduce((sum, { count }) => sum + count, 0)).toBe(waiting);
+    // Not the queue's badge: its list does not hold them.
+    expect(sectionCounts(readBoard(board))).toEqual([["home", 4]]);
   });
 });
 
@@ -63,13 +75,13 @@ describe("the board's state (#778)", () => {
 
   it("is never all clear while a card it knows could not be read: what it holds is unknown", () => {
     const board = quiet();
-    board.cards[2] = failed("followups_due");
+    board.cards[3] = failed("followups_due");
     expect(readBoard(board)).toMatchObject({ state: "cards", partial: true, waiting: 0 });
   });
 
   it("is never all clear while a card it does not draw holds something", () => {
     const board = quiet();
-    board.cards[7] = card("chats_waiting", { count: 3 });
+    board.cards[8] = card("chats_waiting", { count: 3 });
     expect(readBoard(board)).toMatchObject({ state: "cards", partial: false, waiting: 3 });
   });
 

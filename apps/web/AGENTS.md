@@ -65,7 +65,12 @@ apply.
   their answer would redraw the page over the only place where the password still is (one that
   also renews the session does, since Next sends the page with every new cookie). The page says
   that the login has to be a real mailbox: once the agent has their own password, "forgot
-  password" sends its code there.
+  password" sends its code there. An agent's row has a switch for each permission (#726,
+  `permission-switches.tsx`); an admin's has none, since their role gives them every one. A
+  permission's sentence says when it has no effect yet: the change that gives it one rewrites it.
+  A change of one that got no answer stays told (`doubts.ts`), also after the row or the page was
+  left, until a list knows: never by when it is drawn, since one that was asked for before the
+  change can come after it. The `jfi_agents_mark` cookie says which it is (`mark.ts`).
 - The panel's home board (`src/app/admin/(panel)/(home)/`, #778) is drawn on the server, then
   kept current in the browser by one reader (`use-live-home.ts`, on `queue/poller.ts`: one
   request at a time, never a second timer; slow while the tab is hidden, after a read that
@@ -123,6 +128,12 @@ apply.
     `jfi_zone` cookie on each load (`ReaderZone`), and from the next one on the server's HTML has
     that time too, so no row changes its height as the browser takes over. A cookie can hold any
     text: `toZone` checks it (UTC for what is no zone), and all it ever does is format times.
+  - The menu follows the reader's permissions (`myPermissions()`, `GET /v1/admin/me`, #726): a
+    section names in `anyOf` (`nav.ts`) what its API route asks for, and `nav.test.ts` compares the
+    two. It hides links and keys only: the API is what refuses.
+    Its 403 `permission_required` (`lacksPermission()`, `src/lib/api.ts`) is `<NoAccess>` on a page
+    and a 403 from a file's route, never the error state; `no-access.test.ts` lists every page by who
+    may open it.
   - A record's page names itself in the top bar with `<PanelCrumb>`; a page that reads its data
     again by itself renders `<PanelUpdated>` (`src/components/panel/shell-slots.tsx`). A new
     section is one entry in `nav.ts` (its group, its `g` key), its icon in the layout and one

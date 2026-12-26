@@ -650,6 +650,13 @@
           "unit_many": "solicitudes en espera",
           "empty": "Nadie está esperando."
         },
+        "requests_unattended": {
+          "title": "Solicitudes por reasignar",
+          "unit_one": "solicitud que nadie puede atender",
+          "unit_other": "solicitudes que nadie puede atender",
+          "unit_many": "solicitudes que nadie puede atender",
+          "empty": "Toda solicitud asignada tiene quien la atienda."
+        },
         "followups_due": {
           "title": "Tus seguimientos de hoy",
           "unit_one": "seguimiento pendiente",
@@ -690,7 +697,8 @@
         "request": {
           "both": "{{category}} en {{city}}",
           "city": "Solicitud en {{city}}",
-          "none": "Solicitud sin clasificar"
+          "none": "Solicitud sin clasificar",
+          "heldBy": "La tiene {{name}}"
         },
         "followup": {
           "code": "Seguimiento de {{code}}",
@@ -1257,9 +1265,11 @@
           "no_category": "El profesional no tiene categoría",
           "no_service_area": "El profesional no tiene zona de servicio"
         },
+        "cannotReview": "No puedes revisar documentos. Un administrador puede darte este permiso.",
         "decision": {
           "title": "Decisión",
           "hint": "Un profesional aprobado recibe solicitudes cuando sus pagos están configurados. El profesional puede leer el motivo de un rechazo.",
+          "cannot": "No puedes aprobar ni rechazar profesionales. Un administrador puede darte este permiso.",
           "approve": "Aprobar profesional",
           "reject": "Rechazar profesional",
           "approveQuestion": "¿Aprobar a este profesional?",
@@ -1688,6 +1698,33 @@
         "already": "Puede que la contraseña que escribiste no sea la que sirve. Para compartir una, pon una nueva contraseña temporal.",
         "later": "Ahora no"
       },
+      "permissions": {
+        "some": "{{granted}} de {{total}} permisos",
+        "none": "Sin permisos",
+        "all": "Todos los permisos (administrador)",
+        "title": "Permisos",
+        "note": "Los cambios valen de inmediato. El menú del agente se actualiza cuando recarga el panel.",
+        "on": "Activado",
+        "off": "Desactivado",
+        "names": {
+          "manage_requests": "Gestionar solicitudes",
+          "approve_pros": "Aprobar profesionales",
+          "review_documents": "Revisar documentos",
+          "edit_pro_fee": "Cambiar la comisión de la plataforma para un profesional",
+          "support_chat": "Atender soporte",
+          "resolve_disputes": "Resolver disputas",
+          "financial_actions": "Acciones financieras"
+        },
+        "hints": {
+          "manage_requests": "Abre Cola, cada solicitud y Seguimientos.",
+          "approve_pros": "Abre Profesionales, para aprobar o rechazar a un profesional.",
+          "review_documents": "Abre Profesionales, para aprobar o rechazar los documentos de un profesional.",
+          "edit_pro_fee": "Todavía no tiene efecto: el panel no tiene una página para esto.",
+          "support_chat": "Abre Soporte, para leer y responder tickets.",
+          "resolve_disputes": "Todavía no tiene efecto: solo los administradores pueden resolver disputas.",
+          "financial_actions": "Todavía no tiene efecto: el panel no tiene una página para esto."
+        }
+      },
       "reason": {
         "label": "Motivo (opcional)",
         "hint": "Solo queda en el registro de auditoría. El agente nunca lo ve. Hasta {{max}} caracteres."
@@ -1749,6 +1786,10 @@
       "moved": "La lista cambió desde esta página: vuelve a la primera página.",
       "forbidden": "Tu cuenta no puede ver esta lista ahora.",
       "own": "Ver mis seguimientos"
+    },
+    "noAccess": {
+      "title": "No tienes acceso a esta página",
+      "body": "Un administrador puede darte acceso."
     },
     "error": {
       "title": "El panel no puede conectarse con el servidor ahora",

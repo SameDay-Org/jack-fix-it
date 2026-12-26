@@ -27,25 +27,37 @@ transaction, as for `record`. One action about money goes through it as well, be
 takes it too: a pro's fee override (#716), whose caller decides what each role may set
 (pros/fee_override.py) with the role `current_staff` reads, before it writes.
 
+Admins read the log itself (#727: a staff member's activity, the search of the whole log):
+`entries` and `counts_by_action`, for the activity module, whose routes take an admin only. Those
+reads are NOT audited: a row per look would bury what was done under who looked at it, in the
+very log being read. The activity module logs who read whose rows and of which days, and how
+many rows a list answered. The rows do show `reason`, staff's free text (a dispute's resolution
+note among it, shown elsewhere only by the dispute's own audited read): `entries` masks the
+contact details in it on every read (app.redaction, #72), and the stored row stays as written.
+
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
 (names, emails, phones, addresses) or secrets.
 """
 
+import asyncio
 import uuid
 from collections.abc import Collection, Sequence
+from dataclasses import replace
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.audit.repository import AuditRepository
+from app.modules.audit.repository import AuditRepository, Before
 from app.modules.audit.types import (
     SYSTEM_ACTIONS,
     ActorNotStaffError,
     AuditAction,
     AuditEntity,
     AuditEntityType,
+    AuditEntry,
     AuditMatch,
+    AuditRows,
     AuditState,
     Operator,
     OperatorNotAdminError,
@@ -53,6 +65,7 @@ from app.modules.audit.types import (
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
+from app.redaction import redact_contacts
 
 
 def _active_staff(account: UserAccount | None) -> bool:
@@ -69,6 +82,15 @@ def _active_admin(account: UserAccount | None) -> bool:
         and account.role == UserRole.ADMIN
         and account.status == UserStatus.ACTIVE
     )
+
+
+def _masked(entries: Sequence[AuditEntry]) -> list[AuditEntry]:
+    """The rows, the contact details app.redaction recognizes in their reasons masked as in the
+    chat (#72). Pure CPU, for a worker thread."""
+    return [
+        entry if entry.reason is None else replace(entry, reason=redact_contacts(entry.reason).text)
+        for entry in entries
+    ]
 
 
 class AuditService:
@@ -107,6 +129,21 @@ class AuditService:
         another module's query (#829: one member's share of the support replies' daily emails).
         A count only: no row, value or reason leaves the log."""
         return AuditRepository.count_by_actor_since(actor_user_id, since, actions)
+
+    async def entries(
+        self, rows: AuditRows, *, limit: int, before: Before | None
+    ) -> list[AuditEntry]:
+        """Up to `limit` rows of the log, newest first, strictly before the cursor's position,
+        for an admin (#727): anyone's rows, so the caller checks the reader's role. The contact
+        details in a reason are masked. Not audited (the module's docstring says why)."""
+        found = await self._audit.entries(rows, limit=limit, before=before)
+        # The whole page in a worker thread (#528): the event loop serves other calls meanwhile.
+        return await asyncio.to_thread(_masked, found)
+
+    async def counts_by_action(self, rows: AuditRows) -> dict[str, int]:
+        """How many rows of the log hold each action, for an admin (#727), as `entries` reads
+        them: the caller checks the reader's role."""
+        return await self._audit.counts_by_action(rows)
 
     async def entities_with(
         self,
@@ -246,8 +283,8 @@ class AuditService:
         the caller's transaction and flushes it, so a failure surfaces before the caller
         commits the change it describes. ActorNotStaffError when the actor is not an active
         agent or admin, as this transaction reads the account: the route checked the role
-        already, so this refuses a caller that did not. `reason` is why, as the staff member
-        typed it (#41: why a document or a pro was rejected). It authorizes no amount and no
+        already, so this refuses a caller that did not. `reason` is why, its contacts already
+        masked (#41: why a document or a pro was rejected). It authorizes no amount and no
         rate: a pro's fee override (#716), the one money action the BDC takes, comes through
         here only after its caller checked the role's own range under the profile's lock.
         Every other money override goes through `record`, which takes an admin only."""
