@@ -98,6 +98,8 @@ TOTAL: Final = PRICE + TAX
 STUCK: Final = timedelta(minutes=15)
 NOTE: Final = "zq76-note-sentinel: photos show the leak came back"
 ORDINARY_NOTE: Final = "zq979 2 of 3 rooms done on 12/03 at 8:30, photos 4 and 5: $350 back"
+# A cross between the two numbers and a long dash: the redactor's own text has "-" for both.
+DIMENSION_NOTE: Final = "zq979 replaced a 2\u00d74 stud \u2013 photos 2 and 3"
 DESCRIPTION: Final = "zq76 the sink leaks again"
 REPLY: Final = "zq76 I will come back"
 # A release of an odd amount: the customer's share is 21,400 * 8,499 / 17,000 = 10,698.74...
@@ -1202,8 +1204,9 @@ async def test_staff_read_the_list_and_an_audited_dispute_in_full(
             "zq979 Ana wrote from ••• and called from •••: it leaks again",
         ),
         (ORDINARY_NOTE, ORDINARY_NOTE),
+        (DIMENSION_NOTE, DIMENSION_NOTE),
     ],
-    ids=["with contacts", "ordinary"],
+    ids=["with contacts", "ordinary", "with a dimension"],
 )
 async def test_staff_read_the_note_with_its_contacts_masked(
     db_client: httpx.AsyncClient,
@@ -1214,7 +1217,7 @@ async def test_staff_read_the_note_with_its_contacts_masked(
     shown: str,
 ) -> None:
     """On the read only, as the reasons of the audit log (#979): the row keeps what the admin
-    typed."""
+    typed. With no contact in it, staff read that too, whatever the redactor makes of its signs."""
     case = await disputed(db_session, world)
     resolved = await resolve(db_client, world, case, "release", note=typed)
     assert resolved.status_code == 200, resolved.text

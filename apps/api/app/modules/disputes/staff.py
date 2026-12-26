@@ -143,8 +143,11 @@ class DisputeStaffReader:
         note = dispute.resolution_note
         if note is not None:
             # An admin's own words may hold a contact: masked as the reasons of the audit log are
-            # (#979), in a worker thread too (#528).
-            note = (await asyncio.to_thread(redact_contacts, note)).text
+            # (#979), in a worker thread too (#528). With no contact, the note as typed: in the
+            # redactor's text some signs are others (a dimension's cross and a long dash, "-").
+            masked = await asyncio.to_thread(redact_contacts, note)
+            if masked.redacted:
+                note = masked.text
         # Built before the commit below: nothing is read from a row after it.
         out = StaffDisputeOut(
             **summary.model_dump(),
