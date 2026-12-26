@@ -13,7 +13,10 @@ type RatingMetric = components["schemas"]["RatingMetric"];
 /** A figure as a card shows it: its value and the lines under it, or no value at all. */
 export type Figure = { value: string; details: string[] } | null;
 
-/** The ten cards, in the plan's order (`metricCards`); the loading view draws one for each. */
+/**
+ * The cards, in the plan's order (`metricCards`). The loading view draws one for each, and none
+ * of `AMOUNT_CARDS` for an agent.
+ */
 export const CARD_KEYS = [
   "firstResponse",
   "contactRate",
@@ -28,6 +31,9 @@ export const CARD_KEYS = [
 ] as const;
 
 export type CardKey = (typeof CARD_KEYS)[number];
+
+/** The cards that are an amount of money, which not every staff member may read (#909). */
+export const AMOUNT_CARDS: readonly CardKey[] = ["gmv", "revenue"];
 
 export type MetricCard = {
   key: CardKey;
@@ -100,9 +106,13 @@ function rating(metric: RatingMetric, locale: string, t: TFunction): Figure {
   };
 }
 
-/** The ten cards, in the plan's order. A figure the API gives as null has no value. */
+/**
+ * The cards, in the plan's order. A figure whose value the API gives as null has no value. An
+ * amount it gives as null is one this staff member may not read (#909): it has no card.
+ */
 export function metricCards(data: MetricsOut, locale: string, t: TFunction): MetricCard[] {
   const m = data.metrics;
+  const { gmv_cents: gmv, revenue_cents: revenue } = m;
   const response = m.avg_first_response_minutes;
   const card = (key: CardKey, formula: MetricFormula, figure: Figure): MetricCard => ({
     key,
@@ -134,18 +144,27 @@ export function metricCards(data: MetricsOut, locale: string, t: TFunction): Met
     card("proRating", m.pro_rating_avg.formula, rating(m.pro_rating_avg, locale, t)),
     card("disputeRate", m.dispute_rate.formula, ratio(m.dispute_rate, locale, t)),
     card("repeatRate", m.repeat_rate.formula, ratio(m.repeat_rate, locale, t)),
-    card("gmv", m.gmv_cents.formula, {
-      value: formatUsd(m.gmv_cents.value, locale),
-      details: [],
-    }),
-    {
-      ...card("revenue", m.revenue_cents.formula, {
-        value: formatUsd(m.revenue_cents.value, locale),
-        details: [],
-      }),
-      beforeRefunds: !data.refunds_netted,
-    },
+    ...(gmv === null
+      ? []
+      : [card("gmv", gmv.formula, { value: formatUsd(gmv.value, locale), details: [] })]),
+    ...(revenue === null
+      ? []
+      : [
+          {
+            ...card("revenue", revenue.formula, {
+              value: formatUsd(revenue.value, locale),
+              details: [],
+            }),
+            beforeRefunds: !data.refunds_netted,
+          },
+        ]),
   ];
+}
+
+/** Each day's GMV in cents, or null for a staff member who may not read the amounts (#909). */
+export function dailyGmv(data: MetricsOut): number[] | null {
+  const cents = data.series.map((point) => point.gmv_cents);
+  return cents.every((value) => value !== null) ? cents : null;
 }
 
 /** Nothing happened in the range: no request, job, review, dispute or payment. */
@@ -161,13 +180,13 @@ export function isEmpty(data: MetricsOut): boolean {
     m.dispute_rate.numerator,
     m.dispute_rate.denominator,
     m.repeat_rate.denominator,
-    m.gmv_cents.value,
-    m.revenue_cents.value,
+    m.gmv_cents?.value ?? 0,
+    m.revenue_cents?.value ?? 0,
   ];
   const daily = data.series.flatMap((point) => [
     point.requests_created,
     point.jobs_completed,
-    point.gmv_cents,
+    point.gmv_cents ?? 0,
   ]);
   return [...counted, ...daily].every((value) => value === 0);
 }

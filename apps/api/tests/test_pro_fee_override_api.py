@@ -790,6 +790,8 @@ async def test_a_caller_demoted_or_suspended_since_authentication_writes_nothing
 ) -> None:
     pro = await a_pro(db_session)
     await put(db_session, pro, 2000 if bps is None else None)
+    # Demoted, the admin is an agent with edit_pro_fee: what refuses them is their role.
+    await grant(db_session, world.admin.id)
     before = await stored(db_session, pro)
     caller: Party = getattr(world, who)
     change_after_authentication(db_session, monkeypatch, caller, values)
@@ -808,6 +810,7 @@ async def test_an_admin_demoted_to_agent_still_sets_what_an_agent_may(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pro = await a_pro(db_session)
+    await grant(db_session, world.admin.id)
     change_after_authentication(db_session, monkeypatch, world.admin, {"role": "agent"})
 
     response = await post(db_client, world.admin, pro, 1000)

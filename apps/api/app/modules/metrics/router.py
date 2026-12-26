@@ -95,5 +95,6 @@ async def read_metrics(
     METRICS_DEFAULT_RANGE_DAYS days, today included). Ratios come with their numerator and
     denominator (null when the denominator is 0), each figure with its formula's key
     (docs/kpis.md), and a per-day series. Aggregates only: no name, contact, address or id.
-    Revenue is gross of refunds until they are recorded (`refunds_netted`)."""
-    return await metrics.read(first, last, tz)
+    Revenue is gross of refunds until they are recorded (`refunds_netted`). The amounts are for
+    admins and the agents with financial_actions: null to anyone else."""
+    return await metrics.read(user, first, last, tz)

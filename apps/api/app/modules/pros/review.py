@@ -15,6 +15,9 @@ reject the profile. Only an approved profile (with payouts enabled) receives req
   area: else a 422 that lists what is missing, in fixed words. A rejection needs a reason, kept
   on the profile for the pro to read; an approval clears it. A rejected pro can be approved
   later. The same decision with the same reason again changes and writes nothing.
+- Under either lock the caller's account and permission are read again as last committed,
+  share-locked until the commit (AgentPermissions.current_holder, #909): one who lost
+  review_documents, or approve_pros for the decision, while this waited is refused.
 - Nobody reviews themselves (#724): a pro who became staff keeps their pro profile, and on that
   one a decision and a document's review are 403 `own_pro_profile_not_allowed`, an admin's too,
   whatever they ask, a replay included. Checked before anything else is answered. They still
@@ -98,6 +101,8 @@ from app.modules.pros.schemas import (
     StaffProStatusCounts,
 )
 from app.modules.service_areas.service import ServiceAreaService
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.uploads.schemas import PhotoOut
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserStatus
@@ -139,6 +144,7 @@ class ProReviewService:
         self._config = config
         self._kick = kick
         self._users = UserService(session)
+        self._permissions = AgentPermissions(session)
         self._audit = AuditService(session)
 
     async def staff_list(
@@ -238,9 +244,10 @@ class ProReviewService:
         document = await self._documents.get_of_pro_for_update(pro_id, document_id)
         if document is None:
             raise ProDocumentNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.REVIEW_DOCUMENTS)
         target = ProDocumentStatus(data.decision.value)
         if document.status == target:
-            await self._session.commit()  # a replay: nothing changed, only the row lock goes
+            await self._session.commit()  # a replay: nothing changed, only the locks go
             return _review_out(document)
         if document.status != ProDocumentStatus.PENDING:
             raise DocumentNotPendingError
@@ -288,6 +295,7 @@ class ProReviewService:
         profile = await self._profiles.get_by_id(pro_id, lock=True)
         if profile is None:
             raise ProNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.APPROVE_PROS)
         # A plain read, no lock: the erasure locks the account and then the profile, so it
         # waits for this decision's profile lock and cannot deadlock with it (#607).
         account = await self._users.get_by_id(profile.user_id)
@@ -300,7 +308,7 @@ class ProReviewService:
         target = ProVerificationStatus(data.decision.value)
         previous = profile.verification_status
         if previous == target and profile.rejection_reason == data.reason:
-            await self._session.commit()  # a replay: nothing changed, only the row lock goes
+            await self._session.commit()  # a replay: nothing changed, only the locks go
             return _decision_out(profile)
         if target == ProVerificationStatus.APPROVED:
             category_ids = await self._profiles.category_ids(pro_id)

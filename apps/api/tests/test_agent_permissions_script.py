@@ -257,6 +257,34 @@ async def test_check_misses_nobody_past_the_team_lists_limit(db_session: AsyncSe
     ]
 
 
+async def test_only_a_permission_turned_off_leaves_nothing_to_repair(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    operator: uuid.UUID,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The audit log tells the agents an admin left with no permission from the ones to repair,
+    by that one action (#909): an agent an admin deactivated has a row of another, and is still
+    one to repair, for the script and for the documented query."""
+    agent_id = await an_agent(db_session, day=21)
+    deactivated = await db_client.post(
+        f"/v1/admin/agents/{agent_id}/deactivate", headers=headers_for(operator, UserRole.ADMIN)
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    about_them = [row.action for row in await audit_rows(db_session) if row.entity_id == agent_id]
+    assert about_them == ["staff.deactivate"]
+    terminal = Terminal()
+
+    code, _ = await script(db_session, terminal, caplog, "check")
+    rows = (await db_session.execute(text(documented_query()))).all()
+
+    assert code == 0
+    assert "Agents with no permission stored: 1." in terminal.text
+    assert f"  {agent_id}  suspended  made 2026-12-21\n" in terminal.text
+    assert "Nothing to repair" not in terminal.text
+    assert [(row.id, row.turned_off_by_an_admin) for row in rows] == [(agent_id, False)]
+
+
 def documented_query() -> str:
     """The statement docs/railway.md gives for the same question, for any SQL console."""
     page = (API_DIR.parents[1] / "docs" / "railway.md").read_text(encoding="utf-8")

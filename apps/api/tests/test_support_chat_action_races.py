@@ -1,8 +1,9 @@
 """The team's support chat actions on real commits (#736): two accepts at once open the chat once;
 an accept and the pro's account deletion end the same whichever locks first, never in a
 deadlock; the team's and the pro's messages commit in (created_at, id) order; a close and the
-pro's send run one after the other; a deactivation and its agent's send too; and an audit
-write that fails leaves nothing of the action. The lock order is support_chat.actions'."""
+pro's send run one after the other; a deactivation and its agent's send too; a hand-over and
+the turning off of the new assignee's support_chat too; and an audit write that fails leaves
+nothing of the action. The lock order is support_chat.actions'."""
 
 import asyncio
 import uuid
@@ -30,8 +31,11 @@ from tests.conftest import (
 from tests.job_world import Party, headers_for
 from tests.staff_helpers import grant
 from tests.test_account_deletion import World, delete_account, world
+from tests.test_devices_api import wait_until_blocking
 from tests.test_staff_deactivation_api import deactivate
-from tests.test_support_chat_actions_api import ALREADY_ACCEPTED, ROUTES, act
+from tests.test_staff_permissions_api import put as set_permission
+from tests.test_staff_permissions_api import stop_the_change_at_the_agents_row
+from tests.test_support_chat_actions_api import ALREADY_ACCEPTED, LACKS_PERMISSION, ROUTES, act
 from tests.test_support_chat_api import FORBIDDEN, SUBJECT
 from tests.test_support_chat_thread_api import CHAT_CLOSED
 from tests.test_support_chat_thread_races import finish, open_chat, state
@@ -538,6 +542,83 @@ async def test_a_staff_send_that_waited_for_the_agents_deactivation_is_refused(
         status = await session.scalar(select(User.status).where(User.id == agent.id))
     assert status is UserStatus.SUSPENDED
     assert audited == []
+
+
+# --- A hand-over and the new assignee's support_chat turned off (#909) ----------------------
+
+
+async def test_a_hand_over_that_waited_for_the_permission_turned_off_is_refused(
+    world: World, audited: Audited, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change holds the new assignee's row; the hand-over waits for it (as Postgres
+    reports), then reads them without support_chat: 422 and the chat stays where it was."""
+    chat_id = await open_chat(world)
+    admin, target = await staff(world, UserRole.ADMIN), await staff(world)
+    locked = stop_the_change_at_the_agents_row(monkeypatch, world.sessions)
+    turning_off = asyncio.create_task(
+        set_permission(world.client, admin.headers, target.id, "support_chat", False)
+    )
+    try:
+        await within(locked.wait())
+        handed, turned_off = await within(
+            asyncio.gather(
+                act(world.client, "reassign", admin.headers, chat_id, agent_id=target.id),
+                turning_off,
+            )
+        )
+    finally:
+        await finish(turning_off)
+
+    assert turned_off.status_code == 200, turned_off.text
+    assert (handed.status_code, handed.json()) == (422, LACKS_PERMISSION)
+    chat, _ = await state(world, chat_id)
+    assert (chat.status, chat.assigned_agent_id) == (OPEN, world.agent_id)
+    assert audited == []
+
+
+async def test_a_permission_turned_off_waits_for_the_hand_over_that_read_it(
+    world: World, audited: Audited, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other order: the hand-over holds the new assignee's row and goes on; the change
+    waits (as Postgres reports) for its commit. The chat is theirs, and from then on the
+    admins' badge has it."""
+    chat_id = await open_chat(world)
+    admin, target = await staff(world, UserRole.ADMIN), await staff(world)
+    get = SupportChatRepository.get
+    locked = asyncio.Event()
+
+    async def locking(
+        repo: SupportChatRepository, chat_id: uuid.UUID, *, lock: bool = False
+    ) -> SupportChat | None:
+        if lock:  # after the new assignee's row and permissions
+            holder = await backend_pid(repo._session)
+            locked.set()
+            await wait_until_blocking(world.sessions, holder=holder)
+        return await get(repo, chat_id, lock=lock)
+
+    monkeypatch.setattr(SupportChatRepository, "get", locking)
+    handing = asyncio.create_task(
+        act(world.client, "reassign", admin.headers, chat_id, agent_id=target.id)
+    )
+    try:
+        await within(locked.wait())
+        turned_off, handed = await within(
+            asyncio.gather(
+                set_permission(world.client, admin.headers, target.id, "support_chat", False),
+                handing,
+            )
+        )
+    finally:
+        await finish(handing)
+
+    assert (handed.status_code, turned_off.status_code) == (200, 200), (
+        handed.text,
+        turned_off.text,
+    )
+    chat, _ = await state(world, chat_id)
+    assert (chat.status, chat.assigned_agent_id) == (OPEN, target.id)
+    assert audited == [(admin.id, "support_chat.reassign", chat_id)]
+    assert "support_chat" not in turned_off.json()["permissions"]
 
 
 # --- An audit write that fails --------------------------------------------------------------

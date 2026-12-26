@@ -10,7 +10,7 @@ import { requireStaff, staffAuth } from "@/lib/session";
 
 import { formatUsd } from "../queue/queue";
 import { businessTimeZone, metricsMaxRangeDays } from "./config";
-import { formatCount, isEmpty, metricCards, type MetricsOut } from "./kpis";
+import { dailyGmv, formatCount, isEmpty, metricCards, type MetricsOut } from "./kpis";
 import { MetricCards } from "./metric-cards";
 import {
   isIsoDay,
@@ -55,7 +55,9 @@ async function loadMetrics(
 /**
  * The KPI dashboard (#84) for agents and admins: the plan's exit metrics over a range of whole
  * days in the business time zone, from `GET /v1/admin/metrics`, read on the server with the
- * staff session. The range is in the URL; the figures are aggregates only.
+ * staff session. The range is in the URL; the figures are aggregates only. The API gives the
+ * amounts to admins and the agents with `financial_actions` (#909): for anyone else they are
+ * not on the page at all.
  */
 export default async function KpisPage({
   searchParams,
@@ -137,12 +139,16 @@ export default async function KpisPage({
   );
 }
 
-/** The series as two charts (counts, then money: never two scales on one axis) and a table. */
+/**
+ * The series as two charts (counts, then money: never two scales on one axis) and a table; the
+ * counts alone for a staff member who may not read the amounts.
+ */
 function PerDay({ data, locale, t }: { data: MetricsOut; locale: string; t: TFunction }) {
   const days = data.series.map((point) => point.day);
   const hint = t("admin.kpis.series.keyboardHint");
   const activity = t("admin.kpis.series.activity");
   const gmv = t("admin.kpis.series.gmv");
+  const amounts = dailyGmv(data);
   return (
     <section aria-labelledby="kpi-per-day" className="flex flex-col gap-4">
       <h2 id="kpi-per-day" className="text-lg font-bold text-navy-900">
@@ -172,25 +178,27 @@ function PerDay({ data, locale, t }: { data: MetricsOut; locale: string; t: TFun
           ]}
         />
       </Card>
-      <Card className="flex flex-col gap-3 p-5">
-        <h3 className="font-bold">{gmv}</h3>
-        <SeriesChart
-          days={days}
-          kind="money"
-          locale={locale}
-          label={gmv}
-          keyboardHint={hint}
-          area
-          series={[
-            {
-              key: "gmv",
-              label: t("admin.kpis.series.gmvShort"),
-              color: "var(--color-navy-700)",
-              values: data.series.map((point) => point.gmv_cents),
-            },
-          ]}
-        />
-      </Card>
+      {amounts === null ? null : (
+        <Card className="flex flex-col gap-3 p-5">
+          <h3 className="font-bold">{gmv}</h3>
+          <SeriesChart
+            days={days}
+            kind="money"
+            locale={locale}
+            label={gmv}
+            keyboardHint={hint}
+            area
+            series={[
+              {
+                key: "gmv",
+                label: t("admin.kpis.series.gmvShort"),
+                color: "var(--color-navy-700)",
+                values: amounts,
+              },
+            ]}
+          />
+        </Card>
+      )}
       <details className="rounded-lg bg-white p-5 shadow-[0_8px_24px_rgb(1_23_46/0.08)]">
         <summary className="cursor-pointer rounded-sm font-semibold text-green-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2">
           {t("admin.kpis.series.showTable")}
@@ -214,9 +222,11 @@ function PerDay({ data, locale, t }: { data: MetricsOut; locale: string; t: TFun
                 <th scope="col" className="py-2 pr-4 text-right font-semibold">
                   {t("admin.kpis.series.jobsCompleted")}
                 </th>
-                <th scope="col" className="py-2 text-right font-semibold">
-                  {t("admin.kpis.series.gmvShort")}
-                </th>
+                {amounts === null ? null : (
+                  <th scope="col" className="py-2 text-right font-semibold">
+                    {t("admin.kpis.series.gmvShort")}
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -231,9 +241,11 @@ function PerDay({ data, locale, t }: { data: MetricsOut; locale: string; t: TFun
                   <td className="py-1.5 pr-4 text-right tabular-nums">
                     {formatCount(point.jobs_completed, locale)}
                   </td>
-                  <td className="py-1.5 text-right tabular-nums">
-                    {formatUsd(point.gmv_cents, locale)}
-                  </td>
+                  {point.gmv_cents === null ? null : (
+                    <td className="py-1.5 text-right tabular-nums">
+                      {formatUsd(point.gmv_cents, locale)}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
