@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from pydantic import JsonValue
-from sqlalchemy import Select, Subquery
+from sqlalchemy import CompoundSelect, Select, Subquery
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.board import Board
@@ -22,6 +22,7 @@ from app.modules.requests.models import RequestOrigin as RequestOrigin
 from app.modules.requests.models import RequestStatus as RequestStatus
 from app.modules.requests.models import ServiceRequest
 from app.modules.requests.queue_repository import After as After
+from app.modules.requests.queue_repository import HeldRequest as HeldRequest
 from app.modules.requests.queue_repository import QueueBucket as QueueBucket
 from app.modules.requests.queue_repository import QueueFilters as QueueFilters
 from app.modules.requests.queue_repository import QueueRow, RequestQueueRepository
@@ -83,8 +84,10 @@ class RequestScope:
 
 @dataclass(frozen=True)
 class LockedRequest:
-    """A request whose row this transaction holds FOR UPDATE: its id, who holds it now, and
-    what the BDC's actions read (#82). Handed back to `RequestQueueReader` to change it."""
+    """A request whose row this transaction holds locked (FOR UPDATE; FOR NO KEY UPDATE from
+    `lock_unattended`, which lets a row that names the request be added): its id, who holds it
+    now, and what the BDC's actions read (#82). Handed back to `RequestQueueReader` to change
+    it."""
 
     id: uuid.UUID
     assigned_agent_id: uuid.UUID | None
@@ -131,6 +134,21 @@ class RequestQueueReader:
         on hold for the customer. `zips` is AddressService.zips(). One statement."""
         return await self._queue.waiting_board(zips, limit)
 
+    async def unattended_board(
+        self, attending: CompoundSelect[uuid.UUID], zips: Subquery, limit: int
+    ) -> Board[HeldRequest]:
+        """The open requests whose holder is not among `attending` (who can work one,
+        AgentPermissions.attending_ids), the oldest first, for the admins' home (#909). `zips` is
+        AddressService.zips(). One statement."""
+        return await self._queue.unattended_board(attending, zips, limit)
+
+    async def lock_unattended(
+        self, attending: CompoundSelect[uuid.UUID], limit: int
+    ) -> list[LockedRequest]:
+        """The same requests, at most `limit`, their rows locked until the caller's transaction
+        ends; one another transaction holds is left out, never waited for."""
+        return [_locked(row) for row in await self._queue.lock_unattended(attending, limit)]
+
     @staticmethod
     def claimed_open_count(agent_id: uuid.UUID) -> Select[int]:
         """How many requests the agent holds that are still open (received, reviewing,
@@ -145,17 +163,7 @@ class RequestQueueReader:
         """The request as last committed, its row locked until the caller's transaction ends:
         two agents taking one request run one after the other. None for an unknown request."""
         request = await self._requests.get_for_update(request_id)
-        if request is None:
-            return None
-        return LockedRequest(
-            request.id,
-            request.assigned_agent_id,
-            request.status,
-            request.category_id,
-            request.first_contact_at,
-            request.info_requested_at,
-            request,
-        )
+        return None if request is None else _locked(request)
 
     async def assign(self, locked: LockedRequest, agent_id: uuid.UUID | None) -> None:
         """Writes who holds the locked request (None: nobody). The caller commits."""
@@ -190,6 +198,18 @@ class RequestQueueReader:
         customer, None to release it. The re-dispatch (#478) leaves a held request alone. The
         caller commits."""
         await self._queue.set_info_requested(locked._row, at)
+
+
+def _locked(request: ServiceRequest) -> LockedRequest:
+    return LockedRequest(
+        request.id,
+        request.assigned_agent_id,
+        request.status,
+        request.category_id,
+        request.first_contact_at,
+        request.info_requested_at,
+        request,
+    )
 
 
 def _queued(row: QueueRow) -> QueuedRequest:

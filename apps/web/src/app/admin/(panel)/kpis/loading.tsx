@@ -6,7 +6,7 @@ import { getT } from "@/i18n/server";
 import { requireStaff } from "@/lib/session";
 
 import { businessTimeZone, metricsMaxRangeDays } from "./config";
-import { CARD_KEYS, formatCount, type CardKey } from "./kpis";
+import { AMOUNT_CARDS, CARD_KEYS, formatCount, type CardKey } from "./kpis";
 import { presetDays, todayIn } from "./range";
 import { RangeControl } from "./range-control";
 import { controlText, formatDay } from "./text";
@@ -84,8 +84,9 @@ function ChartCard({ title, legend, hint }: { title: string; legend: string[]; h
  * arrive. The heading and its sentence are the page's. The range control is the real one,
  * unseen and out of reach, under a gray card: it takes exactly the room it will take, at any
  * width and in either language. Then the range's sentence, the section headings, a card per
- * figure (`FigureCard`) and the two charts (`ChartCard`). A change of range keeps the previous figures on screen instead
- * (the control says it is updating).
+ * figure (`FigureCard`) and the two charts (`ChartCard`). An agent's have no amounts, which
+ * they get only with `financial_actions` (#909), a permission no agent starts with. A change of
+ * range keeps the previous figures on screen instead (the control says it is updating).
  */
 export default async function KpisLoading() {
   const user = await requireStaff();
@@ -96,6 +97,8 @@ export default async function KpisLoading() {
   const today = todayIn(zone, new Date());
   // Which range the page will show is its own business: any range writes a sentence as long.
   const days = presetDays(30, today);
+  const amounts = user.role === "admin";
+  const cards = CARD_KEYS.filter((name) => amounts || !AMOUNT_CARDS.includes(name));
   return (
     <div aria-busy="true" className="flex flex-col gap-6">
       <PageHeader title={t("admin.kpis.title")} description={t("admin.kpis.subtitle")} />
@@ -141,7 +144,7 @@ export default async function KpisLoading() {
           {t("admin.kpis.figures")}
         </h2>
         <ul aria-hidden className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {CARD_KEYS.map((name) => (
+          {cards.map((name) => (
             <li key={name}>
               <FigureCard name={name} t={t} />
             </li>
@@ -157,11 +160,13 @@ export default async function KpisLoading() {
           legend={[t("admin.kpis.series.requestsCreated"), t("admin.kpis.series.jobsCompleted")]}
           hint={t("admin.kpis.series.keyboardHint")}
         />
-        <ChartCard
-          title={t("admin.kpis.series.gmv")}
-          legend={[]}
-          hint={t("admin.kpis.series.keyboardHint")}
-        />
+        {amounts ? (
+          <ChartCard
+            title={t("admin.kpis.series.gmv")}
+            legend={[]}
+            hint={t("admin.kpis.series.keyboardHint")}
+          />
+        ) : null}
         {/* The table of the same days, closed. */}
         <Skeleton className="h-16 rounded-md" />
       </section>

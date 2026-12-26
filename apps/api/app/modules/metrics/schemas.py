@@ -1,6 +1,7 @@
 """The staff metrics as the admin panel reads them (#84). Aggregates only: no name, contact,
 address or id of anyone. Each figure names its formula (`formula`), whose text the panel prints
-from its own translations; docs/kpis.md states each one."""
+from its own translations; docs/kpis.md states each one. An amount is null to an agent without
+financial_actions (#909)."""
 
 from datetime import date
 from enum import StrEnum
@@ -70,15 +71,19 @@ class Metrics(_Out):
     pro_rating_avg: RatingMetric = Field(description="How customers rate their pros.")
     dispute_rate: RatioMetric
     repeat_rate: RatioMetric
-    gmv_cents: AmountMetric
-    revenue_cents: AmountMetric
+    gmv_cents: AmountMetric | None = Field(
+        description="Null to an agent without financial_actions."
+    )
+    revenue_cents: AmountMetric | None = Field(
+        description="Null to an agent without financial_actions."
+    )
 
 
 class SeriesPoint(_Out):
     day: date = Field(description="A day in `time_zone`.")
     requests_created: int
     jobs_completed: int
-    gmv_cents: int
+    gmv_cents: int | None = Field(description="Null to an agent without financial_actions.")
 
 
 class MetricsOut(_Out):

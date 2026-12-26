@@ -10,9 +10,14 @@ read the bucket counts, open a request's card and take or release a request.
   the privacy-safe copies only.
 - Claim: the request row is locked; an unassigned request goes to the caller, the holder's
   own claim again changes nothing, anyone else's is a 409. Release: by the holder, or by an
-  admin for anyone; releasing an unassigned request changes nothing. Each change writes one
+  admin for anyone; releasing an unassigned request changes nothing. Under that lock the
+  caller's account and permission are read again, share-locked until the commit
+  (AgentPermissions.current_holder), and the role is that read's. Each change writes one
   audit_log row in the same transaction: a failed audit write changes nothing. Claiming is not
   the first contact: first_contact_at is not touched here.
+- Unattended (#909): a request stays its holder's when an admin turns their manage_requests
+  off or deactivates them, and then nobody works it. The open ones are on the admins' home
+  card, and one action of an admin lets go of them all, each with its audit_log row.
 
 Logs carry ids, statuses, buckets and counts: never a name, a contact, an address or text.
 """
@@ -23,6 +28,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,6 +69,7 @@ from app.modules.ops.schemas import (
     QueueItem,
     QueuePage,
     QueueSummary,
+    ReleasedOut,
     RequestCard,
 )
 from app.modules.pros.service import ProService
@@ -82,12 +89,17 @@ from app.modules.requests.queue import (
 )
 from app.modules.requests.service import ProRequestReader
 from app.modules.service_areas.schemas import zip5
+from app.modules.staff.service import AgentPermissions
+from app.modules.staff.types import Permission
 from app.modules.support.service import SupportTicketService
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole
 from app.modules.web_requests.service import WebRequestContacts
 
 logger = logging.getLogger(__name__)
+
+# The most unattended requests one call lets go of: what one transaction locks and audits.
+UNATTENDED_BATCH: Final = 100
 
 # A job in one of these still has its visit ahead or under way: it can be "scheduled today".
 _VISIT_AHEAD = (JobStatus.SCHEDULED, JobStatus.ON_THE_WAY, JobStatus.IN_PROGRESS)
@@ -131,6 +143,7 @@ class OpsQueueService:
         self._users = UserService(session)
         self._pros = ProService(session)
         self._audit = AuditService(session)
+        self._permissions = AgentPermissions(session)
         self._records = OpsRecords(session)
         self._sla = timedelta(minutes=config.first_contact_sla_minutes)
         self._rules = QueueRules(
@@ -204,10 +217,9 @@ class OpsQueueService:
         """One request with the customer's contacts; the read is audited first. What the
         viewer may see of its follow-ups, and whether they may act on it, follow their account
         as this transaction reads it, never the role their token was issued with (#499 round
-        1)."""
-        viewer = await self._audit.current_staff(staff.id)
-        if viewer is None:
-            raise ForbiddenError
+        1). That read waits for a change of theirs under way, so their permission is asked
+        again after it (#909)."""
+        viewer = await self._permissions.current_holder(staff.id, Permission.MANAGE_REQUESTS)
         row = await self._requests.one(request_id, self._sources, self._rules)
         if row is None:
             raise QueueRequestNotFoundError
@@ -251,9 +263,10 @@ class OpsQueueService:
         locked = await self._requests.lock(request_id)
         if locked is None:
             raise QueueRequestNotFoundError
+        await self._permissions.current_holder(staff.id, Permission.MANAGE_REQUESTS)
         holder = locked.assigned_agent_id
         if holder == staff.id:
-            await self._session.commit()  # a replay: nothing changed, only the row lock goes
+            await self._session.commit()  # a replay: nothing changed, only the locks go
             return await self._claim_out(request_id, holder)
         if holder is not None:
             raise RequestHeldError
@@ -264,13 +277,41 @@ class OpsQueueService:
         locked = await self._requests.lock(request_id)
         if locked is None:
             raise QueueRequestNotFoundError
+        actor = await self._permissions.current_holder(staff.id, Permission.MANAGE_REQUESTS)
         holder = locked.assigned_agent_id
         if holder is None:
-            await self._session.commit()  # nothing to release: only the row lock goes
+            await self._session.commit()  # nothing to release: only the locks go
             return await self._claim_out(request_id, None)
-        if holder != staff.id and staff.role != UserRole.ADMIN:
+        if holder != actor.id and actor.role is not UserRole.ADMIN:
             raise RequestHeldError
         return await self._assign(staff, locked, AuditAction.REQUEST_RELEASE, None)
+
+    async def release_unattended(self, admin: UserAccount) -> ReleasedOut:
+        """Lets go of every open request held by someone who cannot work it (see the module
+        doc), audited one by one, and commits once. One that somebody is acting on right now is
+        skipped, never waited for, and at most UNATTENDED_BATCH go: the home card counts what
+        is left, for another call."""
+        if not await self._audit.active_admin(admin.id):
+            raise ForbiddenError
+        held = await self._requests.lock_unattended(
+            AgentPermissions.attending_ids(Permission.MANAGE_REQUESTS), UNATTENDED_BATCH
+        )
+        for locked in held:
+            await self._requests.assign(locked, None)
+            # In the change's transaction: an audit write that fails releases none of them.
+            await self._audit.record_staff_action(
+                admin.id,
+                AuditAction.REQUEST_RELEASE,
+                AuditEntity(AuditEntityType.SERVICE_REQUEST, locked.id),
+                {"assigned_agent_id": str(locked.assigned_agent_id)},
+                {"assigned_agent_id": None},
+            )
+        await self._session.commit()
+        logger.info(
+            "unattended_requests_released",
+            extra={"staff_id": str(admin.id), "released": len(held)},
+        )
+        return ReleasedOut(released=len(held))
 
     async def _assign(
         self,
