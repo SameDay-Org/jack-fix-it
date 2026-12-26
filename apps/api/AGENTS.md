@@ -632,9 +632,10 @@ them idempotent: they can run twice.
   - **Reasons.** `reason` is staff's free text (a dispute's resolution note among it, shown
     elsewhere only by the audited `GET /v1/admin/disputes/{id}`), so it may hold a contact.
     `AuditService.entries`, the one read of it, masks contacts (`redact_contacts`, #72) in a
-    worker thread. The stored rows are never rewritten: the reason of a pro's rejection, of a
-    document's and of a fee override is masked before it is stored, any other is stored as
-    typed. Another read of `reason` must mask it too.
+    worker thread, and that read of a dispute masks the note the same way. The stored rows are
+    never rewritten: the reason of a pro's rejection, of a document's and of a fee override is
+    masked before it is stored, any other is stored as typed. Another read of `reason` must mask
+    it too.
   - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
     override of a payment, a tip or a payout account, and what an account's own holder did);
     `tests/test_activity_kinds.py` fails for a new action until it is in one. An action that sets

@@ -4,12 +4,14 @@ The list shows what triage needs: the request's public code, the reason, the mon
 customer's total, the pro's frozen payout and, once resolved, what each side got), the parties'
 first names and when it was opened (its age). Oldest first, at most REQUEST_LIST_MAX_LIMIT.
 
-A dispute in full adds both sides' text as stored (masked), the photos' safe copies only
-(signed for DOWNLOAD_URL_TTL_SECONDS), the job's history, its payment, refund and transfer. Each
-such read writes an audit_log row first (dispute.read), committed before the answer: a read that
-cannot be audited shows nothing. Reads only: resolving is resolution.py's, for admins.
+A dispute in full adds both sides' text as stored (masked), the deciding admin's note (stored as
+typed, its contacts masked on this read), the photos' safe copies only (signed for
+DOWNLOAD_URL_TTL_SECONDS), the job's history, its payment, refund and transfer. Each such read
+writes an audit_log row first (dispute.read), committed before the answer: a read that cannot be
+audited shows nothing. Reads only: resolving is resolution.py's, for admins.
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Mapping
@@ -48,6 +50,7 @@ from app.modules.pros.service import ProService
 from app.modules.requests.service import CustomerRequestReader
 from app.modules.users.service import UserService
 from app.modules.users.types import PartyNames, UserAccount
+from app.redaction import redact_contacts
 
 logger = logging.getLogger(__name__)
 
@@ -137,13 +140,18 @@ class DisputeStaffReader:
             refund_failed=refund is not None and refund.stripe_status in STRIPE_REFUND_FAILED,
             refund_needs_reconciliation=dispute.id in held,
         )
+        note = dispute.resolution_note
+        if note is not None:
+            # An admin's own words may hold a contact: masked as the reasons of the audit log are
+            # (#979), in a worker thread too (#528).
+            note = (await asyncio.to_thread(redact_contacts, note)).text
         # Built before the commit below: nothing is read from a row after it.
         out = StaffDisputeOut(
             **summary.model_dump(),
             description=dispute.description,
             pro_reply=dispute.pro_reply,
             pro_replied_at=dispute.pro_replied_at,
-            resolution_note=dispute.resolution_note,
+            resolution_note=note,
             resolved_by=dispute.resolved_by,
             photos=photos,
             photos_pending=pending,

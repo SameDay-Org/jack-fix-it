@@ -12,6 +12,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from app.modules.addresses.models import Address
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import AuditAction, Operator
+from app.modules.disputes import staff as dispute_staff
 from app.modules.disputes.errors import RefundRepairRefusedError
 from app.modules.disputes.models import (
     Dispute,
@@ -70,6 +72,7 @@ from app.modules.webhooks.models import WebhookEvent, WebhookEventStatus
 from app.modules.webhooks.tasks import process_stripe_event
 from app.money import partial_refund_cents
 from app.queue import get_job_queue
+from app.redaction import RedactionResult, redact_contacts
 from tests.conftest import make_settings
 from tests.helpers import as_status_writer
 from tests.job_world import (
@@ -94,6 +97,7 @@ NOW: Final = datetime(2030, 3, 1, 12, 0, tzinfo=UTC)
 TOTAL: Final = PRICE + TAX
 STUCK: Final = timedelta(minutes=15)
 NOTE: Final = "zq76-note-sentinel: photos show the leak came back"
+ORDINARY_NOTE: Final = "zq979 2 of 3 rooms done on 12/03 at 8:30, photos 4 and 5: $350 back"
 DESCRIPTION: Final = "zq76 the sink leaks again"
 REPLY: Final = "zq76 I will come back"
 # A release of an odd amount: the customer's share is 21,400 * 8,499 / 17,000 = 10,698.74...
@@ -1179,7 +1183,7 @@ async def test_staff_read_the_list_and_an_audited_dispute_in_full(
     assert "m/zq76-ready.jpg" in photo["url"]
     assert full["photos_pending"] == 1
     assert full["payment"]["customer_total_cents"] == TOTAL
-    assert (full["refund"], full["transfer"]) == (None, None)
+    assert (full["refund"], full["transfer"], full["resolution_note"]) == (None, None, None)
     assert [event["to_status"] for event in full["events"]] == ["scheduled"]
     [read] = await audits(db_session, case, "dispute.read")
     assert (read.actor_user_id, read.after) == (
@@ -1188,6 +1192,67 @@ async def test_staff_read_the_list_and_an_audited_dispute_in_full(
     )
     unknown = await db_client.get(f"/v1/admin/disputes/{uuid.uuid4()}", headers=world.agent.headers)
     assert unknown.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("typed", "shown"),
+    [
+        (
+            "zq979 Ana wrote from ana@example.com and called from 305-555-0142: it leaks again",
+            "zq979 Ana wrote from ••• and called from •••: it leaks again",
+        ),
+        (ORDINARY_NOTE, ORDINARY_NOTE),
+    ],
+    ids=["with contacts", "ordinary"],
+)
+async def test_staff_read_the_note_with_its_contacts_masked(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    refunds: FakeStripeRefunds,
+    typed: str,
+    shown: str,
+) -> None:
+    """On the read only, as the reasons of the audit log (#979): the row keeps what the admin
+    typed."""
+    case = await disputed(db_session, world)
+    resolved = await resolve(db_client, world, case, "release", note=typed)
+    assert resolved.status_code == 200, resolved.text
+
+    for staff in (world.agent, world.admin):
+        read = await db_client.get(f"/v1/admin/disputes/{case.dispute_id}", headers=staff.headers)
+        assert read.status_code == 200, read.text
+        assert read.json()["resolution_note"] == shown
+
+    assert (await dispute_row(db_session, case)).resolution_note == typed
+
+
+async def test_the_note_is_masked_off_the_event_loop(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    refunds: FakeStripeRefunds,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As the reasons of the audit log (#528): in a worker thread, so a long note never holds the
+    event loop (the thread the test, and so the app, runs on). An open dispute has no note."""
+    still_open = await disputed(db_session, world)
+    case = await disputed(db_session, world)
+    assert (await resolve(db_client, world, case, "release")).status_code == 200
+    masked: list[tuple[str, int]] = []
+
+    def recording(note: str) -> RedactionResult:
+        masked.append((note, threading.get_ident()))
+        return redact_contacts(note)
+
+    monkeypatch.setattr(dispute_staff, "redact_contacts", recording)
+    for dispute_id in (still_open.dispute_id, case.dispute_id):
+        read = await db_client.get(f"/v1/admin/disputes/{dispute_id}", headers=world.admin.headers)
+        assert read.status_code == 200, read.text
+
+    [(note, thread)] = masked
+    assert note == NOTE
+    assert thread != threading.get_ident()
 
 
 # --- The transfer sweep ---------------------------------------------------------------------
