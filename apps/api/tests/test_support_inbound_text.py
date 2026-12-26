@@ -1700,6 +1700,21 @@ def test_a_mail_read_to_its_end_in_which_nothing_shows_has_no_text(
     assert kept_of(text, html) is None
 
 
+# A signature as Gmail and Thunderbird write it in the HTML part.
+GMAIL_SIGNATURE = (
+    '<div><br></div><span class="gmail_signature_prefix">-- </span><br><div dir="ltr" '
+    'class="gmail_signature"><div dir="ltr">Ana Lima<div>555-0100</div></div></div>'
+)
+SIGNATURES = {
+    GMAIL_SIGNATURE: "-- \nAna Lima\n555-0100",
+    '<div class="moz-signature">-- <br>\nAna Lima<br>\n555-0100</div>': "-- \nAna Lima\n555-0100",
+    '<pre class="moz-signature" cols="72">-- \nAna Lima\n555-0100</pre>': (
+        "-- \nAna Lima\n555-0100"
+    ),
+    "<div>\r\n  --&nbsp;\r\n</div>\r\n<div>Ana Lima</div>": "-- \nAna Lima",
+}
+
+
 @pytest.mark.parametrize(
     ("html", "shown"),
     [
@@ -1709,8 +1724,22 @@ def test_a_mail_read_to_its_end_in_which_nothing_shows_has_no_text(
             f"<p>Sent from my iPhone</p><p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>",
             f"Sent from my iPhone\n\n{GMAIL}\n> {OURS}",
         ),
+        *SIGNATURES.items(),
+        (
+            f"<p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>{GMAIL_SIGNATURE}",
+            f"{GMAIL}\n> {OURS}\n\n-- \nAna Lima\n555-0100",
+        ),
     ],
-    ids=["device_line", "quote", "device_line_and_quote"],
+    ids=[
+        "device_line",
+        "quote",
+        "device_line_and_quote",
+        "gmail_signature",
+        "thunderbird_signature",
+        "thunderbird_signature_in_a_pre",
+        "signature_with_a_no_break_space",
+        "quote_and_signature",
+    ],
 )
 def test_a_cut_text_part_counts_until_the_html_part_holds_the_persons_words(
     html: str, shown: str
@@ -1889,6 +1918,87 @@ def test_the_quote_of_an_html_mail_is_taken_off() -> None:
         f"<b>To:</b> ana@example.com<br><b>Subject:</b> Re: Your account</p></div><p>{OURS}</p>"
     )
     assert (body_of(None, gmail), body_of(None, outlook)) == ("Works now", "Works now")
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ("--", "--"),
+        ("\r\n--\r\n", "--"),  # the source's line breaks are no space of the delimiter
+        ("-- Ana", "-- Ana"),
+        ("--\nAna", "-- Ana"),
+        ("Ana -- ", "Ana --"),
+        ("--- ", "---"),
+    ],
+)
+def test_a_line_that_a_person_draws_in_an_html_mail_stays(line: str, shown: str) -> None:
+    kept = kept_of(None, f"<p>It leaks.</p><p>{line}</p><p>Call me.</p>")
+    body = f"It leaks.\n\n{shown}\n\nCall me."
+    assert kept == MessageText(body=body, truncated=False, own=True)
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [[f"line {number}" for number in range(length)] for length in (1, 12, 13)]
+    # Blank lines that the mail itself has, which count: 11 lines, and 13.
+    + [["line", *["", "line"] * others] for others in (5, 6)],
+    ids=["1", "12", "13", "11_with_blank_ones", "13_with_blank_ones"],
+)
+@pytest.mark.parametrize("form", ["div", "br", "pre"])
+def test_a_signature_in_html_may_be_as_long_as_one_in_a_text_part(
+    signature: list[str], form: str
+) -> None:
+    """The blank line that is put between any two blocks is not one of its lines."""
+    html = {
+        "div": "<div>-- </div>" + "".join(f"<div>{line or '<br>'}</div>" for line in signature),
+        "br": f"<div>{'<br>'.join(['-- ', *signature])}</div>",
+        "pre": "<pre>{}</pre>".format("\r\n  ".join(["-- ", *signature])),
+    }[form]
+    text = "\n".join(["It leaks.", "", "-- ", *signature])
+
+    expected = "It leaks." if len(signature) <= 12 else text
+    assert body_of(None, f"<div>It leaks.</div>{html}") == body_of(text) == expected
+
+
+@pytest.mark.parametrize("cell", ["td", "th"])
+def test_two_dashes_in_the_cell_of_a_table_are_no_signature(cell: str) -> None:
+    html = (
+        "<p>I was charged twice.</p><table><tr><td>Refund</td>"
+        f"<{cell}>--&nbsp;</{cell}></tr></table><p>Please send it.</p>"
+    )
+    assert body_of(None, html) == "I was charged twice.\n\nRefund\n\n--\n\nPlease send it."
+
+
+def test_a_quote_that_stays_under_a_signature_keeps_its_blank_lines() -> None:
+    html = (
+        f"<p>My answers are below.</p>{GMAIL_SIGNATURE}<p>{entities.escape(GMAIL)}</p>"
+        f"<blockquote><p>{OURS}</p></blockquote><p>Yes.</p><p>Since Monday.</p>"
+    )
+    kept = f"-- \nAna Lima\n555-0100\n{GMAIL}\n\n> {OURS}\n\nYes.\n\nSince Monday."
+    assert body_of(None, html) == f"My answers are below.\n\n{kept}"
+
+
+def test_the_blank_line_that_ends_a_quoted_header_is_read_under_a_signature_too() -> None:
+    """Without it, the words quoted would be read as the end of the name of who wrote them."""
+    html = (
+        f"<div>Works now</div>{GMAIL_SIGNATURE}<div>-------- Original message --------</div>"
+        "<div>Date: 12/23/26 10:00 AM<br>To: Ana Lima<br>From: John Got It</div>"
+        f"<div><br></div><div>{OURS}</div>"
+    )
+    assert body_of(None, html) == "Works now"
+
+
+def test_a_signature_and_the_quote_of_an_html_mail_go_together() -> None:
+    """Whether it stands above the quote, in it or under it: no word of a signature is one that the
+    person wrote under the quote, which would leave the quote in."""
+    words, opening = "<p>Works now</p>", f"<p>{entities.escape(GMAIL)}</p>"
+    for signature in SIGNATURES:
+        for html in (
+            f"{words}{signature}{opening}<blockquote><p>{OURS}</p></blockquote>",
+            f"{words}{opening}<blockquote><p>{OURS}</p>{signature}</blockquote>",
+            f"{words}{opening}<blockquote><p>{OURS}</p></blockquote>{signature}",
+        ):
+            assert body_of(None, html) == "Works now", html
 
 
 # Each has a ">" that ends no tag, for it is in a value.

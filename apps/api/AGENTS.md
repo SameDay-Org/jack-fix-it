@@ -921,8 +921,8 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   guessed: the mail is stored as cut (`truncated`), with no text (`body` NULL) when nothing shows
   in the part that was read, for the answer may be in the rest. Only a mail read to its end is
   dropped as empty, or kept as a photo sent alone: a text part that was cut still counts when the
-  HTML part is read in its place, unless that part holds words of the person's (a phone's line or
-  the quote of our mail is none). The panel shows the text as text. HTML is read
+  HTML part is read in its place, unless that part holds words of the person's (a signature, a
+  phone's line or the quote of our mail is none). The panel shows the text as text. HTML is read
   as its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
   `html_to_text` says why.
 - **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
