@@ -1,6 +1,7 @@
 """The text kept of a person's email answer, and the addresses of its thread (#878):
 `support.inbound_text` and `support.addresses`, alone. A stranger writes every input here."""
 
+import html as entities
 import random
 import re
 import time
@@ -8,14 +9,18 @@ from dataclasses import replace
 
 import pytest
 
+from app.modules.support import inbound_text
 from app.modules.support.addresses import (
+    SEEN,
     address_of,
     clean_line,
+    reads_as_ours,
     reply_address,
     reply_tokens,
     without_tokens,
 )
 from app.modules.support.inbound_text import (
+    MARKUP_INPUT_MAX,
     MARKUP_STEPS_MAX,
     PARSE_INPUT_MAX,
     MessageText,
@@ -42,6 +47,15 @@ OURS = "Thanks for writing. Which phone is it?"  # the text of our mail, as it i
 # its input gets near it.
 LINEAR_SECONDS = 5.0
 MARKUP_MAX = 2_000_000  # about the largest HTML part the provider's reader takes
+TEXT_MAX = 200_000
+
+
+@pytest.fixture
+def far_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Four or five times the real limits: at those, a step that is not linear passes unseen."""
+    monkeypatch.setattr(inbound_text, "PARSE_INPUT_MAX", TEXT_MAX)
+    monkeypatch.setattr(inbound_text, "MARKUP_INPUT_MAX", MARKUP_MAX)
+    monkeypatch.setattr(inbound_text, "MARKUP_STEPS_MAX", 50_000)
 
 
 def kept_of(
@@ -53,6 +67,13 @@ def kept_of(
 def body_of(text: str | None, html: str | None = None) -> str | None:
     kept = kept_of(text, html)
     return None if kept is None else kept.body
+
+
+def shown_of(markup: str) -> str:
+    """The text of `markup`, which is read to its end."""
+    text, unread = html_to_text(markup)
+    assert not unread
+    return text
 
 
 # --- The quote and the signature ------------------------------------------------------------
@@ -492,6 +513,24 @@ SHE_PAID = "I paid you $500 and the leak is still there."
 )
 def test_the_quote_and_the_signature_are_taken_off(mail: str, kept: str) -> None:
     assert body_of(mail) == kept
+
+
+@pytest.mark.parametrize(
+    "blank",
+    [" ", "\t", "\xa0", "\u200b", " \u200e\u2060 ", "\u034f", "\u3164", "\u2800"],
+    ids=ascii,
+)
+def test_lines_in_which_nothing_shows_are_folded_like_empty_ones(blank: str) -> None:
+    """Mail apps write a space between two paragraphs. Kept, four thousand lines of one are a page
+    of four thousand lines in the panel."""
+    assert body_of("Hi" + f"\n{blank}" * 4_000 + "\nBye") == "Hi\n\nBye"
+    assert body_of(f"Hi\n{blank}\n\n{blank}{blank}\nBye\n{blank}\n") == "Hi\n\nBye"
+    assert body_of(None, "<p>Hi</p>" + f"<p>{blank}</p>" * 1_000 + "<p>Bye</p>") == "Hi\n\nBye"
+
+
+def test_a_line_with_something_in_it_is_no_blank_one() -> None:
+    lines = "1\n .\n\u200b2\n👍\ufe0f\n>\n\u00b7\n3"
+    assert body_of(lines) == lines
 
 
 @pytest.mark.parametrize("name", ["24/7 support", "the john got it customer support team"])
@@ -1150,7 +1189,8 @@ def test_a_quote_that_starts_on_its_opening_line_is_known() -> None:
     # Somebody else's stays, on lines of its own.
     his = f"On Tue, Dec 23, 2026 at 10:00 AM, Luis<luis@plumbing.example> wrote:   {SHE_PAID}"
     kept = body_of(f"See this.\n\n{phone}{his}")
-    assert kept == f"See this.\n\n{phone}{his}".replace("wrote:   ", "wrote:\n")
+    whole = f"See this.\n\n{phone}{his}".replace("wrote:   ", "wrote:\n")
+    assert kept == whole.replace("\n \n", "\n\n")  # a line of a space is an empty one
 
 
 def test_a_picture_in_a_quote_is_taken_out_of_every_line_it_is_on() -> None:
@@ -1360,12 +1400,31 @@ def test_a_token_in_a_quoted_header_is_taken_out(token: str, plus: str) -> None:
         (f"help+{TOKEN[:9]}=\n{TOKEN[9:]}@support", "help+@support"),
         (f"help+{TOKEN[:9]}\u200b{TOKEN[9:]}@support", "help+@support"),
         (f"help+{TOKEN[:9]}\u200e{TOKEN[9:]}@support", "help+@support"),
+        (f"help+{TOKEN[:9]}\u061c{TOKEN[9:]}@support", "help+@support"),
+        (f"help+{TOKEN[:9]}\u3164{TOKEN[9:]}@support", "help+@support"),
+        (f"help+{TOKEN[:9]}=\r\n{'> ' * 20}{TOKEN[9:]}@support", "help+@support"),
         (f"help&#43;{TOKEN}", "help&#43;"),
         (f"key {TOKEN.upper()}", "key "),
     ],
 )
 def test_a_token_is_taken_out_however_a_mail_app_copies_it(copied: str, left: str) -> None:
     assert without_tokens(f"To: {copied}", REPLY_TO, TOKEN) == f"To: {left}"
+
+
+def test_a_limit_inside_the_token_leaves_no_part_of_it() -> None:
+    """With 31 of its 32 characters in the panel, anyone there could guess the last."""
+    cut_text = MessageText(body="It leaks.", truncated=True, own=True)
+    for cut in (8, 20, 31):
+        for token in (TOKEN, TOKEN.upper()):  # a mail app may write it in capitals
+            text = "It leaks.".ljust(PARSE_INPUT_MAX - cut, "\n") + token
+            markup = "<p>It leaks.</p><!--".ljust(MARKUP_INPUT_MAX - cut - 3, "x") + "-->" + token
+            assert kept_of(text) == cut_text, (cut, token)
+            assert kept_of(None, markup) == cut_text, (cut, token)
+    # What a person writes above a quote that is not read to its end is not a part of it.
+    quote = f"{GMAIL}\n" + f"> {OURS}\n" * 2_000
+    kept = kept_of(f"Call {TOKEN[:7]}\n\n{quote}")
+    assert kept is not None
+    assert kept.body == f"Call {TOKEN[:7]}"
 
 
 def test_a_token_around_a_token_leaves_none() -> None:
@@ -1387,6 +1446,7 @@ def test_only_a_reply_token_is_taken_out() -> None:
         f"help+{OTHER_TOKEN[:-1]}@support.example.com",
         f"help+{OTHER_TOKEN}0@support.example.com",
         TOKEN[:-1],
+        f"{TOKEN[:9]}x{TOKEN[9:]}",
     ):
         assert without_tokens(text, REPLY_TO, TOKEN) == text
 
@@ -1424,6 +1484,13 @@ def test_a_header_is_known_in_every_language(author: str, when: str, to: str, su
     # Without an address the line that says to whom is needed.
     names = f"{author} John Got It\n{when} x\n{to} Ana Lima\n{subject} Re: x"
     assert body_of(f"Ok.\n\n{names}\n\n{OURS}") == "Ok."
+
+
+def test_a_header_has_one_author() -> None:
+    """A line of the person's that starts as one does is not of the header right under it."""
+    for line in ("From: Monday on I can.", "De: 2 a 4 me va bien."):
+        for header in (OUTLOOK, OUTLOOK.replace("From:", "De:")):
+            assert body_of(f"{line}\n{header}\n\n{OURS}") == line
 
 
 @pytest.mark.parametrize(
@@ -1538,27 +1605,212 @@ def test_a_text_starts_at_its_first_character_that_shows(blank: str) -> None:
 
 
 def test_what_is_past_the_parsed_length_is_never_read() -> None:
+    """The text is read on the event loop: these limits together are how long one crafted mail
+    stops every request, 0.2 to 0.4 s of CPU for the dearest one found. Measure again before
+    raising one."""
+    assert (PARSE_INPUT_MAX, MARKUP_INPUT_MAX, MARKUP_STEPS_MAX) == (50_000, 500_000, 10_000)
     kept = kept_of("a" * PARSE_INPUT_MAX + "TAIL", max_chars=PARSE_INPUT_MAX * 2)
+    assert kept == MessageText(body="a" * PARSE_INPUT_MAX, truncated=True, own=True)
+    exact = kept_of("a" * PARSE_INPUT_MAX, max_chars=PARSE_INPUT_MAX * 2)
+    assert exact == MessageText(body="a" * PARSE_INPUT_MAX, truncated=False, own=True)
+    # The text of an HTML part ends with the line break of its last block: the limit counts it.
+    most = "a" * (PARSE_INPUT_MAX - 1)
+    as_html = kept_of(None, f"<p>{most}</p>", max_chars=PARSE_INPUT_MAX * 2)
+    assert as_html == MessageText(body=most, truncated=False, own=True)
+
+
+# What a limit cut before anything in the mail showed: the answer may be in the rest.
+CUT_UNSEEN = MessageText(body="", truncated=True, own=True)
+SEEN_WHOLE = MessageText(body="It leaks.", truncated=False, own=True)
+BLANKS = "\n" * PARSE_INPUT_MAX
+EMPTY_TAGS = "<b></b>" * (MARKUP_STEPS_MAX // 2)
+LONG_STYLE = "<style>" + "p{}" * (MARKUP_INPUT_MAX // 3) + "</style>"
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        (f"{BLANKS}It leaks.", None),
+        ("\u200b" * PARSE_INPUT_MAX + "It leaks.", None),
+        (TOKEN + f"{BLANKS}It leaks.", None),  # the ticket's token is nobody's words
+        (None, f"{EMPTY_TAGS}<p>It leaks.</p>"),
+        (None, f"<p>{BLANKS}It leaks.</p>"),
+        (None, f"{LONG_STYLE}<p>It leaks.</p>"),
+        (None, "<!--" + "x" * MARKUP_INPUT_MAX + "--><p>It leaks.</p>"),
+        # The HTML part is read in the place of a text part with nothing in it: of each, a limit
+        # may have cut the words off.
+        (f"{BLANKS}It leaks.", ""),
+        (f"{BLANKS}It leaks.", "<p> </p><img src='cid:1'>"),
+        (" \n", f"{EMPTY_TAGS}<p>It leaks.</p>"),
+        (f"{BLANKS}It leaks.", f"{EMPTY_TAGS}<p>It leaks.</p>"),
+    ],
+    ids=[
+        "text",
+        "zero_width",
+        "token",
+        "tags",
+        "html_text",
+        "style",
+        "comment",
+        "text_and_no_html",
+        "text_and_blank_html",
+        "blank_text_and_tags",
+        "both",
+    ],
+)
+def test_a_mail_cut_before_anything_shows_is_a_text_that_was_cut(
+    text: str | None, html: str | None
+) -> None:
+    """Never None: that is a mail with no words, which is dropped, or kept as a photo sent alone.
+    The person's answer would be gone, and nobody would know that there was more to read."""
+    assert kept_of(text, html) == CUT_UNSEEN
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        ("\n" * (PARSE_INPUT_MAX - len("It leaks.")) + "It leaks.", None),
+        (None, "<b></b>" * (MARKUP_STEPS_MAX // 2 - 1) + "<p>It leaks.</p>"),
+        (None, "<style>" + "x" * (MARKUP_INPUT_MAX - 31) + "</style><p>It leaks.</p>"),
+        (f"{BLANKS}It leaks.", "<p>It leaks.</p>"),  # the HTML part, whole, is the mail
+    ],
+    ids=["text", "tags", "style", "html_in_the_place_of_a_cut_text"],
+)
+def test_a_mail_read_to_its_end_just_inside_a_limit_is_whole(
+    text: str | None, html: str | None
+) -> None:
+    assert kept_of(text, html) == SEEN_WHOLE
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        ("\n" * (PARSE_INPUT_MAX - 1), None),
+        ("\n" * PARSE_INPUT_MAX, "<p> </p>"),
+        (None, "<b></b>" * (MARKUP_STEPS_MAX // 2 - 1)),
+        (None, "<style>" + "x" * (MARKUP_INPUT_MAX - 7)),  # never closed: the rest shows nothing
+        (None, "<!--" + "x" * (MARKUP_INPUT_MAX - 4)),
+    ],
+    ids=["text", "text_at_the_limit", "tags", "style", "comment"],
+)
+def test_a_mail_read_to_its_end_in_which_nothing_shows_has_no_text(
+    text: str | None, html: str | None
+) -> None:
+    """All of it was read: there is nothing more to it, in the mailbox either."""
+    assert kept_of(text, html) is None
+
+
+@pytest.mark.parametrize(
+    ("html", "shown"),
+    [
+        ("<p>Sent from my iPhone</p>", "Sent from my iPhone"),
+        (f"<p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>", f"{GMAIL}\n> {OURS}"),
+        (
+            f"<p>Sent from my iPhone</p><p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>",
+            f"Sent from my iPhone\n\n{GMAIL}\n> {OURS}",
+        ),
+    ],
+    ids=["device_line", "quote", "device_line_and_quote"],
+)
+def test_a_cut_text_part_counts_until_the_html_part_holds_the_persons_words(
+    html: str, shown: str
+) -> None:
+    """The HTML part is read in the place of a text part in which nothing shows. When that text
+    part was cut, and the HTML part has only what a mail app writes, the answer may be in what was
+    not read: the mail is one that was cut, never one read whole with nothing of the person's."""
+    cut = MessageText(body=shown, truncated=True, own=True)
+    assert kept_of(f"{BLANKS}It leaks.", html) == cut
+    assert kept_of("\n" * (PARSE_INPUT_MAX + 1), html) == cut  # one character was not read
+    # The text part read to its end: the HTML part is all there is, and nothing in it is theirs.
+    whole = MessageText(body=shown, truncated=False, own=False)
+    for text in (None, " \n", "\n" * PARSE_INPUT_MAX):
+        assert kept_of(text, html) == whole
+    # With words of the person's, the HTML part, whole, is the mail.
+    assert kept_of(f"{BLANKS}It leaks.", f"<p>It leaks.</p>{html}") == SEEN_WHOLE
+
+
+def test_a_quote_longer_than_what_is_kept_is_still_only_a_quote() -> None:
+    """It was read to its end: sent with a photo, it is not shown as the person's words."""
+    kept = kept_of(f"{GMAIL}\n" + f"> {OURS}\n" * 300)
     assert kept is not None
-    assert "TAIL" not in kept.body
-    assert len(kept.body) == PARSE_INPUT_MAX
+    assert (kept.truncated, kept.own) == (True, False)
+
+
+@pytest.mark.parametrize("words", ["It leaks.\n\n", ""], ids=["words", "nothing"])
+def test_words_under_a_quote_too_long_to_be_read_are_not_lost_in_silence(words: str) -> None:
+    """The person's answer may be below: the text says that it was cut, and it is never told that
+    nothing was found in it."""
+    quote = f"{GMAIL}\n" + f"> {OURS}\n" * 2_000
+    kept = kept_of(f"{words}{quote}\nThe answer is here.")
+    assert kept is not None
+    assert (kept.truncated, kept.own) == (True, True)
+    assert kept.body.startswith(words.strip() or GMAIL)
+    # Read whole, the same quote is only a quote.
+    whole = kept_of(f"{words}{GMAIL}\n> {OURS}\n")
+    assert whole is not None
+    assert (whole.truncated, whole.own) == (False, bool(words))
+
+
+@pytest.mark.parametrize(
+    ("markup", "unread"),
+    [
+        ("a" * 50_000, False),
+        ("a" * 50_001, True),
+        ("<p>" + "a" * 50_000 + "</p></body></html>", False),  # nothing but tags is left
+        ("a" * 50_000 + "<b></b><b>x</b>", True),
+        ("<b>x</b>" * 5_000, False),
+        ("<b>x</b>" * 5_000 + "x", True),
+        ("a <style>" + "x" * 60_000, False),  # a style shows nothing
+        ("a <!--" + "x" * 60_000, False),
+        ("<!--" + "x" * 499_990 + "-->end", False),
+        ("<!--" + "x" * 499_990 + "-->end.", True),
+    ],
+    ids=lambda value: value if isinstance(value, bool) else f"{value[:9]}:{len(value)}",
+)
+def test_html_says_whether_it_was_read_to_its_end(markup: str, unread: bool) -> None:
+    assert html_to_text(markup)[1] is unread
+
+
+def test_an_html_part_too_long_to_be_read_is_kept_as_a_text_that_was_cut() -> None:
+    markup = "<p>It leaks.</p>" + "<b></b>" * 5_000 + "<p>And the tap too.</p>"
+    assert kept_of(None, markup) == MessageText(body="It leaks.", truncated=True, own=True)
+    # Or read to its end, and too long as a text, where every line of the quote has a mark.
+    quote = f"<p>{entities.escape(GMAIL)}</p><blockquote>{'<p>abcdefghij</p>' * 4_900}</blockquote>"
+    markup = f"<p>It leaks.</p>{quote}<p>And the tap too.</p>"
+    assert not html_to_text(markup)[1]
+    assert kept_of(None, markup) == MessageText(body="It leaks.", truncated=True, own=True)
 
 
 def test_words_after_a_long_run_of_markup_are_found() -> None:
-    """What is bounded of an HTML part is its text and its elements, not its characters."""
+    """Its characters count as markup, of which much more is read than of text; those of a picture
+    that is written into it count as nothing."""
     for markup in (
         "<html><head><style>" + "p{color:red}" * 30_000 + "</style></head><body><p>words</p>",
-        '<img src="data:image/png;base64,' + "A" * 400_000 + '"><p>words</p>',
+        '<img src="data:image/png;base64,' + "Ab1+/" * 300_000 + '=="><p>words</p>',
+        '<img src="data:image/png;base64,' + ("Ab1+" * 19 + "\r\n") * 9_000 + '=="><p>words</p>',
+        '<img src="data:image/png;base64, ' + ("Ab1+" * 19 + "\n\t ") * 9_000 + '"><p>words</p>',
+        '<img src="data:image/png;base64,' + "Ab1%2B%2F" * 90_000 + '%3D"><p>words</p>',
         "<!--" + "x" * 400_000 + "--><p>words</p>",
         "<template>" + "x" * 400_000 + "</template><p>words</p>",
         "<html><head><meta charset='utf-8'><body><p>words</p>",  # a head that is never closed
     ):
-        assert body_of(None, markup) == "words"
+        assert kept_of(None, markup) == MessageText(body="words", truncated=False, own=True)
 
 
-def test_html_is_read_up_to_a_number_of_characters_and_of_elements() -> None:
-    assert len(html_to_text("a" * (PARSE_INPUT_MAX + 5))) == PARSE_INPUT_MAX
-    assert html_to_text("<b>x</b>" * MARKUP_STEPS_MAX).count("x") == MARKUP_STEPS_MAX // 2
+def test_words_after_a_pictures_data_that_is_shown_as_text_stay() -> None:
+    data = "data:image/png;base64," + "Ab1+" * 150_000
+    kept = kept_of(None, f"<p>{data} It leaks a lot since Monday</p>")
+    assert kept == MessageText("data:image/png It leaks a lot since Monday", False, True)
+    # In a mail that is read whole the data stays too, as any other text.
+    short = f"{data[:1_500]} It leaks."
+    assert body_of(None, f"<p>{short}</p>") == short
+
+
+def test_html_is_read_up_to_a_number_of_characters_and_of_tags() -> None:
+    assert html_to_text("a" * (PARSE_INPUT_MAX + 5)) == ("a" * PARSE_INPUT_MAX, True)
+    assert html_to_text("a<!--" + "x" * MARKUP_INPUT_MAX + "-->b") == ("a", True)
+    text, unread = html_to_text("<b>x</b>" * MARKUP_STEPS_MAX)
+    assert (text.count("x"), unread) == (MARKUP_STEPS_MAX // 2, True)
 
 
 # --- Inert text ------------------------------------------------------------------------------
@@ -1612,7 +1864,7 @@ def test_a_sign_that_opens_no_tag_is_text() -> None:
         "&#" + "1" * 4_301 + ";",  # Python reads no decimal number longer than 4,300 digits
         "&#" + "0" * 4_300 + "65;",
         "&#&#77777777;" + "7" * 5_000 + ";",  # one in another's place would leave a third
-        "&#" + "7" * 100_000,
+        "&#" + "7" * 40_000,
         "&#x" + "f" * 5_000 + ";",
     ],
     ids=["too_long", "zeros", "nested", "never_closed", "hex"],
@@ -1661,7 +1913,7 @@ SIGNS_IN_A_VALUE = {
 @pytest.mark.parametrize("tag", SIGNS_IN_A_VALUE.values(), ids=SIGNS_IN_A_VALUE.keys())
 def test_a_sign_in_an_attributes_value_ends_no_tag(tag: str) -> None:
     """What a person's photo is called, what a link says: attributes, which no reader sees."""
-    assert html_to_text(f"Ya {tag}llegó.") == "Ya llegó."
+    assert shown_of(f"Ya {tag}llegó.") == "Ya llegó."
     assert body_of(None, f"<p>Gracias, ya llegó. 🙂</p>{tag}") == "Gracias, ya llegó. 🙂"
     assert kept_of(None, f"<div>{tag}</div>") is None
 
@@ -1669,8 +1921,8 @@ def test_a_sign_in_an_attributes_value_ends_no_tag(tag: str) -> None:
 @pytest.mark.parametrize("space", ["\t", "\n", "\f", "\r", " "])
 def test_every_white_space_of_html_ends_a_name_and_stands_around_an_equals_sign(space: str) -> None:
     tag = f"<p{space}title{space}={space}'alto > ancho'{space}class=x{space}>"
-    assert html_to_text(f"Hi{tag}there") == "Hi\nthere"
-    assert html_to_text(f"<style{space}>a</style{space}>Hi") == "Hi"
+    assert shown_of(f"Hi{tag}there") == "Hi\nthere"
+    assert shown_of(f"<style{space}>a</style{space}>Hi") == "Hi"
 
 
 def test_no_value_of_an_attribute_is_ever_shown() -> None:
@@ -1695,7 +1947,7 @@ def test_no_value_of_an_attribute_is_ever_shown() -> None:
         for _ in range(2_000):
             value = "".join(chosen.choices([*pieces, other], k=chosen.randint(0, 9)))
             markup = f"Ya <img alt={quote}{value}{quote}>llegó."
-            assert html_to_text(markup) == "Ya llegó.", markup
+            assert shown_of(markup) == "Ya llegó.", markup
 
 
 @pytest.mark.parametrize(
@@ -1712,7 +1964,7 @@ def test_no_value_of_an_attribute_is_ever_shown() -> None:
 def test_a_quote_that_opens_no_value_hides_no_words(tag: str) -> None:
     """Taken for the start of a value, it would take the person's words up to the next quote."""
     words = """Don't send the "other" part: it isn't mine."""
-    assert html_to_text(f"{tag}{words}") == words
+    assert shown_of(f"{tag}{words}") == words
 
 
 @pytest.mark.parametrize(
@@ -1816,12 +2068,13 @@ def test_what_never_ends_shows_nothing(rest: str) -> None:
     ],
 )
 def test_html_is_read_as_its_standard_reads_it(markup: str, shown: str) -> None:
-    assert html_to_text(markup).strip("\n") == shown
+    assert shown_of(markup).strip("\n") == shown
 
 
 def test_a_text_part_wins_over_the_html_part() -> None:
     assert body_of("from text", "<p>from html</p>") == "from text"
-    assert body_of("  \n", "<p>from html</p>") == "from html"
+    for blank in ("  \n", "\u200b", "\u3164", "\u2800", "\U000e0061"):
+        assert body_of(blank, "<p>from html</p>") == "from html"
 
 
 @pytest.mark.parametrize(
@@ -1838,8 +2091,7 @@ def test_a_text_part_wins_over_the_html_part() -> None:
     ],
 )
 def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
-    assert isinstance(html_to_text(markup), str)
-    assert "<script" not in html_to_text(markup)
+    assert "<script" not in shown_of(markup)
 
 
 @pytest.mark.parametrize(
@@ -1866,6 +2118,8 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "<" + " " * MARKUP_MAX + ">",
         "&#" + "7" * MARKUP_MAX,
         "&#7777777" * (MARKUP_MAX // 9),
+        ";base64," * (MARKUP_MAX // 8 + 1),  # past the limit: only then is one looked for
+        (";base64," + " " * 500 + "a" * 39 + "!") * (MARKUP_MAX // 548 + 1),
     ],
     ids=[
         "opening",
@@ -1889,8 +2143,11 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "blank_tag",
         "a_long_reference",
         "many_references",
+        "pictures_without_data",
+        "almost_pictures",
     ],
 )
+@pytest.mark.usefixtures("far_limits")
 def test_no_markup_costs_more_than_its_length(markup: str) -> None:
     started = time.perf_counter()
     kept_of(None, markup)
@@ -1900,39 +2157,38 @@ def test_no_markup_costs_more_than_its_length(markup: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "a" * PARSE_INPUT_MAX,  # one giant line
-        "On 1 John Got It wrote:\n\n" * (PARSE_INPUT_MAX // 26),
-        f"From: {US}\n" * (PARSE_INPUT_MAX // 46),
-        "help+" * (PARSE_INPUT_MAX // 5),
-        ">\n" * (PARSE_INPUT_MAX // 2),
-        "-- \n" * (PARSE_INPUT_MAX // 4),
-        " " * PARSE_INPUT_MAX,
-        "\n" * PARSE_INPUT_MAX,
+        "a" * TEXT_MAX,  # one giant line
+        "On 1 John Got It wrote:\n\n" * (TEXT_MAX // 26),
+        f"From: {US}\n" * (TEXT_MAX // 46),
+        "help+" * (TEXT_MAX // 5),
+        ">\n" * (TEXT_MAX // 2),
+        "-- \n" * (TEXT_MAX // 4),
+        " " * TEXT_MAX,
+        "\n" * TEXT_MAX,
         ("On " + "1 " * 190 + "\n") * 500,
-        "[image:" * (PARSE_INPUT_MAX // 7),
-        "[image:[a" * (PARSE_INPUT_MAX // 9),
-        "[image:" + "[a]" * (PARSE_INPUT_MAX // 3),
-        ("[image:" + "[" + "a" * 40 + "]") * (PARSE_INPUT_MAX // 49),
-        "below " * (PARSE_INPUT_MAX // 6),
-        ("answers " + "in the " * 4) * (PARSE_INPUT_MAX // 36),
-        "[image:a\nb\n" * (PARSE_INPUT_MAX // 11),
-        "[image:\n" + ">" * PARSE_INPUT_MAX,
-        ("[a" + " Description automatically generated with" * 9 + "]\n") * (PARSE_INPUT_MAX // 373),
-        "[a Description automatically generated]" * (PARSE_INPUT_MAX // 39) + "x",
-        ("[" + "a." * 100) * (PARSE_INPUT_MAX // 201),
-        TOKEN[0] + "\n> " * (PARSE_INPUT_MAX // 3),
-        TOKEN[:-1] * (PARSE_INPUT_MAX // 31),
-        "Original message " * (PARSE_INPUT_MAX // 17),
-        ("-- original message " + "from:" * 70 + "\n") * (PARSE_INPUT_MAX // 370),
-        "From: x@y.z\nDate: x\n" * (PARSE_INPUT_MAX // 20),
-        "On 1\nx\nx\nx\nx\n" * (PARSE_INPUT_MAX // 13),
-        ("On 1 <" + ("@" * 390 + "\n") * 4 + "@" * 380 + ") x wrote:\n")
-        * (PARSE_INPUT_MAX // 1960),
-        "From: x@y.z\nx\nx\nx\nx\n" * (PARSE_INPUT_MAX // 20),
-        (TOKEN[:7] + TOKEN + TOKEN[7:]) * (PARSE_INPUT_MAX // 64),
-        "On 1 a@b.co wrote:\n\n" * (PARSE_INPUT_MAX // 20),
-        ("On 1 " + "<a@b " * 78 + "\n") * (PARSE_INPUT_MAX // 396),
-        ("On 1 <a@b" + ">" * 380 + "x\n") * (PARSE_INPUT_MAX // 391),
+        "[image:" * (TEXT_MAX // 7),
+        "[image:[a" * (TEXT_MAX // 9),
+        "[image:" + "[a]" * (TEXT_MAX // 3),
+        ("[image:" + "[" + "a" * 40 + "]") * (TEXT_MAX // 49),
+        "below " * (TEXT_MAX // 6),
+        ("answers " + "in the " * 4) * (TEXT_MAX // 36),
+        "[image:a\nb\n" * (TEXT_MAX // 11),
+        "[image:\n" + ">" * TEXT_MAX,
+        ("[a" + " Description automatically generated with" * 9 + "]\n") * (TEXT_MAX // 373),
+        "[a Description automatically generated]" * (TEXT_MAX // 39) + "x",
+        ("[" + "a." * 100) * (TEXT_MAX // 201),
+        TOKEN[0] + "\n> " * (TEXT_MAX // 3),
+        TOKEN[:-1] * (TEXT_MAX // 31),
+        "Original message " * (TEXT_MAX // 17),
+        ("-- original message " + "from:" * 70 + "\n") * (TEXT_MAX // 370),
+        "From: x@y.z\nDate: x\n" * (TEXT_MAX // 20),
+        "On 1\nx\nx\nx\nx\n" * (TEXT_MAX // 13),
+        ("On 1 <" + ("@" * 390 + "\n") * 4 + "@" * 380 + ") x wrote:\n") * (TEXT_MAX // 1960),
+        "From: x@y.z\nx\nx\nx\nx\n" * (TEXT_MAX // 20),
+        (TOKEN[:7] + TOKEN + TOKEN[7:]) * (TEXT_MAX // 64),
+        "On 1 a@b.co wrote:\n\n" * (TEXT_MAX // 20),
+        ("On 1 " + "<a@b " * 78 + "\n") * (TEXT_MAX // 396),
+        ("On 1 <a@b" + ">" * 380 + "x\n") * (TEXT_MAX // 391),
     ],
     ids=[
         "giant_line",
@@ -1969,6 +2225,7 @@ def test_no_markup_costs_more_than_its_length(markup: str) -> None:
         "attributions_of_closing_brackets",
     ],
 )
+@pytest.mark.usefixtures("far_limits")
 def test_no_text_costs_more_than_its_length(text: str) -> None:
     started = time.perf_counter()
     kept_of(text)
@@ -2006,6 +2263,7 @@ def test_the_reply_address_adds_the_token_after_a_plus() -> None:
         f"HELP+{TOKEN.upper()}@Support.Example.COM",
         f"Support Team <help+{TOKEN}@support.example.com>",
         f"  help+{TOKEN}@support.example.com  ",
+        f"help+{TOKEN[:9]}\u200b{TOKEN[9:]}@support.example.com",  # nothing that shows differs
     ],
 )
 def test_a_reply_address_among_the_recipients_gives_its_token(recipient: str) -> None:
@@ -2071,6 +2329,11 @@ def test_a_reply_to_with_a_plus_is_matched_whole() -> None:
         ("a@b.co (Ana Lima)", "a@b.co"),
         ("x@y.z (Ana) <a@b.co> (work)", "a@b.co"),
         ("Ana <a\u202e@b\x00.co>", "a@b.co"),  # what a reader does not see is not stored
+        ("a\u200b@\u2800b.co", "a@b.co"),
+        ("Ana <\u200b@b.co>", None),  # nothing is left before the "@"
+        ("Jos\u00e9@b.co", "Jos\u00e9@b.co"),
+        ("help\uff20support.example.com@b.co", None),  # reads as ours, with more after it
+        ("help@support.example.com\ufe6bb.co", None),
         ("no address here", None),
         ("", None),
         ("Ana <>", None),
@@ -2093,6 +2356,11 @@ def test_a_reply_to_with_a_plus_is_matched_whole() -> None:
         "the_name_after_it",
         "names_around_it",
         "hidden_characters",
+        "more_of_them",
+        "nothing_but_them",
+        "an_accent",
+        "a_wide_at_sign",
+        "a_small_at_sign",
         "none",
         "empty",
         "empty_brackets",
@@ -2105,3 +2373,103 @@ def test_a_reply_to_with_a_plus_is_matched_whole() -> None:
 )
 def test_the_address_alone_is_taken_from_a_sender(value: str, address: str | None) -> None:
     assert address_of(value) == address
+
+
+# Default_Ignorable_Code_Point, as https://www.unicode.org/Public/16.0.0/ucd/DerivedCoreProperties.txt
+# lists it: what is drawn as nothing at all.
+IGNORABLE = """00AD 034F 061C 115F..1160 17B4..17B5 180B..180D 180E 180F 200B..200F 202A..202E
+2060..2064 2065 2066..206F 3164 FE00..FE0F FEFF FFA0 FFF0..FFF8 1BCA0..1BCA3 1D173..1D17A E0000
+E0001 E0002..E001F E0020..E007F E0080..E00FF E0100..E01EF E01F0..E0FFF"""
+
+
+def test_nothing_that_unicode_draws_as_nothing_stays_in_an_address_or_makes_a_text() -> None:
+    code_points = {
+        code_point
+        for first, _, last in (part.partition("..") for part in IGNORABLE.split())
+        for code_point in range(int(first, 16), int(last or first, 16) + 1)
+    }
+    assert len(code_points) == 4_174
+    for char in map(chr, code_points):
+        assert address_of(f"a{char}@b.co") == "a@b.co", ascii(char)
+        assert kept_of(char) is None, ascii(char)
+    # Of all the others only these are not seen: one too many would change a person's address.
+    controls = {*range(0x20), *range(0x7F, 0xA0)}
+    halves_of_pairs = set(range(0xD800, 0xE000))
+    others = {0xFFF9, 0xFFFA, 0xFFFB, 0x2800}  # the marks of an annotation, the blank of Braille
+    spaces = {n for n in range(0x110000) if chr(n).isspace()}
+    unseen = {n for n in range(0x110000) if SEEN.match(chr(n)) is None}
+    assert unseen == code_points | controls | halves_of_pairs | others | spaces
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "Help@Support.EXAMPLE.com",
+        "\uff48\uff45\uff4c\uff50@support.example.com",  # wide letters
+        # The mathematical sans-serif letters, which most fonts draw as their plain ones.
+        "".join(chr(0x1D5BA - 97 + ord(c)) if c.isalpha() else c for c in REPLY_TO),
+        "".join(chr(0x1D5A0 - 65 + ord(c)) if c.isalpha() else c for c in REPLY_TO.upper()),
+        "h\u00e9lp@support.example.com",
+        "no-reply@mai\u0307l.example.com",
+        "no-reply@ma\u0131\u0307l.example.com",
+        "no\u2010reply@mail.example.com",
+        "noreply@mail.example.com",
+        '"help"@support.example.com',
+        "help@support.example.com.",
+        "help+team@support.example.com",
+        f"HELP+{TOKEN}@support.example.com",
+        f"help+{TOKEN[1:]}@support.example.com",
+    ],
+    ids=[
+        "letter_case",
+        "wide",
+        "mathematical",
+        "mathematical_capitals",
+        "an_accent",
+        "a_dot_on_a_dot",
+        "a_dot_on_an_i_without_one",
+        "another_hyphen",
+        "no_hyphen",
+        "in_quotes",
+        "a_final_dot",
+        "a_tag",
+        "a_tickets",
+        "almost_a_tickets",
+    ],
+)
+def test_an_address_that_reads_as_one_of_ours_is_known(address: str) -> None:
+    assert reads_as_ours(address, THREAD.ours)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "help@example.com",
+        "help@support.example.co",
+        "help@support.example.com.evil.example",
+        "help@evil-support.example.com",
+        "ana@support.example.com",  # of our domain, and a person's
+        "helpdesk@support.example.com",
+        "team+help@support.example.com",
+        "he1p@support.example.com",
+        "help2@support.example.com",
+        "help\u0436@support.example.com",  # a letter more, of another alphabet
+        "h\u0435lp@support.example.com",  # one that looks the same: "Not verified" is for this
+    ],
+    ids=ascii,
+)
+def test_another_address_is_not_one_of_ours(address: str) -> None:
+    assert not reads_as_ours(address, THREAD.ours)
+
+
+def test_a_j_without_its_dot_reads_as_one_with_it() -> None:
+    assert reads_as_ours("\u0237im@example.com", ["jim@example.com"])
+
+
+def test_a_mailbox_of_ours_with_a_plus_is_only_that_one() -> None:
+    """The rest of that mailbox may be a person's."""
+    ours = ["other@example.com", "ana+help@example.com"]
+    assert reads_as_ours("Ana+Help@example.com", ours)
+    assert reads_as_ours(f"ana+help+{TOKEN}@example.com", ours)
+    for address in ("ana@example.com", "ana+home@example.com", "ana+helpers@example.com"):
+        assert not reads_as_ours(address, ours)

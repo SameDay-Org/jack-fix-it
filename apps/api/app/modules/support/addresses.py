@@ -6,6 +6,7 @@ secret. It rides in the local part after a plus, `<local>+<token>@<domain>` of S
 which is how a mailbox is given a tag. Nothing here logs."""
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from typing import Final
 
@@ -18,13 +19,29 @@ _TOKEN: Final = re.compile(rf"[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}")
 UNSAFE_CHARACTERS: Final = re.compile(
     "[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\u202a-\u202e\u2066-\u2069\ufeff]"
 )
-# An address, whole: one "@", no space and no bracket.
-_ADDRESS: Final = re.compile(r"[^\s<>@]+@[^\s<>@]+")
+# What a reader does not see, and is no space: what Unicode says is drawn as nothing
+# (Default_Ignorable_Code_Point in https://www.unicode.org/Public/16.0.0/ucd/DerivedCoreProperties.txt:
+# zero-width and format marks, but also a few that `unicodedata` calls letters or accents), the
+# controls, lone surrogates, the marks of an annotation and the blank of Braille.
+_UNSEEN: Final = (
+    "\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+    "\u202a-\u202e\u2060-\u206f\u2800\u3164\ud800-\udfff\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb"
+    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff"
+)
+_UNSEEN_CHARACTERS: Final = re.compile(f"[{_UNSEEN}]")
+# A character that a reader sees; a new emoji that this Python does not know yet is one.
+SEEN: Final = re.compile(rf"[^\s{_UNSEEN}]")
+# The two letters that have a dot, without it.
+_DOTLESS: Final = {0x0131: "i", 0x0237: "j"}
+# An address, whole: one "@", no space and no bracket. The wide "@" and the small one read as it:
+# "support@ours.com@theirs.com" would show our address.
+_ADDRESS: Final = re.compile(r"[^\s<>@\uff20\ufe6b]+@[^\s<>@\uff20\ufe6b]+")
 # A plus as it is written in an address, or in a link to one.
 _PLUS: Final = r"(?:\+|%2b)"
 # What may stand between two characters of an address that a mail app broke: a line break with the
-# marks of a quote, a soft break of quoted-printable, or a character that does not show.
-_BROKEN: Final = "[\\s>=\u00ad\u200b-\u200f\u2060]*"
+# marks of a quote, a soft break of quoted-printable, a character that does not show. That is
+# whatever is not a-z or 0-9: a list of them is slow to compile, and each mail has its token.
+_BROKEN: Final = "[^0-9a-z]*+"
 
 
 def reply_address(reply_to: str, token: str) -> str:
@@ -36,8 +53,8 @@ def reply_address(reply_to: str, token: str) -> str:
 
 def reply_tokens(recipients: Iterable[str], reply_to: str) -> set[str]:
     """The reply tokens among `recipients`: of each address on SUPPORT_REPLY_TO's domain whose
-    local part is SUPPORT_REPLY_TO's, a plus and a token. Letter case is ignored (a mail app may
-    change it); anything else about the address must be exact."""
+    local part is SUPPORT_REPLY_TO's, a plus and a token. Letter case and what does not show are
+    ignored (a mail app may change them); anything else about the address must be exact."""
     local, _, domain = reply_to.lower().rpartition("@")
     prefix = f"{local}+"
     found: set[str] = set()
@@ -52,16 +69,40 @@ def reply_tokens(recipients: Iterable[str], reply_to: str) -> set[str]:
 
 
 def address_of(value: str) -> str | None:
-    """The address alone in `value` ("a@b.c", "Name <a@b.c>" or the old "a@b.c (Name)"), as
-    written; None without one. The display name, all that stands before the last "<", is dropped
-    here and goes nowhere: it is a stranger's free text, whatever it holds (a line break, a comma,
-    another address)."""
+    """The address alone in `value` ("a@b.c", "Name <a@b.c>" or the old "a@b.c (Name)"), as a
+    reader sees it: as written, without what does not show, which would let a stranger's address
+    read as another one, ours too. None without one. The display name, all that stands before the
+    last "<", is dropped here and goes nowhere: it is a stranger's free text, whatever it holds (a
+    line break, a comma, another address)."""
     line = clean_line(value, max_chars=len(value))
     if "<" in line:
         address = line.rpartition("<")[2].partition(">")[0].strip()
     else:
         address = line.partition(" (")[0]
+    address = _UNSEEN_CHARACTERS.sub("", address)
     return address if _ADDRESS.fullmatch(address) else None
+
+
+def reads_as_ours(address: str, ours: Iterable[str]) -> bool:
+    """Whether a reader may take `address` for one of `ours`, alone or with a tag after a plus (a
+    ticket's address is one): it has the same letters and digits in the same order. Not a letter
+    that only looks like one of ours, of another alphabet say: whoever shows an address says that
+    nobody verified it."""
+    name, _, host = _letters(address).rpartition("@")
+    for own in ours:
+        own_name, _, own_host = _letters(own).rpartition("@")
+        if host == own_host and f"{name}+".startswith(f"{own_name}+"):
+            return True
+    return False
+
+
+def _letters(address: str) -> str:
+    """The letters and digits of `address`, with its "+" and "@": in lower case, without accents
+    (an "i" has its dot, or not), and plain, for Unicode has whole alphabets that read the same
+    (the mathematical ones). Left out is what a reader may not notice: a dot, a quote, which of a
+    dozen hyphens it is."""
+    plain = unicodedata.normalize("NFKD", address).lower().translate(_DOTLESS)
+    return "".join(char for char in plain if char.isalnum() or char in "+@")
 
 
 def without_tokens(text: str, reply_to: str, token: str) -> str:

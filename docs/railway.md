@@ -142,16 +142,40 @@ api, and the api reads the text from Resend and stores it. Off (the default), no
 Do all of this for one environment in one sitting, once that environment has the api with this
 route and the panel that shows the answers (#878, part 2): in production, after the release. A
 webhook made earlier only gets 404s, and Resend turns off one whose deliveries all fail for days:
-the switch would then go on, the answers would stay in the mailbox, and nothing would say so.
+the switch would then go on, the answers would stay in the mailbox for its 30 days, and nothing
+would say so.
 
-In Resend:
+**Before step 1, in staging too: which Resend account receives (open, #916, Cesar).** Steps 1 and 2
+bring two risks to the account they are done in, with the switch still off:
+
+- **The quota.** Received mail spends the same one as sent mail: the month's and, on the free plan,
+  the 100 emails of the day. Anyone can write to a domain that receives, so on the free plan about
+  100 mails from a stranger stop the password reset codes until midnight UTC.
+- **The key.** The one that reads received mail can do anything on its account: read the emails
+  already sent, reset codes included, and create more keys.
+
+The two ways:
+
+- **A second Resend account that only receives (recommended),** on a subdomain of its own. The steps
+  below are done in that account, and `SUPPORT_REPLY_TO` on the **api** becomes an address of the
+  subdomain, in the same change as the three variables. **One change in the code comes first:** the
+  api knows as ours only the addresses of `SUPPORT_REPLY_TO` and `EMAIL_FROM`, so it would show a
+  mail that claims to come from `support@johngotit.com` as a person's answer. Ask for it before the
+  switch goes on. The reset codes are out of a stranger's reach only once the account that sends
+  them receives nothing: turn receiving off there, after `support@johngotit.com`, the address that
+  the site and the app show, has a mailbox elsewhere. On the free plan the second account takes 100
+  mails a day, and an answer that arrives above them never reaches its ticket ("The quota", below).
+- **One account:** first a paid plan, which has no daily limit, only the month's; and guard that key
+  as what it is, a key to the whole account.
+
+In Resend, in the account that receives:
 
 1. **Receiving domain.** The domain of `SUPPORT_REPLY_TO` must be one Resend receives mail for
    (Domains > the domain > Receiving; its MX record points to Resend). Receiving is a catch-all:
    every address of that domain arrives, so the token's addresses need nothing of their own.
 2. **API key.** API Keys > Create, permission **Full access**: a sending-only key cannot read
-   received mail. It is a second key, for `SUPPORT_INBOUND_API_KEY` alone; `RESEND_API_KEY` stays
-   sending-only.
+   received mail, and Resend has no permission that only reads. It is a second key, for
+   `SUPPORT_INBOUND_API_KEY` alone; `RESEND_API_KEY` stays sending-only.
 3. **Webhook.** Webhooks > Add: `https://<api domain>/v1/webhooks/resend/inbound`, event
    `email.received` and no other. Its signing secret (`whsec_...`) is
    `SUPPORT_INBOUND_WEBHOOK_SECRET`.
@@ -159,11 +183,11 @@ In Resend:
 In Railway, on the **api** service only (the worker needs none of it), the three together in one
 change:
 
-| Variable                         | Value                                                           | Secret | Source |
-| -------------------------------- | --------------------------------------------------------------- | ------ | ------ |
-| `SUPPORT_INBOUND_ENABLED`        | `true`                                                          | no     | #878   |
-| `SUPPORT_INBOUND_WEBHOOK_SECRET` | the webhook's signing secret, `whsec_...`                       | yes    | #878   |
-| `SUPPORT_INBOUND_API_KEY`        | the Full access key, used for reading received mail and no more | yes    | #878   |
+| Variable                         | Value                                                         | Secret | Source |
+| -------------------------------- | ------------------------------------------------------------- | ------ | ------ |
+| `SUPPORT_INBOUND_ENABLED`        | `true`                                                        | no     | #878   |
+| `SUPPORT_INBOUND_WEBHOOK_SECRET` | the webhook's signing secret, `whsec_...`                     | yes    | #878   |
+| `SUPPORT_INBOUND_API_KEY`        | the Full access key; the api only reads received mail with it | yes    | #878   |
 
 With the switch on, a service does not start without the two secrets, when `SUPPORT_REPLY_TO`'s
 part before the @ is longer than 31 characters (the token is added to it, and an address allows
@@ -173,8 +197,8 @@ the switch there or as a shared variable: without the secrets the worker would s
 Then check it in that environment, production too: the webhook shows as enabled in Resend; reply
 to a ticket from the panel, answer that email, and the answer shows in the ticket, which is open
 again. To turn it off, set `SUPPORT_INBOUND_ENABLED=false` and disable the webhook in Resend:
-answers to emails already sent still reach the mailbox, and only the mailbox. To turn it on again,
-enable the webhook too, and check again.
+answers to emails already sent still reach the mailbox, and only the mailbox (30 days). To turn it
+on again, enable the webhook too, and check again.
 
 What to know when it runs:
 
@@ -182,18 +206,27 @@ What to know when it runs:
   the plain mailbox, and still has it when sent again, unless the ticket got a new reply since: to
   take answers there, write a new reply.
 - **What is stored:** the text (10,000 characters at most; the mail it quotes and the signature are
-  left out where they can be told), the sender's address as the mail claims it (nobody verified
-  it), the time and how many files came with it. A mail of files where no text was found besides the
-  quote, a photo sent alone, is stored with no text and its number of files. The whole mail, its
-  files, and every mail the api drops are in Resend's mailbox (one above the quota without its
-  text: below).
+  left out where they can be told; only the first 50,000 characters of a mail are read, fewer when
+  its formatting is very heavy, and the panel says when a text was cut), the sender's address as
+  the mail claims it (nobody verified it, and letters that only look like ours, of another alphabet
+  for example, can make one pass for ours), the time and how many files came with it. A mail of
+  files where no text was found besides the quote, a photo sent alone, is stored with no text and
+  its number of files. A mail in which nothing shows in the part that was read is stored with no
+  text too, and the panel says that it was cut: the answer may be in the rest, so read that mail
+  in the mailbox.
+- **For how long the rest exists:** the whole mail, its files, and every mail the api drops are in
+  Resend's mailbox for **30 days** (on the Free, Pro and Scale plans), **and nowhere after that**.
+  Save elsewhere what has to last: a photo of damage, for example. (A mail above the quota is there
+  without its text: below.)
 - **What is dropped:** a mail with no ticket's token, or with the tokens of two tickets, for a
-  ticket whose writer deleted their account, from a delivery system, from our own address or from
-  no address at all, marked as automatic, with no text and no file, too large to read (over 2 MB of
-  text), one Resend does not give (below), a second copy, over a cap on stored answers, or over its
-  ticket's reads of the day. Resend gets a 200 for each, and the api logs
-  `support_inbound_dropped` or `support_inbound_over_cap` with Resend's email id and a reason.
-  Nothing is ever sent back.
+  ticket whose writer deleted their account, from a delivery system, from the address of
+  `SUPPORT_REPLY_TO` or of `EMAIL_FROM` (or one that reads the same: with a tag after a plus, or
+  that differs only in capitals, accents, hyphens, dots, the style of its letters or characters
+  that do not show) or from no address at all, marked as automatic, read to its end with no text
+  and no file, too large to read (over 2 MB of text), one Resend does not give (below), a second
+  copy, over a cap on stored answers, or over its ticket's reads of the day. Resend gets a 200 for
+  each, and the api logs `support_inbound_dropped` or `support_inbound_over_cap` with Resend's
+  email id and a reason. Nothing is ever sent back.
 - **Caps** (optional variables, with their defaults): answers stored per ticket per rolling day,
   `SUPPORT_INBOUND_MAX_PER_TICKET_PER_DAY` (20), and for all tickets per rolling hour,
   `SUPPORT_INBOUND_HOURLY_CAP` (60). Read from Resend, stored or not: mails per ticket per rolling
@@ -208,13 +241,12 @@ What to know when it runs:
   (ERROR: Resend is down, or `SUPPORT_INBOUND_API_KEY` is wrong, sending-only or of another Resend
   account), `support_inbound_reads_spent` (WARNING: the hour's reads are used up), or Redis is down.
   Resend delivers again for about a day, and turns off a webhook that keeps failing: after a long
-  outage, look at the webhook's state there and replay what it missed.
-- **The quota:** Resend counts a received mail toward the plan's emails (the monthly ones, and the
-  daily ones of the free plan), the same ones the reset codes and the replies are sent from, and
-  anyone can write to a catch-all domain. That holds with the switch off too. An answer that
-  arrives above the quota never reaches its ticket, for Resend does not give its text, then or
-  later: the api logs `received_email_gone` (ERROR, `email_above_quota`). Raise the plan, and ask
-  that person to write again.
+  outage, look at the webhook's state there and replay what it missed. Either replay works only
+  while Resend still has the mail, 30 days.
+- **The quota** (above): received mail spends it with the switch off too. An answer that arrives
+  above it never reaches its ticket, for Resend does not give its text, then or later: the api logs
+  `received_email_gone` (ERROR, `email_above_quota`). Raise the plan, and ask that person to write
+  again.
 
 #### Chat originals (#72)
 
@@ -432,9 +464,10 @@ reset codes and the BDC alert): raise both caps when the plan is upgraded.
 
 **The free plan's daily email budget (100 a day).** `SUPPORT_REPLY_DAILY_CAP` takes 20 (staff
 replies, resends included), `SUPPORT_PUBLIC_CONFIRMATION_DAILY_CAP` takes 15 (the public form's
-confirmations), and about 65 are left for the password reset codes and the BDC alert (#737). The
-Railway variables carry the same values as these defaults, so nothing differs between the code and
-a deployment. Raise the caps together with the plan, never above its quota.
+confirmations), and about 65 are left for the password reset codes and the BDC alert (#737), less
+the mail that the same account receives (see "Email answers to support replies"). The Railway
+variables carry the same values as these defaults, so nothing differs between the code and a
+deployment. Raise the caps together with the plan, never above its quota.
 
 **The BDC's live chat alert (#737).** `BDC_ALERT_EMAIL` is the one mailbox told of each new live
 chat request: exactly one plain ASCII address, as `SUPPORT_REPLY_TO` (anything else stops the api at
@@ -805,6 +838,21 @@ page carries none of them.
 - Do not roll the api back to a build older than PR #914 once an app that sends the platform fee
   with each quote (`fee_rate_bps`, #884) is out: the older build refuses the field, so every quote
   from that app gets a 422, which the app shows as a price or a duration above the allowed most.
+- Do not roll the api back to a build older than PR #898 once `SUPPORT_INBOUND_ENABLED` has been on.
+  An account deleted while the older build serves keeps the answers the person sent by email, their
+  address included, and the ticket's reply token: that build knows neither, and nothing removes them
+  later. If the rollback cannot wait, run this once a build with #898 serves again. It removes them
+  for the deleted accounts and touches nothing else:
+
+  ```sql
+  DELETE FROM support_ticket_inbound_messages m USING support_tickets t, users u
+    WHERE m.ticket_id = t.id AND t.user_id = u.id AND u.status = 'deleted';
+  UPDATE support_tickets t SET reply_token = NULL FROM users u
+    WHERE t.user_id = u.id AND u.status = 'deleted' AND t.reply_token IS NOT NULL;
+  ```
+
+  Then look at the webhook in Resend: the older build answers it with a 404, so Resend may have
+  turned it off. Enable it, and replay what it missed.
 
 ## Health signals
 

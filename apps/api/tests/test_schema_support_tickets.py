@@ -33,6 +33,8 @@ REPLIES_MIGRATION = VERSIONS / "20261220_5b2e9c71a4d8_support_ticket_replies.py"
 INBOUND_MIGRATION = VERSIONS / "20261223_e4b7a92d6c15_support_inbound_email.py"
 # And the writer's read position (#783), on top of them all: off first, on last.
 READ_POSITION_MIGRATION = VERSIONS / ("20261224_b8d41f6a7c90_support_ticket_read_position.py")
+# And the CHECK of the email answers that #916 loosens: off first, on last.
+UNREAD_MIGRATION = VERSIONS / "20261225_0dbad79e854d_support_inbound_unread_text.py"
 TABLE = "support_tickets"
 COLUMNS = (
     "user_id, role, topic, message, job_id, status, closed_at, app_version, platform, created_at"
@@ -241,6 +243,7 @@ async def test_the_round_trip_touches_only_the_new_table(db_session: AsyncSessio
     audited = await audit_rows(db_session)
     connection = await db_session.connection()
     at_head = await connection.run_sync(schema)
+    await step(db_session, "downgrade", UNREAD_MIGRATION)
     await step(db_session, "downgrade", READ_POSITION_MIGRATION)
     await step(db_session, "downgrade", INBOUND_MIGRATION)
     await step(db_session, "downgrade", REPLIES_MIGRATION)
@@ -270,4 +273,5 @@ async def test_the_round_trip_touches_only_the_new_table(db_session: AsyncSessio
     await step(db_session, "upgrade", REPLIES_MIGRATION)
     await step(db_session, "upgrade", INBOUND_MIGRATION)
     await step(db_session, "upgrade", READ_POSITION_MIGRATION)
+    await step(db_session, "upgrade", UNREAD_MIGRATION)
     assert await connection.run_sync(schema) == at_head
