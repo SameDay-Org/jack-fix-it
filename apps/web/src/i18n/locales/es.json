@@ -26,7 +26,7 @@
   "landing": {
     "meta": {
       "title": "John Got It · Pase lo que pase en casa, lo arreglamos.",
-      "description": "Cuéntale a John qué pasa en casa, compara presupuestos de precio fijo de profesionales cercanos y sigue el trabajo en la app.",
+      "description": "Cuéntale a John qué pasa en casa, compara cotizaciones de precio fijo de profesionales cercanos y sigue el trabajo en la app.",
       "ogAlt": "El nombre John Got It y su frase “Pase lo que pase en casa, lo arreglamos.” sobre azul marino."
     },
     "skipToContent": "Saltar al contenido",
@@ -43,7 +43,7 @@
       "eyebrow": "Servicios para el hogar",
       "titleLead": "Pase lo que pase en casa,",
       "titleAccent": "lo arreglamos.",
-      "body": "Cuéntale a John qué pasa. Profesionales cercanos te envían presupuestos de precio fijo, tú eliges uno y sigues el trabajo en la app de principio a fin.",
+      "body": "Cuéntale a John qué pasa. Profesionales cercanos te envían cotizaciones de precio fijo, tú eliges una y sigues el trabajo en la app de principio a fin.",
       "getApp": "Obtén la app",
       "explore": "Ver servicios",
       "badgesLabel": "Lo que obtienes",
@@ -68,7 +68,7 @@
         },
         "match": {
           "title": "Encontramos al profesional indicado",
-          "body": "Profesionales cercanos que hacen ese tipo de trabajo te envían presupuestos de precio fijo. Los comparas y eliges uno."
+          "body": "Profesionales cercanos que hacen ese tipo de trabajo te envían cotizaciones de precio fijo. Las comparas y eliges una."
         },
         "done": {
           "title": "Trabajo hecho",
@@ -110,7 +110,7 @@
         },
         "onePlace": {
           "title": "Todo en un solo lugar",
-          "body": "Presupuestos, agenda, pago y mensajes, todo en la app."
+          "body": "Cotizaciones, agenda, pago y mensajes, todo en la app."
         },
         "people": {
           "title": "Personas reales cuando las necesites",
@@ -118,14 +118,14 @@
         },
         "records": {
           "title": "Registros claros del servicio",
-          "body": "Cada presupuesto, mensaje y paso del trabajo queda guardado en la app."
+          "body": "Cada cotización, mensaje y paso del trabajo queda guardado en la app."
         }
       }
     },
     "pros": {
       "eyebrow": "Para profesionales",
       "title": "Trabajo que llega a ti.",
-      "body": "Recibe solicitudes de clientes cercanos, envía presupuestos de precio fijo y maneja tus trabajos desde la app.",
+      "body": "Recibe solicitudes de clientes cercanos, envía cotizaciones de precio fijo y maneja tus trabajos desde la app.",
       "points": {
         "leads": "Sin pagar por clientes potenciales.",
         "paid": "Recibes tu pago cuando el trabajo se hace."
@@ -147,7 +147,7 @@
   "forPros": {
     "meta": {
       "title": "Para profesionales | John Got It",
-      "description": "Recibe solicitudes de clientes cerca de ti, envía tus presupuestos y maneja tus trabajos desde la app de John Got It. Sin cargos por clientes potenciales.",
+      "description": "Recibe solicitudes de clientes cerca de ti, envía tus cotizaciones y maneja tus trabajos desde la app de John Got It. Sin cargos por clientes potenciales.",
       "ogAlt": "John Got It para profesionales: trabajo que llega a ti.",
       "ogLine": "Trabajo que llega a ti."
     },
@@ -158,7 +158,7 @@
     "hero": {
       "eyebrow": "Para profesionales",
       "title": "Trabajo que llega a ti.",
-      "body": "Recibe solicitudes de clientes cerca de ti, envía tus presupuestos y maneja tus trabajos desde la app.",
+      "body": "Recibe solicitudes de clientes cerca de ti, envía tus cotizaciones y maneja tus trabajos desde la app.",
       "getApp": "Obtén la app",
       "how": "Cómo funciona",
       "badgesLabel": "Trabajar con John",
@@ -190,7 +190,7 @@
         },
         "job": {
           "title": "Cotiza, haz el trabajo, recibe tu pago",
-          "body": "Envía tu presupuesto. El día del trabajo, avisa al cliente que vas en camino, registra tu llegada con el código y agrega fotos del antes y el después. Recibes tu pago cuando el cliente confirma el trabajo."
+          "body": "Envía tu cotización. El día del trabajo, avisa al cliente que vas en camino, registra tu llegada con el código y agrega fotos del antes y el después. Recibes tu pago cuando el cliente confirma el trabajo."
         }
       }
     },
@@ -208,7 +208,7 @@
         },
         "records": {
           "title": "Registros claros del servicio",
-          "body": "Cada presupuesto, mensaje y foto de cada trabajo queda guardado en la app."
+          "body": "Cada cotización, mensaje y foto de cada trabajo queda guardado en la app."
         },
         "support": {
           "title": "Apoyo cuando lo necesites",
@@ -267,8 +267,8 @@
       "meta": {
         "title": "{{name}} en {{place}} | John Got It",
         "titleAnywhere": "{{name}} | John Got It",
-        "description": "{{name}} en {{place}}: cuéntale a John sobre el trabajo, compara presupuestos de precio fijo de profesionales cercanos y síguelo en la app.",
-        "descriptionAnywhere": "{{name}}: cuéntale a John sobre el trabajo, compara presupuestos de precio fijo de profesionales cercanos y síguelo en la app.",
+        "description": "{{name}} en {{place}}: cuéntale a John sobre el trabajo, compara cotizaciones de precio fijo de profesionales cercanos y síguelo en la app.",
+        "descriptionAnywhere": "{{name}}: cuéntale a John sobre el trabajo, compara cotizaciones de precio fijo de profesionales cercanos y síguelo en la app.",
         "ogAlt": "El nombre John Got It y el nombre de un servicio para el hogar sobre azul marino."
       },
       "nav": {
@@ -279,14 +279,14 @@
         "eyebrow": "Servicios para el hogar",
         "title": "{{name}} en {{place}}",
         "titleAnywhere": "{{name}}",
-        "body": "Cuéntale a John sobre el trabajo en la app. Profesionales cercanos que hacen este trabajo te envían presupuestos de precio fijo, tú eliges uno y sigues el trabajo de principio a fin.",
+        "body": "Cuéntale a John sobre el trabajo en la app. Profesionales cercanos que hacen este trabajo te envían cotizaciones de precio fijo, tú eliges una y sigues el trabajo de principio a fin.",
         "getApp": "Obtén la app",
         "ask": "Qué pregunta John"
       },
       "ask": {
         "eyebrow": "En la app",
         "title": "Qué pregunta John sobre el trabajo",
-        "body": "Unas pocas preguntas para que los profesionales cercanos puedan enviarte un presupuesto. Las respondes en la app.",
+        "body": "Unas pocas preguntas para que los profesionales cercanos puedan enviarte una cotización. Las respondes en la app.",
         "none": "Cuéntale a John qué necesitas, con tus propias palabras."
       },
       "areas": {
@@ -306,7 +306,7 @@
     "city": {
       "meta": {
         "title": "{{name}} en {{city}} | John Got It",
-        "description": "{{name}} en {{city}}: cuéntale a John el trabajo, compara presupuestos de precio fijo y síguelo en la app."
+        "description": "{{name}} en {{city}}: cuéntale a John el trabajo, compara cotizaciones de precio fijo y síguelo en la app."
       },
       "hero": {
         "title": "{{name}} en {{city}}"
@@ -325,7 +325,7 @@
   "showcase": {
     "meta": {
       "title": "John Got It: la app para lo que pase en casa",
-      "description": "Cuéntale a John qué pasó, compara presupuestos de precio fijo de profesionales verificados y paga en la app. Tú confirmas cuando el trabajo está terminado. Muy pronto en iPhone y Android.",
+      "description": "Cuéntale a John qué pasó, compara cotizaciones de precio fijo de profesionales verificados y paga en la app. Tú confirmas cuando el trabajo está terminado. Muy pronto en iPhone y Android.",
       "ogAlt": "El nombre John Got It y su frase “Cuéntaselo a John. Nosotros nos encargamos del resto.” sobre azul marino."
     },
     "skipToContent": "Saltar al contenido",
@@ -342,12 +342,12 @@
       "soon": "Muy pronto en iPhone y Android",
       "title": "Pase lo que pase en casa, lo <accent>arreglamos</accent>.",
       "lead": "Cuéntaselo a John. Nosotros nos encargamos del resto.",
-      "body": "Describe lo que pasa, compara presupuestos de precio fijo de profesionales verificados y paga en la app. Tú confirmas cuando el trabajo está terminado.",
+      "body": "Describe lo que pasa, compara cotizaciones de precio fijo de profesionales verificados y paga en la app. Tú confirmas cuando el trabajo está terminado.",
       "cta": "Mira cómo funciona",
       "beats": {
         "quotes": {
           "title": "Cuéntalo una vez. Recibe <accent>precios fijos</accent>.",
-          "body": "Describe lo que pasa con tus palabras. Profesionales verificados te envían presupuestos de precio fijo para comparar."
+          "body": "Describe lo que pasa con tus palabras. Profesionales verificados te envían cotizaciones de precio fijo para comparar."
         },
         "pay": {
           "title": "Paga en la app. <accent>Sigue</accent> a tu profesional.",
@@ -367,14 +367,14 @@
         "body": "Dilo con tus propias palabras y agrega fotos o un video. No necesitas saber a quién llamar."
       },
       "quotes": {
-        "label": "Compara presupuestos",
+        "label": "Compara cotizaciones",
         "title": "Precios fijos, lado a lado.",
         "body": "Los profesionales cercanos responden con un solo precio por todo el trabajo. Revisa qué incluye, su calificación y el sello de verificado, y elige."
       },
       "pay": {
         "label": "Paga en la app",
         "title": "Una experiencia de pago segura.",
-        "body": "Paga en la app cuando aceptas un presupuesto. Cuando el trabajo termina, lo confirmas en la app."
+        "body": "Paga en la app cuando aceptas una cotización. Cuando el trabajo termina, lo confirmas en la app."
       },
       "track": {
         "label": "Sigue a tu profesional en vivo",
@@ -389,7 +389,7 @@
       "reviews": {
         "label": "Califica el trabajo",
         "title": "El buen trabajo se nota.",
-        "body": "Cuando el trabajo termina, tú y tu profesional se califican entre sí. Las calificaciones aparecen en el perfil y en los presupuestos de cada profesional."
+        "body": "Cuando el trabajo termina, tú y tu profesional se califican entre sí. Las calificaciones aparecen en el perfil y en las cotizaciones de cada profesional."
       },
       "pros": {
         "label": "Para profesionales",
@@ -430,11 +430,11 @@
       "items": {
         "what": {
           "question": "¿Qué es John Got It?",
-          "answer": "Una app de servicios para el hogar. Le cuentas a John lo que pasa en casa, los profesionales cercanos responden con presupuestos de precio fijo y tú eliges el que te convenga. La reserva, el pago, el chat y el avance del trabajo quedan en la app."
+          "answer": "Una app de servicios para el hogar. Le cuentas a John lo que pasa en casa, los profesionales cercanos responden con cotizaciones de precio fijo y tú eliges la que te convenga. La reserva, el pago, el chat y el avance del trabajo quedan en la app."
         },
         "cost": {
-          "question": "¿Cuesta algo pedir presupuestos?",
-          "answer": "No. Enviar una solicitud y recibir presupuestos es gratis. Solo pagas cuando aceptas un presupuesto, y ves el total, con los impuestos que correspondan, antes de confirmarlo."
+          "question": "¿Cuesta algo pedir cotizaciones?",
+          "answer": "No. Enviar una solicitud y recibir cotizaciones es gratis. Solo pagas cuando aceptas una cotización, y ves el total, con los impuestos que correspondan, antes de confirmarlo."
         },
         "paid": {
           "question": "¿Cuándo recibe su pago el profesional?",
@@ -446,7 +446,7 @@
         },
         "verified": {
           "question": "¿Cómo se verifica a los profesionales?",
-          "answer": "Antes de que un profesional pueda enviarte un presupuesto, nuestro equipo revisa la información y los documentos que presenta y aprueba su perfil. Verás el sello verde junto al nombre de un profesional verificado."
+          "answer": "Antes de que un profesional pueda enviarte una cotización, nuestro equipo revisa la información y los documentos que presenta y aprueba su perfil. Verás el sello verde junto al nombre de un profesional verificado."
         },
         "privacy": {
           "question": "¿Quién puede ver mis datos de contacto y mi dirección?",
@@ -483,7 +483,7 @@
     "media": {
       "home": "La pantalla de inicio de la app: “¿Qué está pasando en casa?” sobre las categorías de servicio.",
       "describe": "Una solicitud en la app: unas preguntas sobre el trabajo antes de enviarla a los profesionales.",
-      "quotes": "Presupuestos en la app, cada uno con su precio, cuánto dura el trabajo, cuándo empieza y qué incluye.",
+      "quotes": "Cotizaciones en la app, cada una con su precio, cuánto dura el trabajo, cuándo empieza y qué incluye.",
       "pay": "La app te pide confirmar que el trabajo está terminado.",
       "track": "Un mapa en la app con el profesional en camino, la hora de llegada y el código de llegada.",
       "chat": "Un chat entre un cliente y un profesional en la app, con un teléfono oculto.",
@@ -910,7 +910,7 @@
         "urgent": "Urgentes",
         "waiting_customer": "Esperando al cliente",
         "waiting_pro": "Esperando al profesional",
-        "quote_ready": "Presupuesto listo",
+        "quote_ready": "Cotización lista",
         "scheduled_today": "Programadas hoy",
         "problems": "Problemas",
         "mine": "Mías",
@@ -947,7 +947,7 @@
         "received": "Recibida",
         "reviewing": "En revisión",
         "finding_pro": "Buscando profesional",
-        "quote_ready": "Presupuesto listo",
+        "quote_ready": "Cotización lista",
         "accepted": "Aceptada",
         "expired": "Vencida",
         "cancelled": "Cancelada"
@@ -973,7 +973,7 @@
         "urgent": "Nada urgente.",
         "waiting_customer": "Nada espera a un cliente.",
         "waiting_pro": "Nada espera a un profesional.",
-        "quote_ready": "Ningún presupuesto espera respuesta.",
+        "quote_ready": "Ninguna cotización espera respuesta.",
         "scheduled_today": "No hay trabajos programados hoy.",
         "problems": "No hay problemas abiertos.",
         "mine": "No tienes solicitudes a tu cargo.",
@@ -1007,7 +1007,7 @@
         "requestReceived": "Solicitud recibida",
         "reviewing": "En revisión",
         "findingAPro": "Buscando un profesional",
-        "quoteReady": "Presupuesto listo",
+        "quoteReady": "Cotización lista",
         "scheduled": "Programada",
         "professionalOnTheWay": "Profesional en camino",
         "inProgress": "En curso",
@@ -1067,15 +1067,15 @@
         "filesOpenInNewTab": "Los archivos se abren en una pestaña nueva."
       },
       "quotes": {
-        "title": "Presupuestos",
-        "none": "Aún no hay presupuestos.",
+        "title": "Cotizaciones",
+        "none": "Aún no hay cotizaciones.",
         "starts": "Inicia",
         "status": {
           "pending": "Pendiente",
-          "accepted": "Aceptado",
-          "rejected": "No elegido",
-          "expired": "Vencido",
-          "withdrawn": "Retirado"
+          "accepted": "Aceptada",
+          "rejected": "No elegida",
+          "expired": "Vencida",
+          "withdrawn": "Retirada"
         }
       },
       "job": {
@@ -1870,7 +1870,7 @@
       "notSure": "No estoy seguro"
     },
     "questions": {
-      "support": "Unas preguntas rápidas para que los profesionales te envíen presupuestos precisos.",
+      "support": "Unas preguntas rápidas para que los profesionales te envíen cotizaciones precisas.",
       "required": "Responde esto para continuar.",
       "range": "Escribe un número del {{min}} al {{max}}.",
       "tooFew": "Elige al menos {{count}}.",
@@ -1895,7 +1895,7 @@
     },
     "when": {
       "title": "¿Cuándo te viene bien?",
-      "support": "Elige un día o déjalo abierto: cada profesional propone una hora de inicio con su presupuesto.",
+      "support": "Elige un día o déjalo abierto: cada profesional propone una hora de inicio con su cotización.",
       "day": "Día",
       "dayHint": "Déjalo vacío si cualquier día te sirve.",
       "period": "Momento del día",
