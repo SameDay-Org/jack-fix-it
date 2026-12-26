@@ -1720,7 +1720,7 @@
           "manage_requests": "Abre Cola, cada solicitud y Seguimientos.",
           "approve_pros": "Abre Profesionales, para aprobar o rechazar a un profesional.",
           "review_documents": "Abre Profesionales, para aprobar o rechazar los documentos de un profesional.",
-          "edit_pro_fee": "Todavía no tiene efecto: el panel no tiene una página para esto.",
+          "edit_pro_fee": "Permite cambiar la comisión de la plataforma de un profesional, dentro de ciertos límites. Ya funciona, pero el panel todavía no tiene una página para esto.",
           "support_chat": "Abre Soporte, para leer y responder tickets.",
           "resolve_disputes": "Todavía no tiene efecto: solo los administradores pueden resolver disputas.",
           "financial_actions": "Muestra los montos de Indicadores: GMV e ingresos."

@@ -1720,7 +1720,7 @@
           "manage_requests": "Opens Queue, each request and Follow-ups.",
           "approve_pros": "Opens Pros, to approve or reject a pro.",
           "review_documents": "Opens Pros, to approve or reject a pro's documents.",
-          "edit_pro_fee": "No effect yet: the panel has no page for it.",
+          "edit_pro_fee": "Allows changing a pro's platform fee, within limits. It works already, but the panel has no page for it yet.",
           "support_chat": "Opens Support, to read and answer tickets.",
           "resolve_disputes": "No effect yet: only admins can resolve disputes.",
           "financial_actions": "Shows the amounts on KPIs: GMV and revenue."

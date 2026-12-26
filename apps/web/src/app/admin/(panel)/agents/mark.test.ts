@@ -4,10 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MARK_COOKIE, markOf, markRequests } from "./mark";
 
+/** The page these tests run in, as Vitest hands it over. */
+declare const jsdom: { reconfigure(settings: { url: string }): void };
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   document.cookie = `${MARK_COOKIE}=; Path=/admin/agents; Max-Age=0`;
+  jsdom.reconfigure({ url: "http://localhost/admin/agents" });
 });
 
 describe("the mark of this browser's requests (#726)", () => {
@@ -20,12 +24,19 @@ describe("the mark of this browser's requests (#726)", () => {
     expect(document.cookie).toBe(`${MARK_COOKIE}=1790000000002`);
   });
 
-  it("goes with the team's page alone, for as long as the browser is open", () => {
+  it.each([
+    ["https://panel.test", "; Secure"],
+    // Next in development, without TLS: a browser would refuse a cookie that says Secure.
+    ["http://localhost", ""],
+  ])("goes with the team's page alone, until the browser closes: %s", (origin, secure) => {
+    jsdom.reconfigure({ url: `${origin}/admin/agents` });
     const written = vi.spyOn(document, "cookie", "set");
     const mark = markRequests();
+    // No Max-Age and no Expires: it is the session's.
     expect(written.mock.calls).toEqual([
-      [`${MARK_COOKIE}=${mark}; Path=/admin/agents; SameSite=Lax`],
+      [`${MARK_COOKIE}=${mark}; Path=/admin/agents; SameSite=Lax${secure}`],
     ]);
+    expect(document.cookie).toBe(`${MARK_COOKIE}=${mark}`);
   });
 
   it.each([undefined, "", "-5", "1.5", "1e9", "9".repeat(16), "x"])(
