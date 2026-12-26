@@ -1,6 +1,6 @@
 """What an admin reads of one staff member (#727): GET /v1/admin/agents/{id}/activity and
-GET /v1/admin/agents/{id}/summary. What a row shows is checked in the search of the whole log
-too (GET /v1/admin/audit), which answers the same rows."""
+GET /v1/admin/agents/{id}/summary. The tests that take `name` read the search of the whole log
+too (GET /v1/admin/audit), which answers everyone's rows."""
 
 import base64
 import logging
@@ -68,10 +68,11 @@ NOTHING: Final = {
     "ticket_topic": None,
     "account": None,
 }
+LONG_NOTE: Final = "zq727 agreed after a second visit. " * 26  # a dispute's takes 1,000 characters
 FORBIDDEN = {"error": {"code": "forbidden", "message": "You do not have access to this resource."}}
 NOT_FOUND = {"error": {"code": "not_found", "message": "Resource not found."}}
-# What the rows' own before and after hold (tests.activity_rows), the contacts in their reasons
-# and every private field of the world: none of it may leave the API.
+# What the rows' own before and after hold (tests.activity_rows), the contacts in their reasons,
+# and private names, contacts and texts of the world: no list and no log line below shows any.
 PRIVATE: Final = (
     *LEAKS,
     CUSTOMER_FIRST,
@@ -464,6 +465,7 @@ async def one_of_each(session: AsyncSession, world: JobWorld, actor: Party) -> d
             },
         ),
         (action.PAYMENT_INTENT_ADOPT, thing.PAYMENT, uuid.uuid4(), None, {}),
+        (action.TIP_INTENT_ALLOW_NEW, thing.TIP, uuid.uuid4(), None, {}),
     ]
     return {
         await wrote(
@@ -483,18 +485,16 @@ async def one_of_each(session: AsyncSession, world: JobWorld, actor: Party) -> d
 async def test_each_row_names_what_it_is_about_and_nothing_private(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, name: str
 ) -> None:
+    """On three pages, since each page is masked by itself."""
     expected = await one_of_each(db_session, world, world.agent)
 
-    response = await db_client.get(
-        the_list(name, world.agent.id), params={"limit": MOST}, headers=world.admin.headers
-    )
+    path = the_list(name, world.agent.id)
+    items = await read_all(db_client, world.admin, path, limit=5)
 
-    assert response.status_code == 200, response.text
-    items = response.json()["items"]
     assert {item["id"]: item["subject"] for item in items} == expected
     assert {item["reason"] for item in items} == {NOTE_SHOWN}
     for private in PRIVATE:
-        assert private not in response.text
+        assert private not in str(items)
 
 
 async def test_a_status_is_answered_only_when_the_action_set_it(
@@ -522,7 +522,8 @@ async def test_a_status_is_answered_only_when_the_action_set_it(
         pytest.param(f"Called {NOTE_PHONE}: agreed.", "Called •••: agreed.", id="a phone"),
         pytest.param(f"Wrote to {NOTE_EMAIL}: agreed.", "Wrote to •••: agreed.", id="an email"),
         pytest.param(NOTE_EMAIL, "•••", id="nothing but a contact"),
-        # A pro's rejection and a fee override are masked before they are stored.
+        pytest.param(LONG_NOTE + NOTE_PHONE, LONG_NOTE + "•••", id="the end of a long note"),
+        # A rejection (a pro's, a document's) and a fee override are masked before they are stored.
         pytest.param("Write to •••.", "Write to •••.", id="stored masked"),
         pytest.param(
             "JF-000124: $214.00 back, ZIP 33139, agreed 04/20 at 10:30.",
@@ -539,8 +540,8 @@ async def test_a_reason_is_shown_without_contacts_and_kept_as_typed(
     shown: str,
     name: str,
 ) -> None:
-    """The one text of a row that a person typed: a dispute's is its admin's note. Masked as it
-    is read, so the rows already in the log are covered and none is rewritten."""
+    """Staff's own words: here, a dispute's note. Masked as they are read, with or without
+    filters, so the rows already in the log are covered and none is rewritten."""
     job = await make_job(db_session, world, JobStatus.DISPUTED)
     dispute = await add_dispute(db_session, job, by=world.admin, refund=4_000, release=8_000)
     await wrote(
@@ -552,8 +553,22 @@ async def test_a_reason_is_shown_without_contacts_and_kept_as_typed(
         reason=typed,
     )
 
-    (item,) = (await read(db_client, world.admin, the_list(name, world.admin.id)))["items"]
+    day = {"from": "2031-04-20", "to": "2031-04-20"}
+    every_filter: dict[str, dict[str, str]] = {
+        "activity": {"kind": "disputes"},
+        "search": {
+            "action": AuditAction.DISPUTE_RESOLVE,
+            "actor_id": str(world.admin.id),
+            "entity_type": AuditEntityType.DISPUTE,
+            "entity_id": str(dispute),
+        },
+    }
+    path = the_list(name, world.admin.id)
+    unfiltered = await read(db_client, world.admin, path)
+    filtered = await read(db_client, world.admin, path, **every_filter[name], **day)
 
+    assert filtered == unfiltered
+    (item,) = filtered["items"]
     assert item["reason"] == shown
     assert item["subject"] == {
         **NOTHING,
@@ -575,7 +590,7 @@ async def test_a_reason_is_shown_without_contacts_and_kept_as_typed(
 async def test_a_name_that_is_its_accounts_contact_is_withheld(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, name: str
 ) -> None:
-    """The other text people type that a row shows: a pro's name, a staff member's, the actor's.
+    """The other text people type that the lists show: a pro's name, a staff member's, the actor's.
     No pattern sees these, only each account's own email: an admin is no exception."""
     handles = {world.agent.id: "eva.arroyo", world.pro.id: "maria.perez"}
     for person_id, handle in handles.items():
@@ -615,8 +630,8 @@ async def test_the_reasons_of_a_page_are_masked_off_the_event_loop(
     world: JobWorld,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """As every page of masked texts (#528): in a worker thread, so a page of long notes never
-    holds the event loop (the thread the test, and so the app, runs on)."""
+    """As the opportunities and the quotes (#528): in a worker thread, so a page of long notes
+    never holds the event loop (the thread the test, and so the app, runs on)."""
     for _ in range(2):
         await wrote(db_session, world.agent, CLAIM, reason=RESOLUTION_NOTE)
     await wrote(db_session, world.agent, CLAIM)

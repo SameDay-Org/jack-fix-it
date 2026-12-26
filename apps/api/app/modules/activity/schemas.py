@@ -49,8 +49,9 @@ class ActivityDispute(BaseModel):
 
 
 class ActivitySubject(BaseModel):
-    """What a row is about, by facts only: never a contact or text someone typed. Each row fills
-    the ones that apply; the rest are null, and so is a fact whose row is gone."""
+    """What a row is about, by facts only: never a contact, and no text someone typed but a
+    name. Each row fills the ones that apply; the rest are null, and so is a fact whose row is
+    gone."""
 
     pro: ActivityPro | None = Field(
         description="The pro whose profile or document it was, or whom a request was given to."
@@ -91,7 +92,7 @@ class ActivityItem(BaseModel):
     entity_id: uuid.UUID
     reason: str | None = Field(
         description="Why, in a staff member's words: free text, never markup, with the contact "
-        "details masked (shown as •••). A dispute's is its resolution note."
+        "details masked (shown as •••). It can be a dispute's resolution note."
     )
     subject: ActivitySubject
 

@@ -47,5 +47,6 @@ class AuditLog(IdTimestampsMixin, Base):
     entity_id: Mapped[uuid.UUID]
     before: Mapped[dict[str, AuditValue]] = mapped_column(JSONB)
     after: Mapped[dict[str, AuditValue]] = mapped_column(JSONB)
-    # Why, as the operator typed it (optional); no PII by instruction (apps/api/AGENTS.md).
+    # Why, in staff's own words (optional). It may hold a contact: AuditService.entries masks it
+    # on a read ("Reasons" in apps/api/AGENTS.md).
     reason: Mapped[str | None] = mapped_column(Text)

@@ -23,6 +23,8 @@ from tests.activity_rows import (
     AGENT_LAST,
     AGENT_NAME,
     NOON,
+    NOTE_SHOWN,
+    RESOLUTION_NOTE,
     ZONE,
     add_ticket,
     build_staffed_world,
@@ -310,20 +312,21 @@ async def test_a_row_recorded_by_hand_is_read_like_any_other(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
     """The money runbook inserts rows with names AuditAction does not have
-    (docs/stripe-money.md), and the log may hold older ones no code knows."""
+    (docs/stripe-money.md), and the log may hold older ones no code knows. An admin types their
+    reason in SQL, where nothing masks it."""
     known = await wrote(
         db_session,
         world.admin,
         "dispute.refund_reconciled",
         AuditEntityType.DISPUTE,
-        reason="What was decided.",
+        reason=RESOLUTION_NOTE,
     )
     unknown = await wrote(db_session, world.admin, "made.up", at=NOON - SECOND)
 
     items = (await read(db_client, world.admin, PATH))["items"]
 
     assert [(item["id"], item["action"], item["kind"], item["reason"]) for item in items] == [
-        (known, "dispute.refund_reconciled", "disputes", "What was decided."),
+        (known, "dispute.refund_reconciled", "disputes", NOTE_SHOWN),
         (unknown, "made.up", None, None),
     ]
 

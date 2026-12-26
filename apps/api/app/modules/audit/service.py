@@ -31,8 +31,8 @@ Admins read the log itself (#727: a staff member's activity, the search of the w
 `entries` and `counts_by_action`, for the activity module, whose routes take an admin only. Those
 reads are NOT audited: a row per look would bury what was done under who looked at it, in the
 very log being read. The activity module logs who read whose rows and of which days, and how
-many rows a list answered. The rows do show `reason`, staff's free text (a dispute's is its
-resolution note, shown elsewhere only by the dispute's own audited read): `entries` masks the
+many rows a list answered. The rows do show `reason`, staff's free text (a dispute's resolution
+note among it, shown elsewhere only by the dispute's own audited read): `entries` masks the
 contact details in it on every read (app.redaction, #72), and the stored row stays as written.
 
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
@@ -283,8 +283,8 @@ class AuditService:
         the caller's transaction and flushes it, so a failure surfaces before the caller
         commits the change it describes. ActorNotStaffError when the actor is not an active
         agent or admin, as this transaction reads the account: the route checked the role
-        already, so this refuses a caller that did not. `reason` is why, as the staff member
-        typed it (#41: why a document or a pro was rejected). It authorizes no amount and no
+        already, so this refuses a caller that did not. `reason` is why, its contacts already
+        masked (#41: why a document or a pro was rejected). It authorizes no amount and no
         rate: a pro's fee override (#716), the one money action the BDC takes, comes through
         here only after its caller checked the role's own range under the profile's lock.
         Every other money override goes through `record`, which takes an admin only."""

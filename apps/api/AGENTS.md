@@ -82,7 +82,7 @@ rules apply.
   A staff action the BDC takes too goes through `AuditService.record_staff_action`, which
   takes an active agent or admin: today a support ticket's status (#274,
   `PATCH /v1/admin/support/tickets/{id}`), the review of a pro (#41: a document's review and
-  the profile's approval or rejection under `/v1/admin/pros`, with the reason staff typed) and
+  the profile's approval or rejection under `/v1/admin/pros`, with the reason, masked) and
   a pro's fee override (#716, the one money action the BDC takes: its service checks the
   role's range before it writes), written in the change's transaction the same way. The staff read of a pro for
   review (`GET /v1/admin/pros/{id}`: the legal name and the documents' URLs) writes its row
@@ -629,12 +629,12 @@ them idempotent: they can run twice.
   - **Not audited.** A row per look would bury what was done under who looked at it. Each read
     logs `audit_log_read` instead: the admin, whose rows or which filters, and the days; the two
     lists also log how many rows.
-  - **Reasons.** `reason` is staff's free text (a dispute's is its resolution note, shown
+  - **Reasons.** `reason` is staff's free text (a dispute's resolution note among it, shown
     elsewhere only by the audited `GET /v1/admin/disputes/{id}`), so it may hold a contact.
     `AuditService.entries`, the one read of it, masks contacts (`redact_contacts`, #72) in a
-    worker thread. The stored rows are never rewritten: a pro's rejection and a fee override are
-    masked before they are stored, any other reason is stored as typed. Another read of `reason`
-    must mask it too.
+    worker thread. The stored rows are never rewritten: the reason of a pro's rejection, of a
+    document's and of a fee override is masked before it is stored, any other is stored as
+    typed. Another read of `reason` must mask it too.
   - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
     override of a payment, a tip or a payout account, and what an account's own holder did);
     `tests/test_activity_kinds.py` fails for a new action until it is in one. An action that sets
