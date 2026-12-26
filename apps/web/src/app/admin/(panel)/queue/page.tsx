@@ -49,6 +49,7 @@ import {
   categoryName,
   QUEUE_PATH,
   QUEUE_TABS,
+  namedGroup,
   queueHref,
   type QueuePage,
   queueRefreshMs,
@@ -285,6 +286,7 @@ export default async function QueuePage({
               <LiveRows className={ROWS}>
                 {page.items.map((item) => {
                   const age = ageOf(item.created_at, now.getTime());
+                  const group = namedGroup(item);
                   return (
                     <ListRow
                       key={item.id}
@@ -328,8 +330,8 @@ export default async function QueuePage({
                               {t(`admin.queue.status.${item.status}`)}
                             </StatusBadge>
                             {/* Where every bucket is mixed, each row says which one it is in. */}
-                            {(tab === "all" || tab === "mine") && item.bucket !== "other" ? (
-                              <Badge>{t(`admin.queue.bucket.${item.bucket}`)}</Badge>
+                            {(tab === "all" || tab === "mine") && group ? (
+                              <Badge>{t(`admin.queue.bucket.${group}`)}</Badge>
                             ) : null}
                           </div>
                           <ListFact label={t("admin.queue.columns.firstContact")}>

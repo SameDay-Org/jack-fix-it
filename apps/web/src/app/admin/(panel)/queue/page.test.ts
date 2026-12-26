@@ -318,6 +318,45 @@ describe("operations queue page", () => {
     },
   );
 
+  it.each([
+    ["en", "all", "Urgent", ["Waiting on pro", "Problem"]],
+    ["en", "mine", "Urgent", ["Waiting on pro", "Problem"]],
+    ["es", "all", "Urgente", ["Esperando al profesional", "Problema"]],
+    ["es", "mine", "Urgente", ["Esperando al profesional", "Problema"]],
+  ] as const)(
+    "a row says once that it is urgent, by its flag or by its group, in %s on the tab %s (#969)",
+    async (locale, tab, urgent, [waiting, problem]) => {
+      const rows = [
+        item({ urgency: "high", bucket: "urgent" }),
+        item({ urgency: null, bucket: "urgent" }),
+        item({ urgency: "high", bucket: "waiting_pro" }),
+        item({ urgency: "high", bucket: "problems" }),
+        item({ urgency: "high", bucket: "other" }),
+        item({ urgency: null, bucket: "waiting_pro" }),
+      ].map((row, nth) => ({ ...row, id: `${REQUEST_ID.slice(0, -1)}${nth}` }));
+      api(() => pageOf(rows), { locale });
+
+      const page = await render({ tab });
+
+      const said = [...page.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)]
+        .map(([, row]) => (row ?? "").split(/<[^>]+>/).map((words) => words.trim()))
+        .filter((words) => words.includes("JF-000181"))
+        .map((words) =>
+          words.filter((word) => word === urgent || word === waiting || word === problem),
+        );
+      expect(said).toEqual([
+        [urgent],
+        [urgent],
+        [urgent, waiting],
+        [urgent, problem],
+        [urgent],
+        [waiting],
+      ]);
+      // With the flag it is the flag that stays: the badge with the triangle.
+      expect(page.match(new RegExp(`</svg>${urgent}</span>`, "g"))).toHaveLength(4);
+    },
+  );
+
   it("asks nothing of the staff routes without a staff session", async () => {
     api(() => pageOf([item()]), { role: "customer" });
 

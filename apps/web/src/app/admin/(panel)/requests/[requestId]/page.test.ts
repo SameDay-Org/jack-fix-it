@@ -76,6 +76,14 @@ function text(page: string): string {
   return page.replaceAll(/<[^>]+>/g, " ").replaceAll(/\s+/g, " ");
 }
 
+/** The badges under a card's code, in order; the urgent flag is the one with an icon. */
+async function badges(extra: Partial<RequestCard>, locale: string): Promise<string[]> {
+  api(() => Response.json(card(extra)), "agent", locale);
+  const header = /data-part="badges"[^>]*>([\s\S]*?)<\/span><\/span>/.exec(await render())?.[1];
+  const words = (header ?? "").replaceAll(/<svg[\s\S]*?<\/svg>/g, "(flag) ");
+  return [...words.matchAll(/<span[^>]*>([^<]*)/g)].map(([, name]) => name ?? "");
+}
+
 /** The labels of the claim control's buttons, in order (the action bar's group left out). */
 function buttons(page: string): string[] {
   const claim = page.replace(/<div role="group" aria-label="[^"]*"[\s\S]*?<\/div>/, "");
@@ -393,18 +401,27 @@ describe("request card page", () => {
   it.each(["en", "es"] as const)(
     "its badge names its group as one request, in %s (#964)",
     async (locale) => {
-      const badges = async (bucket: RequestCard["bucket"]) => {
-        api(() => Response.json(card({ bucket })), "agent", locale);
-        const header = /data-part="badges"[^>]*>([\s\S]*?)<\/span><\/span>/.exec(
-          await render(),
-        )?.[1];
-        return [...(header ?? "").matchAll(/<span[^>]*>([^<]*)/g)].map(([, name]) => name);
-      };
       const status = locale === "en" ? "Received" : "Recibida";
       for (const [nth, bucket] of BUCKETS.entries()) {
-        expect(await badges(bucket)).toEqual([status, BUCKET_NAMES[locale][nth]]);
+        expect(await badges({ bucket }, locale)).toEqual([status, BUCKET_NAMES[locale][nth]]);
       }
-      expect(await badges("other")).toEqual([status]);
+      expect(await badges({ bucket: "other" }, locale)).toEqual([status]);
+    },
+  );
+
+  it.each([
+    ["en", "Received", "Urgent", "Problem"],
+    ["es", "Recibida", "Urgente", "Problema"],
+  ])(
+    "says once that it is urgent, by its flag or by its group, in %s (#969)",
+    async (locale, status, urgent, problem) => {
+      const flag = `(flag) ${urgent}`;
+      const says = (urgency: string | null, bucket: RequestCard["bucket"]) =>
+        badges({ urgency, bucket }, locale);
+      expect(await says("high", "urgent")).toEqual([status, flag]);
+      expect(await says(null, "urgent")).toEqual([status, urgent]);
+      expect(await says("high", "problems")).toEqual([status, flag, problem]);
+      expect(await says("high", "other")).toEqual([status, flag]);
     },
   );
 
