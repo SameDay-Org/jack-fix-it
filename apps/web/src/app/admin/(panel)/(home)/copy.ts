@@ -24,6 +24,7 @@ export function itemTitle(key: ShownKey, item: HomeItem, t: T, locale: Locale): 
   const name = label.first_name;
   switch (key) {
     case "requests_waiting":
+    case "requests_unattended":
       if (category && label.city) {
         return t("admin.home.item.request.both", { category, city: label.city });
       }
@@ -71,13 +72,21 @@ function dueText(dueAt: string, nowMs: number, t: T): string {
   return t(ms < 0 ? "admin.home.due.past" : "admin.home.due.future", { age: ageText(span, t) });
 }
 
-/** The line under a row's name: how long ago it arrived, or when a follow-up is due. */
+/**
+ * The line under a row's name: how long ago it arrived, or when a follow-up is due. An unattended
+ * request also says who holds it, when the API can name them.
+ */
 export function itemMeta(key: ShownKey, item: HomeItem, nowMs: number, t: T): string {
   if (key === "followups_due" && item.due_at) return dueText(item.due_at, nowMs, t);
   const span = spanOf(nowMs - Date.parse(item.created_at));
-  return span.unit === "now"
-    ? t("admin.home.ago.now")
-    : t("admin.home.ago.past", { age: ageText(span, t) });
+  const ago =
+    span.unit === "now"
+      ? t("admin.home.ago.now")
+      : t("admin.home.ago.past", { age: ageText(span, t) });
+  const name = item.label.first_name;
+  return key === "requests_unattended" && name
+    ? `${t("admin.home.item.request.heldBy", { name })} · ${ago}`
+    : ago;
 }
 
 /**
