@@ -916,6 +916,15 @@
         "mine": "Mías",
         "all": "Todas"
       },
+      "bucket": {
+        "new": "Nueva",
+        "urgent": "Urgente",
+        "waiting_customer": "Esperando al cliente",
+        "waiting_pro": "Esperando al profesional",
+        "quote_ready": "Cotización lista",
+        "scheduled_today": "Programada para hoy",
+        "problems": "Problema"
+      },
       "filters": {
         "label": "Filtrar las solicitudes",
         "search": "Código de solicitud",

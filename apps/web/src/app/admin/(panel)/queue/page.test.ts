@@ -23,6 +23,8 @@ import { ACCESS_TOKEN, decoded, me, requestsTo, signIn } from "../support/suppor
 import QueuePage from "./page";
 import {
   AGENT_ID,
+  BUCKET_NAMES,
+  BUCKETS,
   CATEGORY_ID,
   item,
   NOW,
@@ -282,6 +284,39 @@ describe("operations queue page", () => {
       expect(page).toContain(part);
     }
   });
+
+  it.each([
+    ["en", "all", "Problems 1", BUCKET_NAMES.en],
+    ["en", "mine", "Problems 1", BUCKET_NAMES.en],
+    ["es", "all", "Problemas 1", BUCKET_NAMES.es],
+    ["es", "mine", "Problemas 1", BUCKET_NAMES.es],
+  ] as const)(
+    "a row names its group as one request, in %s on the tab %s, and the tabs speak of many (#964)",
+    async (locale, tab, tabName, names) => {
+      const buckets = [...BUCKETS, "other"] as const;
+      api(
+        () =>
+          pageOf(
+            buckets.map((bucket, nth) => item({ id: `${REQUEST_ID.slice(0, -1)}${nth}`, bucket })),
+          ),
+        { locale },
+      );
+
+      const page = await render({ tab });
+
+      // What the status cell of each row says after its name for a screen reader and the status.
+      const cells = [...page.matchAll(/data-part="facts"[^>]*><div[^>]*>([\s\S]*?)<\/div>/g)];
+      expect(
+        cells.map(([, cell]) =>
+          [...(cell ?? "").matchAll(/<span[^>]*>([^<]*)<\/span>/g)]
+            .slice(2)
+            .map(([, name]) => name),
+        ),
+      ).toEqual([...names.map((name) => [name]), []]);
+      const link = /<a [^>]*href="\/admin\/queue\?tab=problems"[^>]*>(.*?)<\/a>/.exec(page)?.[1];
+      expect(text(link ?? "").trim()).toBe(tabName);
+    },
+  );
 
   it("asks nothing of the staff routes without a staff session", async () => {
     api(() => pageOf([item()]), { role: "customer" });

@@ -916,6 +916,15 @@
         "mine": "Mine",
         "all": "All"
       },
+      "bucket": {
+        "new": "New",
+        "urgent": "Urgent",
+        "waiting_customer": "Waiting on customer",
+        "waiting_pro": "Waiting on pro",
+        "quote_ready": "Quote ready",
+        "scheduled_today": "Scheduled today",
+        "problems": "Problem"
+      },
       "filters": {
         "label": "Filter the requests",
         "search": "Request code",
