@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options { "url": "http://localhost/admin/agents" }
 import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
 import { act, Component, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -22,6 +23,7 @@ import {
   find,
   held,
   KEYS,
+  markAt,
   now,
   ok,
   OTHER,
@@ -36,6 +38,9 @@ import {
   whereIs,
 } from "./agents-test-helpers";
 import type { AgentError, Person } from "./agents";
+import { type Permission, PERMISSIONS } from "../permissions";
+import { keepDoubts } from "./doubts";
+import { MARK_COOKIE } from "./mark";
 import { rowText } from "./text";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +54,7 @@ const SET: Person = { ...PERSON, password: "temporary" };
 type Action = Act<[agentId: string, form: FormData], true>;
 const actions = {
   setPassword: vi.fn() as Action,
+  setPermission: vi.fn() as Act<[string, Permission, boolean], Permission[]>,
   deactivate: vi.fn() as Action,
   reactivate: vi.fn() as Action,
 } satisfies AgentActions;
@@ -71,8 +77,10 @@ let sent: ReturnType<typeof submissions>;
 /** The list that was read at `readAt`, drawn now: each read brings people of its own. */
 const draw = (readAt: number, ...people: Person[]) =>
   act(async () => {
+    const mark = markAt(readAt);
     const rows = people.map((person) => {
-      const row = createElement(AgentRow, { person: { ...person }, readAt, actions, text: TEXT });
+      const props = { person: { ...person }, readAt, mark, actions, text: TEXT };
+      const row = createElement(AgentRow, props);
       return createElement("li", { key: person.id }, row);
     });
     root.render(createElement(Boundary, null, createElement("ul", null, rows)));
@@ -92,6 +100,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   for (const mock of [...Object.values(actions), caught, refresh]) mock.mockReset();
+  for (const { id } of [PERSON, OTHER]) keepDoubts(id, () => []);
+  document.cookie = `${MARK_COOKIE}=; Path=/admin/agents; Max-Age=0`;
   vi.restoreAllMocks();
 });
 
@@ -112,8 +122,13 @@ const password = () => find<HTMLInputElement>(host, '[name="temporary_password"]
 const reason = () => find<HTMLTextAreaElement>(host, '[name="reason"]');
 const submit = () => find<HTMLButtonElement>(host, '[type="submit"]');
 const said = () => [...host.querySelectorAll('[role="status"]')].at(-1)?.textContent;
-/** What the menu offers, or the prompt that is open in its place. */
-const offered = () => [...opened()!.querySelectorAll("button")].map((button) => button.textContent);
+/** What the menu offers beside the switches, or the prompt that is open in its place. */
+const offered = () =>
+  [...opened()!.querySelectorAll("button:not([role=switch])")].map((button) => button.textContent);
+const switches = () => [...host.querySelectorAll<HTMLButtonElement>("[role=switch]")];
+const toggle = (permission: Permission) => switches()[PERMISSIONS.indexOf(permission)]!;
+/** Each switch that is on, by its permission. */
+const on = () => PERMISSIONS.filter((one) => toggle(one).getAttribute("aria-checked") === "true");
 
 /** Opens a step from the row's button. */
 async function open(
@@ -203,10 +218,7 @@ describe("what an admin may do", () => {
     await press(manage());
     expect(manage().getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById(manage().getAttribute("aria-controls")!)).toBe(opened());
-    expect([...opened()!.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-      "setPassword.action",
-      "deactivate.action",
-    ]);
+    expect(offered()).toEqual(["setPassword.action", "deactivate.action"]);
 
     await press(manage());
     expect(opened()).toBeNull();
@@ -269,6 +281,542 @@ describe("what an admin may do", () => {
     await answer(ok(true));
     expect(opened()).toBeNull();
     expect(manage().hasAttribute("aria-disabled")).toBe(false);
+  });
+});
+
+describe("what an agent may do in the panel (#726)", () => {
+  const granted = () => find(host, '[data-part="granted"]').textContent;
+
+  it("is a number on the row, or everything for an admin, who has no switch: nobody can lock one out", async () => {
+    await read(PERSON);
+    expect(granted()).toBe("permissions.some 2 7");
+    await read({ ...PERSON, permissions: [] });
+    expect(granted()).toBe("permissions.none");
+    const ADMIN: Person = { ...PERSON, role: "admin", permissions: PERMISSIONS, manageable: false };
+    for (const admin of [ADMIN, { ...ADMIN, own: true }]) {
+      await read(admin);
+      expect(granted()).toBe("permissions.all");
+      expect(manageable()).toBe(false);
+      expect(switches()).toEqual([]);
+    }
+  });
+
+  it.each([PERSON, OFF])(
+    "has a switch for each one, whether the account is on or off",
+    async (person) => {
+      await read(person);
+      await press(manage());
+      expect(switches().map((one) => [one.firstChild!.textContent, ...described(one)])).toEqual(
+        PERMISSIONS.map((one) => [`permissions.names.${one}`, `permissions.hints.${one}`]),
+      );
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+      // The state in words too, never by color alone.
+      expect(toggle("approve_pros").textContent).toMatch(/permissions\.on$/);
+      expect(toggle("support_chat").textContent).toMatch(/permissions\.off$/);
+      const list = find(opened()!, "section");
+      expect(document.getElementById(list.getAttribute("aria-labelledby")!)?.textContent).toBe(
+        `permissions.title: ${NAME}`,
+      );
+    },
+  );
+
+  it("is asked for once, shows as asked while it is saved, and is then what the API says", async () => {
+    await read(PERSON);
+    await press(manage());
+    const answer = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    expect(on()).toEqual(["manage_requests"]);
+    expect(toggle("approve_pros").textContent).toMatch(/saving$/);
+    expect(toggle("approve_pros").getAttribute("aria-disabled")).toBe("true");
+    // Not saved yet: the row still says what is so.
+    expect(granted()).toContain("2 7");
+
+    // The row stays open for what comes of it, and no press is sent twice.
+    await press(toggle("approve_pros"));
+    for (const button of [manage(), ...opened()!.querySelectorAll("button:not([role=switch])")]) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await press(button as HTMLButtonElement);
+    }
+    await escape(toggle("approve_pros"));
+    expect(actions.setPermission.mock.calls).toEqual([[PERSON.id, "approve_pros", false]]);
+
+    // Another admin has turned one more on: the answer is all the agent has.
+    await answer(ok(["manage_requests", "resolve_disputes"]));
+    expect(on()).toEqual(["manage_requests", "resolve_disputes"]);
+    expect(toggle("approve_pros").textContent).toMatch(/permissions\.off$/);
+    expect(toggle("approve_pros").hasAttribute("aria-disabled")).toBe(false);
+    expect(alerts(host)).toEqual([]);
+    await press(manage());
+    expect(opened()).toBeNull();
+  });
+
+  it("several can be pressed one after the other: each waits for its own answer", async () => {
+    await read(PERSON);
+    await press(manage());
+    const first = held(actions.setPermission);
+    await press(toggle("support_chat"));
+    const second = held(actions.setPermission);
+    await press(toggle("manage_requests"));
+    expect(on()).toEqual(["approve_pros", "support_chat"]);
+
+    // The first answer is from before the second change: that one still shows as it was asked.
+    await first(ok(["approve_pros", "manage_requests", "support_chat"]));
+    expect(on()).toEqual(["approve_pros", "support_chat"]);
+    expect(toggle("manage_requests").textContent).toMatch(/saving$/);
+    await press(manage());
+    expect(opened()).not.toBeNull();
+
+    toggle("manage_requests").focus();
+    await second(ok(["approve_pros", "support_chat"]));
+    expect(on()).toEqual(["approve_pros", "support_chat"]);
+    expect(document.activeElement).toBe(toggle("manage_requests"));
+    await press(manage());
+    expect(opened()).toBeNull();
+  });
+
+  it.each(["forbidden", "unavailable"] as const)(
+    "goes back when it is refused (%s), and says why until the next press",
+    async (error) => {
+      await read(PERSON);
+      await press(manage());
+      actions.setPermission.mockResolvedValueOnce(refusedWith(error));
+      await press(toggle("approve_pros"));
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+      expect(alerts(host)).toEqual([`errors.${error}`]);
+      expect(toggle("approve_pros").closest("li")!.contains(find(host, '[role="alert"]'))).toBe(
+        true,
+      );
+      // A list that is read meanwhile does not take the reason away, unless another admin has
+      // made that change.
+      await read(PERSON);
+      expect(alerts(host)).toEqual([`errors.${error}`]);
+      await read({ ...PERSON, permissions: ["manage_requests"] });
+      expect(alerts(host)).toEqual([]);
+
+      actions.setPermission.mockResolvedValueOnce(refusedWith(error));
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual([`errors.${error}`]);
+      const answer = held(actions.setPermission);
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual([]);
+      await answer(ok(["manage_requests", "approve_pros"]));
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+    },
+  );
+
+  it("is in doubt with no answer, until the API says that the change was made", async () => {
+    const lost = async () => {
+      actions.setPermission.mockResolvedValueOnce(refusedWith("unconfirmed"));
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    };
+    await read(PERSON);
+    await press(manage());
+    // Another change's answer, or a list, has it: pressing again would then undo it.
+    await lost();
+    actions.setPermission.mockResolvedValueOnce(ok(["manage_requests", "support_chat"]));
+    await press(toggle("support_chat"));
+    expect(on()).toEqual(["manage_requests", "support_chat"]);
+    expect(alerts(host)).toEqual([]);
+    await read(PERSON);
+    await lost();
+    await read({ ...PERSON, permissions: ["manage_requests"] });
+    expect(on()).toEqual(["manage_requests"]);
+    expect(alerts(host)).toEqual([]);
+
+    // The list is read again when the row is closed, not under what may be open in another.
+    await lost();
+    expect(refresh).not.toHaveBeenCalled();
+    await press(manage());
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("stays in doubt when what comes after it does not have the change, a list from before it too", async () => {
+    await read(PERSON);
+    await press(manage());
+    const first = held(actions.setPermission);
+    await press(toggle("support_chat"));
+    const second = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    // The first answer brings a list, which Next draws once the second request has ended.
+    const HAS = [...PERSON.permissions, "support_chat"] as Permission[];
+    await first(ok(HAS));
+    const readBefore = now();
+    await second(refusedWith("unconfirmed"));
+    await draw(readBefore, { ...PERSON, permissions: HAS });
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    expect(on()).toContain("approve_pros");
+    actions.setPermission.mockResolvedValueOnce(ok([...HAS, "edit_pro_fee"]));
+    await press(toggle("edit_pro_fee"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+  });
+
+  it("with no answer, has the list read when nothing is open, never under a step, and later with no network", async () => {
+    const lost = async () => {
+      await press(manage());
+      actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await press(toggle("approve_pros"));
+      expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    };
+    await read(PERSON);
+    await lost();
+    // The next step may be a password, which would go with the page.
+    await press(buttonIn(opened()!, "setPassword.action"));
+    expect(refresh).not.toHaveBeenCalled();
+    await press(buttonIn(host, "cancel"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await lost();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await press(manage());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    await press(manage());
+    await press(manage());
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["was made", [...PERSON.permissions, "support_chat"]],
+    ["was not made", PERSON.permissions],
+  ] as [string, Permission[]][])(
+    "still says so when the row is opened again with no network, until a list from after it: it %s",
+    async (_, now) => {
+      await read(PERSON);
+      await press(manage());
+      actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await press(toggle("support_chat"));
+      const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      // Told once: by the switch while it is there, or else beside the number, which may be wrong.
+      const beside = () => host.querySelector('[data-part="doubt"]')?.textContent;
+      expect(beside()).toBeUndefined();
+      await press(manage());
+      expect(beside()).toBe("errors.unconfirmed.status");
+      await press(manage());
+      expect(beside()).toBeUndefined();
+      // It may be on for the API by now, and nothing has been read since.
+      expect(on()).toEqual(["manage_requests", "approve_pros"]);
+      expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+      expect(toggle("support_chat").closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
+
+      online.mockReturnValue(true);
+      await press(buttonIn(opened()!, "setPassword.action"));
+      expect(beside()).toBe("errors.unconfirmed.status");
+      await press(buttonIn(host, "cancel"));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await read({ ...PERSON, permissions: now });
+      expect(beside()).toBeUndefined();
+      await press(manage());
+      expect(alerts(host)).toEqual([]);
+      expect(on()).toEqual(PERMISSIONS.filter((one) => now.includes(one)));
+    },
+  );
+
+  const turned = ["support_chat", "approve_pros"] as const;
+  it.each(
+    turned.flatMap((one) =>
+      (["before the list is read again", "with an older list", "after another step"] as const).map(
+        (how) => [one, how] as const,
+      ),
+    ),
+  )("still says so of %s when the row is opened again %s", async (one, how) => {
+    const earlier = now();
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(refusedWith("unconfirmed"));
+    await press(toggle(one));
+    if (how === "after another step") {
+      await press(buttonIn(opened()!, "deactivate.action"));
+      await press(buttonIn(host, "cancel"));
+    } else await press(manage());
+    expect(opened()).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    if (how === "with an older list") await draw(earlier, PERSON);
+    await press(manage());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    expect(toggle(one).closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
+    // Nothing is sent again by itself.
+    expect(actions.setPermission).toHaveBeenCalledTimes(1);
+  });
+
+  describe("whatever the order of its answers and its lists", () => {
+    const LOST = new TypeError("Failed to fetch");
+    /** What a press comes to: whether the API made the change, and what the page is told. */
+    const ENDS = {
+      made: { made: true, told: "done" },
+      "made, its answer lost": { made: true, told: "lost" },
+      "made, the API too slow": { made: true, told: "slow" },
+      "never made, no answer": { made: false, told: "lost" },
+    } as const;
+    type End = keyof typeof ENDS;
+    /** `first` and `second` are their lists, `again` the one that the closed row asks for. */
+    type Step = "first" | "answer" | "second" | "close" | "open" | "again";
+    const after: Record<Step, readonly Step[]> = {
+      first: [],
+      answer: [],
+      second: ["answer", "first"],
+      close: ["answer"],
+      open: ["close"],
+      again: ["close", "first", "second"],
+    };
+    /** Every order in which each step comes after those it needs. */
+    const orders = (left: readonly Step[]): Step[][] =>
+      left.length === 0
+        ? [[]]
+        : left
+            .filter((step) => !after[step].some((needed) => left.includes(needed)))
+            .flatMap((step) =>
+              orders(left.filter((other) => other !== step)).map((rest) => [step, ...rest]),
+            );
+    /** Anything that is not as the API has it is said to be in doubt. */
+    const honest = (api: readonly Permission[], step: string) => {
+      if (opened()) {
+        const wrong = switches().flatMap((one, nth) =>
+          (one.getAttribute("aria-checked") === "true") !== api.includes(PERMISSIONS[nth]!) &&
+          !one.closest("li")!.querySelector('[role="alert"]')
+            ? [PERMISSIONS[nth]]
+            : [],
+        );
+        expect(wrong, step).toEqual([]);
+      } else if (granted() !== `permissions.some ${api.length} 7`) {
+        expect(host.querySelector('[data-part="doubt"]'), step).not.toBeNull();
+      }
+    };
+
+    const firsts: End[] = ["made", "made, its answer lost", "never made, no answer"];
+    const pairs = firsts.flatMap((first) =>
+      (Object.keys(ENDS) as End[])
+        .filter((second) => first !== "made" || second !== "made")
+        .map((second) => [first, second] as const),
+    );
+    it.each(pairs)("the first one is %s and the second is %s", async (first, second) => {
+      const lists = [first === "made" && "first", second === "made" && "second"] as const;
+      const steps: Step[] = ["answer", "close", "open", "again"];
+      for (const list of lists) if (list) steps.push(list);
+      // One to be given and one to be taken away beside the first one's, and the same one again.
+      for (const one of ["support_chat", "approve_pros", "edit_pro_fee"] as const) {
+        for (const order of orders(steps)) {
+          let api: readonly Permission[] = PERMISSIONS.filter((p) =>
+            PERSON.permissions.includes(p),
+          );
+          const asked = () => [now(), api] as const;
+          /** Sends a change, and gives how to end it. */
+          const send = async (changed: Permission, end: End) => {
+            let settle: [(answer: ReturnType<typeof refusedWith>) => void, (why: Error) => void];
+            actions.setPermission.mockImplementationOnce(
+              () => new Promise((resolve, reject) => (settle = [resolve, reject])),
+            );
+            await press(toggle(changed));
+            return () => {
+              const { made, told } = ENDS[end];
+              if (made) api = PERMISSIONS.filter((p) => (p === changed) !== api.includes(p));
+              return act(async () => {
+                if (told === "lost") settle[1](LOST);
+                else
+                  settle[0]((told === "done" ? ok([...api]) : refusedWith("unconfirmed")) as never);
+              });
+            };
+          };
+          await read(PERSON);
+          await press(manage());
+          const endFirst = await send("edit_pro_fee", first);
+          let endSecond = one === "edit_pro_fee" ? null : await send(one, second);
+          await endFirst();
+          const drawn: Partial<Record<Step, readonly [number, readonly Permission[]]>> = {
+            first: asked(),
+          };
+          endSecond ??= await send(one, second);
+          for (const step of order) {
+            if (step === "answer") {
+              await endSecond();
+              drawn.second = asked();
+            } else if (step === "close" || step === "open") {
+              await press(manage());
+              if (step === "close") drawn.again = asked();
+            } else {
+              const [at, permissions] = drawn[step]!;
+              await draw(at, { ...PERSON, permissions: [...permissions] });
+            }
+            if (order.indexOf(step) >= order.indexOf("answer")) {
+              honest(api, `${one}: ${order.join(", ")}: at ${step}`);
+            }
+          }
+          expect(alerts(host), order.join(", ")).toEqual([]);
+          expect(on()).toEqual(api);
+          keepDoubts(PERSON.id, () => []);
+          await act(async () => root.render(null));
+        }
+      }
+    });
+  });
+
+  it("is told on the row that Back brings again with the list it had, and the list is read", async () => {
+    const before = now();
+    const list = () => draw(before, PERSON);
+    const leave = () => act(async () => root.render(null));
+    await list();
+    await press(manage());
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    const answer = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    await leave();
+    refresh.mockClear();
+    await list();
+    expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+    await press(manage());
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    // One that was sent before they left, and ends now, is in doubt all the same.
+    await answer(refusedWith("unconfirmed"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
+    await press(manage());
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await read(PERSON);
+    expect(host.querySelector('[data-part="doubt"]')).toBeNull();
+    await press(manage());
+    expect(alerts(host)).toEqual([]);
+    // An even older list of theirs, by Back again, does not know either.
+    await leave();
+    await list();
+    expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+  });
+
+  it("is told, and the list is read, when another one's answer closes the row over it", async () => {
+    await read(PERSON);
+    await press(manage());
+    // Pressed before the first one was lost.
+    const other = held(actions.setPermission);
+    await press(toggle("approve_pros"));
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    await other(refusedWith("not_found"));
+    expect(opened()).toBeNull();
+    expect(host.querySelector('[data-part="doubt"]')).not.toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays under its switch while the row is open, and is over in a row that is new", async () => {
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    // This list knows that it was not made. It does not take away what is being read.
+    await read(PERSON);
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+
+    await act(async () => root.render(null));
+    await read(PERSON);
+    expect(host.querySelector('[data-part="doubt"]')).toBeNull();
+    await press(manage());
+    expect(alerts(host)).toEqual([]);
+  });
+
+  it("is each one's own: the row under it has nothing to say", async () => {
+    await read(PERSON, OTHER);
+    await press(manage());
+    actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(toggle("support_chat"));
+    await press(manage());
+    const [first, second] = host.querySelectorAll("li");
+    expect(first!.querySelector('[data-part="doubt"]')).not.toBeNull();
+    expect(second!.querySelector('[data-part="doubt"]')).toBeNull();
+  });
+
+  it("is settled by its next try only if that goes through, and by no other one's", async () => {
+    await read(PERSON);
+    await press(manage());
+    const lost = async (one: Permission) => {
+      actions.setPermission.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await press(toggle(one));
+    };
+    await lost("support_chat");
+    await lost("edit_pro_fee");
+    expect(alerts(host)).toHaveLength(2);
+    actions.setPermission.mockResolvedValueOnce(refusedWith("forbidden"));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.forbidden"]);
+    await press(manage());
+    await press(manage());
+    // The refusal was about that try alone: the one before it may still have gone through.
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
+    actions.setPermission.mockResolvedValueOnce(refusedWith("unavailable"));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
+    // While it is tried again there is nothing to say of it yet.
+    const answer = held(actions.setPermission);
+    await press(toggle("support_chat"));
+    expect(toggle("support_chat").closest("li")!.querySelector('[role="alert"]')).toBeNull();
+    await answer(refusedWith("unavailable"));
+    expect(alerts(host)).toHaveLength(2);
+    // Its own answer settles it, also when another admin has turned it off since; not the other one.
+    actions.setPermission.mockResolvedValueOnce(ok([...PERSON.permissions]));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+    expect(toggle("edit_pro_fee").closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("says the last thing that is known: no answer after a refusal, and a refusal after others", async () => {
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(refusedWith("forbidden"));
+    await press(toggle("support_chat"));
+    // Another one's change says nothing of this one.
+    actions.setPermission.mockResolvedValueOnce(ok([...PERSON.permissions, "edit_pro_fee"]));
+    await press(toggle("edit_pro_fee"));
+    expect(alerts(host)).toEqual(["errors.forbidden"]);
+    actions.setPermission.mockResolvedValueOnce(refusedWith("unconfirmed"));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
+  });
+
+  it.each([
+    ["it went through", () => ok<Permission[]>(["manage_requests"]), []],
+    ["they are no agent", () => refusedWith("not_found"), ["errors.not_found"]],
+    ["it got no answer", () => refusedWith("unconfirmed"), []],
+  ] as const)(
+    "someone who becomes an admin while one is out has no switch from then on: %s",
+    async (_, answered, told) => {
+      await read(PERSON);
+      await press(manage());
+      const answer = held(actions.setPermission);
+      await press(toggle("approve_pros"));
+      await read({ ...PERSON, role: "admin", permissions: PERMISSIONS, manageable: false });
+      expect(switches()).toEqual([]);
+      expect(opened()).toBeNull();
+      await answer(answered());
+      expect(switches()).toEqual([]);
+      expect(granted()).toBe("permissions.all");
+      expect(alerts(host)).toEqual(told);
+      expect(host.querySelector('[data-part="doubt"]')).toBeNull();
+
+      // An agent again: nothing is left waiting.
+      await read(PERSON);
+      if (!opened()) await press(manage());
+      expect(manage().hasAttribute("aria-disabled")).toBe(false);
+      expect(switches().some((one) => one.hasAttribute("aria-disabled"))).toBe(false);
+    },
+  );
+
+  it("someone who is no longer an agent: the row closes and says so", async () => {
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(refusedWith("not_found"));
+    await press(toggle("approve_pros"));
+    expect(opened()).toBeNull();
+    expect(alerts(host)).toEqual(["errors.not_found"]);
+  });
+
+  it("is what the last answer says, until a list that was read after it", async () => {
+    const asked = now();
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(ok(["manage_requests"]));
+    await press(toggle("approve_pros"));
+    await draw(asked, PERSON); // read before the change, drawn after it
+    expect(on()).toEqual(["manage_requests"]);
+    await read({ ...PERSON, permissions: PERMISSIONS });
+    expect(on()).toEqual(PERMISSIONS);
   });
 });
 

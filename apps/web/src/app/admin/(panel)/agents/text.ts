@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { locales } from "@/i18n/config";
 
 import { AMOUNT } from "../../change-password/change";
+import { type Permission, PERMISSIONS } from "../permissions";
 import { type AgentError, NAME, REASON_MAX_LENGTH } from "./agents";
 
 // The words the page hands to its controls, in the staff member's language. A sentence about
@@ -91,6 +92,27 @@ export const columnsText = (t: TFunction) => ({
   password: t("admin.agents.columns.password"),
 });
 
+/** A sentence for each permission. */
+const each = (words: (permission: Permission) => string) =>
+  Object.fromEntries(PERMISSIONS.map((permission) => [permission, words(permission)])) as Record<
+    Permission,
+    string
+  >;
+
+const permissionsText = (t: TFunction) => ({
+  /** How many of them an agent has, and what an admin's row says instead. */
+  some: t("admin.agents.permissions.some", { granted: AMOUNT, total: PERMISSIONS.length }),
+  none: t("admin.agents.permissions.none"),
+  all: t("admin.agents.permissions.all"),
+  title: t("admin.agents.permissions.title"),
+  note: t("admin.agents.permissions.note"),
+  on: t("admin.agents.permissions.on"),
+  off: t("admin.agents.permissions.off"),
+  names: each((permission) => t(`admin.agents.permissions.names.${permission}`)),
+  /** What it opens, or that it has no effect yet. */
+  hints: each((permission) => t(`admin.agents.permissions.hints.${permission}`)),
+});
+
 export function rowText(t: TFunction) {
   const about = { name: NAME };
   const statusErrors = errors(t, "status");
@@ -107,6 +129,7 @@ export function rowText(t: TFunction) {
       invite_expired: t("admin.agents.passwords.invite_expired"),
       none: t("admin.agents.passwords.none"),
     },
+    permissions: permissionsText(t),
     manage: t("admin.agents.manage"),
     mailbox: t("admin.agents.mailbox"),
     passwordField: passwordField(t),
