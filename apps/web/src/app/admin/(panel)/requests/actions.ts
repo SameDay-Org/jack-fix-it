@@ -90,6 +90,7 @@ const UNCHANGED: readonly OpsError[] = [
   "category_inactive",
   "followup_due_out_of_range",
   "assignee_not_staff",
+  "assignee_lacks_permission",
   "rate_limited",
 ];
 

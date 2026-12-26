@@ -85,10 +85,14 @@ async function loadCategories(): Promise<CatalogCategory[]> {
   }
 }
 
-/** The active staff an admin may give a follow-up to; null (no picker) when unreadable. */
+/**
+ * Who an admin may give a follow-up to: the active admins, and the agents who may work it (#945);
+ * null (no picker) when unreadable.
+ */
 async function loadStaff(auth: RequestInit): Promise<{ id: string; name: string | null }[] | null> {
   try {
-    const { staff } = await apiGet("/v1/admin/staff", auth);
+    const query = { permission: "manage_requests" } as const;
+    const { staff } = await apiGet("/v1/admin/staff", { ...auth, query });
     return staff.map((member) => ({ id: member.id, name: member.first_name }));
   } catch {
     return null;

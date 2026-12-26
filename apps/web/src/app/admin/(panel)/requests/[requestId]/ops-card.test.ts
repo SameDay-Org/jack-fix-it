@@ -160,10 +160,13 @@ describe("the request card's actions", () => {
     expect(bar(await markup())).toEqual(["Add note", "Classify", "Schedule follow-up"]);
   });
 
-  it("reads the staff for an admin, who may give a follow-up to someone else", async () => {
+  it("reads the staff for an admin, who may give a follow-up to someone else who can work it", async () => {
     api(card({ status: "received" }), "admin");
     await markup();
     expect(asked("/v1/admin/staff")).toBe(1);
+    // Only who holds the permission it takes (#945): anyone else would be refused.
+    const [staff] = requestsTo(fetchMock.mock.calls, "/v1/admin/staff");
+    expect(staff?.url.search).toBe("?permission=manage_requests");
   });
 
   it("speaks Spanish", async () => {

@@ -1137,6 +1137,7 @@
           "category_inactive": "Esa categoría ya no se ofrece. Elige otra.",
           "followup_due_out_of_range": "Elige una hora futura, dentro de {{days}} días.",
           "assignee_not_staff": "Esa persona no puede tomar seguimientos. Elige un agente o administrador activo.",
+          "assignee_lacks_permission": "Ese agente no tiene permiso para gestionar solicitudes, así que no puede tomar seguimientos. Elige a otra persona.",
           "followup_not_found": "No encontramos este seguimiento.",
           "rate_limited": "Demasiadas acciones en un minuto. Espera un momento.",
           "validation_error": "Revisa los campos y vuelve a intentarlo.",
@@ -1722,7 +1723,7 @@
           "edit_pro_fee": "Todavía no tiene efecto: el panel no tiene una página para esto.",
           "support_chat": "Abre Soporte, para leer y responder tickets.",
           "resolve_disputes": "Todavía no tiene efecto: solo los administradores pueden resolver disputas.",
-          "financial_actions": "Todavía no tiene efecto: el panel no tiene una página para esto."
+          "financial_actions": "Muestra los montos de Indicadores: GMV e ingresos."
         }
       },
       "reason": {

@@ -109,6 +109,7 @@ describe("a refused action", () => {
     [422, "category_inactive", "category_inactive"],
     [422, "followup_due_out_of_range", "followup_due_out_of_range"],
     [422, "assignee_not_staff", "assignee_not_staff"],
+    [422, "assignee_lacks_permission", "assignee_lacks_permission"],
     [404, "followup_not_found", "followup_not_found"],
     [404, "request_not_found", "request_not_found"],
     [404, undefined, "request_not_found"],
