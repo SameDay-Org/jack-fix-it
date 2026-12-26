@@ -19,12 +19,13 @@ import {
 import { followupMaxDays, opsErrorOf } from "./ops-server";
 
 /** The outcomes the claim control shows, each with its own i18n message. */
-export type ClaimError = "held" | "not_found" | "forbidden" | "unavailable";
+export type ClaimError = "held" | "not_found" | "forbidden" | "unconfirmed" | "unavailable";
 /** `saved` once the change went through, so the control can say so. */
 export type ClaimState = { error: ClaimError | null; saved: boolean };
 
 function errorOf(failure: unknown): ClaimError {
-  if (!(failure instanceof ApiError)) return "unavailable"; // network or configuration
+  // No answer from the API, or an error that may have come after it was saved (#953).
+  if (!(failure instanceof ApiError) || failure.status >= 500) return "unconfirmed";
   if (failure.status === 409) return "held";
   if (failure.status === 404) return "not_found";
   if (failure.status === 403) return "forbidden";
@@ -50,8 +51,9 @@ async function change(requestId: string, action: "claim" | "release"): Promise<C
     );
   } catch (failure) {
     const error = errorOf(failure);
-    // Someone else took or released it meanwhile: the card is read again, so it shows who.
-    if (error === "held" || error === "not_found") refresh(requestId);
+    // Someone else took or released it meanwhile, or nobody knows whether this one went through:
+    // the card is read again, so it shows who holds the request.
+    if (error === "held" || error === "not_found" || error === "unconfirmed") refresh(requestId);
     return { error, saved: false };
   }
   refresh(requestId);
@@ -102,8 +104,8 @@ const UNCHANGED: readonly OpsError[] = [
  * checks the staff session itself (`staffActionAuth`) and sends only UUIDs and checked fields;
  * the API checks the role, the holder rule and the request's state again, and records the
  * action in the audit log. Next.js checks the action's Origin. One call, never retried here: a
- * call that did not answer may have gone through, so it ends `unconfirmed` and the card is read
- * again; the staff member decides what next.
+ * call that did not answer, or answered with an error of the server's own, may have gone through,
+ * so it ends `unconfirmed` and the card is read again; the staff member decides what next.
  */
 async function act(requestId: string, call: (auth: RequestInit) => Promise<unknown>) {
   const auth = await staffActionAuth();

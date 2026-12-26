@@ -135,3 +135,57 @@ describe("the reply form's line and the thread (#862, B1)", () => {
     expect(posts.map(([input]) => new URL(String(input)).pathname)).toEqual([REPLIES, RESEND]);
   });
 });
+
+describe("a status that nobody knows was saved (#953)", () => {
+  it.each([
+    ["en", "We couldn't confirm it. Try again: if it went through, you'll see it here.", "Closed"],
+    ["es", "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí.", "Cerrado"],
+  ] as const)(
+    "says so, keeps the reply being written, and the same button settles it (%s)",
+    async (locale, unconfirmed, closed) => {
+      let status: "in_progress" | "closed" = "in_progress";
+      let patches = 0;
+      const routed = routeFetch({
+        "/v1/auth/me": () => me("agent", locale),
+        [TICKET]: () => Response.json(ticket({ status })),
+      });
+      fetchMock.mockImplementation(async (input, init) => {
+        if (init?.method === "PATCH") {
+          status = "closed";
+          patches += 1;
+          // Saved, and then the answer is lost.
+          if (patches === 1) return Response.json({ error: { code: "x" } }, { status: 500 });
+        }
+        return routed(input);
+      });
+      const alert = () => button(closed)?.form?.querySelector('[role="alert"]')?.textContent;
+      const pressed = () => button(closed)?.getAttribute("aria-pressed");
+      await read();
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+          field(),
+          "Half a reply",
+        );
+        field().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+      await act(async () => button(closed)?.click());
+      await until(() => alert() !== undefined);
+
+      expect(alert()).toBe(unconfirmed);
+      // Not shown as closed, since nobody said so; and nothing takes the page away.
+      expect(pressed()).toBe("false");
+      expect(reread()).toBe(0);
+      expect(field().value).toBe("Half a reply");
+
+      await act(async () => button(closed)?.click());
+      await until(() => reread() === 1);
+      await read();
+
+      expect(alert()).toBeUndefined();
+      expect(pressed()).toBe("true");
+      expect(field().value).toBe("Half a reply");
+      expect(patches).toBe(2);
+    },
+  );
+});

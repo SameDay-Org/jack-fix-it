@@ -303,6 +303,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 errors: {
                   not_found: t("admin.support.detail.errors.not_found"),
                   forbidden: t("admin.support.detail.errors.forbidden"),
+                  unconfirmed: t("admin.support.detail.errors.unconfirmed"),
                   unavailable: t("admin.support.detail.errors.unavailable"),
                 },
               }}

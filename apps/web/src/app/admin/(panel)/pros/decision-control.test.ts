@@ -30,6 +30,7 @@ const TEXT: DecisionControlText = {
     not_approvable: "Not approvable.",
     pro_deleted: "Account deleted.",
     forbidden: "Not allowed.",
+    unconfirmed: "Not confirmed.",
     unavailable: "Try again.",
   },
 };

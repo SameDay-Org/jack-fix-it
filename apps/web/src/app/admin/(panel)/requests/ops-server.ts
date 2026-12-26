@@ -29,11 +29,12 @@ const CODES: ReadonlySet<string> = new Set<OpsError>([
 /**
  * A refused action as one of OPS_ERRORS, from the API's status and code, never its text.
  * Anything that is not an answer from the API (a timeout, a dropped connection) is
- * `unconfirmed`: the action may have gone through, so the card is read again before anyone
- * sends it once more.
+ * `unconfirmed`, and so is any 5xx, whatever its code: an error may come after the action was
+ * saved (#953). It may have gone through, so the card is read again before anyone sends it once
+ * more.
  */
 export function opsErrorOf(failure: unknown): OpsError {
-  if (!(failure instanceof ApiError)) return "unconfirmed";
+  if (!(failure instanceof ApiError) || failure.status >= 500) return "unconfirmed";
   if (failure.code && CODES.has(failure.code)) return failure.code as OpsError;
   if (failure.status === 403) return "forbidden";
   if (failure.status === 404) return "request_not_found";

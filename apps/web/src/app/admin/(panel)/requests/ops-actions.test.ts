@@ -212,7 +212,10 @@ describe("a refused action", () => {
     [404, "request_not_found", "request_not_found", true],
     [403, "forbidden", "forbidden", true],
     [429, "rate_limited", "rate_limited", false],
-    [500, "internal", "unavailable", true],
+    [401, "invalid_token", "unavailable", true],
+    [500, "internal_error", "unconfirmed", true],
+    [502, undefined, "unconfirmed", true],
+    [503, "rate_limited", "unconfirmed", true],
   ])("maps %s %s to %s, reading the card again: %s", async (status, code, error, reread) => {
     api(() => Response.json({ error: { code, message: "The API's own words." } }, { status }));
     expect(await addNote(REQUEST_ID, START, form({ body: "n" }))).toEqual({ error, saved: false });

@@ -22,10 +22,10 @@ export type Send = <Done>(
 /**
  * One request per press, with an answer for each; a press while one is out does nothing.
  *
- * A request that never came back may have gone through, and the page says so until the API answers
- * another try of the same `step`. Nothing is sent again from here. Pressing again is the way to
- * know, and what the page says to do: the API refuses a second creation and a second change of the
- * same kind, and a password can be set twice.
+ * A request that never came back, or came back with an error of the server's own (a 5xx), may have
+ * gone through, and the page says so until the API answers another try of the same `step`. Nothing
+ * is sent again from here. Pressing again is the way to know, and what the page says to do: the API
+ * refuses a second creation and a second change of the same kind, and a password can be set twice.
  *
  * After one, the list may be old, and it is read again once nothing is open any more: before that,
  * what was typed could go with the page, and the next step may be a password. Whatever another try
