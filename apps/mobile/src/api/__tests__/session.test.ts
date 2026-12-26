@@ -16,7 +16,9 @@ import {
   callBody,
   callPath,
   callsTo,
+  configMock,
   errorResponse,
+  heldBody,
   installFetchMock,
   jsonResponse,
   resetSecureStore,
@@ -57,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   consoleWatch.assertNoTokenLogged();
   consoleWatch.restore();
 });
@@ -264,6 +267,39 @@ describe("restoreFailure", () => {
       { refresh_token: "refresh-1" },
     ]);
     expect(sessionStore.getState()).toEqual(OFFLINE);
+  });
+
+  it("a refresh whose body stalls: the start ends on the offline screen at the timeout, and 'Try again' signs in (#933)", async () => {
+    jest.useFakeTimers();
+    seedRefreshToken("refresh-1");
+    fetchMock.mockImplementation(async (_url, init) =>
+      heldBody(jsonResponse(200, authResponse(2)), init),
+    );
+    void restoreSession();
+    await jest.advanceTimersByTimeAsync(configMock.apiConfig.timeoutMs - 1);
+    expect(sessionStore.getState().status).toBe("restoring");
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(sessionStore.getState()).toEqual(OFFLINE);
+    expect(storedRefreshToken()).toBe("refresh-1");
+
+    fetchMock.mockResolvedValue(jsonResponse(200, authResponse(2)));
+    await restoreSession();
+    expect(sessionStore.getState()).toMatchObject({ status: "signedIn", accessToken: "access-2" });
+    expect(storedRefreshToken()).toBe("refresh-2");
+  });
+
+  it("a refused refresh (401) whose body stalls: signed out at the timeout, not offline (#933)", async () => {
+    jest.useFakeTimers();
+    seedRefreshToken("refresh-1");
+    fetchMock.mockImplementation(async (_url, init) =>
+      heldBody(errorResponse(401, "invalid_refresh_token"), init),
+    );
+    void restoreSession();
+    await jest.advanceTimersByTimeAsync(configMock.apiConfig.timeoutMs);
+
+    expect(sessionStore.getState()).toEqual(SIGNED_OUT);
+    expect(storedRefreshToken()).toBeNull();
   });
 
   it("use another account logs out locally even while the server is unreachable", async () => {
