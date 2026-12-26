@@ -1,8 +1,10 @@
 """What an admin reads of one staff member (#727): GET /v1/admin/agents/{id}/activity and
-GET /v1/admin/agents/{id}/summary."""
+GET /v1/admin/agents/{id}/summary. What a row shows is checked in the search of the whole log
+too (GET /v1/admin/audit), which answers the same rows."""
 
 import base64
 import logging
+import threading
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -15,12 +17,14 @@ from sqlalchemy import event, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.config import Settings
+from app.modules.audit import service as audit_service
 from app.modules.audit.types import AuditAction, AuditEntityType
 from app.modules.disputes.models import DisputeResolution
 from app.modules.jobs.models import JobStatus
 from app.modules.support.models import TicketTopic
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
+from app.redaction import RedactionResult, redact_contacts
 from tests.activity_rows import (
     ADMIN_LAST,
     AGENT_LAST,
@@ -28,6 +32,9 @@ from tests.activity_rows import (
     CHAT_SUBJECT,
     DISPUTE_TEXT,
     NOON,
+    NOTE_EMAIL,
+    NOTE_PHONE,
+    NOTE_SHOWN,
     RESOLUTION_NOTE,
     TICKET_TEXT,
     VISITOR_EMAIL,
@@ -63,8 +70,8 @@ NOTHING: Final = {
 }
 FORBIDDEN = {"error": {"code": "forbidden", "message": "You do not have access to this resource."}}
 NOT_FOUND = {"error": {"code": "not_found", "message": "Resource not found."}}
-# What the rows' own before and after hold (tests.activity_rows), and every private field of the
-# world: none of it may leave the API.
+# What the rows' own before and after hold (tests.activity_rows), the contacts in their reasons
+# and every private field of the world: none of it may leave the API.
 PRIVATE: Final = (
     *LEAKS,
     CUSTOMER_FIRST,
@@ -78,6 +85,8 @@ PRIVATE: Final = (
     CHAT_SUBJECT,
     VISITOR_NAME,
     VISITOR_EMAIL,
+    NOTE_PHONE,
+    NOTE_EMAIL,
 )
 
 
@@ -99,6 +108,11 @@ def activity(person_id: uuid.UUID) -> str:
 
 def summary(person_id: uuid.UUID) -> str:
     return f"/v1/admin/agents/{person_id}/summary"
+
+
+def the_list(name: str, person_id: uuid.UUID) -> str:
+    """One of the two lists that answer this person's rows."""
+    return {"activity": activity(person_id), "search": "/v1/admin/audit"}[name]
 
 
 def ids(items: list[dict[str, Any]]) -> list[str]:
@@ -345,7 +359,8 @@ async def test_a_range_that_ends_before_it_starts_is_a_422(
 
 
 async def one_of_each(session: AsyncSession, world: JobWorld, actor: Party) -> dict[str, Any]:
-    """A row about each kind of thing: the facts it should show, by the row's id."""
+    """A row about each kind of thing, with a phone and an email in its reason: the facts it
+    should show, by the row's id."""
     job = await make_job(session, world, JobStatus.COMPLETED)
     split = await make_job(session, world, JobStatus.DISPUTED)
     waiting = await make_job(session, world, JobStatus.DISPUTED)
@@ -458,22 +473,26 @@ async def one_of_each(session: AsyncSession, world: JobWorld, actor: Party) -> d
             entity_type,
             entity_id,
             after=None if named is None else {"pro_id": str(named)},
+            reason=RESOLUTION_NOTE,
         ): {**NOTHING, **facts}
         for name, entity_type, entity_id, named, facts in rows
     }
 
 
+@pytest.mark.parametrize("name", ["activity", "search"])
 async def test_each_row_names_what_it_is_about_and_nothing_private(
-    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, name: str
 ) -> None:
     expected = await one_of_each(db_session, world, world.agent)
 
     response = await db_client.get(
-        activity(world.agent.id), params={"limit": MOST}, headers=world.admin.headers
+        the_list(name, world.agent.id), params={"limit": MOST}, headers=world.admin.headers
     )
 
     assert response.status_code == 200, response.text
-    assert {item["id"]: item["subject"] for item in response.json()["items"]} == expected
+    items = response.json()["items"]
+    assert {item["id"]: item["subject"] for item in items} == expected
+    assert {item["reason"] for item in items} == {NOTE_SHOWN}
     for private in PRIVATE:
         assert private not in response.text
 
@@ -496,25 +515,123 @@ async def test_a_status_is_answered_only_when_the_action_set_it(
     assert {item["status"] for item in items if item["action"] not in SETS_STATUS} == {None}
 
 
-async def test_a_disputes_reason_is_the_note_its_admin_typed(
-    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+@pytest.mark.parametrize("name", ["activity", "search"])
+@pytest.mark.parametrize(
+    ("typed", "shown"),
+    [
+        pytest.param(f"Called {NOTE_PHONE}: agreed.", "Called •••: agreed.", id="a phone"),
+        pytest.param(f"Wrote to {NOTE_EMAIL}: agreed.", "Wrote to •••: agreed.", id="an email"),
+        pytest.param(NOTE_EMAIL, "•••", id="nothing but a contact"),
+        # A pro's rejection and a fee override are masked before they are stored.
+        pytest.param("Write to •••.", "Write to •••.", id="stored masked"),
+        pytest.param(
+            "JF-000124: $214.00 back, ZIP 33139, agreed 04/20 at 10:30.",
+            "JF-000124: $214.00 back, ZIP 33139, agreed 04/20 at 10:30.",
+            id="no contact",
+        ),
+    ],
+)
+async def test_a_reason_is_shown_without_contacts_and_kept_as_typed(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    typed: str,
+    shown: str,
+    name: str,
 ) -> None:
-    """Free text, answered as typed: the one field of a row that can hold a contact, and only one
-    a staff member wrote."""
+    """The one text of a row that a person typed: a dispute's is its admin's note. Masked as it
+    is read, so the rows already in the log are covered and none is rewritten."""
     job = await make_job(db_session, world, JobStatus.DISPUTED)
-    dispute = await add_dispute(db_session, job, by=world.admin, refund=21_400)
+    dispute = await add_dispute(db_session, job, by=world.admin, refund=4_000, release=8_000)
     await wrote(
         db_session,
         world.admin,
         AuditAction.DISPUTE_RESOLVE,
         AuditEntityType.DISPUTE,
         dispute,
-        reason=RESOLUTION_NOTE,
+        reason=typed,
     )
 
-    (item,) = (await read(db_client, world.admin, activity(world.admin.id)))["items"]
+    (item,) = (await read(db_client, world.admin, the_list(name, world.admin.id)))["items"]
 
-    assert item["reason"] == RESOLUTION_NOTE
+    assert item["reason"] == shown
+    assert item["subject"] == {
+        **NOTHING,
+        "request": {
+            "id": str(job.request_id),
+            "code": await code_of(db_session, job.request_id),
+        },
+        "dispute": {
+            "status": "resolved",
+            "resolution": "partial_release",
+            "customer_refund_cents": 4_000,
+            "pro_release_cents": 8_000,
+        },
+    }
+    assert [row.reason for row in await audit_rows(db_session)] == [typed]
+
+
+@pytest.mark.parametrize("name", ["activity", "search"])
+async def test_a_name_that_is_its_accounts_contact_is_withheld(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, name: str
+) -> None:
+    """The other text people type that a row shows: a pro's name, a staff member's, the actor's.
+    No pattern sees these, only each account's own email: an admin is no exception."""
+    handles = {world.agent.id: "eva.arroyo", world.pro.id: "maria.perez"}
+    for person_id, handle in handles.items():
+        await db_session.execute(
+            update(User)
+            .where(User.id == person_id)
+            .values(first_name=handle, last_name="Arroyo", email=f"{handle}@leak.example")
+        )
+    chat = await add_chat(db_session, world.pro)
+    for action, thing, thing_id in (
+        (
+            AuditAction.PRO_PROFILE_SET_VERIFICATION,
+            AuditEntityType.PRO_PROFILE,
+            world.pro.profile_id,
+        ),
+        (AuditAction.SUPPORT_CHAT_ACCEPT, AuditEntityType.SUPPORT_CHAT, chat),
+        (AuditAction.STAFF_REACTIVATE, AuditEntityType.USER, world.agent.id),
+    ):
+        await wrote(db_session, world.agent, action, thing, thing_id)
+
+    response = await db_client.get(the_list(name, world.agent.id), headers=world.admin.headers)
+
+    named = [
+        person
+        for item in response.json()["items"]
+        for person in (item["subject"]["pro"], item["subject"]["account"], item.get("actor"))
+        if person is not None
+    ]
+    assert [person["name"] for person in named] == [None] * (6 if name == "search" else 3)
+    for handle in handles.values():
+        assert handle not in response.text
+
+
+async def test_the_reasons_of_a_page_are_masked_off_the_event_loop(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As every page of masked texts (#528): in a worker thread, so a page of long notes never
+    holds the event loop (the thread the test, and so the app, runs on)."""
+    for _ in range(2):
+        await wrote(db_session, world.agent, CLAIM, reason=RESOLUTION_NOTE)
+    await wrote(db_session, world.agent, CLAIM)
+    threads: list[int] = []
+
+    def recording(text: str) -> RedactionResult:
+        threads.append(threading.get_ident())
+        return redact_contacts(text)
+
+    monkeypatch.setattr(audit_service, "redact_contacts", recording)
+    page = (await read(db_client, world.admin, activity(world.agent.id)))["items"]
+
+    assert sorted(str(item["reason"]) for item in page) == ["None", NOTE_SHOWN, NOTE_SHOWN]
+    assert len(threads) == 2  # one for each reason, none for the row that has none
+    assert threading.get_ident() not in threads
 
 
 async def test_a_deleted_pro_has_no_name_and_says_so(

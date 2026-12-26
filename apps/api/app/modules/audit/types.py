@@ -196,6 +196,7 @@ class AuditEntry:
     action: str
     entity_type: str
     entity_id: uuid.UUID
+    # Staff's free text: AuditService.entries masks the contact details in it (#72).
     reason: str | None
     # after.status, or a pro's after.verification_status: not always one the action set, nor
     # always the entity's own.

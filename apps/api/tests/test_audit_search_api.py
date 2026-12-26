@@ -156,24 +156,6 @@ async def test_the_search_reads_everyones_rows_and_says_who_wrote_each(
         assert private not in response.text
 
 
-async def test_a_name_that_is_the_accounts_own_contact_is_withheld(
-    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
-) -> None:
-    """No pattern sees this one, only the account's own email: an admin is no exception."""
-    handle = "eva.arroyo"
-    await db_session.execute(
-        update(User)
-        .where(User.id == world.agent.id)
-        .values(first_name=handle, last_name="Arroyo", email=f"{handle}@staff.example")
-    )
-    await wrote(db_session, world.agent, CLAIM)
-
-    response = await db_client.get(PATH, headers=world.admin.headers)
-
-    assert response.json()["items"][0]["actor"]["name"] is None
-    assert handle not in response.text
-
-
 async def test_the_filters_add_up(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:

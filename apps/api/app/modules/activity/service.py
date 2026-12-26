@@ -11,7 +11,7 @@ the search of the whole log.
   them out until asked, and the summary counts them apart: a count is what its list shows.
 - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive, as the metrics read them.
 - A row's facts come from subjects.py. `before` and `after` never leave the audit module: they
-  hold Stripe ids and idempotency keys.
+  hold Stripe ids and idempotency keys. A reason leaves it with its contact details masked.
 - The cents are what disputes.resolved_by decided, on the day the dispute was resolved. The
   dispute rows counted are those the person wrote: an admin who sends another's refund to Stripe
   again has rows, and no cents.

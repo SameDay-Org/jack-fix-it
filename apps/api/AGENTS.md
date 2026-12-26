@@ -626,12 +626,15 @@ them idempotent: they can run twice.
   (how many of each kind, and the cents of the disputes whose `resolved_by` they are, as
   decided) and `GET /v1/admin/audit` (everyone's rows, filtered). No other module imports it: it
   composes theirs, as the home board does.
-  - **Not audited.** A row per look would bury what was done under who looked at it. They do show
-    `reason` as the log stores it: staff's free text, which may hold a contact they wrote (a
-    pro's rejection and a fee override are stored with contacts masked; a dispute's is its
-    resolution note, shown elsewhere only by the audited `GET /v1/admin/disputes/{id}`). Each
-    read logs `audit_log_read` instead: the admin, whose rows or which filters, and the days;
-    the two lists also log how many rows.
+  - **Not audited.** A row per look would bury what was done under who looked at it. Each read
+    logs `audit_log_read` instead: the admin, whose rows or which filters, and the days; the two
+    lists also log how many rows.
+  - **Reasons.** `reason` is staff's free text (a dispute's is its resolution note, shown
+    elsewhere only by the audited `GET /v1/admin/disputes/{id}`), so it may hold a contact.
+    `AuditService.entries`, the one read of it, masks contacts (`redact_contacts`, #72) in a
+    worker thread. The stored rows are never rewritten: a pro's rejection and a fee override are
+    masked before they are stored, any other reason is stored as typed. Another read of `reason`
+    must mask it too.
   - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
     override of a payment, a tip or a payout account, and what an account's own holder did);
     `tests/test_activity_kinds.py` fails for a new action until it is in one. An action that sets
