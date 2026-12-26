@@ -236,7 +236,9 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
                 {t("admin.queue.urgent")}
               </Badge>
             ) : null}
-            {card.bucket === "other" ? null : <Badge>{t(`admin.queue.tabs.${card.bucket}`)}</Badge>}
+            {card.bucket === "other" ? null : (
+              <Badge>{t(`admin.queue.bucket.${card.bucket}`)}</Badge>
+            )}
           </span>
         }
       />

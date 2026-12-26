@@ -26,6 +26,37 @@ export function summary(extra: Partial<QueueSummary> = {}): QueueSummary {
   };
 }
 
+/** The groups a request can say it is in, and how one request says each (#964). */
+export const BUCKETS = [
+  "new",
+  "urgent",
+  "waiting_customer",
+  "waiting_pro",
+  "quote_ready",
+  "scheduled_today",
+  "problems",
+] as const;
+export const BUCKET_NAMES = {
+  en: [
+    "New",
+    "Urgent",
+    "Waiting on customer",
+    "Waiting on pro",
+    "Quote ready",
+    "Scheduled today",
+    "Problem",
+  ],
+  es: [
+    "Nueva",
+    "Urgente",
+    "Esperando al cliente",
+    "Esperando al profesional",
+    "Cotización lista",
+    "Programada para hoy",
+    "Problema",
+  ],
+} as const;
+
 /** A new request created two minutes before NOW, with five minutes for the first contact. */
 export function item(extra: Partial<QueueItem> = {}): QueueItem {
   return {

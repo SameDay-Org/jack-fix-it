@@ -329,7 +329,7 @@ export default async function QueuePage({
                             </StatusBadge>
                             {/* Where every bucket is mixed, each row says which one it is in. */}
                             {(tab === "all" || tab === "mine") && item.bucket !== "other" ? (
-                              <Badge>{t(`admin.queue.tabs.${item.bucket}`)}</Badge>
+                              <Badge>{t(`admin.queue.bucket.${item.bucket}`)}</Badge>
                             ) : null}
                           </div>
                           <ListFact label={t("admin.queue.columns.firstContact")}>
