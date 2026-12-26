@@ -34,7 +34,6 @@ const TEXT: ResendText = {
   retry: "Try again",
   sending: "Sending…",
   stillFailed: "STILL",
-  status: { sent: "Sent by email", sending: "Being sent.", unconfirmed: "Delivery not confirmed." },
   errors: Object.fromEntries(ERRORS.map((key) => [key, `ERROR:${key}`])) as Record<
     ResendError,
     string
