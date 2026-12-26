@@ -276,7 +276,7 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
           <>
             <span data-part="badges" className={BADGES}>
               <StatusBadge status={pro.verification_status}>
-                {t(`admin.pros.status.${pro.verification_status}`)}
+                {t(`admin.pros.proStatus.${pro.verification_status}`)}
               </StatusBadge>
             </span>
             {/* The name as on the account: staff match it to the name on the ID document. */}
