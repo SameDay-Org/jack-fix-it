@@ -195,6 +195,19 @@ describe("pro page", () => {
     expect(await render()).not.toContain("You can't");
   });
 
+  it("nor of a deleted account's documents, whatever their status: there is nothing to review (#726)", async () => {
+    fetchMock.mockImplementation(
+      routeFetch({
+        "/v1/auth/me": () => me("agent"),
+        "/v1/admin/me": () => Response.json({ id: PRO_ID, role: "agent", permissions: [] }),
+        [PRO]: () => Response.json(pro({ pro_deleted: true })),
+      }),
+    );
+    const page = await render();
+    expect(page).toContain("There is nothing to review.");
+    expect(page).not.toContain("You can't");
+  });
+
   it("offers no review of a document that has a decision, and shows the earlier ones", async () => {
     api(() =>
       Response.json(

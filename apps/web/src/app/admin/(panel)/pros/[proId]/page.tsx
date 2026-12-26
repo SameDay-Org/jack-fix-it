@@ -324,7 +324,9 @@ export default async function ProPage({ params }: { params: Promise<{ proId: str
                 {pro.missing_types.map((type) => t(`admin.pros.documentType.${type}`)).join(", ")}
               </p>
             ) : null}
-            {mayReview || !pro.documents.some(({ status }) => status === "pending") ? null : (
+            {mayReview ||
+            pro.pro_deleted ||
+            !pro.documents.some(({ status }) => status === "pending") ? null : (
               <p className="text-sm text-panel-muted">{t("admin.pros.detail.cannotReview")}</p>
             )}
             {pro.documents.length > 0 ? (
