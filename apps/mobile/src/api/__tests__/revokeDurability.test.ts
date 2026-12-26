@@ -1196,12 +1196,12 @@ describe("a restore does not send again a revoke in flight or answered for good 
 
   /**
    * A start that finds the server failing (503) and so lands on the offline screen, while it sends
-   * the list: the revoke of `out` waits for the answer a test gives it. The server works again
-   * once this returns.
+   * the list (`entries`): the revoke of `out` waits for the answer a test gives it. The server
+   * works again once this returns.
    */
-  async function offlineStart(out: string) {
-    const server = await signedInAsA();
-    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(list));
+  async function offlineStart(out: string, entries = list, signedIn = signedInAsA) {
+    const server = await signedIn();
+    await secureStoreMock.setItemAsync(REVOCATIONS_KEY, JSON.stringify(entries));
     server.logoutStatus = 503;
     const answer = deferred<Response>();
     answersFor(out, answer.promise);
@@ -1218,7 +1218,7 @@ describe("a restore does not send again a revoke in flight or answered for good 
     expect(session.sessionStore.getState()).toMatchObject({ restoreFailure: "offline" });
     failing = false;
     server.logoutStatus = null;
-    return { session, answer };
+    return { session, answer, server };
   }
 
   it.each<[string, (answer: ReturnType<typeof deferred<Response>>) => void, number, string[]]>([
@@ -1341,6 +1341,48 @@ describe("a restore does not send again a revoke in flight or answered for good 
       jest.useRealTimers();
     }
   });
+
+  // Its headers are not the end of an answer: the revoke is in flight until its request ends (#933).
+  it.each<[number, string, number, number, string[]]>([
+    [200, "it goes again and ends the session", 2, 0, []],
+    [404, "it goes again and ends the session", 2, 0, []],
+    [503, "it goes again and ends the session", 2, 0, []],
+    [422, "it is refused for good, and off the list", 1, 1, []],
+    [429, "it stays on the list for the next process", 1, 1, ["refresh-a1"]],
+  ])(
+    "'Try again' while the body of a %i to the start's revoke of a live session stalls: nothing goes beside it, and at its timeout %s",
+    async (status, _then, times, live, left) => {
+      jest.useFakeTimers({ advanceTimers: true });
+      try {
+        const entries = ["refresh-a1", "refresh-x2", "refresh-x3"];
+        const { session, answer, server } = await offlineStart("refresh-a1", entries, async () => {
+          const signedIn = await signedInAsA();
+          signedIn.logoutStatus = 503;
+          await signIn(ACCOUNT_B); // over A, whose session stays live on the server
+          await settle();
+          return signedIn;
+        });
+        const [[, request]] = callsTo(fetchMock, LOGOUT);
+        answer.resolve(heldBody(jsonResponse(status, { error: { code: "never_read" } }), request));
+        await settle();
+
+        await session.restoreSession();
+        await settle();
+        expect(session.sessionStore.getState()).toMatchObject({ user: ACCOUNT_B });
+        expect(sends(entries)).toEqual([1, 1, 1]);
+        expect(server.live(user)).toBe(1);
+        expect(device().storedRevocations()).toEqual(["refresh-a1"]);
+
+        await jest.advanceTimersByTimeAsync(configMock.apiConfig.timeoutMs);
+
+        expect(sends(entries)).toEqual([times, 1, 1]);
+        expect([server.live(user), server.live(ACCOUNT_B)]).toEqual([live, 1]);
+        expect(device().storedRevocations()).toEqual(left);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it("a 429 while two restores each have a revoke in flight: the rest stays on the list", async () => {
     const { session, answer } = await offlineStart("refresh-x1");
