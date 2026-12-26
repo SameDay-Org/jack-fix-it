@@ -69,6 +69,7 @@ const refusal =
     Response.json({ error: { message: "the API's own words", ...error } }, { status });
 const nothing: Reply = () => new Response(null, { status: 204 });
 const silence: Reply = () => Promise.reject(new TypeError("fetch failed"));
+const badGateway: Reply = () => new Response("<html>Bad gateway</html>", { status: 502 });
 
 /** The server's clock stands still, and moves on when the API answers a change. */
 const NOW = Date.parse("2026-12-01T10:00:00Z");
@@ -322,10 +323,13 @@ describe("what every action does when it is not done", () => {
     ["422 same", refusal(422, { code: "same_password" }), "same_password", null, false],
     ["422", refusal(422, { code: "validation_error" }), "not_accepted", null, false],
     ["429", refusal(429, { code: "rate_limited" }), "unavailable", null, false],
-    ["500", refusal(500), "unavailable", null, false],
-    ["503", refusal(503), "unavailable", null, false],
     // Nobody knows what became of it, and a page that cannot be read would take the form with it.
     ["no answer", silence, "unconfirmed", null, false],
+    // Nor here: it may have been saved before the error, which may not even be the API's (#953).
+    ["500", refusal(500), "unconfirmed", null, false],
+    ["502 of something in between", badGateway, "unconfirmed", null, false],
+    ["503", refusal(503), "unconfirmed", null, false],
+    ["504", refusal(504), "unconfirmed", null, false],
   ])("%s", async (_, reply, error, amount, readAgain) => {
     for (const [, path, act] of ACTIONS) {
       fetchMock.mockReset();
