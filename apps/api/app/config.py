@@ -130,6 +130,9 @@ SUPPORT_REPLY_TOKEN_LENGTH: Final = 32
 SUPPORT_REPLY_TO_TOKEN_LOCAL_MAX: Final = (
     SUPPORT_REPLY_TO_LOCAL_MAX - 1 - SUPPORT_REPLY_TOKEN_LENGTH
 )
+# The most addresses SUPPORT_OWN_ADDRESSES lists (#986): each is compared with the sender of every
+# received mail and with the author of every mail it quotes.
+SUPPORT_OWN_ADDRESSES_MAX: Final = 20
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
 _SYNC_SCHEMES = ("postgres://", "postgresql://")
@@ -240,6 +243,23 @@ def parse_percents(value: str) -> list[int]:
 def parse_cors_origins(value: str) -> list[str]:
     """Split a CSV of origins; ignore blanks and trailing slashes."""
     return [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+
+
+def parse_own_addresses(value: str) -> list[str]:
+    """Split a CSV of addresses; the blanks around an entry and an empty entry are ignored."""
+    return [entry.strip() for entry in value.split(",") if entry.strip()]
+
+
+def is_one_plain_address(value: str) -> bool:
+    """Whether `value` is exactly ONE plain ASCII address with a local part of at most 64
+    characters (RFC 5321): no list, display name, quoted local part, whitespace or line break."""
+    if not value.isascii() or len(value.rpartition("@")[0]) > SUPPORT_REPLY_TO_LOCAL_MAX:
+        return False
+    try:
+        validate_email(value, check_deliverability=False)
+    except EmailNotValidError:
+        return False
+    return True
 
 
 def check_public_api_url(value: str) -> str:
@@ -929,6 +949,14 @@ class Settings(BaseSettings):
     support_inbound_enabled: bool = False
     support_inbound_webhook_secret: SecretStr | None = None
     support_inbound_api_key: SecretStr | None = None
+    # Further addresses of ours (#986), a CSV: a mail that claims to come from one is never
+    # stored as a person's answer, and a mail of one that an answer quotes is ours, as with the
+    # addresses of SUPPORT_REPLY_TO and EMAIL_FROM, which need no entry. For the public support
+    # mailbox once SUPPORT_REPLY_TO is an address of the domain that receives (the Resend
+    # account's own at resend.app, or a subdomain of ours). Each entry exactly one plain ASCII
+    # address, as SUPPORT_REPLY_TO, and SUPPORT_OWN_ADDRESSES_MAX of them at most: anything
+    # else stops startup, the switch on or off. Empty (the default): none.
+    support_own_addresses: Annotated[list[str], NoDecode] = Field(default_factory=list)
     # How far the signed timestamp of a delivery may be from now, either way, in seconds.
     support_inbound_webhook_tolerance_seconds: int = Field(default=300, gt=0)
     # The webhook's body carries a mail's metadata only (no text, no attachment).
@@ -1168,13 +1196,27 @@ class Settings(BaseSettings):
         if value is None:
             return None
         setting = (info.field_name or "").upper()
-        refused = ValueError(f"{setting} must be exactly one plain ASCII email address")
-        if not value.isascii() or len(value.rpartition("@")[0]) > SUPPORT_REPLY_TO_LOCAL_MAX:
-            raise refused
-        try:
-            validate_email(value, check_deliverability=False)
-        except EmailNotValidError:
-            raise refused from None
+        if not is_one_plain_address(value):
+            raise ValueError(f"{setting} must be exactly one plain ASCII email address")
+        return value
+
+    @field_validator("support_own_addresses", mode="before")
+    @classmethod
+    def _split_own_addresses(cls, value: object) -> object:
+        return parse_own_addresses(value) if isinstance(value, str) else value
+
+    @field_validator("support_own_addresses")
+    @classmethod
+    def _check_own_addresses(cls, value: list[str]) -> list[str]:
+        """Each entry one plain ASCII address, as SUPPORT_REPLY_TO, and no more of them than
+        SUPPORT_OWN_ADDRESSES_MAX (#986): an entry that is not an address would never match a
+        mail, and the mailbox it was meant for would pass for a person's. The message names the
+        setting, never an entry."""
+        if len(value) > SUPPORT_OWN_ADDRESSES_MAX or not all(map(is_one_plain_address, value)):
+            raise ValueError(
+                "SUPPORT_OWN_ADDRESSES must be plain ASCII email addresses separated by commas, "
+                f"{SUPPORT_OWN_ADDRESSES_MAX} at most"
+            )
         return value
 
     @field_validator("database_url")
