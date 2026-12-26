@@ -550,12 +550,32 @@ describe("what an agent may do in the panel (#726)", () => {
     expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
     actions.setPermission.mockResolvedValueOnce(refusedWith("unavailable"));
     await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status", "errors.unconfirmed.status"]);
+    // While it is tried again there is nothing to say of it yet.
+    const answer = held(actions.setPermission);
+    await press(toggle("support_chat"));
+    expect(toggle("support_chat").closest("li")!.querySelector('[role="alert"]')).toBeNull();
+    await answer(refusedWith("unavailable"));
     expect(alerts(host)).toHaveLength(2);
     // Its own answer settles it, also when another admin has turned it off since; not the other one.
     actions.setPermission.mockResolvedValueOnce(ok([...PERSON.permissions]));
     await press(toggle("support_chat"));
     expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
     expect(toggle("edit_pro_fee").closest("li")!.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("says the last thing that is known: no answer after a refusal, and a refusal after others", async () => {
+    await read(PERSON);
+    await press(manage());
+    actions.setPermission.mockResolvedValueOnce(refusedWith("forbidden"));
+    await press(toggle("support_chat"));
+    // Another one's change says nothing of this one.
+    actions.setPermission.mockResolvedValueOnce(ok([...PERSON.permissions, "edit_pro_fee"]));
+    await press(toggle("edit_pro_fee"));
+    expect(alerts(host)).toEqual(["errors.forbidden"]);
+    actions.setPermission.mockResolvedValueOnce(refusedWith("unconfirmed"));
+    await press(toggle("support_chat"));
+    expect(alerts(host)).toEqual(["errors.unconfirmed.status"]);
   });
 
   it.each([
@@ -576,6 +596,7 @@ describe("what an agent may do in the panel (#726)", () => {
       expect(switches()).toEqual([]);
       expect(granted()).toBe("permissions.all");
       expect(alerts(host)).toEqual(told);
+      expect(host.querySelector('[data-part="doubt"]')).toBeNull();
 
       // An agent again: nothing is left waiting.
       await read(PERSON);
