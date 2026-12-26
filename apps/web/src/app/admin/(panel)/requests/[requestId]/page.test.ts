@@ -393,7 +393,7 @@ describe("request card page", () => {
       "Enviar SMS",
       "Quedan 3:00",
       "Plomería",
-      "Presupuestos",
+      "Cotizaciones",
       "Tomar esta solicitud",
       "Solicitud recibida",
     ]) {
