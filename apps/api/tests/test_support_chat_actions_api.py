@@ -938,7 +938,7 @@ def lock_trail(statements: list[str]) -> list[str]:
             trail.append("permissions read")
         elif text.startswith("SELECT") and "FROM support_chats" in text:
             trail.append("chat FOR NO KEY UPDATE" if "FOR NO KEY UPDATE" in text else "chat read")
-        elif "clock_timestamp()" in text:
+        elif text.startswith("SELECT") and "clock_timestamp()" in text:
             trail.append("clock")
         elif text.startswith(("INSERT", "UPDATE", "DELETE")):
             trail.append(" ".join(text.split()[:3]))
@@ -1053,7 +1053,6 @@ async def test_logs_and_audit_rows_carry_ids_only(
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     logs = "\n".join(JsonFormatter().format(r) + r.getMessage() for r in caplog.records)
     rows = await audits(db_session, chat.id)
-    # One transaction here: the rows share its now(), so their order is not theirs to say.
     assert sorted(row.action for row in rows) == [
         "support_chat.accept",
         "support_chat.close",

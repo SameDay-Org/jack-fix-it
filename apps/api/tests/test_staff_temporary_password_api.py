@@ -224,9 +224,7 @@ async def team(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, 
 
 
 async def resets_audited(session: AsyncSession) -> list[AuditRow]:
-    """The audit rows of an admin setting a temporary password. By action, never by
-    position: rows written in one transaction share their time, so their order in
-    the list is not the order they were written in."""
+    """The audit rows of an admin setting a temporary password, found by their action."""
     action = AuditAction.STAFF_SET_TEMPORARY_PASSWORD.value
     return [row for row in await audit_rows(session) if row.action == action]
 

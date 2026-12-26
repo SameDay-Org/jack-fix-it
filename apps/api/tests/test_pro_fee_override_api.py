@@ -125,8 +125,8 @@ async def put(session: AsyncSession, pro: Pro, bps: int | None) -> None:
 
 
 def unordered(rows: list[AuditRow]) -> list[AuditRow]:
-    """For comparing several rows: those of one test share the test transaction's clock, so
-    their order says nothing. Each row's old and new value still chain the changes."""
+    """For comparing several rows whatever their order: each row's old and new value chain the
+    changes."""
     return sorted(rows, key=repr)
 
 

@@ -3,17 +3,20 @@
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any, Final
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.config import Settings
+from app.modules.audit.models import AuditLog
 from app.modules.audit.types import AuditAction, AuditEntityType
 from app.modules.jobs.models import JobStatus
+from app.modules.staff.types import ALL_PERMISSIONS
 from app.modules.support.models import TicketTopic
 from app.modules.users.models import User
 from app.modules.users.types import UserStatus
@@ -37,6 +40,7 @@ from tests.activity_rows import (
 from tests.audit_helpers import audit_rows
 from tests.conftest import make_settings
 from tests.job_world import CUSTOMER_FIRST, LEAKS, JobWorld, make_job
+from tests.staff_helpers import grant, revoke_all
 
 PATH: Final = "/v1/admin/audit"
 SECOND: Final = timedelta(seconds=1)
@@ -76,6 +80,33 @@ async def test_only_admins_search_the_log(db_client: httpx.AsyncClient, world: J
     assert (answered.status_code, answered.json()) == (200, {"items": [], "next_cursor": None})
     for response in (anonymous, *refused, answered):
         assert response.headers["cache-control"] == "no-store"
+
+
+async def test_the_changes_of_one_agent_are_listed_in_the_order_they_were_made(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
+) -> None:
+    """Each change starts from what the one before it left: the list follows that chain (#871)."""
+    await revoke_all(db_session, world.agent.id)
+    await grant(db_session, world.agent.id, permissions=ALL_PERMISSIONS)
+    for permission in sorted(ALL_PERMISSIONS):
+        turned_off = await db_client.put(
+            f"/v1/admin/agents/{world.agent.id}/permissions/{permission}",
+            json={"granted": False},
+            headers=world.admin.headers,
+        )
+        assert turned_off.status_code == 200, turned_off.text
+
+    listed = await read_all(
+        db_client, world.admin, PATH, action=AuditAction.STAFF_SET_PERMISSION.value
+    )
+
+    statement = select(AuditLog.id, AuditLog.before, AuditLog.after)
+    states = {str(row.id): row for row in (await db_session.execute(statement)).all()}
+    newest_first = [states[item] for item in ids(listed)]
+    assert len(newest_first) == len(ALL_PERMISSIONS)
+    assert newest_first[0].after == {"permissions": ""}
+    for later, earlier in pairwise(newest_first):
+        assert later.before == earlier.after
 
 
 async def test_the_search_reads_everyones_rows_and_says_who_wrote_each(

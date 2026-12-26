@@ -632,8 +632,9 @@ them idempotent: they can run twice.
   - **Reasons.** `reason` is staff's free text (a dispute's resolution note among it, shown
     elsewhere only by the audited `GET /v1/admin/disputes/{id}`), so it may hold a contact.
     `AuditService.entries`, the one read of it, masks contacts (`redact_contacts`, #72) in a
-    worker thread. The stored rows are never rewritten: the reason of a pro's rejection, of a
-    document's and of a fee override is masked before it is stored, any other is stored as
+    worker thread, and that read of a dispute masks the note the same way (one with no contact
+    is shown as stored). The stored rows are never rewritten: the reason of a pro's rejection, of
+    a document's and of a fee override is masked before it is stored, any other is stored as
     typed. Another read of `reason` must mask it too.
   - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
     override of a payment, a tip or a payout account, and what an account's own holder did);
@@ -646,6 +647,10 @@ them idempotent: they can run twice.
     the status the action set, the reason, and a subject built from the owning modules' by-id
     reads (`subjects.py`, at most eight statements a page). A row whose thing is gone, or that
     was recorded by hand (docs/stripe-money.md), still lists.
+  - **Order.** Newest first by `created_at`: the clock when the row is written, not the
+    transaction's start (`AuditRepository.add`). A change that waited for another's lock writes
+    its row after that one's, so it is listed as the later (#871). A row recorded by hand, or
+    before that change, has its transaction's start.
   - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive. The lists run on
     `ix_audit_log_actor_user_id_created_at` and `ix_audit_log_created_at`, which also bound the
     counts of a day (`count_since`, #795). A page of one person's rows is ordered by the person
