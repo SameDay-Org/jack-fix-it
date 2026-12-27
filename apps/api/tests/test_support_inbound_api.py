@@ -34,7 +34,7 @@ from app.integrations.resend_inbound import (
 from app.modules.audit.models import AuditLog
 from app.modules.audit.types import AuditAction, AuditEntityType
 from app.modules.support.erasure import erase_messages
-from app.modules.support.inbound import Dropped
+from app.modules.support.inbound import Dropped, InboundConfig
 from app.modules.support.models import (
     SupportTicket,
     SupportTicketInboundMessage,
@@ -73,6 +73,8 @@ OTHER_KEY: Final = signing_key(
 )
 REPLY_TO: Final = "help-878@support.example.com"
 EMAIL_FROM: Final = "John Got It <no-reply@mail.example.com>"
+# SUPPORT_OWN_ADDRESSES (#986): the public mailbox, once SUPPORT_REPLY_TO is on a subdomain.
+OWN_ADDRESSES: Final = "Support@Example.org, team-878@example.org"
 PER_TICKET: Final = 3
 HOURLY: Final = 5
 READS_PER_TICKET: Final = 4
@@ -133,11 +135,18 @@ class FakeReader:
 
 
 @pytest.fixture
-def settings() -> Settings:
+def own_addresses() -> str:
+    """SUPPORT_OWN_ADDRESSES as the environment has it; a test's parameter of this name is it."""
+    return OWN_ADDRESSES
+
+
+@pytest.fixture
+def settings(own_addresses: str) -> Settings:
     return make_settings(
         **TEST_WEB_SERVICE_SETTINGS,
         support_reply_to=REPLY_TO,
         email_from=EMAIL_FROM,
+        support_own_addresses=own_addresses,
         resend_api_key="re_test_sending_key_not_real",
         # Far away: no staff reply in these tests is refused.
         support_reply_max_per_ticket=20,
@@ -1070,6 +1079,12 @@ async def test_a_persons_mail_with_ordinary_headers_is_stored(
         (REPLY_TO, Dropped.OWN_SENDER),
         ("No-Reply@Mail.Example.com", Dropped.OWN_SENDER),  # EMAIL_FROM's address
         ("help-878+0123456789abcdef0123456789abcdef@support.example.com", Dropped.OWN_SENDER),
+        # SUPPORT_OWN_ADDRESSES (#986): each entry, whatever the capitals, the name or the tag.
+        ("support@example.org", Dropped.OWN_SENDER),
+        ("SUPPORT@EXAMPLE.ORG", Dropped.OWN_SENDER),
+        ("John Got It Support <Support@Example.org>", Dropped.OWN_SENDER),
+        ("support+billing@example.org", Dropped.OWN_SENDER),
+        ("Team-878@example.org", Dropped.OWN_SENDER),
         (None, Dropped.NO_SENDER),
         ("", Dropped.NO_SENDER),
         ("not an address", Dropped.NO_SENDER),
@@ -1152,6 +1167,72 @@ async def test_a_sender_that_reads_as_our_own_address_stores_nothing(
 
     assert reader.asked == []
     await nothing_was_stored(db_session, ticket_id)
+
+
+# --- SUPPORT_OWN_ADDRESSES (#986): further addresses of ours -----------------------------------
+
+PUBLIC_MAILBOX: Final = "support@example.org"
+PUBLIC_QUOTED: Final = (
+    f"{ANSWER}\n\nOn Tue, Dec 1, 2026 at 10:00 AM Support <Support@EXAMPLE.org> wrote:\n"
+    "> Thanks for writing zq878-quoted-sentinel.\n> We reset your sign-in."
+)
+
+
+def test_our_addresses_are_the_two_settings_and_the_listed_ones(settings: Settings) -> None:
+    ours = {REPLY_TO, "no-reply@mail.example.com"}
+
+    assert InboundConfig.from_settings(settings).own_addresses == {
+        *ours,
+        PUBLIC_MAILBOX,
+        "team-878@example.org",
+    }
+    none_listed = settings.model_copy(update={"support_own_addresses": []})
+    assert InboundConfig.from_settings(none_listed).own_addresses == ours
+
+
+@pytest.mark.parametrize("own_addresses", ["", " , ,"], ids=["empty", "blanks"])
+async def test_with_no_address_listed_only_the_two_settings_are_ours(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Empty, the default: the two addresses are dropped as before, and the mailbox that the
+    list is for is anybody's. That is what the list changes."""
+    ticket_id, address = thread
+    for own in (REPLY_TO, "no-reply@mail.example.com"):
+        await expect_dropped(db_client, caplog, event(address, **{"from": own}), Dropped.OWN_SENDER)
+    await nothing_was_stored(db_session, ticket_id)
+
+    answer = event(address, **{"from": PUBLIC_MAILBOX})
+    assert (await deliver(db_client, answer)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.sender_email == PUBLIC_MAILBOX
+
+
+@pytest.mark.parametrize(
+    ("own_addresses", "kept"),
+    [(OWN_ADDRESSES, ANSWER), ("", PUBLIC_QUOTED)],
+    ids=["listed", "not_listed"],
+)
+async def test_a_quoted_mail_of_a_listed_address_is_ours(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    kept: str,
+) -> None:
+    """The same list tells the reader which quoted mail is ours: it goes, as the quote of a
+    mail from EMAIL_FROM's address does. Not listed, it is a stranger's and stays."""
+    ticket_id, address = thread
+    reader.answer = content(text=PUBLIC_QUOTED)
+
+    assert (await deliver(db_client, event(address))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.body == kept
 
 
 async def test_a_sender_is_stored_without_what_a_reader_does_not_see(

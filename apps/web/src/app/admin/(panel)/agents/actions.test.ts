@@ -326,7 +326,7 @@ describe("what every action does when it is not done", () => {
     // Nobody knows what became of it, and a page that cannot be read would take the form with it.
     ["no answer", silence, "unconfirmed", null, false],
     // Nor here: it may have been saved before the error, which may not even be the API's (#953).
-    ["500", refusal(500), "unconfirmed", null, false],
+    ["500", refusal(500, { code: "internal_error", min_length: 9 }), "unconfirmed", null, false],
     ["502 of something in between", badGateway, "unconfirmed", null, false],
     ["503", refusal(503), "unconfirmed", null, false],
     ["504", refusal(504), "unconfirmed", null, false],

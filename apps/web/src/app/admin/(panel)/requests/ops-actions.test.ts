@@ -212,7 +212,10 @@ describe("a refused action", () => {
     [404, "request_not_found", "request_not_found", true],
     [403, "forbidden", "forbidden", true],
     [429, "rate_limited", "rate_limited", false],
-    [500, "internal", "unavailable", true],
+    [401, "invalid_token", "unavailable", true],
+    [500, "internal_error", "unconfirmed", true],
+    [502, undefined, "unconfirmed", true],
+    [503, "rate_limited", "unconfirmed", true],
   ])("maps %s %s to %s, reading the card again: %s", async (status, code, error, reread) => {
     api(() => Response.json({ error: { code, message: "The API's own words." } }, { status }));
     expect(await addNote(REQUEST_ID, START, form({ body: "n" }))).toEqual({ error, saved: false });
@@ -259,6 +262,39 @@ describe("a refused action", () => {
     expect(sent(PATHS.notes)).toHaveLength(1);
     expect(revalidatePath).toHaveBeenCalledWith(`/admin/requests/${REQUEST_ID}`);
   });
+
+  // Each action, and what says nothing of whether it was saved: an error may come after it (#953).
+  const FOLLOWUP = { day: "2026-11-20", time: "09:30", note: "n" };
+  it.each([
+    ["a note", PATHS.notes, () => addNote(REQUEST_ID, START, form({ body: "n" }))],
+    ["the first contact", PATHS.contacted, () => markContacted(REQUEST_ID)],
+    [
+      "a category",
+      PATHS.classify,
+      () => classifyRequest(REQUEST_ID, START, form({ category_id: CATEGORY_ID })),
+    ],
+    ["a follow-up", PATHS.followups, () => scheduleFollowup(REQUEST_ID, START, form(FOLLOWUP))],
+    ["a follow-up done", PATHS.done, () => completeFollowup(REQUEST_ID, FOLLOWUP_ID)],
+  ] as const)(
+    "never says that %s was not saved when nobody knows, and reads the card again",
+    async (_, path, run) => {
+      const internal = (status: number) => () =>
+        Response.json({ error: { code: "internal_error", message: "raw" } }, { status });
+      const gateway = () => new Response("<html>Bad gateway</html>", { status: 502 });
+      const silence = () => {
+        throw new TypeError("fetch failed");
+      };
+      for (const answer of [internal(500), gateway, internal(503), silence]) {
+        fetchMock.mockReset();
+        revalidatePath.mockReset();
+        api(answer);
+
+        expect(await run()).toEqual({ error: "unconfirmed", saved: false });
+        expect(sent(path)).toHaveLength(1);
+        expect(revalidatePath).toHaveBeenCalledWith(`/admin/requests/${REQUEST_ID}`);
+      }
+    },
+  );
 
   it("sends a visitor without a staff session to the login, before anything is sent", async () => {
     cookies.reset({});

@@ -3,10 +3,10 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { Permission } from "../permissions";
 
 /**
- * A change of a permission that got no answer (#726). It may have been made, so the row says so
- * until it is known. Not by when a list is drawn: one that was asked for before the change can come
- * after it. Each list hands back the mark that its request carried, and only one that was asked for
- * after the change ended knows what came of it.
+ * A change of a permission that got no answer (#726), or an error of the server's own (a 5xx, #953).
+ * It may have been made, so the row says so until it is known. Not by when a list is drawn: one that
+ * was asked for before the change can come after it. Each list hands back the mark that its request
+ * carried, and only one that was asked for after the change ended knows what came of it.
  */
 export type Doubt = {
   permission: Permission;
