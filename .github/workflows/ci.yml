@@ -80,9 +80,14 @@ jobs:
       # GitHub runs and is refused. With that true, the job that holds the proof runs. It also
       # says the last step below is a name and the plain `uv run pytest`, nothing else (#1001):
       # an `if:` or an `env:` on it, or another command, would skip tests inside a job that
-      # still runs and stays green. And it says no `continue-on-error:` is on this job, on that
-      # step or on this one: a failure would leave the run green. Inside the split this step
-      # would select nothing in three jobs, so PYTEST_SHARD is emptied for it.
+      # still runs and stays green. It says the share that step gets is the count in this
+      # job's `env:`, and that no other line of this file names PYTEST_SHARD but the one below
+      # (#1013): a line a step writes to GITHUB_ENV would replace the count in every job. And
+      # it says no `continue-on-error:` is on this job or on that step: a failure would leave
+      # the run green. The same key on THIS step, and this step's own lines, are checked by a
+      # test inside the split, so in one job only
+      # (test_ci_runs_the_matrix_check_in_every_api_job_outside_the_split). Inside the split
+      # this step would select nothing in three jobs, so PYTEST_SHARD is emptied for it.
       - name: Shard matrix matches the shard count
         env:
           PYTEST_SHARD: ""
