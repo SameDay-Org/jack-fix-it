@@ -237,8 +237,15 @@ def _ci_tests_step(workflow: str) -> list[str]:
     An `if:` on that step, an `env:` (a fixed PYTEST_SHARD, say), a `continue-on-error:` or
     another command (a path, `-k`, `|| true`) skips or forgives tests inside a job that still
     runs and stays green, and so does PYTEST_ADDOPTS wherever the workflow sets it (#1001).
-    The matrix check cannot see that: it is about which jobs run."""
+    The matrix check cannot see that: it is about which jobs run.
+
+    A `continue-on-error:` of the job itself is refused too: every test would run, and a
+    failing job would leave the run green, which is what a deploy waits for."""
     api = _under(workflow.splitlines(), "api:")
+    own = [line.strip().partition(":")[0] for line in api if _indent(line) == _indent(api[0])]
+    assert not any("continue-on-error" in key for key in own), (
+        "the api job must not set `continue-on-error:`: a failing job would leave the run green"
+    )
     listed = _under(api, "steps:")
     steps: list[list[str]] = []
     for line in listed:
@@ -268,6 +275,7 @@ def test_the_ci_tests_step_is_the_plain_command_and_nothing_else() -> None:
         "{top}"
         "jobs:\n"
         "  api:\n"
+        "{own}"
         "    env:\n"
         "      APP_ENV: test\n"
         "{env}"
@@ -292,9 +300,10 @@ def test_the_ci_tests_step_is_the_plain_command_and_nothing_else() -> None:
         env: str = "",
         before: str = "",
         top: str = "",
+        own: str = "",
     ) -> list[str]:
         return _ci_tests_step(
-            job.format(command=command, beside=beside, env=env, before=before, top=top)
+            job.format(command=command, beside=beside, env=env, before=before, top=top, own=own)
         )
 
     assert read() == ["name: Tests (quarter ${{ matrix.shard }} of 4)", "run: uv run pytest"]
@@ -329,6 +338,16 @@ def test_the_ci_tests_step_is_the_plain_command_and_nothing_else() -> None:
         with pytest.raises(AssertionError, match="PYTEST_ADDOPTS"):
             read(**options)
     assert read(top="# PYTEST_ADDOPTS is set nowhere in this workflow.\n")  # a comment sets nothing
+    # The job forgives its own failure, for every shard or for one: the run stays green.
+    for own in (
+        "    continue-on-error: true\n",
+        "    continue-on-error: ${{ matrix.shard == 3 }}\n",
+        '    "continue-on-error": true\n',
+    ):
+        with pytest.raises(AssertionError, match="a failing job would leave the run green"):
+            read(own=own)
+    # The control: the same key on another step is that step's business (a cache that may miss).
+    assert read(before="      - run: restore the cache\n        continue-on-error: true\n")
     with pytest.raises(AssertionError, match="exactly one `steps:` line"):
         _ci_tests_step("jobs:\n  api:\n    env:\n      APP_ENV: test\n")
 
@@ -360,6 +379,13 @@ def test_a_condition_or_another_command_on_the_tests_step_is_refused() -> None:
     for command in ("uv run pytest -k fast", "uv run pytest || true"):
         with pytest.raises(AssertionError, match="exactly one step"):
             _ci_tests_step(_with_tests_step_changed(workflow, command=command))
+
+    # Every test runs, and the job that fails does not fail the run: the key on the job itself.
+    lines, bare, api = _api_lines(workflow)
+    for forgiven in ("true", "${{ matrix.shard == 2 }}"):
+        key = f"{' ' * _indent(bare[api[0]])}continue-on-error: {forgiven}\n"
+        with pytest.raises(AssertionError, match="a failing job would leave the run green"):
+            _ci_tests_step("".join(lines[: api[0]]) + key + "".join(lines[api[0] :]))
 
 
 # The test CI runs in every api job, outside the split (#999): ci.yml names it by this id.
@@ -405,7 +431,8 @@ def test_the_per_job_check_refuses_a_job_left_out_and_a_tests_step_that_may_not_
 def _ci_matrix_check_step(workflow: str) -> str:
     """The workflow step that runs MATRIX_CHECK. It must run in every job (no `if:`) and
     outside the split (PYTEST_SHARD emptied for the step): the split leaves the test to one
-    job, which is the job a broken matrix may have lost."""
+    job, which is the job a broken matrix may have lost. And its failure must fail the job
+    (no `continue-on-error:`), or the check says no and nothing stops."""
     command = rf"^ *run: uv run pytest .*{re.escape(MATRIX_CHECK)}\r?$"
     steps = [
         step
@@ -415,6 +442,9 @@ def _ci_matrix_check_step(workflow: str) -> str:
     assert len(steps) == 1, "ci.yml must run the matrix check in exactly one step"
     (step,) = steps
     assert not re.search(r"^ *if:", step, re.MULTILINE), "the matrix check runs in every job"
+    assert not re.search(r"^ *[\"']?continue-on-error", step, re.MULTILINE), (
+        "a matrix check that fails must fail its job"
+    )
     assert re.search(r'^ *PYTEST_SHARD: ""\r?$', step, re.MULTILINE), (
         "the matrix check runs outside the split"
     )
@@ -448,6 +478,8 @@ def test_ci_runs_the_matrix_check_in_every_api_job_outside_the_split() -> None:
         read(command="tests/test_sharding.py")
     with pytest.raises(AssertionError, match="every job"):
         read(condition=only_first)
+    with pytest.raises(AssertionError, match="must fail its job"):
+        read(condition="continue-on-error: true\n        ")
     for inside in ("OTHER: x", "PYTEST_SHARD: 1/4", "PYTEST_SHARD: ${{ matrix.shard }}/4"):
         with pytest.raises(AssertionError, match="outside the split"):
             read(env=inside)
