@@ -945,11 +945,13 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   (`_IN_LINE` has the ones that do not; a style in doubt does). It never cuts a ticket's address in
   two (`with_whole_addresses`). A token says whose a quoted mail is, so it stays in the text until
   that is decided, and goes right after, before the text is cut to a length (`without_tokens`,
-  `without_cut_token`). The signature of an HTML part errs on staying too: `_html_signature` looks
-  for it with a reader of its own, which stops at the first element, attribute or style that is not
-  on its short lists, or at a limit (`_SHOWN_MARKUP_MAX`, `_SHOWN_LINES_MAX`), and only the end of
-  what is kept can go. Before one more is put on a list, look at what a browser does with it. A new
-  mail app's form goes into `tests/test_support_inbound_text.py` first.
+  `without_cut_token`): any ticket's, for the mail may name another one, with the address compared
+  as it reads, there too (`_WRAPPED`). The signature of an HTML part errs on staying too:
+  `_html_signature` looks for it with a reader of its own, which stops at the first element,
+  attribute or style that is not on its short lists, or at a limit (`_SHOWN_MARKUP_MAX`,
+  `_SHOWN_LINES_MAX`), and only the end of what is kept can go. Before one more is put on a list,
+  look at what a browser does with it. A new mail app's form goes into
+  `tests/test_support_inbound_text.py` first.
 - **No text is null.** A mail of files where no text was found besides the quote (a photo sent
   alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
   never says that the person wrote nothing. The names of a mail's files are never stored, served or

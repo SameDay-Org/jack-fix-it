@@ -1499,6 +1499,46 @@ async def test_photos_over_a_quoted_header_have_no_text_when_it_is_of_the_ticket
     assert token not in logged(caplog)
 
 
+@pytest.mark.parametrize("joint", ["<br>", "</p><p>", "\n"], ids=["breaks", "paragraphs", "lines"])
+async def test_an_answer_that_names_another_tickets_address_is_kept_without_its_token(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    joint: str,
+) -> None:
+    """Whatever does not show in the address: neither the table nor the panel, for an agent or an
+    admin, holds what gives the other ticket's token back."""
+    ticket_id, address = thread
+    other = await answered(db_client, world, sender, (await visitor_ticket(db_session)).id)
+    token = token_of(other)
+    assert token != token_of(address)
+    copied = other.replace(token, f"{token[:16]}\u2060{token[16:]}")
+    rows = ["> Earlier question", f"Come on Friday, {copied} says", "> Another question"]
+    form = "<pre>{}</pre>" if joint == "\n" else "<p>{}</p>"
+    html = f"<p>It still leaks.</p>{form.format(joint.join(map(escape, rows)))}"
+    reader.answer = content(text=None, html=html)
+    caplog.set_level(logging.DEBUG)
+
+    assert (await deliver(db_client, event(address))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.body is not None
+    assert f"Come on Friday, {other.replace(f'+{token}', '')} says" in message.body
+    texts = [message.body, logged(caplog)]
+    for staff in (world.agent, world.admin):
+        response = await db_client.get(f"{STAFF}/{ticket_id}", headers=staff.headers)
+        [served] = response.json()["inbound_messages"]
+        assert served["body"] == message.body
+        texts.append(served["body"])
+    for text in texts:
+        assert token not in re.sub("[^0-9a-f]", "", text.lower())
+        assert token[:16] not in text
+
+
 async def test_a_photo_with_a_text_too_long_to_be_read_is_not_said_to_have_none(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,

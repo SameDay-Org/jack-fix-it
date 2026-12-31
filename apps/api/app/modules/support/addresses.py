@@ -40,7 +40,14 @@ _ADDRESS: Final = re.compile(r"[^\s<>@\uff20\ufe6b]+@[^\s<>@\uff20\ufe6b]+")
 # marks of a quote, a soft break of quoted-printable, a character that does not show. That is
 # whatever is not a-z or 0-9: a list of them is slow to compile, and each mail has its token.
 _BROKEN: Final = "[^0-9a-z]*+"
-_WRAPPED: Final = r"[\s>]*+"  # a line break alone, with the marks of a quote
+# The same in another ticket's address, whose token nobody here knows: less, for what is taken out
+# may be a person's words. What does not show, and a line break with the marks of a quote; a space
+# alone is a person's.
+_HIDDEN: Final = rf"(?!\s)[{_UNSEEN}]"
+_WRAPPED: Final = rf"(?:{_HIDDEN}|=?\n[\s>]*+)*+"
+_LINE_BREAKS_MAX: Final = 2  # in one address: numbers on a line each are no token
+# At the end of a text that a limit cut, any of it.
+_CUT: Final = rf"[\s>={_UNSEEN}]*+"
 _FLAGS: Final = re.IGNORECASE
 
 
@@ -108,29 +115,34 @@ def _letters(address: str) -> str:
 def without_tokens(text: str, reply_to: str, token: str) -> str:
     """`text` without the reply tokens a mail app copies into it (a quoted mail's "To:" line):
     of any ticket, after SUPPORT_REPLY_TO's local part, which stays, whatever comes next (some
-    apps show that part alone, as the name); and `token`, the ticket's own, wherever it is and
-    however `_BROKEN` breaks it. Letter case is ignored."""
+    apps show that part alone, as the name) and however `_WRAPPED` breaks it; and `token`, the
+    ticket's own, wherever it is and however `_BROKEN` breaks it. Letter case is ignored."""
     whole = SUPPORT_REPLY_TOKEN_LENGTH
-    text = re.sub(rf"{_tagged(reply_to, (whole, whole))}(?![0-9a-f])", r"\1", text, flags=_FLAGS)
+    tagged = rf"{_tagged(reply_to, (whole, whole), between=_WRAPPED)}(?![0-9a-f])"
+    text = re.sub(tagged, _without_tag, text, flags=_FLAGS)
     own = re.compile(_BROKEN.join(token), re.IGNORECASE)
     # Again, with a mark in its place: one typed around another closed up when that one went.
     return own.sub("\ufffd", own.sub("", text))
 
 
+def _without_tag(found: re.Match[str]) -> str:
+    return found[0] if found[0].count("\n") > _LINE_BREAKS_MAX else found[1]
+
+
 def without_cut_token(text: str, reply_to: str) -> str:
     """`text`, which a limit cut, without the start of a token that it ends with, after
     SUPPORT_REPLY_TO's local part. (Fewer than eight characters are nobody's key.)"""
-    start = _tagged(reply_to, (8, SUPPORT_REPLY_TOKEN_LENGTH - 1), between=_WRAPPED)
-    return re.sub(rf"{start}{_WRAPPED}\Z", r"\1", text, flags=_FLAGS)
+    start = _tagged(reply_to, (8, SUPPORT_REPLY_TOKEN_LENGTH - 1), between=_CUT)
+    return re.sub(rf"{start}{_CUT}\Z", r"\1", text, flags=_FLAGS)
 
 
 def with_whole_addresses(text: str, reply_to: str, *, mark: str) -> str:
-    """`text` without the `mark`s, a character, that stand inside a ticket's address. For whoever
-    makes a line break of a mark: in two lines the address says no more whose a quoted mail is, and
-    `without_tokens` does not find the token of another ticket."""
+    """`text` without the `mark`s, a character, that stand inside a ticket's address, alone or
+    beside what does not show. For whoever makes a line break of a mark: in two lines the address
+    says no more whose a quoted mail is."""
     if mark not in text:
         return text
-    whole, between = SUPPORT_REPLY_TOKEN_LENGTH, f"{re.escape(mark)}*+"
+    whole, between = SUPPORT_REPLY_TOKEN_LENGTH, rf"(?:{re.escape(mark)}|{_HIDDEN})*+"
     host = between.join(map(re.escape, f"@{reply_to.rpartition('@')[2]}"))
     address = rf"{_tagged(reply_to, (whole, whole), between=between)}(?:{between}{host})?"
     return re.sub(address, lambda found: found[0].replace(mark, ""), text, flags=_FLAGS)

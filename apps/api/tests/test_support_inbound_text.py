@@ -17,6 +17,7 @@ from app.modules.support.addresses import (
     reads_as_ours,
     reply_address,
     reply_tokens,
+    with_whole_addresses,
     without_cut_token,
     without_tokens,
 )
@@ -1398,12 +1399,12 @@ def test_a_token_in_a_quoted_header_is_taken_out(token: str, plus: str) -> None:
         (f"help+{OTHER_TOKEN} (support)", "help (support)"),
         (f"mailto:help%2B{TOKEN}%40support.example.com", "mailto:help%40support.example.com"),
         # Broken by the app, or with something in it that does not show.
-        (f"<help+{TOKEN[:9]}\n> {TOKEN[9:]}@support.example.com>", "<help+@support.example.com>"),
-        (f"help+{TOKEN[:9]}=\n{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u200b{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u200e{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u061c{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u3164{TOKEN[9:]}@support", "help+@support"),
+        (f"<help+{TOKEN[:9]}\n> {TOKEN[9:]}@support.example.com>", "<help@support.example.com>"),
+        (f"help+{TOKEN[:9]}=\n{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u200b{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u200e{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u061c{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u3164{TOKEN[9:]}@support", "help@support"),
         (f"help+{TOKEN[:9]}=\r\n{'> ' * 20}{TOKEN[9:]}@support", "help+@support"),
         (f"help&#43;{TOKEN}", "help&#43;"),
         (f"key {TOKEN.upper()}", "key "),
@@ -1437,6 +1438,78 @@ def test_a_tag_in_a_copied_address_leaves_no_token(tag: str, token: str) -> None
         assert kept is not None
         assert token.lower() not in "".join(re.findall("[0-9a-z]", kept.lower()))
         assert "\nThursday. Ask luis@example.com\nor +1 305 555 0142." in kept
+
+
+# Every character that does not show and is no space, as `addresses` reads it.
+HIDDEN = [
+    char
+    for code in (*range(0x10000), *range(0x1BCA0, 0x1BCA4), *range(0x1D173, 0x1D17B), 0xE0001)
+    if not SEEN.match(char := chr(code)) and not char.isspace()
+]
+
+
+def test_a_token_of_any_ticket_goes_however_its_address_is_copied() -> None:
+    """Of another ticket too, whose token nobody here knows: its address does. All around stays."""
+    assert len(HIDDEN) > 2_000
+    address = f"help+{OTHER_TOKEN}@support.example.com"
+    for number, char in enumerate(HIDDEN):
+        place = 1 + number % (len("help+") + len(OTHER_TOKEN) - 1)
+        for hidden in (char, char * 3):
+            broken = f"{address[:place]}{hidden}{address[place:]}"
+            text = f"Friday{char} at 9. {broken} or a{char}bc, 1{char} 2"
+            kept = without_tokens(text, REPLY_TO, TOKEN)
+            assert "".join(filter(SEEN.match, kept)) == "Fridayat9.help@support.example.comorabc,12"
+            assert kept.startswith(f"Friday{char} at 9. h"), ascii(char)
+            assert kept.endswith(f"@support.example.com or a{char}bc, 1{char} 2"), ascii(char)
+
+
+def test_only_the_marks_inside_a_tickets_address_are_taken_out() -> None:
+    """What else is in it stays: whose a quoted mail is, is still to be decided."""
+    mark, char = "\uffff", HIDDEN[-1]
+    for token in (TOKEN, OTHER_TOKEN.upper()):
+        for inside in (mark, mark * 3, f"{char}{mark}", f"{mark}{char}{mark}"):
+            left = inside.replace(mark, "")
+            for host in ("@support.example.com", ""):
+                for place in (2, 4, 5, 9, len(token) + 4, *((len(token) + 5, -3) if host else ())):
+                    address = f"help+{token}{host}"
+                    text = f"{mark}To: {address[:place]}{inside}{address[place:]}, {mark}{char} ok"
+                    kept = f"{mark}To: {address[:place]}{left}{address[place:]}, {mark}{char} ok"
+                    assert with_whole_addresses(text, REPLY_TO, mark=mark) == kept, ascii(text)
+
+
+def test_only_the_token_goes_from_a_wrapped_address() -> None:
+    """A mail app breaks a long address in one or two places. Numbers in a column are no token, nor
+    are groups with a space between them."""
+    parts = (OTHER_TOKEN[:9], OTHER_TOKEN[9:20], OTHER_TOKEN[20:])
+    for end in ("\n", "\n> ", "=\n", "\n>> > ", "\u200b\n"):
+        for joints in ((end, ""), ("", end), (end, end)):
+            copied = f"help+{parts[0]}{joints[0]}{parts[1]}{joints[1]}{parts[2]}"
+            text = f"Friday\n{copied}@support.example.com\nabout 9"
+            left = "Friday\nhelp@support.example.com\nabout 9"
+            assert without_tokens(text, REPLY_TO, TOKEN) == left
+    column = "\n".join(re.findall("........", OTHER_TOKEN))
+    for text in (f"help+{column}\n", f"help+{column.replace(chr(10), ' ')} a"):
+        assert without_tokens(text, REPLY_TO, TOKEN) == text
+
+
+@pytest.mark.parametrize("token", [TOKEN, OTHER_TOKEN, OTHER_TOKEN.upper()], ids=range(3))
+@pytest.mark.parametrize("tag", ["", "<img>", "<x-a></x-a>"], ids=["alone", "img", "unknown"])
+def test_an_answer_with_a_tickets_address_stays_without_the_token(tag: str, token: str) -> None:
+    """Between two quoted lines, however the lines are marked up."""
+    address = f"help+{token[:9]}{HIDDEN[-1]}{tag}{HIDDEN[-2]}{token[9:]}@support.example.com"
+    rows = ["&gt; Hi", f"Friday. {address} or luis@example.com", "&gt; Bye"]
+    for form, joint in (
+        ("<pre>{}</pre>", "\n"),
+        ("<div>{}</div>", "<br>"),
+        ("<p>{}</p>", "</p><p>"),
+        ("<div>{}</div>", '<b style="display:block"></b>'),
+    ):
+        kept = body_of(None, f"<p>It leaks.</p>{form.format(joint.join(rows))}")
+        assert kept is not None
+        assert re.search(
+            r"^Friday\. help\W*@support\.example\.com or luis@example\.com$", kept, re.M
+        )
+        assert token[:9].lower() not in kept.lower()
 
 
 def test_a_number_after_our_name_is_no_token_when_real_spaces_part_it() -> None:
@@ -1485,6 +1558,11 @@ def test_only_the_start_of_a_token_at_the_end_of_a_cut_text_is_taken_out() -> No
         (f"To: help+{OTHER_TOKEN[:31]}", "To: help"),
         (f"To: HELP%2B{OTHER_TOKEN[:8]}", "To: HELP"),
         (f"To: help+{OTHER_TOKEN[:8]}\n> {OTHER_TOKEN[8:12]}\n> ", "To: help"),
+        (f"To: help+{OTHER_TOKEN[:8]}=\n{OTHER_TOKEN[8:12]}=", "To: help"),
+        *(
+            (f"To: help+{char}{OTHER_TOKEN[:5]}{char}{OTHER_TOKEN[5:12]}{char * 2}", "To: help")
+            for char in HIDDEN[::50]
+        ),
         *(
             (same, same)
             for same in (
@@ -2130,6 +2208,7 @@ def test_a_tag_inside_a_tickets_address_does_not_hide_whose_a_quoted_mail_is(tag
         f"help+<{tag}>{TOKEN}{end}@support.example.com",
         f"help+{TOKEN[:9]}<{tag}>{TOKEN[9:]}{end}@support.example.com",
         f"h<{tag}>elp%2{end}B{TOKEN}@<{tag}>support.{end}example.com",
+        f"help+<{tag}>{TOKEN[:9]}\ufffc{TOKEN[9:]}{end}@support.example.com",
     ):
         header = "\n".join(map(entities.escape, marked_header(ANA, "{}")))
         markup = f"<p>Also this.</p><pre>{header.format(address)}{{}}</pre>"
