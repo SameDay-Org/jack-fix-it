@@ -1,8 +1,9 @@
-// privacy-v2 in Spanish (#638): the translation of privacy-en.ts. Section numbers and defined terms
-// match the English, which controls on any conflict. A change to the text is a new version.
+// privacy-v3 in Spanish (#638): the translation of privacy-en.ts. Section numbers and defined terms
+// match the English, which controls on any conflict. A change to the text is a new version:
+// v3 calls a quote a "cotización", the word the app and the site use (#967).
 export const PRIVACY_ES = `# Política de Privacidad de John Got It
 
-**Versión:** privacy-v2
+**Versión:** privacy-v3
 **Vigencia:** la fecha que se muestra en la app para esta versión
 
 Esta Política de Privacidad explica cómo Same Day Auto Group LLC, una sociedad de responsabilidad limitada de Florida que opera bajo el nombre comercial John Got It ("John Got It", "nosotros" o "nuestro"), recopila, usa, comparte, conserva y protege la información personal cuando usted usa la app móvil de John Got It, el sitio web de John Got It y los servicios relacionados (en conjunto, la "Plataforma"). Se aplica a los Clientes y a los Profesionales. Forma parte de nuestros Términos de Servicio y, para los Profesionales, de nuestro Acuerdo para Profesionales.
@@ -23,7 +24,7 @@ Same Day Auto Group LLC, que opera bajo el nombre comercial John Got It, gestion
 
 - **Cuenta:** su nombre, un número de teléfono móvil, una dirección de correo electrónico, una contraseña (guardada solo como un hash seguro) y los datos de su perfil.
 - **Clientes:** las solicitudes de servicio, las respuestas a las preguntas iniciales, la dirección del servicio y cualquier dirección guardada, las fotos que sube a una solicitud o a un trabajo, los reportes de disputas, los mensajes del chat, las reseñas y los datos de su método de pago tal como los guarda nuestro proveedor de pagos.
-- **Profesionales:** los datos de su empresa o de trabajador por cuenta propia, las categorías que ofrece, sus zonas de servicio, su perfil y sus fotos, la información de su licencia y su seguro cuando una categoría lo requiere, sus datos de identidad y bancarios para los pagos (recopilados y guardados por Stripe), sus presupuestos, su disponibilidad y sus documentos para la verificación.
+- **Profesionales:** los datos de su empresa o de trabajador por cuenta propia, las categorías que ofrece, sus zonas de servicio, su perfil y sus fotos, la información de su licencia y su seguro cuando una categoría lo requiere, sus datos de identidad y bancarios para los pagos (recopilados y guardados por Stripe), sus cotizaciones, su disponibilidad y sus documentos para la verificación.
 - **Soporte:** los mensajes y archivos adjuntos que nos envía, y cualquier información necesaria para responderlos.
 - **Formulario de soporte:** si nos escribe desde el formulario de soporte de nuestro sitio web sin una cuenta, recopilamos su nombre, su dirección de correo electrónico y su mensaje. Los usamos solo para responderle, y solo nuestro equipo de soporte los ve. Los conservamos hasta que nos pida eliminarlos, o durante el tiempo que exija la ley. Para pedirlo, escriba a support@johngotit.com.
 
@@ -46,7 +47,7 @@ Same Day Auto Group LLC, que opera bajo el nombre comercial John Got It, gestion
 
 Usamos la información personal solo para los fines que se indican a continuación.
 
-- **Para ofrecer la Plataforma:** crear y gestionar su cuenta, mostrar solicitudes y presupuestos, reservar trabajos, mostrar el estado del trabajo y la estimación de llegada, enviar el chat del trabajo, retener y liberar pagos, y pagar a los Profesionales.
+- **Para ofrecer la Plataforma:** crear y gestionar su cuenta, mostrar solicitudes y cotizaciones, reservar trabajos, mostrar el estado del trabajo y la estimación de llegada, enviar el chat del trabajo, retener y liberar pagos, y pagar a los Profesionales.
 - **Para verificar la identidad y los requisitos:** verificar números de teléfono, identidad, condición de empresa, licencias, seguros cuando se requieren y datos bancarios para los pagos, y conservar el registro de esas verificaciones.
 - **Para mantener la Plataforma segura:** detectar el fraude y el abuso, hacer cumplir nuestros Términos y el Acuerdo para Profesionales, e investigar los reportes de daños.
 - **Para resolver disputas:** revisar los reportes, reunir la información necesaria para decidir una cuestión de pago y conservar el registro del trabajo.
@@ -82,7 +83,7 @@ Cuando la ley de su lugar de residencia exige una base legal para el tratamiento
 
 Compartimos la información personal solo como se describe a continuación.
 
-**6.1 Otros usuarios.** Los Clientes y los Profesionales ven la información necesaria para un trabajo: el nombre de pila de la otra parte, los detalles del trabajo, las fotos que el trabajo requiere, el chat, la estimación de llegada y las calificaciones. Un Profesional ve la dirección del servicio del Cliente una vez que se acepta un presupuesto. Ninguno ve el número de teléfono ni la dirección de correo electrónico del otro, y no compartimos esos datos entre ellos, como explican los Términos.
+**6.1 Otros usuarios.** Los Clientes y los Profesionales ven la información necesaria para un trabajo: el nombre de pila de la otra parte, los detalles del trabajo, las fotos que el trabajo requiere, el chat, la estimación de llegada y las calificaciones. Un Profesional ve la dirección del servicio del Cliente una vez que se acepta una cotización. Ninguno ve el número de teléfono ni la dirección de correo electrónico del otro, y no compartimos esos datos entre ellos, como explican los Términos.
 
 **6.2 Proveedores de servicios.** Usamos proveedores de servicios que procesan información en nuestro nombre según contratos que les exigen protegerla y usarla solo para prestarnos sus servicios. Entre ellos están:
 
