@@ -1448,6 +1448,57 @@ async def test_photos_sent_alone_are_stored_without_text_and_with_their_number(
     assert "zq878-file" not in logged(caplog)
 
 
+@pytest.mark.parametrize("whose", ["this_ticket", "another_ticket"])
+@pytest.mark.parametrize(
+    ("block", "joint"),
+    [("<div>{}</div>", "<br>"), ("<p>{}</p>", "</p><p>"), ("<pre>{}</pre>", "\n")],
+    ids=["breaks", "paragraphs", "one_block"],
+)
+async def test_photos_over_a_quoted_header_have_no_text_when_it_is_of_the_ticket(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    block: str,
+    joint: str,
+    whose: str,
+) -> None:
+    """The person's own last mail, quoted: the token in its "To:" says that it was to this ticket.
+    Delivered twice, stored once. One to another ticket stays, without its token."""
+    ticket_id, address = thread
+    of_ticket = whose == "this_ticket"
+    token = token_of(address) if of_ticket else "fedcba9876543210" * 2
+    lines = [
+        f"> From: Ana Lima <{PERSON}>",
+        "> Sent: Tuesday, December 1, 2026",
+        f"> To: John Got It <{address.replace(token_of(address), token)}>",
+        "> Subject: Re: Your message",
+        "> It leaks zq878-quoted-sentinel.",
+    ]
+    html = block.format(joint.join(map(escape, lines)))
+    reader.answer = content(text=None, html=html, attachments=2)
+    payload = event(address)
+    caplog.set_level(logging.DEBUG)
+
+    for _ in range(2):
+        assert (await deliver(db_client, payload)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    [audit] = await inbound_audits(db_session, ticket_id)
+    [served] = (await detail(db_client, world, ticket_id))["inbound_messages"]
+    assert (served["body"], served["attachment_count"]) == (message.body, 2)
+    assert audit.after is not None
+    assert audit.after["attachments"] == 2
+    if of_ticket:
+        assert message.body is None
+    else:
+        assert message.body is not None
+        assert message.body.split() == "\n".join(lines).replace(f"+{token}", "").split()
+    assert token not in logged(caplog)
+
+
 async def test_a_photo_with_a_text_too_long_to_be_read_is_not_said_to_have_none(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,

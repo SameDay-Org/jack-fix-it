@@ -56,7 +56,8 @@ from typing import Final, NamedTuple
 from app.modules.support.addresses import (
     SEEN,
     UNSAFE_CHARACTERS,
-    without_tagged_tokens,
+    with_whole_addresses,
+    without_cut_token,
     without_tokens,
 )
 
@@ -345,8 +346,8 @@ def message_text(
     unread = unread or (text_cut and not has_own)
     kept = own if has_own else _without_tokens(whole, thread)
     if unread:
-        # What is read may end inside the token, in capitals and broken too. (Fewer than eight
-        # characters are nobody's key.)
+        # What is read may end inside a token: the ticket's own, wherever it is, in capitals and
+        # broken too (fewer than eight characters are nobody's key); or another's, in its address.
         places = [match.start() for match in re.finditer("[0-9A-Za-z]", kept)]
         places = places[-len(thread.token) + 1 :]
         end = "".join(kept[place] for place in places).lower()
@@ -354,6 +355,7 @@ def message_text(
             if end.endswith(thread.token[:length]):
                 kept = kept[: places[-length]]
                 break
+        kept = without_cut_token(kept, thread.reply_to)
     first = SEEN.search(kept)
     if first is None:
         return MessageText(body="", truncated=True, own=True) if unread else None
@@ -722,6 +724,8 @@ _OUT_OF_LINE: Final = re.compile(
 )
 # Where a tag may start a line, until it is known whether it does: a character that is no text's.
 _MAY_BREAK: Final = "\uffff"
+# One such place, or more with nothing between them but a line of the source: one line ends there.
+_LINE_MAY_END: Final = re.compile(rf"{_MAY_BREAK}++(?:[ \t]*+\n?+[ \t]*+{_MAY_BREAK}++)*+")
 # The data of a picture that is written into the markup, on one line or on many: it shows no words,
 # and is often longer than all the rest of the mail. No word is as long as a piece of it.
 _PICTURE_DATA: Final = re.compile(r";base64,(?:\s*+[A-Za-z0-9+/=%]{40,}+)++")
@@ -740,8 +744,8 @@ def html_to_text(markup: str, thread: Thread | None = None) -> tuple[str, bool]:
 
     A block may hold a quote typed with its ">" and the answers to it, each on a line of its own. In
     a block with such a line, a line of the source is one here too, as in a text part, and so is
-    what follows a tag that may start one. Such a tag may stand inside an address of ours: the token
-    of any ticket of `thread`'s address goes before the lines are made, for it would be in two.
+    what follows a tag that may start one. Such a tag may stand inside a ticket's address, which
+    `thread` knows: it stays on one line, with its token, that says whose a quoted mail is.
 
     An element that closes itself ("<title/>", as XML writes it) holds nothing. HTML, outside an
     SVG, reads it as an open one, which would take all the words after it.
@@ -766,8 +770,8 @@ def html_to_text(markup: str, thread: Thread | None = None) -> tuple[str, bool]:
         if not quoted and ">" in texts:
             texts = _shown_text(texts)
             if thread is not None:
-                texts = without_tagged_tokens(texts, thread.reply_to, mark=_MAY_BREAK)
-            apart = texts.replace(_MAY_BREAK, "\n").strip().split("\n")
+                texts = with_whole_addresses(texts, thread.reply_to, mark=_MAY_BREAK)
+            apart = _LINE_MAY_END.sub("\n", texts).strip().split("\n")
             if any(map(_is_quoted, apart)):
                 rows = apart
         for row in rows:
