@@ -2538,8 +2538,8 @@ def test_the_line_that_a_phone_adds_is_one_of_the_signatures(lines: int, short: 
     assert (kept == SEEN_WHOLE) is short
     # In a `pre` it is read on the line of the others; and above the dashes it goes too.
     words = "line\n" * lines
-    kept = body_of(None, f"<p>It leaks.</p><pre>-- \n{words}Sent from my iPhone</pre>")
-    assert (kept == "It leaks.") is short
+    body = body_of(None, f"<p>It leaks.</p><pre>-- \n{words}Sent from my iPhone</pre>")
+    assert (body == "It leaks.") is short
     assert body_of(None, "<p>It leaks.</p>Sent from my iPhone<div>-- </div>Ana") == "It leaks."
 
 
