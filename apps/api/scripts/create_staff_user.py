@@ -40,7 +40,9 @@ from app.modules.users.service import UserService
 from app.modules.users.types import UserRole
 
 STAFF_ROLES: Final = {"admin": UserRole.ADMIN, "agent": UserRole.AGENT}
-# Promotion only goes up: a customer or pro may become staff, an agent may become admin.
+# Promotion only goes up: a customer or pro may become staff, an agent may become admin. An agent
+# made admin keeps their permission rows, which an admin does not need: a demotion, if one is ever
+# added, has to delete them, or what they were once granted would come back unseen (#871).
 _RANK: Final = {UserRole.CUSTOMER: 0, UserRole.PRO: 0, UserRole.AGENT: 1, UserRole.ADMIN: 2}
 STAFF_LOCALE: Final = "en"
 _EMAIL: Final = TypeAdapter(NormalizedEmail)

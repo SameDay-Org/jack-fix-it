@@ -1,5 +1,6 @@
 """The users rows an admin's new temporary password asks for (#856, PR #877), and a deactivation and
-a reactivation (#722, #885), on real commits.
+a reactivation (#722, #885), a permission turned on or off (#723) and an invite sent again (#721),
+both since #952, on real commits.
 
 The caller holds their own users row FOR SHARE from the admin check until the commit. An agent's
 row is then taken FOR NO KEY UPDATE, which waits for any share lock on it. Taken for whoever was
@@ -14,27 +15,31 @@ one meanwhile is refused too (the third) and the write still takes its turn (the
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import delete, func, select, update
 
 from app.config import Settings
+from app.integrations.email import get_email_sender
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import AuditAction
 from app.modules.auth import security
 from app.modules.auth.models import RefreshToken
 from app.modules.staff.models import StaffInvite, StaffPermission
+from app.modules.staff.types import Permission
 from app.modules.users.models import User
 from app.modules.users.types import UserRole, UserStatus
 from tests.conftest import LOCK_WAIT_DEADLINE_SECONDS, Committed, backend_pid, make_settings
 from tests.job_world import headers_for
 from tests.test_devices_api import wait_until_blocking
 from tests.test_staff_deactivation_api import BACK_WITH, deactivate, reactivate
+from tests.test_staff_invites_api import PANEL, PATH, FakeSender
 from tests.test_staff_temporary_password_api import NEXT_TEMPORARY, NOT_FOUND, set_temporary
 
 # Every account of this file, so that a run removes its own, and a stopped run's, and no other.
@@ -48,19 +53,44 @@ class Change:
 
     send: Callable[[httpx.AsyncClient, dict[str, str], object], Awaitable[httpx.Response]]
     starts_from: UserStatus = UserStatus.ACTIVE
+    invited: bool = False  # whether it needs an invite that the agent has not accepted
+
+
+async def turn_a_permission_on(
+    client: httpx.AsyncClient, headers: dict[str, str], agent_id: object
+) -> httpx.Response:
+    url = f"{PATH}/{agent_id}/permissions/{Permission.MANAGE_REQUESTS.value}"
+    return await client.put(url, headers=headers, json={"granted": True})
+
+
+async def send_the_invite_again(
+    client: httpx.AsyncClient, headers: dict[str, str], agent_id: object
+) -> httpx.Response:
+    return await client.post(f"{PATH}/{agent_id}/invite", headers=headers)
 
 
 CHANGES: Final = {
     "set_password": Change(set_temporary),
     "deactivate": Change(deactivate),
     "reactivate": Change(reactivate, starts_from=UserStatus.SUSPENDED),
+    "set_permission": Change(turn_a_permission_on),
+    "resend_invite": Change(send_the_invite_again, invited=True),
 }
 EVERY_CHANGE: Final = pytest.mark.parametrize("change", CHANGES.values(), ids=list(CHANGES))
 
 
 @pytest.fixture
 def settings() -> Settings:
-    return make_settings()
+    return make_settings(panel_invite_url=PANEL)
+
+
+@pytest.fixture(autouse=True)
+def sender(app: FastAPI) -> Iterator[FakeSender]:
+    """No email leaves this file, whatever a request does."""
+    fake = FakeSender()
+    app.dependency_overrides[get_email_sender] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_email_sender, None)
 
 
 @dataclass(frozen=True)
@@ -114,6 +144,23 @@ async def an_account(
         )
         await session.commit()
         return user.id
+
+
+async def an_agent_for(committed: Committed, staff: Staff, name: str, change: Change) -> uuid.UUID:
+    """A committed agent whom `change` can be made to."""
+    agent_id = await an_account(committed, name, UserRole.AGENT, change.starts_from)
+    if change.invited:
+        async with committed.sessions() as session:
+            session.add(
+                StaffInvite(
+                    user_id=agent_id,
+                    created_by=staff.admin_id,
+                    token_hash=security.hash_refresh_token(security.new_refresh_token()),
+                    expires_at=datetime.now(UTC) + timedelta(days=1),
+                )
+            )
+            await session.commit()
+    return agent_id
 
 
 async def stored(committed: Committed, user_id: uuid.UUID) -> Stored:
@@ -281,7 +328,7 @@ async def test_an_agent_who_stops_being_one_while_the_request_waits_for_their_ro
     # for the row, which the change holds, and reads it again once it has it: no longer an
     # agent, so the same 404, and nothing written. Decided on the plain read alone, or without
     # the lock, the request writes a temporary password on an admin's or a deleted account.
-    agent_id = await an_account(committed, "was-an-agent", UserRole.AGENT, change.starts_from)
+    agent_id = await an_agent_for(committed, staff, "was-an-agent", change)
     values: dict[str, Any] = (
         {"role": UserRole.ADMIN}
         if became == "promoted"
@@ -344,4 +391,24 @@ async def test_an_agents_row_is_still_waited_for_and_the_password_then_set(
     assert after.temp_password_expires_at is not None
     assert after.live_sessions == 0
     assert (after.role, after.status) == (UserRole.AGENT, UserStatus.ACTIVE)
+    assert staff.audited == [audited]
+
+
+@pytest.mark.parametrize(
+    ("change", "audited"),
+    [
+        (CHANGES["set_permission"], AuditAction.STAFF_SET_PERMISSION),
+        (CHANGES["resend_invite"], AuditAction.STAFF_INVITE_RESEND),
+    ],
+    ids=["set_permission", "resend_invite"],
+)
+async def test_an_agents_row_is_still_waited_for_and_the_change_then_made(
+    committed: Committed, staff: Staff, change: Change, audited: AuditAction
+) -> None:
+    agent_id = await an_agent_for(committed, staff, "agent", change)
+
+    outcome = await requested_while_share_locked(committed, change, staff.admin, agent_id)
+
+    assert outcome.waited, "the change was made without waiting for the agent's row"
+    assert outcome.response.is_success, outcome.response.text
     assert staff.audited == [audited]
