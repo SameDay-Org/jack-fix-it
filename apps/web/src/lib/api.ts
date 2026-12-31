@@ -35,6 +35,14 @@ export function lacksPermission(failure: unknown): boolean {
   );
 }
 
+/**
+ * A refusal of who asks: no session that is good any more (401), or not theirs to ask (403). Every
+ * other one, a limit (429) or a value it does not take (422), says nothing of what they may see.
+ */
+export function refusesReader(failure: unknown): boolean {
+  return failure instanceof ApiError && (failure.status === 401 || failure.status === 403);
+}
+
 /** The API sends Retry-After as whole seconds; anything else (a date, junk, 0) is no wait. */
 function retryAfterSeconds(response: Response): number | null {
   const value = response.headers.get("retry-after")?.trim() ?? "";

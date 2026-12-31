@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { ApiError, apiGet, lacksPermission } from "@/lib/api";
+import { ApiError, apiGet, lacksPermission, refusesReader } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 
 import { LocalTime } from "../../local-time";
@@ -41,8 +41,8 @@ const ADDRESS_IN_LINE =
   "-mx-0.5 inline-flex max-w-full overflow-hidden px-0.5 py-1 leading-[normal]";
 
 /**
- * The ticket, or why there is none to show: "error" when the API gave no answer or failed itself, so
- * nothing is said of the ticket or of the reader; "refused" for any other answer.
+ * The ticket, or why there is none to show: "refused" when it is not the reader's to see, and "error"
+ * when nothing is said of that (no answer, a failure of the API's own, a limit).
  */
 async function loadTicket(
   auth: RequestInit,
@@ -55,8 +55,8 @@ async function loadTicket(
     });
   } catch (failure) {
     if (lacksPermission(failure)) return "no_access";
-    if (!(failure instanceof ApiError) || failure.status >= 500) return "error";
-    return failure.status === 404 ? "not_found" : "refused";
+    if (refusesReader(failure)) return "refused";
+    return failure instanceof ApiError && failure.status === 404 ? "not_found" : "error";
   }
 }
 

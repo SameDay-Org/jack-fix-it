@@ -11,18 +11,7 @@ import {
   useState,
 } from "react";
 
-import type { TicketStatus } from "../tickets";
-
-/** What the answers of actions said since the ticket on screen was read. */
-type Since = {
-  /** The status that the API confirmed last; null once a reply may have moved it since. */
-  status?: TicketStatus | null;
-  /**
-   * The ticket on screen is not to be kept: its thread misses a reply, or what became of its email,
-   * or the reader may not read it any more.
-   */
-  lost?: true;
-};
+import type { Since } from "../tickets";
 
 type OnScreen = {
   /** The ticket on screen is an older one: it could not be read again. */
@@ -58,9 +47,9 @@ export const useTicketOnScreen = () => useContext(TicketOnScreen);
  *
  * Only while nothing says that the reader may not read it. A ticket that is gone, a read that is
  * refused, and a list of what the reader may do that is without support are all drawn without this,
- * so it goes with all it holds. After an action that was refused (`lost`) it keeps nothing either,
- * since the reads that follow may fail and say nothing. The page gives it a `key` of the staff
- * member and the ticket, so it never shows one person what another was writing.
+ * so it goes with all it holds. After an action that was refused to the reader (`lost`) it keeps
+ * nothing either, since the reads that follow may fail and say nothing. The page gives it a `key` of
+ * the staff member and the ticket, so it never shows one person what another was writing.
  */
 export function KeepTicket({
   read = false,

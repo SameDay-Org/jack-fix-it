@@ -126,6 +126,8 @@ function ReplyFields({
     replyId: null,
     nonce: kept?.nonce ?? nonce,
     text: kept?.text ?? "",
+    // The server was not reached, or its answer was not: the reply may have been stored.
+    since: kept ? { status: null } : null,
   } satisfies ReplyState);
   const [body, setBody] = useState(state.text);
   useEffect(ready, [ready]);
@@ -142,12 +144,7 @@ function ReplyFields({
   // that "was not delivered" may since have gone out (Try again), and one "being sent" ends.
   const shown = thread.find((reply) => reply.id === state.replyId)?.email_status ?? state.email;
   const done = state.email !== null && shown === state.email ? text.done[state.email] : "";
-  // A reply that was stored is not in a thread read before it. One that may have been has its text
-  // here still, and may have moved the ticket's status. An account that may not answer, or a ticket
-  // that is gone, keeps nothing.
-  const doubt = state.error === "unavailable" ? { status: null } : null;
-  const refused = state.error === "forbidden" || state.error === "not_found";
-  useTell(state, state.email || refused ? { lost: true } : doubt);
+  useTell(state, state.since);
   const idle = pending || body.trim() === "";
   // Not while a new try is on its way: the same refusal again is then said again.
   const error = state.error && !pending ? text.errors[state.error] : null;

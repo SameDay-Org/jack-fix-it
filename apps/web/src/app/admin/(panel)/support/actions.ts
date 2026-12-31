@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { revalidatePath } from "next/cache";
 
-import { ApiError, apiPatch, apiPost } from "@/lib/api";
+import { ApiError, apiPatch, apiPost, refusesReader } from "@/lib/api";
 import { staffActionAuth } from "@/lib/session";
 
 import {
@@ -13,18 +13,34 @@ import {
   REPLY_MAX_LENGTH,
   type Reply,
   type ReplyEmailStatus,
+  type Since,
   SUPPORT_PATH,
   ticketHref,
 } from "./tickets";
 
 /** The outcomes the status control shows, each with its own i18n message. */
 export type StatusError = "not_found" | "forbidden" | "unconfirmed" | "unavailable";
-/** `saved` once a change went through, so the control can say so. */
-export type StatusState = { error: StatusError | null; saved: boolean };
+/**
+ * `saved` once a change went through, so the control can say so; `since` is what the answer says of
+ * the ticket on screen, null when it says nothing.
+ */
+export type StatusState = { error: StatusError | null; saved: boolean; since: Since | null };
+
+/** The API refused it: nothing was done. With no answer, or a 5xx, it may have been (#953). */
+const wasRefused = (failure: unknown): failure is ApiError =>
+  failure instanceof ApiError && failure.status < 500;
+
+/**
+ * What a refusal says of the ticket on screen: when it is of who asks, or of the ticket itself
+ * (404), that is not to be kept any more. Any other is about what was sent, and says nothing of it.
+ */
+function sinceRefused(failure: unknown): Since | null {
+  const gone = failure instanceof ApiError && failure.status === 404;
+  return gone || refusesReader(failure) ? { lost: true } : null;
+}
 
 function errorOf(failure: unknown): StatusError {
-  // No answer from the API, or an error that may have come after it was saved (#953).
-  if (!(failure instanceof ApiError) || failure.status >= 500) return "unconfirmed";
+  if (!wasRefused(failure)) return "unconfirmed";
   if (failure.status === 404) return "not_found";
   if (failure.status === 403) return "forbidden";
   return "unavailable";
@@ -44,7 +60,9 @@ export async function setTicketStatus(
   form: FormData,
 ): Promise<StatusState> {
   const status = form.get("status");
-  if (!isUuid(ticketId) || !isTicketStatus(status)) return { error: "unavailable", saved: false };
+  if (!isUuid(ticketId) || !isTicketStatus(status)) {
+    return { error: "unavailable", saved: false, since: null };
+  }
   const auth = await staffActionAuth();
   try {
     await apiPatch(
@@ -55,12 +73,12 @@ export async function setTicketStatus(
   } catch (failure) {
     // Not even an `unconfirmed` one reads the page again: the same status can be set again, and that
     // shows it.
-    return { error: errorOf(failure), saved: false };
+    return { error: errorOf(failure), saved: false, since: sinceRefused(failure) };
   }
   // The page shows the ticket as the API has it now, and the list moves it to its new status.
   revalidatePath(ticketHref(ticketId));
   revalidatePath(SUPPORT_PATH);
-  return { error: null, saved: true };
+  return { error: null, saved: true, since: { status } };
 }
 
 /** Why a reply was not stored, each with its own i18n message. */
@@ -88,6 +106,8 @@ export type ReplyState = {
   nonce: string;
   /** The text that was not sent: a form with no script shows it again. */
   text: string;
+  /** What the answer says of the ticket on screen; null when it says nothing. */
+  since: Since | null;
 };
 
 /** Why a reply's email was not sent again. */
@@ -166,13 +186,14 @@ export async function sendReply(
   const body = text.trim();
   const sentNonce = form.get("nonce");
   const nonce = typeof sentNonce === "string" && isUuid(sentNonce) ? sentNonce : randomUUID();
-  const refused = (error: ReplyError): ReplyState => ({
+  const refused = (error: ReplyError, since: Since | null = null): ReplyState => ({
     error,
     sent: previous.sent,
     email: null,
     replyId: null,
     nonce,
     text,
+    since,
   });
   if (!isUuid(ticketId)) return refused("unavailable");
   if (body === "") return refused("blank");
@@ -194,7 +215,8 @@ export async function sendReply(
     // is that reply to the API (its key), not a second one. Nobody left to answer (the
     // account was just deleted): read again, the page then has no form and says why.
     if (error === "unavailable" || error === "no_recipient") revalidatePath(ticketHref(ticketId));
-    return refused(error);
+    // One that may have been stored may have moved the ticket.
+    return refused(error, wasRefused(failure) ? sinceRefused(failure) : { status: null });
   }
   // The page shows the thread and the ticket's status as the API has them now (an open
   // ticket is in progress after its first reply), and the list marks the ticket as answered.
@@ -207,6 +229,8 @@ export async function sendReply(
     replyId: stored.id,
     nonce: randomUUID(),
     text: "",
+    // It is not in a thread that was read before it.
+    since: { lost: true },
   };
 }
 

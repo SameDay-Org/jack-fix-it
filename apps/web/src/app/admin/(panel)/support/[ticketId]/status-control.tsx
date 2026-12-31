@@ -16,7 +16,7 @@ export type StatusControlText = {
   errors: Record<StatusError, string>;
 };
 
-const initialState: StatusState = { error: null, saved: false };
+const initialState: StatusState = { error: null, saved: false, since: null };
 
 /**
  * The ticket's status as three buttons: the current one is pressed, the others move the
@@ -49,9 +49,7 @@ export function StatusControl({
     initialState,
   );
   const [asked, setAsked] = useState<TicketStatus | null>(null);
-  // Refused: this account, or the ticket, may be gone from here, and the next read may not say so.
-  const refused = state.error !== null && state.error !== "unconfirmed";
-  useTell(state, refused ? { lost: true } : state.saved && asked ? { status: asked } : null);
+  useTell(state, state.since);
   const { kept, since } = useTicketOnScreen();
   const shown = kept && since.status !== undefined ? since.status : status;
   const settled = state.error === "unconfirmed" && asked === shown;

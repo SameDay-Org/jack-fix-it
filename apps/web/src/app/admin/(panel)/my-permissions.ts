@@ -1,6 +1,6 @@
 import { cache } from "react";
 
-import { ApiError, apiGet } from "@/lib/api";
+import { apiGet, refusesReader } from "@/lib/api";
 import { staffAuth } from "@/lib/session";
 
 import type { Permission } from "./permissions";
@@ -16,7 +16,6 @@ export const myPermissions = cache(async (): Promise<readonly Permission[] | nul
   try {
     return (await apiGet("/v1/admin/me", auth)).permissions;
   } catch (failure) {
-    const refused = failure instanceof ApiError && [401, 403].includes(failure.status);
-    return refused ? [] : null;
+    return refusesReader(failure) ? [] : null;
   }
 });

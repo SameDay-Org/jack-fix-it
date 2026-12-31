@@ -360,7 +360,9 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
   it.each([
     ["it fails", "may read it", outage, () => may("support_chat")],
     ["it gives no answer", "may read it", silence, () => may("support_chat")],
+    ["it asks to wait", "may read it", refused(429, "rate_limited"), () => may("support_chat")],
     ["it fails", "may do what is not known", outage, outage],
+    ["it fails", "may do what is not known", outage, refused(429, "rate_limited")],
   ])("keeps the ticket when %s and the reader %s", async (_, __, on, list) => {
     await start("open");
     [onRead, mine] = [on, list];
@@ -399,31 +401,59 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     },
   );
 
-  it.each([
-    ["Closed", 403, "permission_required", "Your account can't change tickets."],
-    ["Closed", 401, "invalid_token", "We couldn't save the status. Try again in a moment."],
-    ["Closed", 404, "ticket_not_found", "This ticket no longer exists."],
-    ["Send reply", 403, "permission_required", "Your account can't answer tickets."],
-    ["Send reply", 404, "ticket_not_found", "This ticket no longer exists."],
-  ])("keeps nothing after %s was refused with a %i, whatever is known", async (...row) => {
-    const [name, status, code, why] = row;
-    await start("open");
-    mine = () => failure(503);
+  // What each answer to a change and to a reply says, and whether the ticket may stay after it: only
+  // a refusal of the reader (401, 403) or of the ticket (404) ends it, whatever the words are.
+  const ANSWERS = [
+    ["change", 401, "invalid_token", "unavailable", false],
+    ["change", 403, "permission_required", "forbidden", false],
+    ["change", 404, "ticket_not_found", "not_found", false],
+    ["change", 422, "validation_error", "unavailable", true],
+    ["change", 429, "rate_limited", "unavailable", true],
+    ["change", 503, "busy", "unconfirmed", true],
+    ["reply", 401, "invalid_token", "unavailable", false],
+    ["reply", 403, "permission_required", "forbidden", false],
+    ["reply", 404, "ticket_not_found", "not_found", false],
+    ["reply", 409, "idempotency_key_reused", "unavailable", true],
+    ["reply", 422, "validation_error", "invalid", true],
+    ["reply", 429, "staff_reply_limit", "staff_limit", true],
+    ["reply", 429, "rate_limited", "unavailable", true],
+    ["reply", 503, "busy", "unavailable", true],
+  ] as const;
+  it.each(
+    (["en", "es"] as const).flatMap((lang) =>
+      [false, true].flatMap((older) => ANSWERS.map((row) => [lang, older, ...row] as const)),
+    ),
+  )("%s, on an older ticket: %s: a %s answered %i %s", async (lang, older, ...row) => {
+    const [verb, status, code, key, stays] = row;
+    await start("open", lang);
+    mine = outage;
+    if (older) await redraw(false);
+    const { detail, reply: form } = words;
+    const [name, why] =
+      verb === "change"
+        ? [words.status.closed, detail.errors[key as keyof typeof detail.errors]]
+        : [form.send, form.errors[key as keyof typeof form.errors]];
     answers = [refused(status, code)];
-    await press(name, () => texts('[role="alert"]').length === 1);
-    // The page is as it was read, and says why.
-    expect(seen()).toEqual([[why], ["Open"], "Half a reply"]);
-    await redraw(false);
-    expect(seen()).toEqual([[words.detail.loadError], [], undefined]);
+    await press(name, () => answers.length === 0);
+    // A reply that may have been stored may have moved the ticket: no status is known then.
+    const known = verb === "reply" && status === 503 ? [] : [words.status.open];
+    const kept = [[detail.loadError, why], known, "Half a reply"];
+    const nothing = [[detail.loadError], [], undefined];
+    // On a ticket that was read it says why; on an older one it ends that, or says why there.
+    if (!older) expect(seen()).toEqual([[why], [words.status.open], "Half a reply"]);
+    else expect(seen()).toEqual(stays ? kept : nothing);
 
-    // On a ticket that is an older one already, it goes with the answer.
-    await redraw(true);
-    await type("Half a reply");
+    // Not read again, twice: also once they may read it, nothing comes back before it is.
     await redraw(false);
-    expect(seen()[2]).toBe("Half a reply");
-    answers = [refused(status, code)];
-    await press(name, () => field() === null);
-    expect(seen()).toEqual([[words.detail.loadError], [], undefined]);
+    expect([seen(), texts("dl").length]).toEqual(stays ? [kept, 1] : [nothing, 0]);
+    mine = () => may("support_chat");
+    await redraw(false);
+    expect([seen(), texts("dl").length]).toEqual(stays ? [kept, 1] : [nothing, 0]);
+    await redraw(true);
+    const read = stays
+      ? [[why], [words.status.open], "Half a reply"]
+      : [[], [words.status.open], ""];
+    expect(seen()).toEqual(read);
   });
 
   it("keeps a ticket that was read with the answer, as Next draws them: in one go", async () => {
