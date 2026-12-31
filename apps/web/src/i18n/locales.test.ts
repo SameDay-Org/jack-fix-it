@@ -30,16 +30,19 @@ describe("locale catalogs", () => {
     expect(places(en)).toContain("admin.agents.setPassword.title {{name}}");
   });
 
-  it("a quote is a 'cotización' in Spanish: only three legal documents still say 'presupuesto' (#956)", () => {
-    const says = (catalog: object) =>
+  it("a quote is a 'cotización' in Spanish, never a 'presupuesto': the legal documents too (#956, #967)", () => {
+    const says = (catalog: object, word: RegExp) =>
       Object.entries(flatten(catalog)).flatMap(([key, text]) =>
-        /presupuest/i.test(String(text)) ? [key] : [],
+        word.test(String(text)) ? [key] : [],
       );
-    expect(says(es)).toEqual([]);
-    // The version of these is what an account accepts, so another word there is a new version of
-    // each: privacy-es.ts, pro-agreement-es.ts and terms-es.ts. Take out the one that has it.
-    const legal = says(legalEs).map((key) => key.split(".")[0]);
-    expect([...new Set(legal)].sort()).toEqual(["privacy", "proAgreement", "terms"]);
+    expect(says(es, /presupuest/i)).toEqual([]);
+    // The three legal documents said it until their third version (#967). A word changed there
+    // is a new version of that document: an account accepts a version.
+    expect(says(legalEs, /presupuest/i)).toEqual([]);
+    // Not for want of the subject: each of the three speaks of quotes.
+    expect(says(legalEs, /cotizaci/i)).toEqual(
+      expect.arrayContaining(["privacy", "proAgreement", "terms"]),
+    );
   });
 
   it("the legal namespace has the same keys in en and es (#638)", () => {
