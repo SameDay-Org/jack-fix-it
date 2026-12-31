@@ -14,7 +14,7 @@ The rules these tables hold, for every piece that builds on them:
   read markers rely on it.
 - **Account deletion** (support_chat.erasure): the rows stay as staff's record. The text of the
   pro's chats goes: the subject of each and the body of every message in it, the team's too
-  (privacy-v2 7.2). A chat still active is closed with no closer.
+  (privacy-v3 7.2). A chat still active is closed with no closer.
 """
 
 import uuid
