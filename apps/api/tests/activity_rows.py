@@ -159,14 +159,18 @@ async def read(client: httpx.AsyncClient, reader: Party, path: str, **query: Any
 async def read_all(
     client: httpx.AsyncClient, reader: Party, path: str, cursor: str | None = None, **query: Any
 ) -> list[dict[str, Any]]:
-    """Every item, page after page, from `cursor` on."""
+    """Every item, page after page, from `cursor` on. A page that leads to one already read
+    fails: the pages would never end."""
     items: list[dict[str, Any]] = []
+    followed: set[str] = set()
     while True:
         page = await read(client, reader, path, **query, **({"cursor": cursor} if cursor else {}))
         items += page["items"]
         cursor = page["next_cursor"]
         if cursor is None:
             return items
+        assert cursor not in followed
+        followed.add(cursor)
 
 
 def read_lines(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
