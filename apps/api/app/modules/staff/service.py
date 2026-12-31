@@ -28,6 +28,9 @@
   own (POST /v1/auth/password/change) their sessions reach nothing else
   (auth.dependencies.get_current_user, from the account's row on every request).
 
+Whoever a request names is first read with no lock, and refused there when they are no agent: only
+an agent's row is ever asked for (_lock_agent says why; a re-send does the same, #952).
+
 Lock order, for every writer of an invite: the agent's users row first (get_for_update), then
 the agent's staff_invites rows. The accept finds the invite by digest without a lock, locks the
 user, then reads the invite again FOR UPDATE. A status change takes the users row FOR NO KEY
@@ -282,9 +285,9 @@ class _TemporaryPasswordGiven:
 
 
 def _is_agent(account: UserAccount | None) -> bool:
-    """Whether an admin may set this account a temporary password (#856) or change its status
-    (#722): an agent, active or suspended. An admin, a customer, a pro, a deleted account and
-    no account are all the same "no"."""
+    """Whether an admin may set this account a temporary password (#856), change its status (#722)
+    or its permissions (#723) or send its invite again (#721): an agent, active or suspended. An
+    admin, a customer, a pro, a deleted account and no account are all the same "no"."""
     return (
         account is not None
         and account.role is UserRole.AGENT
@@ -358,9 +361,12 @@ class StaffInviteService:
         """Replaces the agent's pending or expired invite with a new one and emails it."""
         url = self._invite_url()
         await self._require_active_admin(admin)
+        # No lock: whoever is not an agent is refused before their row is asked for (_lock_agent).
+        if not _is_agent(await self._users.get_by_id(agent_id)):
+            raise NotFoundError
         # The users row first, then the invite rows.
         credentials = await self._users.get_for_update(agent_id)
-        if credentials is None or credentials.account.role is not UserRole.AGENT:
+        if credentials is None or not _is_agent(credentials.account):
             raise NotFoundError
         agent = credentials.account
         if agent.status is not UserStatus.ACTIVE:
@@ -592,11 +598,7 @@ class StaffInviteService:
         permission set before and after, in one transaction. The same state again changes
         nothing: no row, no audit row. The agent's users row is locked first (the module's lock
         order), so two toggles of one agent, and a deactivation, run one after the other."""
-        await self._require_active_admin(admin)
-        credentials = await self._users.get_for_status_change(agent_id)
-        if credentials is None or credentials.account.role is not UserRole.AGENT:
-            raise NotFoundError
-        agent = credentials.account
+        agent = (await self._lock_agent(admin, agent_id)).account
         before = await self._permissions.granted(agent.id)
         after = before | {permission} if granted else before - {permission}
         if after != before:
@@ -642,8 +644,8 @@ class StaffInviteService:
     # --- helpers ------------------------------------------------------------------------------
 
     async def _lock_agent(self, admin: UserAccount, agent_id: uuid.UUID) -> UserCredentials:
-        """Starts the transaction in which `admin` changes this agent's password or status: the
-        agent as last committed, their row held until the commit.
+        """Starts the transaction in which `admin` changes this agent's password, status or
+        permissions: the agent as last committed, their row held until the commit.
 
         Only an agent: an admin (the caller's own account included: the caller was just read
         as an active admin, so their id is never an agent's), a customer, a pro and an unknown
