@@ -2,6 +2,7 @@
 exactly one job, and the jobs of one commit split alike."""
 
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -12,6 +13,7 @@ import pytest
 from tests.sharding import SHARD_ENV, parse_shard, split, weight
 
 API_DIR = Path(__file__).resolve().parents[1]
+CI_WORKFLOW = API_DIR.parents[1] / ".github" / "workflows" / "ci.yml"
 
 
 def test_parse_shard() -> None:
@@ -63,13 +65,50 @@ def _collected(shard: str | None) -> Counter[str]:
     return Counter(line.partition("[")[0] for line in run.stdout.splitlines() if "::" in line)
 
 
-def test_the_two_ci_shards_run_every_test_once() -> None:
-    """CI's two api jobs (PYTEST_SHARD 1/2 and 2/2) together collect exactly what one run
-    collects, with nothing in both."""
-    everything = _collected(None)
-    first, second = _collected("1/2"), _collected("2/2")
+def _ci_shards(workflow: str) -> list[str]:
+    """The PYTEST_SHARD value of each of CI's api jobs, read from the workflow's own text, so
+    the proof below is about the split CI runs: the matrix's shards over the count its env
+    names, which must be 1 to that count, in order, none missing and none twice."""
+    matrix = re.search(r"^ +shard: \[([0-9, ]+)\]\r?$", workflow, re.MULTILINE)
+    count = re.search(
+        r"^ +PYTEST_SHARD: \$\{\{ matrix\.shard \}\}/([0-9]+)\r?$", workflow, re.MULTILINE
+    )
+    assert matrix is not None, "ci.yml no longer lists the api jobs' shards as `shard: [...]`"
+    assert count is not None, "ci.yml no longer sets PYTEST_SHARD to `<matrix.shard>/<count>`"
+    shards = [int(shard) for shard in matrix.group(1).split(",")]
+    assert shards == list(range(1, int(count.group(1)) + 1))
+    return [f"{shard}/{count.group(1)}" for shard in shards]
 
-    assert first
-    assert second
-    assert set(first).isdisjoint(second)  # a test function runs in one job only
-    assert first + second == everything
+
+def test_ci_shards_are_the_matrix_over_the_count_and_a_mismatch_is_refused() -> None:
+    job = "      matrix:\n        shard: [{shards}]\n    env:\n      PYTEST_SHARD: {env}\n"
+    over = "${{{{ matrix.shard }}}}/{count}"
+
+    def read(shards: str, count: int) -> list[str]:
+        return _ci_shards(job.format(shards=shards, env=over.format(count=count)))
+
+    assert read("1, 2, 3", 3) == ["1/3", "2/3", "3/3"]
+    # A job missing, one too many, one twice, out of order: each would leave tests unrun or
+    # run them twice.
+    for shards, count in (("1, 2", 3), ("1, 2, 3, 4", 3), ("1, 1, 2", 3), ("2, 1, 3", 3)):
+        with pytest.raises(AssertionError):
+            read(shards, count)
+    with pytest.raises(AssertionError, match="no longer lists"):
+        _ci_shards("jobs: {}\n")
+    with pytest.raises(AssertionError, match="no longer sets"):
+        _ci_shards(job.format(shards="1, 2", env="1/2"))
+
+
+def test_the_ci_shards_run_every_test_once() -> None:
+    """CI's api jobs (PYTEST_SHARD 1/N to N/N, as ci.yml names them) together collect exactly
+    what one run collects, with nothing in two of them."""
+    everything = _collected(None)
+    shares = [_collected(shard) for shard in _ci_shards(CI_WORKFLOW.read_text(encoding="utf-8"))]
+
+    assert len(shares) > 1
+    together: Counter[str] = Counter()
+    for share in shares:
+        assert share  # no job runs nothing
+        assert set(share).isdisjoint(together)  # a test function runs in one job only
+        together += share
+    assert together == everything
