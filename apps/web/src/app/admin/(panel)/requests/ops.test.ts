@@ -116,8 +116,12 @@ describe("a refused action", () => {
     [403, "forbidden", "forbidden"],
     [429, "rate_limited", "rate_limited"],
     [422, "validation_error", "validation_error"],
-    [500, "internal", "unavailable"],
+    [401, "invalid_token", "unavailable"],
     [409, "something_new", "unavailable"],
+    // An error may come after the action was saved, whatever its code says (#953).
+    [500, "internal_error", "unconfirmed"],
+    [502, undefined, "unconfirmed"],
+    [503, "request_held", "unconfirmed"],
   ] as const)("answering %s %s is %s", (status, code, error) => {
     expect(opsErrorOf(new ApiError(status, code))).toBe(error);
   });

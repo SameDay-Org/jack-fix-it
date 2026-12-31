@@ -895,7 +895,9 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
 - **An address is compared as it reads** (`support/addresses.py`): what does not show is taken out
   when it is read, and `reads_as_ours` compares its letters and digits alone, with a tag after a
   plus or without. A letter that only looks like one of ours (of another alphabet, say) can still
-  pass: the panel says that the sender is not verified.
+  pass: the panel says that the sender is not verified. Ours are the addresses of
+  `SUPPORT_REPLY_TO` and `EMAIL_FROM` and the ones `SUPPORT_OWN_ADDRESSES` lists (#986): one set,
+  `InboundConfig.own_addresses`, for the sender that is dropped and for the quote that is left out.
 - **The token is the only key.** `support_tickets.reply_token` (128 random bits) goes out in the
   `Reply-To` (`support/addresses.py`) and is matched among the recipients. Never match on the
   sender's address, the subject or a ticket id: anyone can write those. Never log the token, put
