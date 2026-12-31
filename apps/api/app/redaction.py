@@ -780,6 +780,13 @@ def redact_contacts(text: str) -> RedactionResult:
     return RedactionResult(result, count > 0)
 
 
+def without_contacts(text: str) -> str:
+    """`text` to store: its contacts masked (redact_contacts), and as typed when it has none, for
+    the redactor writes some signs its own way (a dimension's cross, a long dash)."""
+    result = redact_contacts(text)
+    return result.text if result.redacted else text
+
+
 def _hidden(text: str, *, addresses: bool = True) -> list[tuple[int, int]]:
     """Where redact_contacts masks `text` (cleaned): the rules in order with the contacts they
     cut, the rest of each handle longer than its rule reads (_TOKEN_RESTS, #241), the contacts

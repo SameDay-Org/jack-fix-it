@@ -65,7 +65,7 @@ from app.modules.audit.types import (
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
-from app.redaction import redact_contacts
+from app.redaction import redact_contacts, without_contacts
 
 
 def _active_staff(account: UserAccount | None) -> bool:
@@ -91,6 +91,13 @@ def _masked(entries: Sequence[AuditEntry]) -> list[AuditEntry]:
         entry if entry.reason is None else replace(entry, reason=redact_contacts(entry.reason).text)
         for entry in entries
     ]
+
+
+async def _to_store(reason: str | None) -> str | None:
+    """What staff typed as a reason, its contacts masked before it is written: a row is never
+    rewritten, so what is typed in one outlives the account it is about (#984). In a worker
+    thread, as the reads."""
+    return None if reason is None else await asyncio.to_thread(without_contacts, reason)
 
 
 class AuditService:
@@ -192,7 +199,7 @@ class AuditService:
             entity_id=entity.id,
             before=before,
             after=after,
-            reason=operator.reason,
+            reason=await _to_store(operator.reason),
         )
 
     async def active_staff(self, user_id: uuid.UUID) -> bool:
@@ -243,7 +250,7 @@ class AuditService:
             entity_id=entity.id,
             before=before,
             after=after,
-            reason=reason,
+            reason=await _to_store(reason),
         )
 
     async def record_party_action(
@@ -297,7 +304,7 @@ class AuditService:
             entity_id=entity.id,
             before=before,
             after=after,
-            reason=reason,
+            reason=await _to_store(reason),
         )
 
     async def record_system_event(

@@ -4800,7 +4800,7 @@ export interface components {
             pro_release_cents?: number | null;
             /**
              * Note
-             * @description Why, for the record (staff only: never shown to the customer or the pro, never logged). Kept with the dispute and in the audit log.
+             * @description Why, for the record (staff only: never shown to the customer or the pro, never logged). Kept with the dispute and in the audit log, its contact details masked.
              */
             note: string;
         };
@@ -8574,7 +8574,7 @@ export interface components {
             pro_replied_at: string | null;
             /**
              * Resolution Note
-             * @description The resolving admin's note (staff only).
+             * @description The resolving admin's note (staff only), its contact details masked.
              */
             resolution_note: string | null;
             /** Resolved By */

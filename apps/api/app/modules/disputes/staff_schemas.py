@@ -59,7 +59,7 @@ class DisputeResolveIn(BaseModel):
     )
     note: Note = Field(
         description="Why, for the record (staff only: never shown to the customer or the pro, "
-        "never logged). Kept with the dispute and in the audit log."
+        "never logged). Kept with the dispute and in the audit log, its contact details masked."
     )
 
     @model_validator(mode="after")
@@ -143,7 +143,9 @@ class StaffDisputeOut(StaffDisputeSummary):
     description: str = Field(description="The customer's text, as stored (masked).")
     pro_reply: str | None = Field(description="The pro's one answer, as stored (masked).")
     pro_replied_at: datetime | None
-    resolution_note: str | None = Field(description="The resolving admin's note (staff only).")
+    resolution_note: str | None = Field(
+        description="The resolving admin's note (staff only), its contact details masked."
+    )
     resolved_by: uuid.UUID | None
     photos: list[DisputePhotoOut] = Field(description="The safe copies, once ready.")
     photos_pending: int
