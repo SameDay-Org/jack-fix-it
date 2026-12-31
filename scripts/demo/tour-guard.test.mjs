@@ -607,15 +607,122 @@ test("a server for localhost on [::1] loses to a guard that holds its port numbe
   }
 });
 
+/** Whether nothing listens on `host` at `port`: a server of our own can take the number there.
+ * It takes the number and gives it back, and does not connect: a connection to the other host
+ * would count as a leak. A machine without the address has nothing listening on it either. */
+async function unheld(host, port) {
+  const probe = http.createServer();
+  try {
+    await listenAt(probe, host, port);
+  } catch (error) {
+    if (error.code === "EADDRINUSE") return false;
+    if (error.code === "EADDRNOTAVAIL" || error.code === "EAFNOSUPPORT") return true;
+    throw error;
+  }
+  await closeServer(probe);
+  return true;
+}
+
+/** Whether nothing listens at `port` on loopback: the two addresses a guard tries for
+ * `localhost`. */
+const unheldOnLoopback = async (port) =>
+  (await unheld("127.0.0.1", port)) && (await unheld("::1", port));
+
+// How many numbers the system may pick for one server. A second pick is already rare (the
+// four servers this file keeps on loopback hold 4 numbers of about 7,000), so five in a row
+// means something else is wrong, and the test says so.
+const PICKS = 5;
+
+/** Puts `server` on `address` at a port number that nothing on loopback holds, and returns the
+ * number. The system gives each number once per address, so the one it picks on `address` can
+ * be one a server of this file holds on 127.0.0.1 (#1004). Then `server` is closed and the
+ * system picks again. `first` is for the test that makes that happen: the number to try
+ * before the system picks. */
+async function listenClearOfLoopback(server, address, first = 0) {
+  for (let pick = 1; pick <= PICKS; pick += 1) {
+    await listenAt(server, address, pick === 1 ? first : 0);
+    const { port } = server.address();
+    if (await unheldOnLoopback(port)) return port;
+    await closeServer(server);
+  }
+  throw new Error(`${PICKS} port numbers picked on ${address}, none of them free on loopback`);
+}
+
+test("a port number held on loopback is seen: there a guard finds a server when asked for localhost", async (t) => {
+  // What the next test must not meet (#1004), made on purpose: the port number it asks
+  // `localhost` for is held by a server on loopback. A guard goes to loopback for that name,
+  // so the server answers where the test expects no answer at all.
+  const held = sink("held on loopback");
+  await listen(held.server, "127.0.0.1");
+  const { port } = held.server.address();
+  try {
+    const answer = await throughProxy(guard, `http://localhost:${port}/page`);
+    assert.deepEqual(answer, { status: 200, text: "held on loopback" });
+    assert.equal(await unheldOnLoopback(port), false);
+  } finally {
+    await closeServer(held.server);
+  }
+
+  // The control: a number no server holds. And the other loopback address counts too, since
+  // a guard tries it second.
+  const spare = sink();
+  await listen(spare.server, "127.0.0.1");
+  const free = spare.server.address().port;
+  await closeServer(spare.server);
+  assert.equal(await unheldOnLoopback(free), true);
+  try {
+    await listenAt(spare.server, "::1", free);
+  } catch (error) {
+    t.diagnostic(
+      `[::1]:${free} not tried: this machine does not let a server listen there (${error.code})`,
+    );
+    return;
+  }
+  try {
+    assert.equal(await unheldOnLoopback(free), false);
+  } finally {
+    await closeServer(spare.server);
+  }
+});
+
+test("a server given a port number that is held on loopback is put on another", async () => {
+  // The collision of #1004, made on purpose: the first number the stray server gets is one a
+  // server on loopback holds. It must end on another, which nothing on loopback holds.
+  const address = strayAddress();
+  const held = sink("held on loopback");
+  await listen(held.server, "127.0.0.1");
+  const taken = held.server.address().port;
+  const { server } = sink("the stray address");
+  const listened = [];
+  server.on("listening", () => listened.push(server.address().port));
+  try {
+    const port = await listenClearOfLoopback(server, address, taken);
+    assert.equal(listened[0], taken); // the collision did happen
+    assert.ok(listened.length > 1);
+    assert.equal(listened.at(-1), port);
+    assert.notEqual(port, taken);
+    assert.deepEqual(
+      { address: server.address().address, port: server.address().port },
+      { address, port },
+    );
+    assert.equal(await unheldOnLoopback(port), true);
+  } finally {
+    await closeServer(server);
+    await closeServer(held.server);
+  }
+});
+
 test("a resolver that sends localhost elsewhere is never asked: a form, a request and a tunnel stay on loopback", async () => {
   const address = strayAddress();
   const { server, seen } = sink("the stray address");
-  await listen(server, address);
-  const port = server.address().port;
   const wrong = misresolve(address);
   const lied = await startGuard(new Set(["localhost"]));
   const behind = await launchGuarded(chromium, lied, { channel: CHANNEL, headless: true });
   try {
+    // The stray server's port number is picked last, once this test's guard and browser are
+    // there: nothing is started after it, so "nothing listens on that port on loopback",
+    // which the end of this test relies on, is checked and stays true (#1004).
+    const port = await listenClearOfLoopback(server, address);
     // The control: the resolver does lie, and Node's own connections follow it.
     const control = await new Promise((resolve, reject) => {
       http
