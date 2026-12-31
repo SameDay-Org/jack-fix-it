@@ -17,6 +17,8 @@ from app.modules.support.addresses import (
     reads_as_ours,
     reply_address,
     reply_tokens,
+    with_whole_addresses,
+    without_cut_token,
     without_tokens,
 )
 from app.modules.support.inbound_text import (
@@ -1397,12 +1399,12 @@ def test_a_token_in_a_quoted_header_is_taken_out(token: str, plus: str) -> None:
         (f"help+{OTHER_TOKEN} (support)", "help (support)"),
         (f"mailto:help%2B{TOKEN}%40support.example.com", "mailto:help%40support.example.com"),
         # Broken by the app, or with something in it that does not show.
-        (f"<help+{TOKEN[:9]}\n> {TOKEN[9:]}@support.example.com>", "<help+@support.example.com>"),
-        (f"help+{TOKEN[:9]}=\n{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u200b{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u200e{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u061c{TOKEN[9:]}@support", "help+@support"),
-        (f"help+{TOKEN[:9]}\u3164{TOKEN[9:]}@support", "help+@support"),
+        (f"<help+{TOKEN[:9]}\n> {TOKEN[9:]}@support.example.com>", "<help@support.example.com>"),
+        (f"help+{TOKEN[:9]}=\n{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u200b{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u200e{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u061c{TOKEN[9:]}@support", "help@support"),
+        (f"help+{TOKEN[:9]}\u3164{TOKEN[9:]}@support", "help@support"),
         (f"help+{TOKEN[:9]}=\r\n{'> ' * 20}{TOKEN[9:]}@support", "help+@support"),
         (f"help&#43;{TOKEN}", "help&#43;"),
         (f"key {TOKEN.upper()}", "key "),
@@ -1410,6 +1412,171 @@ def test_a_token_in_a_quoted_header_is_taken_out(token: str, plus: str) -> None:
 )
 def test_a_token_is_taken_out_however_a_mail_app_copies_it(copied: str, left: str) -> None:
     assert without_tokens(f"To: {copied}", REPLY_TO, TOKEN) == f"To: {left}"
+
+
+@pytest.mark.parametrize(
+    "token", [TOKEN, TOKEN.upper(), OTHER_TOKEN], ids=["own", "own_in_capitals", "other"]
+)
+@pytest.mark.parametrize("tag", ["mark", "x-a", "center", 'span style="display:block"'], ids=repr)
+def test_a_tag_in_a_copied_address_leaves_no_token(tag: str, token: str) -> None:
+    """In a block that is read line by line, where a tag may start one: a ticket's address is never
+    broken there, so its token is found. Any other address stays, and so does the answer."""
+    end = f"</{tag.split()[0]}>"
+    host = "support.example.com"
+    for address in (
+        f"help+<{tag}>{token}{end}@{host}",
+        f"help<{tag}>+{end}{token}@{host}",
+        f"help+{token[:9]}<{tag}>{token[9:]}{end}@{host}",
+        f"h<{tag}>elp%{end}2B{token[:1]}<{tag}>{token[1:]}{end}@{host}",
+        f"help+{token[:9]}<{tag}>{token[9:]}{end} (support)",
+        f"<{tag}>help{end}+{token}<{tag}>@{host}{end}",
+        f"help+{token[:9]}<{tag}>{end}<{tag}>{end}{token[9:]}@{host}",
+        f"help+\ufeff<{tag}>{token[:20]}\ufffc{token[20:]}{end}@{host}",
+    ):
+        rows = f"&gt; To: {address}\nThursday. Ask luis@example.com\nor +1 305 555 0142."
+        kept = body_of(None, f"<p>It leaks.</p><pre>{rows}</pre>")
+        assert kept is not None
+        assert token.lower() not in "".join(re.findall("[0-9a-z]", kept.lower()))
+        assert "\nThursday. Ask luis@example.com\nor +1 305 555 0142." in kept
+
+
+# Every character that does not show and is no space, as `addresses` reads it.
+HIDDEN = [
+    char
+    for code in (*range(0x10000), *range(0x1BCA0, 0x1BCA4), *range(0x1D173, 0x1D17B), 0xE0001)
+    if not SEEN.match(char := chr(code)) and not char.isspace()
+]
+
+
+def test_a_token_of_any_ticket_goes_however_its_address_is_copied() -> None:
+    """Of another ticket too, whose token nobody here knows: its address does. All around stays."""
+    assert len(HIDDEN) > 2_000
+    address = f"help+{OTHER_TOKEN}@support.example.com"
+    for number, char in enumerate(HIDDEN):
+        place = 1 + number % (len("help+") + len(OTHER_TOKEN) - 1)
+        for hidden in (char, char * 3):
+            broken = f"{address[:place]}{hidden}{address[place:]}"
+            text = f"Friday{char} at 9. {broken} or a{char}bc, 1{char} 2"
+            kept = without_tokens(text, REPLY_TO, TOKEN)
+            assert "".join(filter(SEEN.match, kept)) == "Fridayat9.help@support.example.comorabc,12"
+            assert kept.startswith(f"Friday{char} at 9. h"), ascii(char)
+            assert kept.endswith(f"@support.example.com or a{char}bc, 1{char} 2"), ascii(char)
+
+
+def test_only_the_marks_inside_a_tickets_address_are_taken_out() -> None:
+    """What else is in it stays: whose a quoted mail is, is still to be decided."""
+    mark, char = "\uffff", HIDDEN[-1]
+    for token in (TOKEN, OTHER_TOKEN.upper()):
+        for inside in (mark, mark * 3, f"{char}{mark}", f"{mark}{char}{mark}"):
+            left = inside.replace(mark, "")
+            for host in ("@support.example.com", ""):
+                for place in (2, 4, 5, 9, len(token) + 4, *((len(token) + 5, -3) if host else ())):
+                    address = f"help+{token}{host}"
+                    text = f"{mark}To: {address[:place]}{inside}{address[place:]}, {mark}{char} ok"
+                    kept = f"{mark}To: {address[:place]}{left}{address[place:]}, {mark}{char} ok"
+                    assert with_whole_addresses(text, REPLY_TO, mark=mark) == kept, ascii(text)
+
+
+def test_only_the_token_goes_from_a_wrapped_address() -> None:
+    """A mail app breaks a long address in one or two places. Numbers in a column are no token, nor
+    are groups with a space between them."""
+    parts = (OTHER_TOKEN[:9], OTHER_TOKEN[9:20], OTHER_TOKEN[20:])
+    for end in ("\n", "\n> ", "=\n", "\n>> > ", "\u200b\n"):
+        for joints in ((end, ""), ("", end), (end, end)):
+            copied = f"help+{parts[0]}{joints[0]}{parts[1]}{joints[1]}{parts[2]}"
+            text = f"Friday\n{copied}@support.example.com\nabout 9"
+            left = "Friday\nhelp@support.example.com\nabout 9"
+            assert without_tokens(text, REPLY_TO, TOKEN) == left
+    column = "\n".join(re.findall("........", OTHER_TOKEN))
+    for text in (f"help+{column}\n", f"help+{column.replace(chr(10), ' ')} a"):
+        assert without_tokens(text, REPLY_TO, TOKEN) == text
+
+
+@pytest.mark.parametrize("token", [TOKEN, OTHER_TOKEN, OTHER_TOKEN.upper()], ids=range(3))
+@pytest.mark.parametrize("tag", ["", "<img>", "<x-a></x-a>"], ids=["alone", "img", "unknown"])
+def test_an_answer_with_a_tickets_address_stays_without_the_token(tag: str, token: str) -> None:
+    """Between two quoted lines, however the lines are marked up."""
+    address = f"help+{token[:9]}{HIDDEN[-1]}{tag}{HIDDEN[-2]}{token[9:]}@support.example.com"
+    rows = ["&gt; Hi", f"Friday. {address} or luis@example.com", "&gt; Bye"]
+    for form, joint in (
+        ("<pre>{}</pre>", "\n"),
+        ("<div>{}</div>", "<br>"),
+        ("<p>{}</p>", "</p><p>"),
+        ("<div>{}</div>", '<b style="display:block"></b>'),
+    ):
+        kept = body_of(None, f"<p>It leaks.</p>{form.format(joint.join(rows))}")
+        assert kept is not None
+        assert re.search(
+            r"^Friday\. help\W*@support\.example\.com or luis@example\.com$", kept, re.M
+        )
+        assert token[:9].lower() not in kept.lower()
+
+
+def test_a_number_after_our_name_is_no_token_when_real_spaces_part_it() -> None:
+    """Only what the reader itself put there is looked through."""
+    digits = "1 305 555 0142 305 555 0143 305 555 0144 2"
+    assert len(digits.replace(" ", "")) == len(TOKEN)
+    kept = body_of(
+        None, f"<pre>&gt; Hi\nhelp +{digits}\nhelp+{digits.replace(' ', '<br/> ')}</pre>"
+    )
+    assert kept is not None
+    assert kept.startswith(f"> Hi\nhelp +{digits}\nhelp+1\n305\n")
+
+
+def test_a_limit_inside_a_token_that_a_tag_breaks_leaves_no_part_of_it() -> None:
+    for cut in (8, 20, 31):
+        start = "&gt; Hi\nIt leaks. "
+        blank = "\n" * (PARSE_INPUT_MAX - len(start) - cut)
+        kept = kept_of(None, f"<pre>{start}{blank}{TOKEN[:5]}<x-a>{TOKEN[5:]}</x-a></pre>")
+        assert kept == MessageText(body="> Hi\nIt leaks.", truncated=True, own=True), cut
+
+
+@pytest.mark.parametrize("token", [TOKEN, OTHER_TOKEN.upper()], ids=["own", "other"])
+def test_a_limit_inside_a_tickets_address_leaves_no_part_of_the_token(token: str) -> None:
+    """Of any ticket, and in any kind of mail: the address is known by our name before the plus."""
+    plain, html = "It leaks.\n\n> To: ", "<p>It leaks.</p>{}&gt; To: "
+    for cut in (8, 20, 31):
+        broken = f"{token[:5]}<x-a>{token[5:]}</x-a>"
+        for start, copied in (
+            (plain, token),
+            (html.format("<blockquote>"), token),
+            (html.format("<pre>"), token),
+            (html.format("<pre>"), broken),
+        ):
+            read = len(re.sub("<[^>]*>", "", f"{start}help+"))
+            blank = "\n" * (PARSE_INPUT_MAX - read - cut)
+            mail = f"{start}{blank}help+{copied}@support.example.com"
+            kept = kept_of(mail) if start == plain else kept_of(None, mail)
+            assert kept is not None, (cut, start)
+            assert kept.truncated, (cut, start)
+            assert "help" in kept.body, (cut, start)
+            assert token[:5].lower() not in kept.body.lower(), (cut, start)
+
+
+def test_only_the_start_of_a_token_at_the_end_of_a_cut_text_is_taken_out() -> None:
+    for text, left in (
+        (f"To: help+{OTHER_TOKEN[:31]}", "To: help"),
+        (f"To: HELP%2B{OTHER_TOKEN[:8]}", "To: HELP"),
+        (f"To: help+{OTHER_TOKEN[:8]}\n> {OTHER_TOKEN[8:12]}\n> ", "To: help"),
+        (f"To: help+{OTHER_TOKEN[:8]}=\n{OTHER_TOKEN[8:12]}=", "To: help"),
+        *(
+            (f"To: help+{char}{OTHER_TOKEN[:5]}{char}{OTHER_TOKEN[5:12]}{char * 2}", "To: help")
+            for char in HIDDEN[::50]
+        ),
+        *(
+            (same, same)
+            for same in (
+                f"To: help+{OTHER_TOKEN[:7]}",
+                f"To: help+{OTHER_TOKEN[:9]} and more",
+                f"To: ana+{OTHER_TOKEN[:9]}",
+                f"To: help {OTHER_TOKEN[:9]}",
+            )
+        ),
+    ):
+        assert without_cut_token(text, REPLY_TO) == left
+    assert without_cut_token("To: help+es+fedcba98", "help+es@example.com") == "To: help+es"
+    # A mail that was read to its end says what the person typed.
+    assert body_of(f"To: help+{OTHER_TOKEN[:9]}") == f"To: help+{OTHER_TOKEN[:9]}"
 
 
 def test_a_limit_inside_the_token_leaves_no_part_of_it() -> None:
@@ -1914,6 +2081,189 @@ def test_the_quote_of_an_html_mail_is_taken_off() -> None:
         f"<b>To:</b> ana@example.com<br><b>Subject:</b> Re: Your account</p></div><p>{OURS}</p>"
     )
     assert (body_of(None, gmail), body_of(None, outlook)) == ("Works now", "Works now")
+
+
+def under_our_line(block: str) -> str:
+    """An HTML mail: the person's words, the line above a quote, and then `block`."""
+    return f"<p>It leaks.</p><p>{entities.escape(GMAIL)}</p>{block}"
+
+
+# Under the line above a quote: the marked lines, and where the answers are.
+ANSWERED = {
+    "under": ["> Which sink?", "The kitchen one."],
+    "under_a_blank_line": ["> Which sink?", "", "The kitchen one."],
+    "between": ["> Which sink?", "The kitchen one.", "> When?", "Monday."],
+    "above": ["The kitchen one.", "> Which sink?"],
+}
+UNANSWERED = {
+    "a_line": ["> Which sink?"],
+    "lines": ["> Which sink?", "> When?", "", ">> It leaks."],
+    "a_phone": ["> Which sink?", "", "Sent from my iPhone"],
+}
+# One block, with what stands between two of its lines.
+ONE_BLOCK = {
+    "pre": ("<pre>{}</pre>", "\n"),
+    "pre_with_a_break_first": ("<pre>\r\n{}\r\n</pre>", "\r\n"),
+    "style": ('<div style="white-space: pre-wrap">{}</div>', "\n"),
+    "unknown_style": ('<div class="a">{}</div>', "\n"),
+    "reference": ("<pre>{}</pre>", "&#10;"),
+    "line_separator": ("<p>{}</p>", "\u2028"),
+    "inside_words": ("<pre><b>{}</b></pre>", "</b>\n<b>"),
+    "mark_that_is_removed": ("<pre>\ufeff{}</pre>", "\n"),
+    "picture": ("<div>{}</div>", '<img src="cid:a">'),
+    "center": ("<div>{}</div>", "<center></center>"),
+    "unknown_name": ("<div>{}</div>", "<x-row></x-row>"),
+    "display": ("<div>{}</div>", '<span style="display:block"></span>'),
+    "reference_in_a_style": ("<div>{}</div>", '<span style="display&#58;block"></span>'),
+    "long_reference": ("<div>{}</div>", '<span style="display&#0000000058;block"></span>'),
+    "comment_in_a_style": ("<div>{}</div>", '<span style="display/**/:block"></span>'),
+    "escape_in_a_style": ("<div>{}</div>", r'<span style="displa\79 :block"></span>'),
+    "inline_block": ("<div>{}</div>", '<a style="display: inline-block"></a>'),
+    "float": ("<div>{}</div>", '<b STYLE="FLOAT : left"></b>'),
+    "position": ("<div>{}</div>", '<i style="position:relative; top: 2em"></i>'),
+}
+
+
+def in_one_block(form: str, lines: list[str]) -> str:
+    block, joint = ONE_BLOCK[form]
+    return under_our_line(block.format(joint.join(map(entities.escape, lines))))
+
+
+@pytest.mark.parametrize("lines", ANSWERED.values(), ids=ANSWERED)
+@pytest.mark.parametrize("form", ONE_BLOCK)
+def test_an_answer_in_the_block_of_a_typed_quote_stays(form: str, lines: list[str]) -> None:
+    """As in a text part, whose words are the same."""
+    typed = body_of("\n".join(["It leaks.", "", GMAIL, *lines]))
+    kept = body_of(None, in_one_block(form, lines))
+    assert typed is not None
+    assert kept is not None
+    assert "The kitchen one." in kept.split("\n")
+    assert kept.split() == typed.split()
+
+
+@pytest.mark.parametrize("lines", UNANSWERED.values(), ids=UNANSWERED)
+@pytest.mark.parametrize("form", ONE_BLOCK)
+def test_a_typed_quote_with_no_answer_in_its_block_goes(form: str, lines: list[str]) -> None:
+    assert body_of(None, in_one_block(form, lines)) == "It leaks."
+
+
+# How the marked lines of a quoted header stand in HTML, and what is between two of them.
+MARKED_LINES = {
+    "breaks": ("<div>{}</div>", "<br>"),
+    "paragraphs": ("<p>{}</p>", "</p><p>"),
+    "one_block": ("<pre>{}</pre>", "\n"),
+    "two_blocks": ("<div>{}</pre>", "</div><pre>"),
+    "centers": ("<div><center>{}</center></div>", "</center><center>"),
+    "styled": ('<p><b style="display:block">{}</b></p>', '</b>\n<b style="display:block">'),
+}
+ANA = "Ana Lima <ana@example.com>"
+# The author, the recipient, and whether it is a mail of the thread.
+QUOTED_MAILS = {
+    "theirs_to_this_ticket": (ANA, f"John Got It <help+{TOKEN}@support.example.com>", True),
+    "theirs_to_the_address_alone": (ANA, f"help+{TOKEN.upper()}@support.example.com", True),
+    "theirs_to_another_ticket": (ANA, f"help+{OTHER_TOKEN}@support.example.com", False),
+    "theirs_to_no_ticket": (ANA, f"John Got It <{REPLY_TO}>", False),
+    "ours": (US, ANA, True),
+    "ours_from_the_support_address": (f"John Got It <{REPLY_TO}>", ANA, True),
+    "from_this_tickets_address": (f"John Got It <help+{TOKEN}@support.example.com>", ANA, False),
+    "from_another_tickets_address": (f"help+{OTHER_TOKEN}@support.example.com", ANA, False),
+    "of_others": (LUIS, ANA, False),
+}
+
+
+def marked_header(author: str, to: str) -> list[str]:
+    fields = [f"From: {author}", "Sent: Tuesday, December 23, 2026", f"To: {to}", "Subject: Re: Hi"]
+    return [f"> {line}" for line in [*fields, "It fails."]]
+
+
+@pytest.mark.parametrize("answer", [[], ["Thursday."]], ids=["alone", "answered"])
+@pytest.mark.parametrize(("author", "to", "of_thread"), QUOTED_MAILS.values(), ids=QUOTED_MAILS)
+@pytest.mark.parametrize("form", MARKED_LINES)
+def test_whose_a_quoted_mail_is_reads_in_html_as_in_a_text_part(
+    form: str, author: str, to: str, of_thread: bool, answer: list[str]
+) -> None:
+    """A ticket's address says it, and it is known by its token: that goes from what is kept, and
+    from nothing before."""
+    lines = [*marked_header(author, to), *answer]
+    block, joint = MARKED_LINES[form]
+    markup = block.format(joint.join(map(entities.escape, lines)))
+    typed = body_of("\n".join(["Also this.", "", *lines]))
+    kept = body_of(None, f"<p>Also this.</p>{markup}")
+    assert typed is not None
+    assert kept is not None
+    assert (kept == "Also this.") == (of_thread and not answer)
+    assert kept.split() == typed.split()
+    assert not any(token in kept.lower() for token in (TOKEN, OTHER_TOKEN))
+    # A quote alone, as beside a photo: the person wrote nothing.
+    alone, alone_typed = kept_of(None, markup), kept_of("\n".join(lines))
+    assert alone is not None
+    assert alone_typed is not None
+    assert alone.own == alone_typed.own == (not of_thread or bool(answer))
+
+
+@pytest.mark.parametrize("tag", ["b", "x-a", "center", 'span style="display:block"'], ids=repr)
+def test_a_tag_inside_a_tickets_address_does_not_hide_whose_a_quoted_mail_is(tag: str) -> None:
+    end = f"</{tag.split()[0]}>"
+    for address in (
+        f"help+<{tag}>{TOKEN}{end}@support.example.com",
+        f"help+{TOKEN[:9]}<{tag}>{TOKEN[9:]}{end}@support.example.com",
+        f"h<{tag}>elp%2{end}B{TOKEN}@<{tag}>support.{end}example.com",
+        f"help+<{tag}>{TOKEN[:9]}\ufffc{TOKEN[9:]}{end}@support.example.com",
+    ):
+        header = "\n".join(map(entities.escape, marked_header(ANA, "{}")))
+        markup = f"<p>Also this.</p><pre>{header.format(address)}{{}}</pre>"
+        assert body_of(None, markup.format("")) == "Also this."
+        kept = body_of(None, markup.format("\nThursday."))
+        assert kept is not None
+        assert kept.endswith("\n> It fails.\nThursday.")
+        assert "\n> To: help@support.example.com\n" in kept.replace("%2B", "")
+
+
+def test_tags_next_to_each_other_end_one_line() -> None:
+    """Each may start a line, the end of one and the start of the next. A blank line of the source
+    is one."""
+    for between, lines in (("", "\n"), (" ", "\n"), ("\n", "\n"), ("\n \n", "\n\n")):
+        markup = f"<div><center>&gt; One</center>{between}<center>Two</center></div>"
+        assert shown_of(markup).strip() == f"> One{lines}Two", repr(between)
+    header = [
+        "> -----Original Message-----",
+        *marked_header(ANA, f"help+{TOKEN}@support.example.com"),
+    ]
+    centers = "".join(f"<center>{entities.escape(line)}</center>" for line in header)
+    assert body_of(None, f"<p>Also this.</p><div>{centers}</div>") == "Also this."
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        *("a", "abbr", "acronym", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn"),
+        *("em", "font", "i", "ins", "kbd", "label", "mark", "nobr", "q", "s", "samp", "small"),
+        *("span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr", "o:p", "B"),
+        *("span style='color: red; border: 0'", 'a rel=nofollow href="https://a.example/*&#92;"'),
+        *("span style='display: inline'", "span style='display:inline !important; float:none'"),
+        *("b style='position:static'", "b style='font-family: &quot;Segoe UI&quot;, Arial'"),
+    ],
+)
+def test_a_tag_that_stays_on_the_line_of_a_typed_quote_starts_no_answer(tag: str) -> None:
+    name = tag.split()[0]
+    quote = f"<p>&gt; Which <{tag}>sink</{name}>, Ana &lt;<{tag}>a@b.example</{name}>&gt;?</p>"
+    assert body_of(None, under_our_line(quote)) == "It leaks."
+
+
+@pytest.mark.parametrize("before", ["", "<br>", "<b>", "<span></span>"])
+@pytest.mark.parametrize(
+    "style", ["display: block", "display&colon;block", "display/* a */: block"], ids=repr
+)
+def test_what_follows_an_element_that_is_a_line_is_not_on_it(style: str, before: str) -> None:
+    """Its end tag does not say so: it is known by its start tag. Any other one of the same name
+    ends no line."""
+    quote = f'<p><span style="{style}">{before}&gt; Which sink?</span>{{}}</p>'
+    assert body_of(None, under_our_line(quote.format(""))) == "It leaks."
+    kept = body_of(None, under_our_line(quote.format("The kitchen one.")))
+    assert kept is not None
+    assert kept.endswith("\n> Which sink?\nThe kitchen one.")
+    later = quote.format("") + "<p>&gt; The <span>kitchen</span> one?</p>"
+    assert body_of(None, under_our_line(later)) == "It leaks."
 
 
 # --- The signature of an HTML mail ----------------------------------------------------------
@@ -2961,6 +3311,14 @@ def test_what_never_ends_shows_nothing(rest: str) -> None:
         ("<p-x>Hi</p-x> there", "Hi there"),
         ("<P\nclass=x>Hi</P\n>there", "Hi\nthere"),
         ("<br/>Hi<br/>there", "Hi\nthere"),
+        # A block is one line, unless a line of it is a quote typed with its ">" (not in a quote's
+        # own element, where all is quoted).
+        ("<pre>Hi\n\nthere</pre>", "Hi there"),
+        ("<p>5 > 4\n, 3<center>2</center></p>", "5 > 4 , 32"),
+        ("<pre>\n> Hi\n\n\n  there  you\n</pre>!", "> Hi\n\nthere you\n!"),
+        ("<p>Hi\r\n > there<img>you</p>", "Hi\n> there\nyou"),
+        ("<blockquote>> Hi\nthere</blockquote>", "> > Hi there"),
+        ("<p>> Hi<template><center>a</center></template> there</p>", "> Hi there"),
         # References: text in a text, and never made of the texts of two elements.
         ('&lt;img alt="alto > ancho"&gt;', '<img alt="alto > ancho">'),
         ("Q&#x<b>amp;</b>A", "Q&#xamp;A"),
@@ -3020,6 +3378,16 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "&#7777777" * (MARKUP_MAX // 9),
         ";base64," * (MARKUP_MAX // 8 + 1),  # past the limit: only then is one looked for
         (";base64," + " " * 500 + "a" * 39 + "!") * (MARKUP_MAX // 548 + 1),
+        "<pre>" + ">a\n" * (MARKUP_MAX // 3),
+        "<p>" + "a\n>" * (MARKUP_MAX // 4),
+        "<b style='float:left'>>a" * (MARKUP_MAX // 24),
+        "<b " + "display " * (MARKUP_MAX // 8),
+        "<b display" + " " * MARKUP_MAX,
+        "<b style=" + "display&#32;" * (MARKUP_MAX // 12) + ">",
+        "<b style='" + "&#" + "7" * MARKUP_MAX + "'>",
+        "<p>&gt; " + "help+<x>0" * (MARKUP_MAX // 9),
+        "<p>&gt; h" + "<x>" * (MARKUP_MAX // 3),
+        "<p>&gt; help+" + "<x>0" * (MARKUP_MAX // 4),
     ],
     ids=[
         "opening",
@@ -3045,6 +3413,16 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "many_references",
         "pictures_without_data",
         "almost_pictures",
+        "typed_quotes",
+        "typed_quotes_under_words",
+        "elements_out_of_their_line",
+        "names_of_a_style",
+        "spaces_in_a_style",
+        "references_in_a_style",
+        "a_long_reference_in_a_style",
+        "addresses_with_tags",
+        "a_name_with_tags",
+        "a_token_of_tags",
     ],
 )
 @pytest.mark.usefixtures("far_limits")

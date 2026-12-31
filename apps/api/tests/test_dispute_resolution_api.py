@@ -89,6 +89,7 @@ from tests.job_world import (
     job_row,
 )
 from tests.job_world import make_job as make_world_job
+from tests.log_fields import logged_text
 from tests.test_disputes_api import FakeStorage, RecordingQueue
 from tests.test_stripe_webhooks_api import _serving, sign
 from tests.test_transfers import ACCOUNT, FakeStripeTransfers, add_payment
@@ -1208,18 +1209,28 @@ async def test_staff_read_the_list_and_an_audited_dispute_in_full(
     ],
     ids=["with contacts", "ordinary", "with a dimension"],
 )
+@pytest.mark.parametrize(
+    ("decision", "release"),
+    [("release", None), ("refund", None), ("partial", ODD_RELEASE)],
+    ids=["release", "refund", "partial"],
+)
 async def test_staff_read_the_note_with_its_contacts_masked(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     refunds: FakeStripeRefunds,
+    caplog: pytest.LogCaptureFixture,
+    decision: str,
+    release: int | None,
     typed: str,
     shown: str,
 ) -> None:
-    """On the read only, as the reasons of the audit log (#979): the row keeps what the admin
-    typed. With no contact in it, staff read that too, whatever the redactor makes of its signs."""
+    """On the read only, as the reasons of the audit log (#979), whatever was decided: the row
+    keeps what the admin typed. With no contact in it, staff read that too, whatever the redactor
+    makes of its signs. The log says who read it, with no word of the note."""
+    caplog.set_level(logging.INFO)
     case = await disputed(db_session, world)
-    resolved = await resolve(db_client, world, case, "release", note=typed)
+    resolved = await resolve(db_client, world, case, decision, release, note=typed)
     assert resolved.status_code == 200, resolved.text
 
     for staff in (world.agent, world.admin):
@@ -1228,6 +1239,9 @@ async def test_staff_read_the_note_with_its_contacts_masked(
         assert read.json()["resolution_note"] == shown
 
     assert (await dispute_row(db_session, case)).resolution_note == typed
+    logged = logged_text(caplog.records)
+    assert logged.count("dispute_read_by_staff") == 2
+    assert "zq979" not in logged  # the word that every note here starts with
 
 
 async def test_the_note_is_masked_off_the_event_loop(
@@ -1239,6 +1253,7 @@ async def test_the_note_is_masked_off_the_event_loop(
 ) -> None:
     """As the reasons of the audit log (#528): in a worker thread, so a long note never holds the
     event loop (the thread the test, and so the app, runs on). An open dispute has no note."""
+    assert vars(dispute_staff)["redact_contacts"] is redact_contacts  # the shared one, no copy
     still_open = await disputed(db_session, world)
     case = await disputed(db_session, world)
     assert (await resolve(db_client, world, case, "release")).status_code == 200

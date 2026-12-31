@@ -48,11 +48,18 @@ tags that are read are bounded.
 
 import html
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import Final, NamedTuple
 
-from app.modules.support.addresses import SEEN, UNSAFE_CHARACTERS, without_tokens
+from app.modules.support.addresses import (
+    SEEN,
+    UNSAFE_CHARACTERS,
+    with_whole_addresses,
+    without_cut_token,
+    without_tokens,
+)
 
 # How much of a mail is read: the characters of its text and, of an HTML part, the characters of
 # markup (a picture written into it apart) and the tags. It is done on the event loop, so the three
@@ -322,7 +329,7 @@ def message_text(
     if not _has_words(whole):
         # The HTML part is read in its place.
         text_cut = unread
-        text, cut = html_to_text(html_body or "")
+        text, cut = html_to_text(html_body or "", thread)
         # A line of it ends in a space only where a character was taken out: that is no "-- ".
         whole = "\n".join(map(str.rstrip, _clean(text).split("\n")))
         unread = cut or len(text) > PARSE_INPUT_MAX
@@ -339,11 +346,16 @@ def message_text(
     unread = unread or (text_cut and not has_own)
     kept = own if has_own else _without_tokens(whole, thread)
     if unread:
-        # What is read may end inside the token, in capitals too. (Fewer than eight characters are
-        # nobody's key.)
-        parts = (thread.token[:length] for length in range(len(thread.token) - 1, 7, -1))
-        end = kept[-len(thread.token) :].lower()
-        kept = kept[: len(kept) - len(next(filter(end.endswith, parts), ""))]
+        # What is read may end inside a token: the ticket's own, wherever it is, in capitals and
+        # broken too (fewer than eight characters are nobody's key); or another's, in its address.
+        places = [match.start() for match in re.finditer("[0-9A-Za-z]", kept)]
+        places = places[-len(thread.token) + 1 :]
+        end = "".join(kept[place] for place in places).lower()
+        for length in range(len(end), 7, -1):
+            if end.endswith(thread.token[:length]):
+                kept = kept[: places[-length]]
+                break
+        kept = without_cut_token(kept, thread.reply_to)
     first = SEEN.search(kept)
     if first is None:
         return MessageText(body="", truncated=True, own=True) if unread else None
@@ -373,10 +385,15 @@ def _without_tokens(text: str, thread: Thread) -> str:
 
 
 def _clean(text: str) -> str:
-    text = _LINE_BREAKS.sub("\n", text[:PARSE_INPUT_MAX])
+    return _ATTRIBUTION_AND_QUOTE.sub(r"\1\n", _shown_text(text[:PARSE_INPUT_MAX]))
+
+
+def _shown_text(text: str) -> str:
+    """`text` without what is not the person's words: a character that is not stored, and what a
+    mail app writes in a picture's place."""
+    text = _LINE_BREAKS.sub("\n", text)
     text = _PICTURE.sub("", UNSAFE_CHARACTERS.sub("", text))
-    text = _LINE_OF_PICTURES.sub(r"\1", text)
-    return _ATTRIBUTION_AND_QUOTE.sub(r"\1\n", text)
+    return _LINE_OF_PICTURES.sub(r"\1", text)
 
 
 def _has_words(text: str) -> bool:
@@ -660,6 +677,55 @@ _BLOCKS: Final = frozenset(
         "ul",
     }
 )
+# The elements that leave their words on the line that they are in, unless their style takes them
+# out of it. So do those with a ":" in their name, which are Office's ("o:p"). Any other that is not
+# in `_BLOCKS` may end a line: a "center", a picture as wide as the window, a name of nobody's.
+_IN_LINE: Final = frozenset(
+    {
+        "a",
+        "abbr",
+        "acronym",
+        "b",
+        "bdi",
+        "bdo",
+        "big",
+        "cite",
+        "code",
+        "data",
+        "del",
+        "dfn",
+        "em",
+        "font",
+        "i",
+        "ins",
+        "kbd",
+        "label",
+        "mark",
+        "nobr",
+        "q",
+        "s",
+        "samp",
+        "small",
+        "span",
+        "strike",
+        "strong",
+        "sub",
+        "sup",
+        "time",
+        "tt",
+        "u",
+        "var",
+        "wbr",
+    }
+)
+_OUT_OF_LINE: Final = re.compile(
+    r"display\s*:(?!\s*inline\s*[;!\"'])|float\s*:(?!\s*none)|position\s*:(?!\s*static)",
+    re.IGNORECASE,
+)
+# Where a tag may start a line, until it is known whether it does: a character that is no text's.
+_MAY_BREAK: Final = "\uffff"
+# One such place, or more with nothing between them but a line of the source: one line ends there.
+_LINE_MAY_END: Final = re.compile(rf"{_MAY_BREAK}++(?:[ \t]*+\n?+[ \t]*+{_MAY_BREAK}++)*+")
 # The data of a picture that is written into the markup, on one line or on many: it shows no words,
 # and is often longer than all the rest of the mail. No word is as long as a piece of it.
 _PICTURE_DATA: Final = re.compile(r";base64,(?:\s*+[A-Za-z0-9+/=%]{40,}+)++")
@@ -669,12 +735,17 @@ _PICTURE_DATA: Final = re.compile(r";base64,(?:\s*+[A-Za-z0-9+/=%]{40,}+)++")
 _LONG_REFERENCE: Final = re.compile(r"&#[0-9]{8,};?")
 
 
-def html_to_text(markup: str) -> tuple[str, bool]:
+def html_to_text(markup: str, thread: Thread | None = None) -> tuple[str, bool]:
     """The text nodes of `markup`, one line per block, a quoted block's lines starting with ">":
     at most PARSE_INPUT_MAX characters of them, from at most MARKUP_INPUT_MAX of markup and
     MARKUP_STEPS_MAX tags; and whether more was left unread. One pass, always forward, so the time
     grows with the length whatever the markup is (nothing closed, a thousand comments, a tag that
     never ends).
+
+    A block may hold a quote typed with its ">" and the answers to it, each on a line of its own. In
+    a block with such a line, a line of the source is one here too, as in a text part, and so is
+    what follows a tag that may start one. Such a tag may stand inside a ticket's address, which
+    `thread` knows: it stays on one line, with its token, that says whose a quoted mail is.
 
     An element that closes itself ("<title/>", as XML writes it) holds nothing. HTML, outside an
     SVG, reads it as an open one, which would take all the words after it.
@@ -683,7 +754,9 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     characters of hostile markup, and gives a comment or a tag that is broken as text; that of a
     later version does not, and which one runs differs by machine."""
     lines: list[str] = []
-    line: list[str] = []
+    line: list[str] = []  # its texts, and `_MAY_BREAK` where a tag may start one of its own
+    # For the end tags: whether a style took each open element out of the line, by its name.
+    out_of_line: defaultdict[str, list[bool]] = defaultdict(list)
     quoted = templates = gathered = position = 0
     if len(markup) > MARKUP_INPUT_MAX:
         markup = _PICTURE_DATA.sub("", markup)
@@ -691,12 +764,22 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     markup = markup[:MARKUP_INPUT_MAX]
 
     def end_line() -> None:
-        words = " ".join("".join(line).split())
+        texts = "".join(line)
         line.clear()
-        if words:
-            lines.append(f"> {words}" if quoted else words)
-        elif lines and lines[-1]:
-            lines.append("")
+        rows = [texts.replace(_MAY_BREAK, "")]
+        if not quoted and ">" in texts:
+            texts = _shown_text(texts)
+            if thread is not None:
+                texts = with_whole_addresses(texts, thread.reply_to, mark=_MAY_BREAK)
+            apart = _LINE_MAY_END.sub("\n", texts).strip().split("\n")
+            if any(map(_is_quoted, apart)):
+                rows = apart
+        for row in rows:
+            words = " ".join(row.split())
+            if words:
+                lines.append(f"> {words}" if quoted else words)
+            elif lines and lines[-1]:
+                lines.append("")
 
     for _ in range(MARKUP_STEPS_MAX):
         opening = markup.find("<", position)
@@ -731,10 +814,28 @@ def html_to_text(markup: str) -> tuple[str, bool]:
             end_line()
             if name == "blockquote":
                 quoted = max(0, quoted + is_start - is_end)
+        elif not templates:
+            if is_end:
+                is_out = bool(out_of_line[name]) and out_of_line[name].pop()
+            else:
+                is_out = _may_leave_its_line(tag[0])
+                out_of_line[name].append(is_out)
+            if is_out or (name not in _IN_LINE and ":" not in name):
+                line.append(_MAY_BREAK)
     else:
         unread = position < len(markup)
     end_line()
     return "\n".join(lines), unread or cut
+
+
+def _may_leave_its_line(tag: str) -> bool:
+    """Whether the style in this start tag may put the element's words on another line. It is read
+    as a browser does, its references first; a comment or an escape in it leaves that open."""
+    if "style" not in tag.lower():
+        return False
+    if "&" in tag:
+        tag = html.unescape(_LONG_REFERENCE.sub(r"\\", tag))  # a long one is any character
+    return "\\" in tag or "/*" in tag or _OUT_OF_LINE.search(tag) is not None
 
 
 # The signature of an HTML mail. What `html_to_text` gives does not tell it from the person's words:
