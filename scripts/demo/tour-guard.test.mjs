@@ -636,17 +636,54 @@ const PICKS = 5;
 /** Puts `server` on `address` at a port number that nothing on loopback holds, and returns the
  * number. The system gives each number once per address, so the one it picks on `address` can
  * be one a server of this file holds on 127.0.0.1 (#1004). Then `server` is closed and the
- * system picks again. `first` is for the test that makes that happen: the number to try
- * before the system picks. */
-async function listenClearOfLoopback(server, address, first = 0) {
+ * system picks again. A server that already listens is looked at where it is first: that is
+ * how a test makes the collision happen. */
+async function listenClearOfLoopback(server, address) {
   for (let pick = 1; pick <= PICKS; pick += 1) {
-    await listenAt(server, address, pick === 1 ? first : 0);
+    if (!server.listening) await listenAt(server, address, 0);
     const { port } = server.address();
     if (await unheldOnLoopback(port)) return port;
     await closeServer(server);
   }
   throw new Error(`${PICKS} port numbers picked on ${address}, none of them free on loopback`);
 }
+
+/** Listens with each server of `entries` (`[address, server]`) on ONE port number, all held at
+ * the same time: the number the system picks on the first address, taken on the others too.
+ * A test that needs a number on two addresses cannot pick it on one and take it to be free on
+ * the other: that is the chance failure of #1004 over again. It holds the number on both,
+ * then lets go of what it does not need. A number that is busy on an address lets everything
+ * go and the system picks again, PICKS times at most. An address this machine does not have
+ * ([::1] on some) is left out of `held`. `first` is for the test of the picking again: the
+ * number to try before the system picks. Any other failure is thrown as it is. */
+async function holdTogether(entries, first = 0) {
+  const tried = [];
+  for (let pick = 1; pick <= PICKS; pick += 1) {
+    const held = new Map();
+    let port = pick === 1 ? first : 0;
+    let busy = false;
+    for (const [address, server] of entries) {
+      try {
+        await listenAt(server, address, port);
+      } catch (error) {
+        if (error.code === "EADDRNOTAVAIL" || error.code === "EAFNOSUPPORT") continue;
+        for (const open of held.values()) await closeServer(open);
+        if (error.code !== "EADDRINUSE") throw error;
+        busy = true;
+        break;
+      }
+      port = server.address().port;
+      held.set(address, server);
+    }
+    tried.push(port);
+    if (!busy) return { port, held, tried };
+  }
+  const where = entries.map(([address]) => address).join(" and ");
+  throw new Error(`${PICKS} port numbers picked, none of them free on ${where} together`);
+}
+
+// An address no machine has (192.0.2.0/24 is kept for documentation).
+const NOWHERE = "192.0.2.1";
 
 test("a port number held on loopback is seen: there a guard finds a server when asked for localhost", async (t) => {
   // What the next test must not meet (#1004), made on purpose: the port number it asks
@@ -663,49 +700,125 @@ test("a port number held on loopback is seen: there a guard finds a server when 
     await closeServer(held.server);
   }
 
-  // The control: a number no server holds. And the other loopback address counts too, since
-  // a guard tries it second.
-  const spare = sink();
-  await listen(spare.server, "127.0.0.1");
-  const free = spare.server.address().port;
-  await closeServer(spare.server);
-  assert.equal(await unheldOnLoopback(free), true);
-  try {
-    await listenAt(spare.server, "::1", free);
-  } catch (error) {
-    t.diagnostic(
-      `[::1]:${free} not tried: this machine does not let a server listen there (${error.code})`,
-    );
-    return;
+  // The other loopback address counts too, since a guard tries it second. And the control: a
+  // number no server holds. A number picked on one address says nothing about the other, so
+  // each number here is first held on BOTH loopback addresses, then let go. Another program
+  // can take a number the moment it is let go: PICKS numbers are tried before "held" fails.
+  let free = false;
+  for (let pick = 1; pick <= PICKS && !free; pick += 1) {
+    const [four, six] = [sink(), sink()];
+    try {
+      const together = await holdTogether([
+        ["127.0.0.1", four.server],
+        ["::1", six.server],
+      ]);
+      await closeServer(four.server);
+      // Held on [::1] alone.
+      if (together.held.has("::1")) assert.equal(await unheldOnLoopback(together.port), false);
+      else t.diagnostic("[::1] not tried: this machine does not let a server listen there");
+      await closeServer(six.server);
+      free = await unheldOnLoopback(together.port);
+    } finally {
+      await closeServer(four.server);
+      await closeServer(six.server);
+    }
   }
+  assert.equal(free, true);
+});
+
+test("servers are held together on one port number: a number busy on one address is let go", async () => {
+  // The number to try first is one the third address already has a server on. In both
+  // orders: the busy address last (what is held by then must be let go) and first (the
+  // servers after it must not be left listening at the busy number).
+  const address = strayAddress();
+  const occupier = sink();
+  await listenAt(occupier.server, address, 0);
+  const busy = occupier.server.address().port;
   try {
-    assert.equal(await unheldOnLoopback(free), false);
+    for (const order of [
+      ["127.0.0.1", address],
+      [address, "127.0.0.1"],
+    ]) {
+      const servers = [sink().server, sink().server];
+      try {
+        const entries = order.map((at, index) => [at, servers[index]]);
+        const { port, held, tried } = await holdTogether(entries, busy);
+        assert.equal(tried[0], busy); // the busy number was tried, and let go
+        assert.equal(tried.at(-1), port);
+        assert.notEqual(port, busy);
+        assert.deepEqual([...held.keys()], order);
+        assert.deepEqual(
+          servers.map((server) => server.address().port),
+          [port, port],
+        );
+      } finally {
+        for (const server of servers) await closeServer(server);
+      }
+    }
   } finally {
-    await closeServer(spare.server);
+    await closeServer(occupier.server);
+  }
+
+  // An address this machine does not have is left out, and the rest is held all the same.
+  const [here, nowhere] = [sink(), sink()];
+  try {
+    const { port, held } = await holdTogether([
+      ["127.0.0.1", here.server],
+      [NOWHERE, nowhere.server],
+    ]);
+    assert.deepEqual([...held.keys()], ["127.0.0.1"]);
+    assert.equal(here.server.address().port, port);
+    assert.equal(nowhere.server.listening, false);
+  } finally {
+    await closeServer(here.server);
+    await closeServer(nowhere.server);
+  }
+
+  // A failure that is not about the number is not a reason to pick again: it is thrown as it
+  // is, and what was held by then is let go. Here the second server listens already.
+  const [kept, already] = [sink(), sink()];
+  await listen(already.server, "127.0.0.1");
+  try {
+    await assert.rejects(
+      holdTogether([
+        ["127.0.0.1", kept.server],
+        ["127.0.0.1", already.server],
+      ]),
+      { code: "ERR_SERVER_ALREADY_LISTEN" },
+    );
+    assert.equal(kept.server.listening, false);
+  } finally {
+    await closeServer(kept.server);
+    await closeServer(already.server);
   }
 });
 
-test("a server given a port number that is held on loopback is put on another", async () => {
-  // The collision of #1004, made on purpose: the first number the stray server gets is one a
-  // server on loopback holds. It must end on another, which nothing on loopback holds.
+test("a server whose port number is held on loopback is put on another", async () => {
+  // The collision of #1004, made on purpose: the stray server and a server on loopback are
+  // held on one number together, so the number is had on both addresses, not hoped for. Then
+  // the stray server is put through the check the test below puts its own through.
   const address = strayAddress();
   const held = sink("held on loopback");
-  await listen(held.server, "127.0.0.1");
-  const taken = held.server.address().port;
   const { server } = sink("the stray address");
   const listened = [];
   server.on("listening", () => listened.push(server.address().port));
   try {
-    const port = await listenClearOfLoopback(server, address, taken);
-    assert.equal(listened[0], taken); // the collision did happen
-    assert.ok(listened.length > 1);
-    assert.equal(listened.at(-1), port);
+    const together = await holdTogether([
+      ["127.0.0.1", held.server],
+      [address, server],
+    ]);
+    assert.deepEqual([...together.held.keys()], ["127.0.0.1", address]);
+    const taken = together.port;
+    assert.deepEqual([held.server.address().port, server.address().port], [taken, taken]); // the collision is there
+
+    const port = await listenClearOfLoopback(server, address);
     assert.notEqual(port, taken);
+    assert.equal(listened.at(-1), port);
+    assert.ok(listened.length > 1);
     assert.deepEqual(
       { address: server.address().address, port: server.address().port },
       { address, port },
     );
-    assert.equal(await unheldOnLoopback(port), true);
   } finally {
     await closeServer(server);
     await closeServer(held.server);
