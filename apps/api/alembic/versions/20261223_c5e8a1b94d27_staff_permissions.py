@@ -85,6 +85,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Destructive: every grant is lost, the toggles an admin made included. The table is not
-    # read by the code before this migration, so nothing there changes.
+    # read by the code before this migration, so nothing there changes. An upgrade after it gives
+    # every agent the defaults again, also those that an admin had taken away: the
+    # `staff.set_permission` rows of the audit log say which, and an admin takes them away again
+    # before the panel is used (#871).
     op.drop_index(op.f("ix_staff_permissions_user_id"), table_name=TABLE)
     op.drop_table(TABLE)
