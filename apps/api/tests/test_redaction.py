@@ -2428,6 +2428,13 @@ def test_text_to_store_with_no_contact_is_as_typed(typed: str) -> None:
     assert without_contacts(typed) == typed
 
 
+def test_text_to_store_that_already_has_a_mask_is_masked_too() -> None:
+    """Staff can paste a masked text and type a contact beside it (#984)."""
+    stored = without_contacts(f"{MASK} wrote again from ana@example.com")
+
+    assert stored == f"{MASK} wrote again from {MASK}"
+
+
 @pytest.mark.parametrize("contacts", [1, 2, _MOST_READINGS - 1])
 def test_text_to_store_is_stable(monkeypatch: pytest.MonkeyPatch, contacts: int) -> None:
     """Whatever the redactor needs for it (here a reading for each contact), and the words around
