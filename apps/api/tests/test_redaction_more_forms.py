@@ -117,6 +117,7 @@ NO_MOBILES: Final = [
     "sizes 53, 54, 55, 56, 57 in stock",
     "sizes 53, 55, 02, 04, 06 in stock",
     "sizes 53 550 600 75 in stock",
+    "sizes 0414, 1, 0, 234, 56 so far",
     "jobs 53;4501;4502 are done",
     "jobs 153;5501;5502 are done",
     "Building 53: 5301, 5302",
@@ -139,6 +140,7 @@ NO_MOBILES: Final = [
     "it is +502;1123;4567 if you need it",
     "it is +51;012;345;678 if you need it",
     # Sums, prices, sizes and degrees.
+    "it is 2+34;612;345;678 in all",
     "it was $53, 5120, 6400 in all",
     "it was 53, 5120, 6400$ in all",
     "it was 53, $5120, $6400 in all",
@@ -208,9 +210,9 @@ def test_an_area_code_and_seven_digits() -> None:
 
 USUAL: Final = [
     "245-318-7642", "245.318.7642", "245/318/7642", "245 318 7642", "245 318-7642", "245-3187642",
-    "245 3187642", "2453187642", "(245) 318-7642", "(245)318-7642", "( 245 ) 318 7642",
-    "[245] 318 7642", "+1 245 318 7642", "1-245-318-7642", "1 (245) 318-7642", "12453187642",
-    "+12453187642",
+    "245 3187642", "2453187642", "(245) 318-7642", "(245)318-7642", "(245)-318-7642",
+    "( 245 ) 318 7642", "[245] 318 7642", "+1 245 318 7642", "1-245-318-7642", "1 (245) 318-7642",
+    "12453187642", "+12453187642",
 ]  # fmt: skip
 BESIDE: Final = [
     "{} 10% off",
@@ -232,6 +234,7 @@ BESIDE: Final = [
     "C201 {}",
     "License CFC1000245\n{}",
     "Unit B2 {}. 3 ft of pipe",
+    "Unit B2 {} in the afternoon",
     "LLAMAR{}URGENTE",
 ]
 
@@ -281,6 +284,11 @@ NO_PHONES: Final = [
     "Drill DCD771C2 1001234567 at Home Depot",
     "the plate says X9 on it",
     "B2",
+    "it is 245-318-76421 on the plate",
+    "call 112453187642 sq ft in all",
+    # An area code or an exchange that no phone has.
+    "it is 295;318;7642 if you need it",
+    "it is 245;118;7642 if you need it",
     # The rows of a plate.
     "Serial 2457245013\nVolts 208/230\nAmps 22",
     "Serial 1907245013\nVolts 208/230\nAmps 22",
@@ -294,9 +302,12 @@ NO_PHONES: Final = [
     "Motor E145 208-230/460 3 ph",
     "Breaker QO260 120/240 60 10kA",
     "firmware V2 192.168.10.25",
+    "a 2453187642btu unit",
     # Percentages, prices and dates.
     "it went up 1000000000% lol",
     "it is 2457245013% more",
+    "it grew 245, 318, 7642% so far",
+    "from 245-318.7642 10% off",
     "332 520 1050% more",
     "it is 245 318 20% more",
     "7% 8% 9%",
@@ -400,6 +411,7 @@ OTHER_JOINTS: Final = [
     "analopez#gmail, com", "analopez#gmail ,com", "analopez;;at;acme;dot;com",
     "analopez--at--acme--dot--com", "analopez---at---acme---dot---com", "analopez-at-acme-dot-es",
     "analopez, arroba, acme, punto, es", "analopez-en-gmail.com",
+    f"b{TITLO}-analopez -at- acme -dot- com",
 ]  # fmt: skip
 
 
@@ -412,7 +424,9 @@ def test_the_other_joints_of_an_email(typed: str) -> None:
 def test_a_mark_before_an_email_does_not_show_it(mark: str) -> None:
     for typed in (
         "analopez@acme.com", "88analopez@acme.com", "analopez at acme dot com",
-        "analopez at gmail.com", "analopez#gmail.com", "ana_lopez on gmail", "yahoo.com: ana_lopez",
+        "analopez at acme dot net", "analopez at acme dot org", "analopez at acme dot edu",
+        "analopez at acme dot gov", "analopez at gmail.com", "analopez#gmail.com",
+        "ana_lopez on gmail", "yahoo.com: ana_lopez",
     ):  # fmt: skip
         assert_masked(f"send it to {mark}{{}} please", typed)
         assert_masked(f"{mark}{{}}", typed)
@@ -489,7 +503,7 @@ def test_a_mailbox_typed_in_capitals() -> None:
 def test_a_mark_in_the_name_of_the_provider() -> None:
     for typed in (
         f"ana_lopez on gm{TITLO}ail", f"gm{TITLO}ail: ana_lopez", f"analopezatgm{TITLO}aildotcom",
-        f"analopez-at-gm{TITLO}ail-dot-com",
+        f"analopez-at-gm{TITLO}ail-dot-com", f"analopez-at-acme-dot-c{TITLO}om",
     ):  # fmt: skip
         assert_masked("send it to {} please", typed)
 
@@ -507,7 +521,7 @@ THINGS: Final = [
     "scope", "receipt", "recibo", "contract", "contrato", "order", "permit", "permiso", "ticket",
     "job", "page", "room", "unit", "apt", "apto", "iphone", "ipad", "ios", "android", "win",
     "windows", "office", "galaxy", "samsung", "pixel", "mac", "chrome", "laptop", "tablet", "phone",
-    "pc", "tv", "wifi", "step", "paso", "error", "version", "v",
+    "pc", "tv", "wifi", "step", "paso", "error", "version", "v", "no", "nro", "num",
 ]  # fmt: skip
 
 
@@ -560,6 +574,10 @@ NO_MAILBOXES: Final[list[tuple[str, str | None]]] = [
     ("la foto_2 es de outlook", None),
     ("IMG-20231205-WA0012 from icloud", None),
     ("sent from my iphone12 on gmail", None),
+    (f"sent from my iphone{TITLO}12 on gmail", None),
+    ("ab12 de gmail", None),
+    ("ana_lopez from comcast.nets", None),
+    ("ask analopezatgmaildotcommunity now", None),
     ("step_2 is the gmail password", None),
     ("photos on gmail, notes from yahoo", None),
     ("2024_plan on gmail", None),
@@ -650,6 +668,10 @@ BARE_NUMBERS: Final = [
     "Suite-210 at the Verizon store",
     "Local12 en el Verizon",
     "US-27 on the Verizon corner",
+    "1200, 245, 318, 7642",
+    "12B 245, 318, 7642",
+    "Apt 53;5123-4567",
+    "Gate 245 318 7642 yard",
 ]
 
 
@@ -706,6 +728,7 @@ IN_AN_ADDRESS: Final = [
     ("Gate code 4455, call Ana 245, 555, 0142", f"Gate code 4455, call Ana {MASK}"),
     ("Apto 204, llamar antes al 245, 555, 0142", f"Apto 204, llamar antes al {MASK}"),
     ("ring twice 0414, 123, 4567", f"ring twice {MASK}"),
+    ("barcode 245, 318, 7642", f"barcode {MASK}"),
     # Glued by its marks, or with the way out of a country.
     ("8240 NW 36th St 245|318|0142", f"8240 NW 36th St {MASK}"),
     ("8240 NW 36th 245;318;0142", f"8240 NW 36th {MASK}"),
@@ -721,6 +744,7 @@ IN_AN_ADDRESS: Final = [
     ("Apt 12, analopez-at-acme-dot-com", f"Apt 12, {MASK}"),
     ("Apt 12, ana_lopez on gmail", f"Apt 12, {MASK}"),
     ("Apt 12, two;four;five;three;one;eight;seven;six;four;two", f"Apt 12, {MASK}"),
+    ("Apt two;four;five;three;one;eight;seven;six;four;two", f"Apt {MASK}"),
     ("Apt 3; two four five three one eight seven six four two", f"Apt 3; {MASK}"),
     ("Unit 1: 245 three one eight 7642", f"Unit 1: {MASK}"),
 ]

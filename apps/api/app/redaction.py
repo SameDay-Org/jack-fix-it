@@ -1522,13 +1522,11 @@ def _is_spaced_email(match: re.Match[str]) -> bool:
     """_is_spelled_email, for the text with spaces for the marks around its joints (_EMAIL_JOINT). A
     plain "at" or "en" says less there: a list puts a dash before each item ("-faucet at
     homedepot.com"), and a word between two marks can be a sentence ("en blanco. Punto. Es mi
-    casa"). So it needs a mail provider after it, or a spelled dot and a TLD that is no word."""
-    at = match["at"]
-    if _WEAK_AT.fullmatch(at) is not None and _MARK_SPACE not in at:
-        domain = match.string[match.end("at") : match.start("dot")]
-        loose = match["dot"] == "." or match["tld"].lower() not in _NO_WORD_TLDS
-        if loose and re.fullmatch(_PROVIDERS, domain, _FLAGS) is None:
-            return False
+    casa"). So it needs a spelled dot after it and a TLD that is no word; the name of a mail
+    provider is enough too, for the rule after this one (PROVIDER_EMAIL)."""
+    plain_at = _WEAK_AT.fullmatch(match["at"]) is not None and _MARK_SPACE not in match["at"]
+    if plain_at and (match["dot"] == "." or match["tld"].lower() not in _NO_WORD_TLDS):
+        return False
     return _is_spelled_email(match)
 
 
