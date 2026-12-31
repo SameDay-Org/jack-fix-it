@@ -1,11 +1,17 @@
 import uuid
+from typing import Final
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IdTimestampsMixin
 from app.modules.audit.types import SYSTEM_ACTIONS, AuditValue
+
+WRITTEN_ORDER_SEQUENCE: Final = "audit_log_written_order_seq"
+# A row's place in the order the log was written in, higher the later: its number, or 0 for a row
+# from before the numbers (#981). What the indexes hold and AuditRepository.entries sorts by.
+WRITTEN_PLACE: Final = "coalesce(written_order, 0)"
 
 
 class AuditLog(IdTimestampsMixin, Base):
@@ -28,6 +34,9 @@ class AuditLog(IdTimestampsMixin, Base):
         Index("ix_audit_log_actor_user_id_created_at", "actor_user_id", "created_at"),
         # Everyone's rows by time: the audit search (#727), and the day's emails (#818).
         Index("ix_audit_log_created_at", "created_at"),
+        # The admins' two lists, last written first (#981): everyone's rows, and one person's.
+        Index("ix_audit_log_written_order", text(WRITTEN_PLACE)),
+        Index("ix_audit_log_actor_user_id_written_order", "actor_user_id", text(WRITTEN_PLACE)),
         # No action a person took is anonymous: only a system action's row may have no actor.
         CheckConstraint(
             "actor_user_id IS NOT NULL OR action IN ("
@@ -50,3 +59,9 @@ class AuditLog(IdTimestampsMixin, Base):
     # Why, in staff's own words (optional). It may hold a contact: AuditService.entries masks it
     # on a read ("Reasons" in apps/api/AGENTS.md).
     reason: Mapped[str | None] = mapped_column(Text)
+    # The order the rows were written in (#981), which is the order of the changes they tell of:
+    # one that waited for another's lock writes its row after the other's. The database gives it
+    # to every row it inserts, whoever the writer: never set it. NULL for a row from before.
+    written_order: Mapped[int | None] = mapped_column(
+        BigInteger, server_default=text(f"nextval('{WRITTEN_ORDER_SEQUENCE}'::regclass)")
+    )

@@ -51,8 +51,9 @@ async def test_of_two_changes_at_once_the_one_made_last_has_the_later_time(
 ) -> None:
     """A transaction begins before it waits for the row it changes. Of two at once, the one that
     began first can be the one that waits, and so the one made last: the log's time says so too
-    (#871). Two real transactions, neither committed: a row of the log could never be deleted."""
-    made: list[datetime] = []
+    (#871), and so does its number (#981). Two real transactions, neither committed: a row of the
+    log could never be deleted."""
+    made: list[tuple[datetime, int | None]] = []
     async with committed.sessions() as began_first, committed.sessions() as began_last:
         for session in (began_first, began_last):
             await session.execute(select(func.now()))
@@ -60,10 +61,16 @@ async def test_of_two_changes_at_once_the_one_made_last_has_the_later_time(
             await AuditService(session).record_system_event(
                 AuditAction.SUPPORT_TICKET_INBOUND_MESSAGE, TICKET, {}, {}
             )
-            statement = select(AuditLog.created_at).where(AuditLog.entity_id == TICKET.id)
-            made.append((await session.scalars(statement)).one())
+            statement = select(AuditLog.created_at, AuditLog.written_order).where(
+                AuditLog.entity_id == TICKET.id
+            )
+            made.append((await session.execute(statement)).one().tuple())
 
-    assert made[0] < made[1]
+    [(first_time, first), (last_time, last)] = made
+    assert first_time < last_time
+    assert first is not None
+    assert last is not None
+    assert first < last
 
 
 @pytest.mark.parametrize("who", ["unknown", "agent", "suspended admin"])

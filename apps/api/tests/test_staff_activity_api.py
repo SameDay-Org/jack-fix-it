@@ -196,9 +196,10 @@ async def test_the_activity_is_what_they_did_newest_first(
 
     body = await read(db_client, admin, activity(agent.id))
 
-    assert ids(body["items"]) == [last, between, first]
+    # The order they were written in (#981), whatever the times beside them say.
+    assert ids(body["items"]) == [between, last, first]
     assert body["next_cursor"] is None
-    assert [item["status"] for item in body["items"]] == [None, "closed", "rejected"]
+    assert [item["status"] for item in body["items"]] == ["closed", None, "rejected"]
     assert body["items"][2] == {
         "id": first,
         "created_at": "2031-04-20T15:00:00Z",
@@ -218,13 +219,17 @@ async def test_the_activity_is_what_they_did_newest_first(
 async def test_rows_of_one_instant_are_neither_skipped_nor_repeated(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
-    """Rows recorded by hand in one transaction share its time, to the microsecond: the id places
-    them."""
+    """Rows from before the numbers (#981) can share a time, to the microsecond, the ones recorded
+    by hand in one transaction: the id places them."""
     agent, path = world.agent, activity(world.agent.id)
-    older = await wrote(db_session, agent, CLAIM, at=NOON)
+
+    async def older_row(at: datetime) -> str:
+        return await wrote(db_session, agent, CLAIM, at=at, numbered=False)
+
+    newer = await older_row(NOON + SECOND)
     instant = NOON + timedelta(microseconds=512_345)
-    tied = [await wrote(db_session, agent, CLAIM, at=instant) for _ in range(6)]
-    newer = await wrote(db_session, agent, CLAIM, at=NOON + SECOND)
+    tied = [await older_row(instant) for _ in range(6)]
+    older = await older_row(NOON)
     expected = [newer, *sorted(tied, reverse=True), older]
 
     first = await read(db_client, world.admin, path, limit=3)

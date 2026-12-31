@@ -1,10 +1,24 @@
 import uuid
 from collections.abc import Collection, Sequence
 from datetime import datetime
+from typing import Final
 
-from sqlalchemy import ColumnElement, Select, and_, any_, func, literal, or_, select, tuple_
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    Select,
+    and_,
+    any_,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    tuple_,
+)
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.modules.audit.models import AuditLog
 from app.modules.audit.types import (
@@ -16,8 +30,12 @@ from app.modules.audit.types import (
     AuditState,
 )
 
-# Where a page starts: strictly before this (created_at, id).
+# Where a page starts: strictly before this row, by its (created_at, id).
 Before = tuple[datetime, uuid.UUID]
+
+# The place of a row with no number: before them all. Spelled out, not a bound value, so that every
+# plan has the indexes' own expression in it (models.WRITTEN_PLACE).
+_UNNUMBERED: Final = literal_column("0", BigInteger)
 
 
 class AuditRepository:
@@ -91,8 +109,9 @@ class AuditRepository:
     async def entries(
         self, rows: AuditRows, *, limit: int, before: Before | None
     ) -> list[AuditEntry]:
-        """Up to `limit` of the rows `rows` takes, newest first by (created_at, id), strictly
-        before the cursor's position. One statement."""
+        """Up to `limit` of the rows `rows` takes, the last written first, strictly before the
+        cursor's row. The rows from before the numbers (#981) are the oldest, by (created_at,
+        id) among themselves. One statement."""
         after = AuditLog.after.op("->>")
         statement = (
             select(
@@ -111,13 +130,15 @@ class AuditRepository:
         )
         if rows.actor_user_id is not None:
             # The person first, which changes no page: it has Postgres read their rows by
-            # (person, time), ix_audit_log_actor_user_id_created_at. By time alone it walks
+            # (person, place), ix_audit_log_actor_user_id_written_order. By place alone it walks
             # everyone's newer rows to reach those of someone who left (#727: 34 ms against 0.3
             # in a log of 250,000 rows, and more as it grows).
             statement = statement.order_by(AuditLog.actor_user_id.desc())
-        statement = statement.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        place = func.coalesce(AuditLog.written_order, _UNNUMBERED)
+        position = (place, AuditLog.created_at, AuditLog.id)
+        statement = statement.order_by(*(column.desc() for column in position))
         if before is not None:
-            statement = statement.where(tuple_(AuditLog.created_at, AuditLog.id) < tuple_(*before))
+            statement = statement.where(tuple_(*position) < tuple_(_place_of(before[1]), *before))
         return [
             AuditEntry(
                 id=row[0],
@@ -206,6 +227,14 @@ class AuditRepository:
             )
         )
         await self._session.flush()
+
+
+def _place_of(row_id: uuid.UUID) -> ColumnElement[int]:
+    """The place of one row, read in the page's own statement: a cursor names its row by time and
+    id alone, so the API before the numbers (#981) and the one after read each other's."""
+    row = aliased(AuditLog)
+    number = select(row.written_order).where(row.id == row_id).scalar_subquery()
+    return func.coalesce(number, _UNNUMBERED)
 
 
 def _taken_by(rows: AuditRows) -> list[ColumnElement[bool]]:

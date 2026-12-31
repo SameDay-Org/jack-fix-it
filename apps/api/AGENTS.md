@@ -647,15 +647,19 @@ them idempotent: they can run twice.
     the status the action set, the reason, and a subject built from the owning modules' by-id
     reads (`subjects.py`, at most eight statements a page). A row whose thing is gone, or that
     was recorded by hand (docs/stripe-money.md), still lists.
-  - **Order.** Newest first by `created_at`: the clock when the row is written, not the
-    transaction's start (`AuditRepository.add`). A change that waited for another's lock writes
-    its row after that one's, so it is listed as the later (#871). A row recorded by hand, or
-    before that change, has its transaction's start.
-  - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive. The lists run on
-    `ix_audit_log_actor_user_id_created_at` and `ix_audit_log_created_at`, which also bound the
-    counts of a day (`count_since`, #795). A page of one person's rows is ordered by the person
-    first (`AuditRepository.entries` says why): keep it, or the page of someone who left walks
-    everyone's newer rows.
+  - **Order.** Last written first, by `audit_log.written_order` (#981): a number the database
+    gives each row it inserts, the ones recorded by hand included (never set it). A change that
+    waited for another's lock writes its row after that one's, so it has the higher number and is
+    listed as the later (#871), also when the two times are equal or the clock went back. A row
+    from before the numbers has none and is never given one (the log is append-only): those are
+    the oldest, by `(created_at, id)`. `created_at` is the clock when the row is written, not the
+    transaction's start (`AuditRepository.add`), and by hand it is the transaction's start.
+  - **Cursor.** The last row's time and id, as before the numbers: its place is read by its id.
+  - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive, by `created_at`. The
+    lists run on `ix_audit_log_written_order` and `ix_audit_log_actor_user_id_written_order`; the
+    counts of a day (`count_since`, #795) are bound by the two indexes on `created_at`. A page of
+    one person's rows is ordered by the person first (`AuditRepository.entries` says why): keep
+    it, or the page of someone who left walks everyone's newer rows.
 - **Orphan uploads (#191).** The cron `sweep_orphan_uploads` (`uploads/orphans.py`) lists `u/`
   and deletes uploads older than `ORPHAN_UPLOAD_MIN_AGE_HOURS` that no row references.
   `ORPHAN_UPLOAD_MODE` is `off`, `dry_run` (the default: counts only, in the

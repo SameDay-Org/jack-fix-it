@@ -114,8 +114,14 @@ async def test_the_search_reads_everyones_rows_and_says_who_wrote_each(
 ) -> None:
     """Staff, and the customers and pros whose own actions the log holds."""
     job = await make_job(db_session, world, JobStatus.CANCELLED)
-    admin = await wrote(db_session, world.admin, AuditAction.STAFF_DEACTIVATE, at=NOON)
-    agent = await wrote(db_session, world.agent, CLAIM, at=NOON - HOUR)
+    deleted = await wrote(
+        db_session,
+        world.other_customer,
+        AuditAction.ACCOUNT_DELETE,
+        AuditEntityType.USER,
+        world.other_customer.id,
+        at=NOON - 3 * HOUR,
+    )
     customer = await wrote(
         db_session,
         world.customer,
@@ -125,14 +131,8 @@ async def test_the_search_reads_everyones_rows_and_says_who_wrote_each(
         at=NOON - 2 * HOUR,
         after={"status": "cancelled", "cancelled_by": "customer"},
     )
-    deleted = await wrote(
-        db_session,
-        world.other_customer,
-        AuditAction.ACCOUNT_DELETE,
-        AuditEntityType.USER,
-        world.other_customer.id,
-        at=NOON - 3 * HOUR,
-    )
+    agent = await wrote(db_session, world.agent, CLAIM, at=NOON - HOUR)
+    admin = await wrote(db_session, world.admin, AuditAction.STAFF_DEACTIVATE, at=NOON)
     await db_session.execute(
         update(User)
         .where(User.id == world.other_customer.id)
@@ -307,13 +307,13 @@ async def test_the_pages_keep_the_filters_and_the_order(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld
 ) -> None:
     claims = []
-    for _ in range(5):  # all of one instant: the id places them
+    for _ in range(5):  # all of one instant: the order they were written in places them (#981)
         claims.append(await wrote(db_session, world.agent, CLAIM))
         await wrote(db_session, world.agent, AuditAction.REQUEST_RELEASE)
 
     found = await read_all(db_client, world.admin, PATH, limit=2, action="service_request.claim")
 
-    assert ids(found) == sorted(claims, reverse=True)
+    assert ids(found) == claims[::-1]
 
 
 @pytest.mark.parametrize(

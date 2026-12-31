@@ -9,7 +9,7 @@ from typing import Any, Final
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import null, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.models import AuditLog
@@ -61,10 +61,14 @@ async def wrote(
     at: datetime = NOON,
     after: Mapping[str, AuditValue] | None = None,
     reason: str | None = None,
+    row_id: uuid.UUID | None = None,
+    numbered: bool = True,
 ) -> str:
     """One row as `actor` (None: the system) would have written it at `at`; its id as the API
-    answers it. Without an `entity_id` it is about nothing that exists."""
+    answers it. Without an `entity_id` it is about nothing that exists. The database gives it the
+    next number of the log, or none with `numbered` False: a row from before the numbers (#981)."""
     row = AuditLog(
+        id=row_id or uuid.uuid4(),
         actor_user_id=None if actor is None else actor.id,
         action=str(action),
         entity_type=entity_type.value,
@@ -74,6 +78,8 @@ async def wrote(
         reason=reason,
         created_at=at,
     )
+    if not numbered:
+        row.written_order = null()  # a None would be left to the column's default
     session.add(row)
     await session.flush()
     return str(row.id)

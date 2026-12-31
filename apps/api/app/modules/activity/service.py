@@ -5,10 +5,11 @@ the search of the whole log.
   even their own activity.
 - Reads only, and not audited (audit.service says why). Each one logs one line instead, with ids,
   days and counts alone: the access log says neither who asked nor for what.
-- A list is newest first by (created_at, id), with a cursor. A row's time is when it was written,
-  not when its transaction began, so a change that waited for another's lock is listed as the
-  later (#871). Rows recorded by hand, or before that change, have their transaction's start and
-  can share a time, so the id is part of the position.
+- A list is newest first by the order the rows were written in, a number the database gives each
+  one (#981), with a cursor. A change that waited for another's lock writes its row after the
+  other's, so it is listed as the later, whatever the clock said: the order is the evidence, and
+  the time beside a row is what the clock said, which can be equal or go back. The rows from
+  before the numbers are the oldest, by (created_at, id).
 - The live support chat's messages are one row each and bury everything else, so both lists leave
   them out until asked, and the summary counts them apart: a count is what its list shows.
 - `from` and `to` are whole days in BUSINESS_TIME_ZONE, both inclusive, as the metrics read them.
