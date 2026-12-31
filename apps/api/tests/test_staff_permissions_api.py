@@ -445,7 +445,14 @@ async def test_an_unknown_permission_is_a_422(
 
 @pytest.mark.parametrize(
     "payload",
-    [{}, {"granted": "maybe"}, {"granted": None}, {"granted": True, "role": "admin"}],
+    [
+        {},
+        {"granted": "maybe"},
+        {"granted": "true"},
+        {"granted": 1},
+        {"granted": None},
+        {"granted": True, "role": "admin"},
+    ],
 )
 async def test_the_body_is_one_boolean(
     db_client: httpx.AsyncClient,

@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from app.config import PASSWORD_MAX_LENGTH
 from app.modules.addresses.schemas import NO_NUL
@@ -174,7 +174,7 @@ class PermissionSetIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    granted: bool
+    granted: StrictBool  # true or false, and nothing that reads like one ("yes", 1) (#871)
 
 
 class StaffMeOut(BaseModel):
