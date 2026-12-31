@@ -1385,8 +1385,8 @@ INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of 
 PHONE_LINE: Final = "Sent from my iPhone"
 PHONE_HTML: Final = f"<p>{PHONE_LINE}</p>"
 QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
-SIGNATURE: Final = "-- \nAna Lima\n305-555-0100"
-SIGNATURE_HTML: Final = "<div>" + SIGNATURE.replace("\n", "<br>") + "</div>"
+SIGNATURE_HTML: Final = "<div>-- <br>Ana Lima<br>305-555-0100</div>"
+SIGNATURE: Final = "--\nAna Lima\n305-555-0100"  # as it is read, when nothing else is there
 # None is a signature: the dashes share their line with the answer, for a line break of the source
 # shows as a space; they are an empty value of a table; or there are more lines under them than a
 # signature has, with the blank ones of the mail.
@@ -1510,6 +1510,56 @@ async def test_an_answer_past_what_is_read_is_never_lost_in_silence(
         truncated,
         files,
     )
+
+
+@pytest.mark.parametrize("lines", [12, 13])
+@pytest.mark.parametrize(
+    ("pair", "known"),
+    [
+        ("<div>Kitchen</div><div>Sink</div>", True),
+        ("<p>Kitchen<br>Sink</p>", True),
+        ("<pre>Kitchen\nSink</pre>", True),
+        ('<p style="white-space:pre-line">Kitchen\nSink</p>', True),
+        (
+            '<p><span style="display:block">Kitchen</span>'
+            '<span style="display:block">Sink</span></p>',
+            False,
+        ),
+        ('<p>Kitchen<span style="display:block">Sink</span></p>', False),
+        ("<center>Kitchen</center><center>Sink</center>", False),
+    ],
+    ids=["blocks", "break", "pre", "kept_break", "two_styles", "one_style", "centers"],
+)
+async def test_the_last_words_go_only_with_a_signature_whose_lines_are_known(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    pair: str,
+    known: bool,
+    lines: int,
+) -> None:
+    """A signature has 12 lines at most. Where a style or an element may give words a line of
+    their own, their number is not known, and all of them stay."""
+    ticket_id, address = thread
+    rooms = "".join(f"<div>Room {number}</div>" for number in range(1, lines - 2))
+    html = f"<p>It still leaks.</p><div>-- </div>{pair}{rooms}<div>{REPLY}</div>"
+    reader.answer = content(text=None, html=html, attachments=1)
+    payload = event(address)
+
+    for _ in range(2):  # delivered again: still one
+        assert (await deliver(db_client, payload)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert len(await inbound_audits(db_session, ticket_id)) == 1
+    assert (message.truncated, message.attachment_count) == (False, 1)
+    body = message.body or ""
+    goes = known and lines == 12
+    assert (body == "It still leaks.") is goes
+    assert goes or (body.startswith("It still leaks.\n\n--") and body.endswith(REPLY))
+    [served] = (await detail(db_client, world, ticket_id))["inbound_messages"]
+    assert (served["body"], served["truncated"], served["attachment_count"]) == (body, False, 1)
 
 
 @pytest.mark.parametrize(
