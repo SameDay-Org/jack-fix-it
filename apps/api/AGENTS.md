@@ -565,14 +565,14 @@ them idempotent: they can run twice.
     that turns the account on. The account's own password typed again is 422 `same_password`:
     compared for a suspended agent only, under the row's lock, so no answer tells what an active
     agent's is. Nothing remembers the replaced one: the agent may choose it at the change.
-  - **Who is named is decided before their row is asked for.** The caller holds their own
-    users row FOR SHARE from the admin check on, so the reset, a deactivation and a reactivation
-    refuse an account that is not an agent on a plain read, with no lock
-    (`StaffInviteService._lock_agent`), and
-    only an agent's row is then taken FOR NO KEY UPDATE and read again: an agent promoted or
-    deleted meanwhile is the same 404. Taking the row of whoever was named first made two
-    admins naming each other (or one admin naming themselves twice) wait on each other's
-    share lock until Postgres ended one: a 500 where the 404 is promised (PR #877,
+  - **Who is named is decided before their row is asked for.** The caller holds their own users
+    row FOR SHARE from the admin check on, so the reset, a deactivation, a reactivation and a
+    permission turned on or off refuse an account that is not an agent on a plain read, with no
+    lock (`StaffInviteService._lock_agent`), and only an agent's row is then taken FOR NO KEY
+    UPDATE and read again: an agent promoted or deleted meanwhile is the same 404. An invite
+    sent again does the same with its own lock, FOR UPDATE (#952). Taking the row of whoever was
+    named first made two admins naming each other (or one admin naming themselves twice) wait on
+    each other's share lock until Postgres ended one: a 500 where the 404 is promised (PR #877,
     `tests/test_staff_temporary_password_locks.py`).
   - **The state.** `users.must_change_password` and `temp_password_expires_at` (now +
     `staff.service.TEMPORARY_PASSWORD_TTL`: 7 days, a constant on purpose, not a setting), kept
