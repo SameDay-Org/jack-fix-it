@@ -1,8 +1,9 @@
-// terms-v2 in Spanish (#638): the translation of terms-en.ts. Section numbers and defined terms
-// match the English, which controls on any conflict. A change to the text is a new version.
+// terms-v3 in Spanish (#638): the translation of terms-en.ts. Section numbers and defined terms
+// match the English, which controls on any conflict. A change to the text is a new version:
+// v3 calls a quote a "cotización", the word the app and the site use (#967).
 export const TERMS_ES = `# Términos de Servicio de John Got It
 
-**Versión:** terms-v2
+**Versión:** terms-v3
 **Última actualización:** la fecha que se muestra en la app para esta versión
 
 Lea atentamente estos Términos de Servicio (los "Términos"). Son un contrato vinculante entre usted y Same Day Auto Group LLC, una sociedad de responsabilidad limitada de Florida que opera bajo el nombre comercial John Got It ("John Got It", "nosotros" o "nuestro"). Al crear una cuenta, o al usar la app móvil de John Got It, el sitio web de John Got It o cualquier servicio relacionado (en conjunto, la "Plataforma"), usted acepta estos Términos, la Política de Privacidad y, si es un profesional de servicios, el Acuerdo para Profesionales. Si no está de acuerdo, no cree una cuenta y no use la Plataforma.
@@ -13,15 +14,15 @@ Estos documentos están disponibles en todo momento en la app y en nuestro sitio
 
 ## 1. Qué es John Got It
 
-**1.1 Un mercado en línea.** John Got It es un mercado en línea y una herramienta de reservas. Conecta a personas que necesitan servicios para el hogar y la propiedad (los "Clientes") con profesionales de servicios independientes (los "Profesionales"). La Plataforma ofrece las herramientas de solicitud, presupuesto y reserva, las herramientas de agenda y ubicación, las herramientas de mensajes, las herramientas de fotos y de finalización, el procesamiento de pagos a través de nuestro proveedor de pagos y la atención al cliente.
+**1.1 Un mercado en línea.** John Got It es un mercado en línea y una herramienta de reservas. Conecta a personas que necesitan servicios para el hogar y la propiedad (los "Clientes") con profesionales de servicios independientes (los "Profesionales"). La Plataforma ofrece las herramientas de solicitud, cotización y reserva, las herramientas de agenda y ubicación, las herramientas de mensajes, las herramientas de fotos y de finalización, el procesamiento de pagos a través de nuestro proveedor de pagos y la atención al cliente.
 
 **1.2 Somos un intermediario, no un proveedor de servicios.** No prestamos, supervisamos, dirigimos ni controlamos los servicios que prestan los Profesionales. No somos empleador, agente, socio en una empresa conjunta ni socio de ningún Profesional, y ningún Profesional es nuestro empleado. Cada Profesional es un negocio independiente que decide cómo realizar su trabajo, qué herramientas y métodos usar y cómo fijar el precio de sus servicios dentro de las reglas de la Plataforma.
 
-**1.3 Cada trabajo es un acuerdo independiente entre el Cliente y el Profesional.** Cuando un Cliente acepta el presupuesto de un Profesional, el Cliente y el Profesional celebran un acuerdo de servicio para el trabajo descrito en el presupuesto (un "Acuerdo de Trabajo"). John Got It no es parte del Acuerdo de Trabajo, salvo en cuanto a los derechos y obligaciones de estos Términos que se refieren a la Plataforma, los pagos y las comisiones. El Acuerdo de Trabajo rige el alcance, la calidad, los plazos, el precio y cualquier garantía del trabajo.
+**1.3 Cada trabajo es un acuerdo independiente entre el Cliente y el Profesional.** Cuando un Cliente acepta la cotización de un Profesional, el Cliente y el Profesional celebran un acuerdo de servicio para el trabajo descrito en la cotización (un "Acuerdo de Trabajo"). John Got It no es parte del Acuerdo de Trabajo, salvo en cuanto a los derechos y obligaciones de estos Términos que se refieren a la Plataforma, los pagos y las comisiones. El Acuerdo de Trabajo rige el alcance, la calidad, los plazos, el precio y cualquier garantía del trabajo.
 
 **1.4 No garantizamos el trabajo.** No garantizamos la calidad, la seguridad, la legalidad, la puntualidad ni los resultados de ningún servicio, y no hacemos ninguna declaración sobre las habilidades de un Profesional, salvo la declaración de la Sección 5.2 de que verificamos los elementos de verificación que se indican en la app.
 
-**1.5 Quién puede usar la Plataforma.** Los Clientes usan la Plataforma para solicitar y pagar servicios. Los Profesionales usan la Plataforma para encontrar trabajos, presupuestarlos, realizarlos y cobrarlos. Una persona puede tener una cuenta de Cliente y una cuenta de Profesional solo si la Plataforma lo permite y las cuentas se mantienen separadas.
+**1.5 Quién puede usar la Plataforma.** Los Clientes usan la Plataforma para solicitar y pagar servicios. Los Profesionales usan la Plataforma para encontrar trabajos, cotizarlos, realizarlos y cobrarlos. Una persona puede tener una cuenta de Cliente y una cuenta de Profesional solo si la Plataforma lo permite y las cuentas se mantienen separadas.
 
 ---
 
@@ -45,9 +46,9 @@ Estos documentos están disponibles en todo momento en la app y en nuestro sitio
 
 **3.1 Solicitudes.** El Cliente describe una necesidad, incluidos la categoría del servicio, una descripción, las respuestas a las preguntas iniciales, fotos opcionales, la dirección del servicio y una franja horaria preferida. La Plataforma muestra la solicitud a los Profesionales que cumplen los requisitos para ella.
 
-**3.2 Presupuestos.** Un Profesional puede enviar un presupuesto con un precio y un horario. Un presupuesto es una oferta. Un Cliente puede aceptar un presupuesto por solicitud.
+**3.2 Cotizaciones.** Un Profesional puede enviar una cotización con un precio y un horario. Una cotización es una oferta. Un Cliente puede aceptar una cotización por solicitud.
 
-**3.3 Reserva.** Cuando un Cliente acepta un presupuesto y el pago queda autorizado, la reserva se confirma y ambas partes ven los detalles del trabajo, la franja horaria y el estado del trabajo.
+**3.3 Reserva.** Cuando un Cliente acepta una cotización y el pago queda autorizado, la reserva se confirma y ambas partes ven los detalles del trabajo, la franja horaria y el estado del trabajo.
 
 **3.4 Pago.** El Cliente paga a través de la Plataforma. Los pagos los procesa Stripe, Inc. ("Stripe"). Al pagar, usted acepta los términos de Stripe en la medida en que le apliquen. Retenemos y liberamos los fondos como se describe en la Sección 8.
 
@@ -63,11 +64,11 @@ Estos documentos están disponibles en todo momento en la app y en nuestro sitio
 
 ## 4. Comunicaciones dentro de la Plataforma
 
-**4.1 Comuníquese en la Plataforma.** Los Clientes y los Profesionales deben comunicarse sobre una solicitud o un trabajo a través de las herramientas de la Plataforma: la solicitud, el presupuesto, las pantallas del trabajo y el chat del trabajo.
+**4.1 Comuníquese en la Plataforma.** Los Clientes y los Profesionales deben comunicarse sobre una solicitud o un trabajo a través de las herramientas de la Plataforma: la solicitud, la cotización, las pantallas del trabajo y el chat del trabajo.
 
-**4.2 No intercambiar datos de contacto antes de la contratación.** Hasta que se acepte un presupuesto, no debe compartir su número de teléfono, su dirección de correo electrónico, su usuario de redes sociales, su sitio web, un enlace de pago ni ningún otro dato de contacto fuera de la Plataforma, y no debe pedírselos a la otra persona.
+**4.2 No intercambiar datos de contacto antes de la contratación.** Hasta que se acepte una cotización, no debe compartir su número de teléfono, su dirección de correo electrónico, su usuario de redes sociales, su sitio web, un enlace de pago ni ningún otro dato de contacto fuera de la Plataforma, y no debe pedírselos a la otra persona.
 
-**4.3 Chat después de la contratación.** Después de que se acepta un presupuesto, el chat del trabajo sigue siendo el lugar para coordinar el trabajo. Cada persona ve los mensajes del chat en el idioma que usa en la app; la Plataforma traduce los mensajes con ese fin y conserva el texto original tal como se escribió. La Plataforma puede ocultar de los mensajes del chat los datos que considere privados, como números de teléfono, direcciones de correo electrónico y enlaces.
+**4.3 Chat después de la contratación.** Después de que se acepta una cotización, el chat del trabajo sigue siendo el lugar para coordinar el trabajo. Cada persona ve los mensajes del chat en el idioma que usa en la app; la Plataforma traduce los mensajes con ese fin y conserva el texto original tal como se escribió. La Plataforma puede ocultar de los mensajes del chat los datos que considere privados, como números de teléfono, direcciones de correo electrónico y enlaces.
 
 **4.4 No sacar transacciones de la Plataforma.** No puede usar la Plataforma para sacar una transacción, o cualquier parte de ella, fuera de la Plataforma con el fin de evitar comisiones, ni para pedir a un Cliente o a un Profesional que lo haga.
 
@@ -99,15 +100,15 @@ Estos documentos están disponibles en todo momento en la app y en nuestro sitio
 
 **6.4 Confirme la finalización.** Revise las fotos del trabajo y confirme la finalización cuando el trabajo esté hecho. La Sección 9 describe qué ocurre si usted no responde.
 
-**6.5 No salga del trabajo acordado.** No pida a un Profesional que haga trabajos fuera del trabajo descrito en el presupuesto, que entre en áreas a las que usted no tiene derecho a dejarle entrar, ni que corra riesgos que usted no correría.
+**6.5 No salga del trabajo acordado.** No pida a un Profesional que haga trabajos fuera del trabajo descrito en la cotización, que entre en áreas a las que usted no tiene derecho a dejarle entrar, ni que corra riesgos que usted no correría.
 
 ---
 
 ## 7. Precios, comisiones, cancelaciones y propinas
 
-**7.1 Presupuestos.** El precio de un presupuesto aceptado es el precio del trabajo descrito en él. Un Profesional puede cobrar más solo si envía un nuevo presupuesto y usted lo acepta.
+**7.1 Cotizaciones.** El precio de una cotización aceptada es el precio del trabajo descrito en ella. Un Profesional puede cobrar más solo si envía una nueva cotización y usted la acepta.
 
-**7.2 Comisión de la Plataforma.** La Plataforma cobra a los Profesionales una comisión de servicio sobre el precio del trabajo, fijada según el nivel del Profesional que se indica a continuación. La comisión estándar es del quince por ciento (15%). La Plataforma reduce la comisión a medida que mejora el historial de un Profesional, hasta un mínimo del cinco por ciento (5%), según estos niveles, que se recalculan cada mes con los últimos doce meses del Profesional: 15% para un Profesional nuevo; 12% después de 10 trabajos completados con una calificación de 4.5 o más; 10% después de 25 trabajos completados con una calificación de 4.7 o más; 8% después de 50 trabajos completados con una calificación de 4.8 o más; 5% después de 100 trabajos completados con una calificación de 4.9 o más. Si la calificación baja, el Profesional vuelve al nivel que corresponde a su calificación actual. El Profesional ve su nivel y la comisión en la app antes de aceptar una reserva. La comisión de una reserva queda fijada cuando se acepta el presupuesto del Profesional y no cambia para esa reserva. La comisión se descuenta del pago al Profesional y se le muestra al Profesional antes de que acepte un presupuesto. Nosotros pagamos la comisión de procesamiento de tarjetas que Stripe cobra sobre el pago del Cliente, por lo que esa comisión no reduce la parte del Profesional.
+**7.2 Comisión de la Plataforma.** La Plataforma cobra a los Profesionales una comisión de servicio sobre el precio del trabajo, fijada según el nivel del Profesional que se indica a continuación. La comisión estándar es del quince por ciento (15%). La Plataforma reduce la comisión a medida que mejora el historial de un Profesional, hasta un mínimo del cinco por ciento (5%), según estos niveles, que se recalculan cada mes con los últimos doce meses del Profesional: 15% para un Profesional nuevo; 12% después de 10 trabajos completados con una calificación de 4.5 o más; 10% después de 25 trabajos completados con una calificación de 4.7 o más; 8% después de 50 trabajos completados con una calificación de 4.8 o más; 5% después de 100 trabajos completados con una calificación de 4.9 o más. Si la calificación baja, el Profesional vuelve al nivel que corresponde a su calificación actual. El Profesional ve su nivel y la comisión en la app antes de aceptar una reserva. La comisión de una reserva queda fijada cuando se acepta la cotización del Profesional y no cambia para esa reserva. La comisión se descuenta del pago al Profesional y se le muestra al Profesional antes de que acepte una cotización. Nosotros pagamos la comisión de procesamiento de tarjetas que Stripe cobra sobre el pago del Cliente, por lo que esa comisión no reduce la parte del Profesional.
 
 **7.3 Propinas.** La propina se paga completa al Profesional. La Plataforma no cobra comisión sobre las propinas.
 
@@ -149,7 +150,7 @@ Estos documentos están disponibles en todo momento en la app y en nuestro sitio
 
 **9.4 Lo que decide la Plataforma.** Respecto de los pagos retenidos a través de la Plataforma, la Plataforma puede, a su criterio razonable y con la información que tenga, decidir liberar, retener, liberar en parte o reembolsar una cantidad a cualquiera de las partes. Estas decisiones siguen las políticas de la Plataforma. Son definitivas dentro de la Plataforma. No resuelven ningún reclamo que una parte pueda tener contra la otra.
 
-**9.5 Garantía.** La Plataforma no da ninguna garantía sobre ningún trabajo. Un Profesional puede ofrecer una garantía sobre su propio trabajo. Si un Profesional la ofrece, se indica en el presupuesto, forma parte del Acuerdo de Trabajo y es una obligación del Profesional. La Plataforma puede ayudar al Cliente a contactar al Profesional por un reclamo de garantía. La Plataforma no paga reclamos de garantía, salvo cuando decide una cuestión de pago según la Sección 9.4.
+**9.5 Garantía.** La Plataforma no da ninguna garantía sobre ningún trabajo. Un Profesional puede ofrecer una garantía sobre su propio trabajo. Si un Profesional la ofrece, se indica en la cotización, forma parte del Acuerdo de Trabajo y es una obligación del Profesional. La Plataforma puede ayudar al Cliente a contactar al Profesional por un reclamo de garantía. La Plataforma no paga reclamos de garantía, salvo cuando decide una cuestión de pago según la Sección 9.4.
 
 **9.6 Entre las partes.** Los desacuerdos sobre la calidad, la integridad, los plazos o el costo del trabajo son entre el Cliente y el Profesional. La Plataforma puede tomar las medidas de la Sección 9.4 para resolver una cuestión de pago, pero no está obligada a resolver un reclamo entre las partes y no es responsable de su resultado.
 
@@ -161,7 +162,7 @@ Estos documentos están disponibles en todo momento en la app y en nuestro sitio
 
 **10.2 Servicios prohibidos.** No use la Plataforma para ofrecer, solicitar o realizar ningún servicio que sea ilegal, que requiera una licencia o un permiso que usted no tenga, o que pertenezca a una categoría que la app prohíba, incluidos los servicios relacionados con armas, sustancias controladas o servicios para adultos.
 
-**10.3 Integridad de la Plataforma.** No intente acceder a otras cuentas, interferir con la seguridad o el funcionamiento de la Plataforma, extraer o copiar datos de la Plataforma, aplicarle ingeniería inversa ni usar herramientas automatizadas para crear cuentas, solicitudes o presupuestos.
+**10.3 Integridad de la Plataforma.** No intente acceder a otras cuentas, interferir con la seguridad o el funcionamiento de la Plataforma, extraer o copiar datos de la Plataforma, aplicarle ingeniería inversa ni usar herramientas automatizadas para crear cuentas, solicitudes o cotizaciones.
 
 **10.4 Emergencias.** En una emergencia, llame primero a los servicios de emergencia locales. La Plataforma no es un servicio de emergencia.
 

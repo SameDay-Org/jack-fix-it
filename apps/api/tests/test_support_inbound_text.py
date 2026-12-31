@@ -52,10 +52,11 @@ TEXT_MAX = 200_000
 
 @pytest.fixture
 def far_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Four or five times the real limits: at those, a step that is not linear passes unseen."""
+    """Well past the real limits: at those, a step that is not linear passes unseen."""
     monkeypatch.setattr(inbound_text, "PARSE_INPUT_MAX", TEXT_MAX)
     monkeypatch.setattr(inbound_text, "MARKUP_INPUT_MAX", MARKUP_MAX)
     monkeypatch.setattr(inbound_text, "MARKUP_STEPS_MAX", 50_000)
+    monkeypatch.setattr(inbound_text, "_SHOWN_MARKUP_MAX", MARKUP_MAX)
 
 
 def kept_of(
@@ -1700,6 +1701,25 @@ def test_a_mail_read_to_its_end_in_which_nothing_shows_has_no_text(
     assert kept_of(text, html) is None
 
 
+# A signature as mail apps write it in the HTML part, and how each one reads when it stays.
+GMAIL_SIGNATURE = (
+    '<div><br></div><span class="gmail_signature_prefix">-- </span><br><div dir="ltr" '
+    'class="gmail_signature"><div dir="ltr">Ana Lima<div>555-0100</div></div></div>'
+)
+SIGNATURES = {
+    GMAIL_SIGNATURE: "--\n\nAna Lima\n555-0100",
+    '<div class="moz-signature">-- <br>\nAna Lima<br>\n555-0100</div>': "--\nAna Lima\n555-0100",
+    '<pre class="moz-signature" cols="72">-- \nAna Lima\n555-0100</pre>': "-- Ana Lima 555-0100",
+    '<div><br id="lineBreakAtBeginningOfSignature"><div dir="ltr">--&nbsp;<div>Ana Lima</div>\n'
+    '<div><a href="tel:555-0100">555-0100</a></div></div></div>': "--\nAna Lima\n\n555-0100",
+    "<div>\r\n  --&nbsp;\r\n</div>\r\n<div>Ana Lima</div>": "--\n\nAna Lima",
+    "<pre>\r\n-- <br>Ana Lima</pre>": "--\nAna Lima",
+}
+SIGNATURE_IDS = [
+    *("gmail", "thunderbird", "thunderbird_pre", "iphone", "no_break_space", "break_in_a_pre")
+]
+
+
 @pytest.mark.parametrize(
     ("html", "shown"),
     [
@@ -1709,8 +1729,13 @@ def test_a_mail_read_to_its_end_in_which_nothing_shows_has_no_text(
             f"<p>Sent from my iPhone</p><p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>",
             f"Sent from my iPhone\n\n{GMAIL}\n> {OURS}",
         ),
+        *SIGNATURES.items(),
+        (
+            f"{GMAIL_SIGNATURE}<p>{entities.escape(GMAIL)}<br>&gt; {OURS}</p>",
+            f"{SIGNATURES[GMAIL_SIGNATURE]}\n\n{GMAIL}\n> {OURS}",
+        ),
     ],
-    ids=["device_line", "quote", "device_line_and_quote"],
+    ids=["device_line", "quote", "device_line_and_quote", *SIGNATURE_IDS, "signature_and_quote"],
 )
 def test_a_cut_text_part_counts_until_the_html_part_holds_the_persons_words(
     html: str, shown: str
@@ -1889,6 +1914,881 @@ def test_the_quote_of_an_html_mail_is_taken_off() -> None:
         f"<b>To:</b> ana@example.com<br><b>Subject:</b> Re: Your account</p></div><p>{OURS}</p>"
     )
     assert (body_of(None, gmail), body_of(None, outlook)) == ("Works now", "Works now")
+
+
+# --- The signature of an HTML mail ----------------------------------------------------------
+
+
+def signed(under: str, *, dashes: str = "<div>-- </div>") -> str:
+    """A mail with two dashes in it, whose last words are the person's: the ones that are lost where
+    a signature is seen and there is none, or one that is too long."""
+    return f"<p>It leaks.</p>{dashes}{under}<p>Please send it.</p>"
+
+
+def as_read(html: str) -> str | None:
+    """What is kept of `html` when no signature is looked for: it starts with an element that nobody
+    knows."""
+    return body_of(None, f"<x-note></x-note>{html}")
+
+
+def goes(html: str) -> bool:
+    """Whether all goes from the two dashes of `html` to its end. If not, nothing may."""
+    body = body_of(None, html) or ""
+    if body == "It leaks.":
+        return True
+    assert body == as_read(html), html
+    assert body.endswith("Please send it."), html
+    return False
+
+
+def test_a_signature_that_is_not_known_is_read_as_the_words_around_it() -> None:
+    html = signed("<div>Ana Lima</div>")
+    assert goes(html)
+    assert as_read(html) == "It leaks.\n\n--\n\nAna Lima\n\nPlease send it."
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [[f"line {number}" for number in range(length)] for length in (1, 12, 13)]
+    # Blank lines that the mail itself has, which count, and each of them, side by side too.
+    + [["line", *["", "line"] * others] for others in (5, 6)]
+    + [["line", "", "", *["line"] * others] for others in (9, 10)]
+    + [["", "", "", "", *["line"] * others] for others in (8, 9)]
+    + [[*["line"] * others, "", "", ""] for others in (12, 13)],  # the last ones do not
+    ids=[
+        *("1", "12", "13", "11_with_blank_ones", "13_with_blank_ones"),
+        *("12_with_two_blank_ones_in_a_row", "13_with_two_blank_ones_in_a_row"),
+        *("12_with_blank_ones_first", "13_with_blank_ones_first"),
+        *("12_and_blank_ones_under_them", "13_and_blank_ones_under_them"),
+    ],
+)
+@pytest.mark.parametrize(
+    "form",
+    ["div", "p", "span", "br", "pre", "pre_under_it", "block_in_a_pre", "pre-wrap", "pre-line"],
+)
+def test_a_signature_in_html_may_be_as_long_as_one_in_a_text_part(
+    signature: list[str], form: str
+) -> None:
+    """And no longer: its lines then stay, line under line as a text part has them. The blank line
+    that is put between any two blocks is not one of them."""
+    lines = "\n".join(signature)
+    html = {
+        "div": "<div>-- </div>" + "".join(f"<div>{line or '<br>'}</div>" for line in signature),
+        "p": "<p>-- </p>" + "\n\n".join(f"<p>{line or '&nbsp;'}</p>" for line in signature),
+        "span": "<p>-- </p>"
+        + "".join(f"<p><b> {line or '&#160;'}</b><br/></p>" for line in signature),
+        "br": f"<div>{'<br>'.join(['-- ', *signature])}</div>",
+        "pre": "<pre>{}</pre>".format("\r\n".join(["-- ", *signature])),
+        "pre_under_it": "<div>-- </div><pre>\r{}\r</pre>".format("\r".join(signature)),
+        "block_in_a_pre": f"<div>-- </div><pre><div>{lines}</div></pre>",
+    }.get(form, f'<div>-- </div><p style="white-space: {form}">{lines}</p>')
+
+    kept = kept_of(None, f"<div>It leaks.</div>{html}")
+    assert kept == kept_of("\n".join(["It leaks.", "", "-- ", *signature]))
+    assert (kept == SEEN_WHOLE) is (len(lines.rstrip().split("\n")) <= 12)
+
+
+def test_a_signature_that_is_too_long_has_its_words_one_space_apart() -> None:
+    """As all that is read of an HTML part."""
+    html = f"<p>It leaks.</p><pre>-- \n{'  Room  1 \n' * 13}</pre>"
+    assert body_of(None, html) == "\n".join(["It leaks.", "", "-- ", *["Room 1"] * 13])
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "<blockquote><br></blockquote>",
+        "<blockquote><div><br></div></blockquote>",
+        '<blockquote style="margin: 9px"><div><br></div></blockquote>',
+        "<blockquote><img></blockquote>",
+    ],
+    ids=["blank", "blank_in_a_block", "with_room", "a_picture"],
+)
+def test_an_empty_quote_under_two_dashes_hides_no_words_under_it(quote: str) -> None:
+    """A text part has a line with only a ">" there, which leaves the signature."""
+    assert not goes(signed(f"<div>Ana Lima</div>{quote}"))
+    assert goes(signed("<div>Ana Lima</div><blockquote>\n<div></div>\n</blockquote>"))
+
+
+# As long as a line of a text part, before a mail app breaks it.
+FULL_LINE = "Please send someone today, and tell me at what time they will be at home"
+
+
+@pytest.mark.parametrize(
+    ("line", "count"),
+    [
+        (FULL_LINE, 1),
+        (f"{FULL_LINE}.", 2),
+        (f"<b>{FULL_LINE[:6]}</b>{FULL_LINE[6:]}.", 2),
+        (f"Kitchen{' \t\n' * 50}<b>{' ' * 50}Sink</b>", 1),  # a run of white space shows as a space
+        (" ".join([FULL_LINE] * 5), 5),
+        ("\n".join([FULL_LINE] * 5), 5),
+        (f"Sink {'w' * 73}", 3),  # a longer word starts on a line of its own
+        (f"Sink{'&nbsp;' * 140}", 2),  # a space that breaks no line has its place too
+        ("<b style='white-space: pre'>Sink\t\t\t\t\t\t\t\t\tRoom</b>", 2),  # nine of 8 characters
+    ],
+    ids=[
+        *("as_long_as_one", "one_sign_more", "one_sign_more_in_two_elements", "white_space"),
+        *("five", "five_on_lines_of_the_source", "a_long_word", "no_break_spaces", "tabs"),
+    ],
+)
+def test_a_long_line_of_a_signature_is_the_ones_that_it_is_broken_into(
+    line: str, count: int
+) -> None:
+    """As in a text part: the person's words under two dashes, or a notice, are often one line."""
+    for others, short in ((11 - count, True), (12 - count, False)):
+        body = body_of(None, signed(f"<p>{line}</p>{'<p>line</p>' * others}"))
+        assert (body == "It leaks.") is short, others
+        assert short or (body or "").endswith("Please send it."), others
+
+
+@pytest.mark.parametrize(
+    ("lines", "count"),
+    [
+        ("<pre>\nline</pre>", 1),  # a line break right after "<pre>" does not show
+        ("<PRE>&#10;line</PRE>", 1),
+        ("<pre><!-- a -->\nline</pre>", 2),
+        ("<pre><b>\nline</b></pre>", 2),
+        ("<pre style='color: #112233'>line\nline</pre>", 2),
+        ("<pre>line\n</pre>", 1),  # nor does the last one of a block
+        ("<pre>line\n\n</pre>", 2),
+        ("<pre>line</pre>\n", 1),
+        ('<div style="white-space: pre"><pre>line</pre>\n</div>', 2),
+        ('<div style="white-space: pre"><b>one\n</b><i>two</i></div>', 2),
+        ("<div><div></div>line<b></b>\n<p> </p></div>", 1),
+        ("<div>line<br></div>", 1),
+        ("<div>line<br><br></div>", 2),
+        ("line<div>line</div>line<br>", 3),
+        ("<div>\u200b</div>", 1),  # it shows nothing, and has the height of a line
+    ],
+)
+def test_the_lines_of_a_signature_are_the_ones_that_a_browser_shows(lines: str, count: int) -> None:
+    for times in range(1, 13):
+        body = body_of(None, signed(lines * times))
+        assert (body == "It leaks.") is (times * count + 1 <= 12), times
+
+
+# The elements that a signature may be made of, and the others of the HTML standard, the old ones
+# too; one that it never had, one of Office's, and one that is a "blockquote" in small letters for
+# Python alone.
+WORDS_ELEMENTS = ["a", "b", "em", "font", "i", "span", "strong", "u"]
+OTHER_ELEMENTS = [
+    *("abbr", "acronym", "address", "applet", "area", "article", "aside", "audio", "base", "bdi"),
+    *(
+        "basefont",
+        "bdo",
+        "bgsound",
+        "big",
+        "blink",
+        "button",
+        "canvas",
+        "caption",
+        "center",
+        "cite",
+    ),
+    *("code", "col", "colgroup", "command", "data", "datalist", "dd", "del", "details", "dfn"),
+    *("dialog", "dir", "dl", "dt", "embed", "fieldset", "figcaption", "figure", "footer", "form"),
+    *("frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "iframe"),
+    *("image", "img", "input", "ins", "isindex", "kbd", "keygen", "label", "layer", "legend", "li"),
+    *("link", "listing", "main", "map", "mark", "marquee", "math", "menu", "menuitem", "meter"),
+    *("multicol", "nav", "nextid", "nobr", "noembed", "noframes", "noscript", "object", "ol"),
+    *("optgroup", "option", "output", "param", "picture", "plaintext", "portal", "progress", "q"),
+    *(
+        "rb",
+        "rp",
+        "rt",
+        "rtc",
+        "ruby",
+        "s",
+        "samp",
+        "script",
+        "search",
+        "section",
+        "select",
+        "selectedcontent",
+        "slot",
+    ),
+    *("small", "source", "spacer", "strike", "style", "sub", "summary", "sup", "svg", "table"),
+    *(
+        "tbody",
+        "td",
+        "template",
+        "textarea",
+        "tfoot",
+        "th",
+        "thead",
+        "time",
+        "title",
+        "tr",
+        "track",
+    ),
+    *("tt", "ul", "var", "video", "wbr", "x-note", "xmp", "o:p", "bloc\u212aquote"),
+]
+
+
+@pytest.mark.parametrize("name", WORDS_ELEMENTS)
+def test_a_signature_may_have_an_element_that_leaves_words_on_their_line(name: str) -> None:
+    under = f"<div>Ana <{name}>Lima</{name}></div><{name}>\n<p>555-0100</p></{name}>"
+    dashes = f"<div><{name}></{name}><{name.upper()}>-- </{name}\n></div>"
+    assert goes(f"<{name}></{name}>{signed(under, dashes=dashes)}")
+
+
+@pytest.mark.parametrize("name", OTHER_ELEMENTS)
+def test_no_signature_is_known_where_an_element_is_not(name: str) -> None:
+    """It may have a line of its own, which is not counted, hide what is in it, or put it beside
+    the dashes: what a browser does is not asked, for each one of them."""
+    for html in (
+        signed(f"<p>Kitchen<{name}>Sink</{name}></p>"),
+        signed(f"<p>Kitchen</{name}>Sink</p>"),
+        signed(f"<p>Kitchen<{name}/>Sink</p>"),
+        signed("", dashes=f"<{name}><b>Refund</b><div>-- </div></{name}>"),
+        signed("", dashes=f"Refund<{name}></{name}>-- <br>"),
+        signed("", dashes=f"-- <{name}>Refund</{name}>"),
+        signed("", dashes=f"-- <{name}><br></{name}>Refund<br>"),
+        f"{signed('')}<{name} value='Now'>",  # it may show words that are not read, as a field does
+    ):
+        assert not goes(html)
+
+
+PLAIN_LOOKS = [
+    *(
+        'style="color: #1e4c5f"',
+        'style="COLOR : #1E4C5F ;; "',
+        "style=color:rgb(9,9,9)",
+        'style=""',
+    ),
+    *('style="background-color: rgb(255, 255, 255)"', "style", "style='font-size: 8.0px'"),
+    *('style="font-size: 13px"', 'style="font-size: 23.9px"', "style='font-size: 6pt'"),
+    *('style="font-size:17.5pt"', 'class="a"\n\tid="b"\n', 'style="white-space:pre;margin:0"'),
+    *('style="font-size: x-small"', 'style="font-size: small"', 'style="font-size: medium"'),
+    *('style="font-size: large"', 'style="font-size: x-large"', 'style="font-weight: bold"'),
+    *('style="font-weight: 700; font-style: italic"', 'style="margin: 0px; padding: 0"'),
+    *('style="margin: 0 0px 0 0; padding-left: 0px"', 'style="margin-top:0;margin-right:0"'),
+    *('style="margin-bottom: 0"', 'style="font-family: Open Sans,Arial , \n  sans-serif"'),
+    *("style=\"font-family: 'Open Sans', serif\"", "style='font-family: \"Open Sans\"'"),
+    *('style="font-family: &quot;Open Sans&quot;"', 'style="font-family: &#39;Open Sans&#39;"'),
+    *('style="word-wrap: break-word"', 'style="overflow-wrap: break-word"'),
+    *('style="line-break: after-white-space"', 'style="-webkit-line-break: after-white-space"'),
+    *('style="-webkit-nbsp-mode: space"', 'style="white-space: pre-wrap"', "class='a &gt; b' id=a"),
+    *("dir=ltr DATA-A", 'clear="all" color=red cols="72" face="Arial"', "type=cite target=_blank"),
+    *('href="mailto:ana@example.com?a=b&amp;c=d"', 'data-style="display: none"', 'xml:lang="es"'),
+    *("charset=utf-8 content='text/html; charset=utf-8' http-equiv=\"Content-Type\"",),
+]
+
+
+@pytest.mark.parametrize("looks", PLAIN_LOOKS)
+def test_a_signature_may_have_looks_that_leave_its_lines_where_they_are(looks: str) -> None:
+    under = f"<div {looks}>Ana <b {looks}\n>Lima</b><br></div><pre {looks}>\n555</pre>"
+    dashes = f"<p {looks}><font {looks}>-- </font></p>"
+    assert goes(f"<div {looks}><!-- a > b --></div>{signed(under, dashes=dashes)}")
+
+
+# What moves words in a browser, gives them lines of their own, hides them or draws them on others;
+# what says a plain thing in a way that is not read; and what nobody has named.
+OTHER_LOOKS = [
+    *(
+        'style="display: block"',
+        "style='color: #112233;DISPLAY : inline-block'",
+        'style="float:left"',
+    ),
+    *("style=position:absolute", 'style="position: relative; top: 1em"', 'style="all: inherit"'),
+    *('style="columns: 2"', 'style="writing-mode: vertical-rl"', 'style="transform: scale(2)"'),
+    *('style="visibility: hidden"', 'style="opacity: 0"', 'style="tab-size: 900"', "hidden"),
+    *('style="color: transparent"', 'style="color: rgba(0, 0, 0, 0)"', 'style="color:var(--a)"'),
+    *('style="color: rgb(0 0 0 / 0)"', 'style="color: #0000"', 'style="color: #ffffff00"'),
+    *('style="color: rgb(0, 0, 0, 0)"', 'style="color: rgb(0, 0)"', "http-equiv=refresh"),
+    *('style="font-size: 0"', 'style="font-size: 7.9px"', 'style="font-size: 24px"'),
+    *('style="font-size: 5.9pt"', 'style="font-size: 18pt"', 'style="font-size: 99px"'),
+    *('style="font-size: 180px"', 'style="font-size: 9in"', 'style="font-size: 1.1em"'),
+    *('style="font-size: 200%"', 'style="font-size: xx-large"', 'style="font-size: larger"'),
+    *('style="font-size: 1e2px"', 'style="font: 25px Arial"', 'style="font:0/0 a"', "size=6"),
+    *('style="line-height: 0"', 'style="line-height: 3"', 'style="letter-spacing: .5px"'),
+    *('style="margin: 1px"', 'style="margin: 0 1px"', 'style="margin-top: -1em"'),
+    *('style="margin: 0 0 0 .8ex"', 'style="margin: 0.5em"', 'style="margin: 0 auto"'),
+    *('style="padding: 0 45%"', 'style="padding-left: 9px"', 'style="margin-block: 9em"'),
+    *('style="border: 0"', 'style="border-left: 95vw solid"', 'style="text-indent: -99em"'),
+    *('style="height: 0"', 'style="width: 60px"', 'style="max-width:9em"', "width=60", "height=1"),
+    *('style="text-align: right"', "align=right", "nowrap", "wrap", 'popover="manual"', "border=9"),
+    *('style="vertical-align: 1em"', 'style="zoom: 9"', 'style="content: url(x)"', "hspace=9"),
+    *('style="word-break: break-all"', 'style="white-space: normal"', 'style="white-space: a"'),
+    *('style="white-space: nowrap"', 'style="white-space-collapse: preserve"'),
+    *('style="white-space: pre-wrap; white-space: normal"', 'style="white-space: pre !important"'),
+    *(r'style="d\69splay: block"', 'style="display&#58;block"', 'style="color: #112233 /* a */"'),
+    *('style="--a: 1"', 'style="unnamed: 1"', "unnamed=1", 'style="color"', 'style="color: #11"'),
+    *(
+        'style = "color: #112233"',
+        'class="a"id="a"',
+        "class=a\fb",
+        "class='\u212a'",
+        "class=a class=b",
+    ),
+    *("style=\"font-family: 'a\nb'\"", "style='font-family: \"a\nb\"'", 'style="font-family: \'a"'),
+    *('style="font-family: a"b"', 'style="font-weight: (700"', "contenteditable"),
+]
+
+
+@pytest.mark.parametrize("looks", OTHER_LOOKS)
+def test_no_signature_is_known_where_words_may_be_moved(looks: str) -> None:
+    for html in (
+        signed(f"<p>Kitchen<span {looks}>Sink</span></p>"),
+        signed(f"<p {looks}>Kitchen<b>Sink</b></p>"),
+        signed("", dashes=f"<div {looks}><b>Refund</b><div>-- </div></div>"),
+        signed("", dashes=f"<b {looks}>Refund</b><div>-- </div>"),
+    ):
+        assert not goes(html)
+
+
+@pytest.mark.parametrize(
+    ("size", "plain"), [(0, False), (1, True), (4, True), (5, False), (40, False)]
+)
+def test_the_letters_of_a_signature_have_a_usual_size(size: int, plain: bool) -> None:
+    assert goes(signed(f"<p><font size={size}>Ana Lima</font></p>")) is plain
+    assert not goes(signed(f"<p><span size={size}>Ana Lima</span></p>"))
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "<div>-- <br>Kitchen</div></div>Sink",  # an end tag of nothing that is open
+        "<div>-- </div><p>Kitchen<b>Sink</p></b>",
+        "<div>-- </div><p>Kitchen<br>Sink</br>Hall</p>",
+        "<div>-- </div>Kitchen</meta>Sink",
+        "<div>-- </div>Kitchen<b/>Sink",  # it is open: nothing closes itself
+        "<div>-- </div><pre/>Kitchen\nSink</pre>",
+        "Refund</div>-- <br>",
+        "<div><b>Refund</div></b>-- <br>",
+        '<p style="white-space: pre">Refund<div>-- \nKitchen</div></p>',  # the "div" ends the "p"
+        '<p style="white-space: pre">Refund<b><p>-- \nKitchen</p></b></p>',
+        '<a style="white-space: pre">Refund<br><a>-- \nKitchen</a></a>',
+        '<a style="white-space: pre">Refund<br><b><a>-- \nKitchen</a></b></a>',
+        # An end tag that comes later may take the "div" out of the "span".
+        '<span style="white-space: pre">Refund<div>-- \nKitchen</div></span>',
+        "<pre><font><b>Refund<p>-- \nKitchen</p></b></font></pre>",
+        '<p style="margin: 0" style="white-space: pre">-- \nKitchen</p>',  # the first one counts
+        '<p style="white-space:\vpre">-- \nKitchen</p>',  # no space, for a style
+        '<div>-- </div><p class=a\fstyle="white-space: pre">Kitchen\nSink</p>',  # two attributes
+        "<div>-- </div><p>Kitchen < Sink</p>",
+        "<div>-- </div><pre>Kitchen<![CDATA[ a >\nSink ]]></pre>",
+        "<![CDATA[ a > Refund ]]>-- <br>",
+        "<div>-- </div>" + "<b>" * 100 + "Kitchen" + "</b>" * 100,
+    ],
+)
+def test_no_signature_is_known_where_tags_are_not_read_as_they_are_written(words: str) -> None:
+    """A browser leaves out the end tag of what is not open, and ends an element where another one
+    may not be in it: what is under it has not its looks. Of many, it opens some only."""
+    assert not goes(signed("", dashes=words))
+
+
+def test_a_signature_is_known_in_a_whole_document() -> None:
+    html = (
+        '<!DOCTYPE html>\r\n<html xmlns:o="urn:a">\r\n<head>\r\n<meta http-equiv="Content-Type" '
+        'content="text/html; charset=utf-8">\r\n</head>\r\n<body dir="ltr" style="word-wrap: '
+        f'break-word;">\r\n{signed("<!--[if mso]><p><![endif]--><div>Ana Lima</div>")}\r\n'
+    )
+    quote = f"<p>{entities.escape(GMAIL)}</p><table><tr><td>{OURS}</table>"
+    for end in ("</body>\r\n</html>\r\n", "", "<!-- a", "<!-- --></body>", quote):
+        assert goes(f"{html}{end}"), end
+    assert not goes(f"{html}<div")  # a mail that ends in a tag
+    assert not goes(html.replace("break-word;", "break-word; white-space: pre-line"))
+    most = f"{'<b>' * 99}Ana Lima{'</b>' * 99}"
+    assert goes(signed(most))
+
+
+@pytest.mark.parametrize(
+    ("markup", "kept"),
+    [
+        ("<pre>-- \nKitchen</pre>", None),
+        ("<pre>\r\n-- \r\nKitchen</pre>", None),
+        ("<pre><i>-- </i>\nKitchen</pre>", None),
+        ('<div style="white-space: pre-line; margin: 0"><b><i>-- \nSink</i></b></div>', None),
+        ("<div>-- \r\n</div>\r\n<div>Kitchen</div>", None),
+        ("<div>\r\n  <b>\n\t-- \n  </b>\n  <br>\n  Kitchen</div>", None),
+        ("<p> Log<br>-- <br>Kitchen</p>", "Log"),
+        ("<div> <b> </b><p>-- </p>Kitchen</div>", None),
+        ('<pre>Log</pre><b style="white-space: pre">-- \nKitchen</b>', "Log"),
+        ("<pre>Log<br>-- \nKitchen</pre>", "Log"),
+        ("<p>-- \nKitchen</p>", "-- Kitchen\n\nPlease send it."),  # it shows as a space
+        ("<pre>Log</pre><p>-- \nSink</p>", "Log\n\n-- Sink\n\nPlease send it."),
+        ('<p><b style="white-space: pre"></b>-- \nSink</p>', "-- Sink\n\nPlease send it."),
+        # The line that it was read in has more before it.
+        ("<pre>Log\n-- \nSink</pre>", "Log -- Sink\n\nPlease send it."),
+        ("<pre> -- \nSink</pre>", "-- Sink\n\nPlease send it."),
+        ("<pre>\t-- \nSink</pre>", "-- Sink\n\nPlease send it."),
+    ],
+    ids=[
+        *("pre", "pre_with_line_breaks", "in_an_element", "style_above_it", "after_the_space"),
+        *("around_it", "with_a_space_on_the_line_above", "with_a_space_above_its_block"),
+        *("style", "break"),
+        *("paragraph", "after_a_pre", "after_a_style", "words_before_it", "a_space", "a_tab"),
+    ],
+)
+def test_a_line_break_of_the_source_ends_a_delimiter_where_it_shows(
+    markup: str, kept: str | None
+) -> None:
+    body = body_of(None, f"<div>It leaks.</div>{markup}<p>Please send it.</p>")
+    assert body == "\n\n".join(filter(None, ["It leaks.", kept]))
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ("--", "--"),
+        ("\r\n--\r\n", "--"),  # the source's line breaks are no space of the delimiter
+        ("--\n<br>", "--"),
+        ("--\n  ", "--"),
+        ("-- Ana", "-- Ana"),
+        ("--\nAna", "-- Ana"),
+        ("Ana -- ", "Ana --"),
+        ("Ana <b>-- </b>", "Ana --"),
+        ("--- ", "---"),
+        ("- - ", "- -"),
+        ("&mdash; ", "\u2014"),
+        # The delimiter, but not alone on its line: where the source goes on to its next line, the
+        # mail shows a space.
+        ("-- \nAna is in", "-- Ana is in"),
+        ("-- \r\nAna is in", "-- Ana is in"),
+        ("-- \rAna is in", "-- Ana is in"),
+        ("--&nbsp;\nAna is in", "-- Ana is in"),
+        ("-- \r\n  <strong>Ana</strong> is in", "-- Ana is in"),
+        ("<span>-- </span>\n<span>Ana is in</span>", "-- Ana is in"),
+        ('-- <img src="cid:leak">', "--"),
+        # The delimiter has one space, which is after the dashes, and no other one shows or hides.
+        (" -- ", "--"),
+        ("--  ", "--"),
+        ("--\t", "--"),
+        (" <b>--</b> ", "--"),
+        ("<b> </b>-- ", "--"),
+        ("-- <b> </b>", "--"),
+        ("<br> -- ", "--"),
+        ("--&nbsp; ", "--"),
+        ("--&nbsp;&nbsp;", "--"),
+        ("-- &nbsp;", "--"),
+        ("<b style='white-space: pre'>--  </b>", "--"),
+        ("<b style='white-space: pre'>--\t</b>", "--"),
+        ("-- \u200b", "-- \u200b"),
+    ],
+)
+def test_a_line_that_a_person_draws_in_an_html_mail_stays(line: str, shown: str) -> None:
+    kept = kept_of(None, f"<p>It leaks.</p><p>{line}</p><p>Call me.</p>")
+    body = f"It leaks.\n\n{shown}\n\nCall me."
+    assert kept == MessageText(body=body, truncated=False, own=True)
+
+
+# What is taken out of a text, may end a line in it, or is nothing for `html.unescape`.
+ODD_CHARACTERS = [
+    *("\x01", "\v", "\f", "\x1c", "\x7f", "\x85", "\x9f", "\ud800", "\u2028", "\u2029", "\u202e"),
+    *("\u2066", "\ufeff", "&#1;", "&#x1F;", "&#12;", "&#13;", "&#127", "&#8232;", "&#x2029;"),
+    *("&#65279;", "&#xFFFF;", "&#X1fffe;", "&#0000000065;", "&#99999999999;"),
+]
+
+
+@pytest.mark.parametrize("sign", ODD_CHARACTERS, ids=ascii)
+def test_no_signature_is_known_with_a_character_that_may_be_a_line_or_nothing(sign: str) -> None:
+    for html in (
+        signed(f"<p>Kitchen{sign}Sink</p>"),
+        signed(f"<p>{sign}</p>"),
+        signed("", dashes=f"<p>-- {sign}</p>"),
+        signed("", dashes=f"<p>{sign}-- </p>"),
+        f"<p>{sign}</p>{signed('')}",
+    ):
+        assert not goes(html)
+
+
+def test_a_signature_may_have_any_other_sign() -> None:
+    name = "Ana&nbsp;Lima &amp; Sons &#174; &#xe9;&eacute; &#65; <b>&lt;3</b>"
+    others = "\u200d\u00ad caf\u00e9 \U0001f600 &Tab;305&#8209;555&#8211;0100 -- 9 a.m."
+    assert goes(signed(f"<p>{name}</p><p>{others}</p>"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        *("-- since 1999 --", "---- ", "-", "--2", "T: 305-555-0100", "E: ana@example.com"),
+        *("Hours: [Mon-Fri @9-5]", "Write: [ana@example.com or call]", "Original parts, 1999"),
+    ],
+)
+def test_a_line_of_a_signature_may_have_dashes_or_an_address(line: str) -> None:
+    assert goes(signed(f"<div>Ana Lima &lt;ana@example.com&gt;</div><div>{line}</div>"))
+
+
+@pytest.mark.parametrize(
+    ("under", "kept"),
+    [
+        # Another one under it: the signature is under the last one, as in a text part.
+        ("<div>-- </div><div>Ana Lima</div>", "Since Monday."),
+        # One that may be a delimiter, and is not known to be one: all stays.
+        ("<div>--</div><div>Ana Lima</div>", "Since Monday.\n\n--\n\nAna Lima"),
+        ("<pre> -- \nAna Lima</pre>", "Since Monday.\n\n-- Ana Lima"),
+        ("<table><tr><td>-- <br>Ana Lima</td></tr></table>", "Since Monday.\n\n--\nAna Lima"),
+        ("<ul><li>-- </li></ul><div>Ana Lima</div>", "Since Monday.\n\n--\n\nAna Lima"),
+        ('<div>-- <img src="cid:a"></div><div>Ana</div>', "Since Monday.\n\n--\n\nAna"),
+        ("<pre>Since then.\n-- \nAna Lima</pre>", "Since Monday.\n\nSince then. -- Ana Lima"),
+    ],
+    ids=[
+        *("a_delimiter", "without_its_space", "indented", "in_a_cell", "in_an_item"),
+        *("before_a_picture", "inside_a_pre"),
+    ],
+)
+def test_only_the_last_of_two_delimiters_may_open_the_signature(under: str, kept: str) -> None:
+    body = body_of(None, f"<div>It leaks.</div><div>-- </div><div>Since Monday.</div>{under}")
+    assert body == f"It leaks.\n\n--\n\n{kept}"
+
+
+@pytest.mark.parametrize("name", ["button", "select", "textarea"])
+def test_two_dashes_in_a_field_are_what_it_says(name: str) -> None:
+    html = f"<p>It leaks.</p><p><{name}><option>-- </option></{name}></p><p>Please send it.</p>"
+    assert body_of(None, html) == "It leaks.\n\n--\n\nPlease send it."
+
+
+@pytest.mark.parametrize("name", ["table", "tr", "td", "th", "ul", "ol", "li", "dl", "dt", "dd"])
+def test_two_dashes_in_a_table_or_a_list_are_no_signature(name: str) -> None:
+    """Whatever ends their line: the element, one inside it, or a break."""
+    dashes = (
+        "--&nbsp;",
+        "-- <br>",
+        "<p>--&nbsp;</p>",
+        "<div><div>-- </div></div>",
+        "<pre>-- \n</pre>",
+    )
+    for value in dashes:
+        html = f"<p>I was charged twice.</p><{name}>{value}</{name}><p>Please send it.</p>"
+        assert body_of(None, html) == "I was charged twice.\n\n--\n\nPlease send it.", value
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        "<table><tr><td>Refund</td><td><p>--&nbsp;</p></td></tr></table>",
+        "<table><tr><th>Refund</th><th><div>-- </div></th></tr></table>",
+        "<table><tr><td>Refund</td><td>--&nbsp;<br></td></tr></table>",
+        "<table><tr><td>Refund<td><p>-- </table>",  # end tags that may be left out
+        "<table><tr><td>Refund</td></tr></td></tr><tr><td><p>-- </p></td></tr></table>",
+        "<table><tr><td>Refund<table><tr><td></td></tr></table><p>-- </p></td></tr></table>",
+        "<ul><li>Refund<ul><li></li></ul><p>-- </p></li></ul>",
+    ],
+    ids=[
+        *("block_in_a_cell", "block_in_a_header_cell", "break_in_a_cell", "no_end_tags"),
+        *("end_tags_too_many", "after_a_table_in_a_cell", "after_a_list_in_an_item"),
+    ],
+)
+def test_what_is_under_a_table_or_a_list_with_two_dashes_in_it_stays(markup: str) -> None:
+    html = f"<p>I was charged twice.</p>{markup}<p>Please send it.</p>"
+    assert body_of(None, html) == "I was charged twice.\n\nRefund\n\n--\n\nPlease send it."
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        " " * PARSE_INPUT_MAX + "Please send it.",
+        "<i></i>" * MARKUP_STEPS_MAX + "Please send it.",
+        f"<!--{'-' * MARKUP_INPUT_MAX}-->Please send it.",
+    ],
+    ids=["characters", "tags", "markup"],
+)
+def test_the_lines_under_two_dashes_stay_when_the_mail_is_not_read_to_its_end(rest: str) -> None:
+    """There may be more of them than a signature has."""
+    words, header = "<p>It leaks.</p><p>-- </p><p>Ana Lima</p>", entities.escape(OUTLOOK)
+    whole = MessageText(body="It leaks.\n\n--\n\nAna Lima", truncated=True, own=True)
+    assert kept_of(None, f"{words}<p>{rest}</p>") == whole
+    assert kept_of(None, f"{words}<p>{header.replace(chr(10), '<br>')}</p><p>{rest}</p>") == whole
+
+
+@pytest.mark.parametrize("more", [0, 1], ids=["as_long_as_it_may_be", "longer"])
+def test_a_signature_is_looked_for_in_a_mail_of_some_length(more: int) -> None:
+    """Of 1,000 lines, the ones of a plain quote too, and of 50,000 characters of markup."""
+    signature, opening = "<div>-- </div><div>Ana Lima</div>", f"<p>{entities.escape(GMAIL)}</p>"
+    words = "<p class=''>It leaks.</p>"
+    room = "a" * (50_000 + more - len(words + signature))
+    for html in (
+        f"{words.replace("''", f"'{room}'")}{signature}",
+        f"{words.replace("''", f"'{room[9_000:]}'")}{signature}{' ' * 9_000}",
+        # The line above a quoted mail ends just in time, and what is under it is not looked at.
+        f"{words.replace("''", f"'{room[len(opening) :]}'")}{signature}{opening}<hr>{OURS}",
+        f"{'<div>a</div>' * (998 + more)}{signature}",
+        f"{words}{signature}{opening}<blockquote>{'<br>' * (996 + more)}</blockquote>",
+    ):
+        assert ("Ana Lima" in (body_of(None, html) or "")) is bool(more)
+
+
+@pytest.mark.parametrize("lines", ["<br>", "<div>a</div>", "\n", "a\n"])
+def test_few_lines_are_read_of_a_mail_that_has_too_many_for_a_signature(lines: str) -> None:
+    """Also where they are all of one text."""
+    shown, _ = inbound_text._shown_lines(f"<pre>{lines * 4_000}</pre>")
+    assert 1_000 < len(shown.lines) < 1_010
+
+
+def test_a_signature_goes_only_from_the_end_of_what_is_kept() -> None:
+    signature = "<p>-- </p><p>Ana Lima</p>"
+    # The same one ends the mail of another person, which stays.
+    quoted = f"<p>{entities.escape(LUIS_WROTE)}</p><p>I will not come back.</p>"
+    assert body_of(None, f"<p>He says:</p>{signature}{quoted}{signature}") == (
+        f"He says:\n\n--\n\nAna Lima\n\n{LUIS_WROTE}\n\nI will not come back.\n\n--\n\nAna Lima"
+    )
+    # A part of it was taken out, as the name of a picture: other words do not go in its place.
+    html = "<p>It leaks.</p><div>[image: a sink<br>-- <br>in a kitchen]</div><p>Please send it.</p>"
+    assert body_of(None, html) == "It leaks.\n\nPlease send it."
+
+
+@pytest.mark.parametrize(("lines", "short"), [(11, True), (12, False)])
+def test_the_line_that_a_phone_adds_is_one_of_the_signatures(lines: int, short: bool) -> None:
+    """As in a text part, where it is the last one of the thirteen that are looked at."""
+    html = f"<div>-- </div>{'<div>line</div>' * lines}<div>Sent from my iPhone</div>"
+    kept = kept_of(None, f"<div>It leaks.</div>{html}")
+    assert kept == kept_of("It leaks.\n\n-- \n" + "line\n" * lines + "Sent from my iPhone")
+    assert (kept == SEEN_WHOLE) is short
+    # In a `pre` it is read on the line of the others; and above the dashes it goes too.
+    words = "line\n" * lines
+    body = body_of(None, f"<p>It leaks.</p><pre>-- \n{words}Sent from my iPhone</pre>")
+    assert (body == "It leaks.") is short
+    assert body_of(None, "<p>It leaks.</p>Sent from my iPhone<div>-- </div>Ana") == "It leaks."
+
+
+@pytest.mark.parametrize("signature", SIGNATURES, ids=SIGNATURE_IDS)
+def test_a_signature_goes_with_the_quote_under_it(signature: str) -> None:
+    """Whatever the quoted mail is made of, but for what is for the whole mail, as a style sheet."""
+    opening = entities.escape(GMAIL)
+    header = entities.escape(OUTLOOK).replace("\n", "<br>\r\n")
+    for quote in (
+        f"<p>{opening}</p><blockquote><p>{OURS}</p></blockquote>",
+        f"<p>{opening.replace(' &lt;', '<br>&lt;')}</p><blockquote>{OURS}</blockquote>",
+        f'<p>{opening}</p><blockquote style="margin: 9px"><table><tr><td>{OURS}</table>',
+        # Thunderbird's shows no address: the block after it tells what it is.
+        f"<p>On 12/23/2026 10:00 AM, John Got It wrote:</p><blockquote cite=a>{OURS}</blockquote>",
+        f'<blockquote type="cite"><div>{opening}</div><p>{OURS}</p></blockquote>',
+        f"<p>{header}</p><hr><ul><li>{OURS}</li></ul>",
+        f"<p>{header}</p><p>{OURS}</p>{signature}",
+        "<p>-------- Original message --------</p><p>Date: 12/23/26 10:00 AM<br>To: Ana Lima<br>"
+        f"From: John Got It</p><p><br></p><p>{OURS}</p>",  # the blank line ends the name
+    ):
+        assert body_of(None, f"<p>Works now</p>{signature}{quote}") == "Works now", quote
+
+
+def test_a_signature_under_a_quoted_mail_stays_and_so_does_the_quote() -> None:
+    """It is not looked for there: what is under a quote may be the person's answer."""
+    quote = f"<p>{entities.escape(GMAIL)}</p><blockquote><p>{OURS}</p></blockquote>"
+    for signature, shown in SIGNATURES.items():
+        body = body_of(None, f"<p>Works now</p>{quote}{signature}")
+        assert body == f"Works now\n\n{GMAIL}\n\n> {OURS}\n\n{shown}"
+
+
+@pytest.mark.parametrize(
+    "mail",
+    [
+        f"<p>{entities.escape(LUIS_WROTE)}</p>",
+        "<p>Von: Luis Perez &lt;luis@plumbing.example&gt;</p>",
+        "<p>Luis Perez wrote:</p>",
+        f"<p>{entities.escape(LUIS_WROTE)} Hello.</p>",
+        "<p>From: Luis Perez</p>",
+        "<p>---------- Forwarded message ---------</p>",
+        "<p>-----Original Message-----</p><p>Von: Luis Perez</p>",
+        "<p>Von: Luis Perez [mailto:luis@plumbing.example]</p>",
+        "<p>&gt; Hello.</p>",
+        "<blockquote>Hello.</blockquote>",
+        '<blockquote style="margin: 9px">Hello.</blockquote>',
+        "<table><tr><td>From:<td>Luis Perez<tr><td>Sent:<td>Monday, 9:00 AM</table>",
+        f"<p>{entities.escape(LUIS_WROTE)}</p><blockquote>Hello.<p>-- </p></blockquote>",
+        f"<p>{entities.escape(GMAIL)}</p><blockquote>{OURS}</blockquote><p>Yes.</p>",
+    ],
+    ids=[
+        *("another_person", "another_language", "no_date", "words_on_the_line_of_the_opening"),
+        *("a_header_of_one_line", "passed_on", "original", "another_way_to_show_an_address"),
+        *("marked", "in_a_block", "in_a_block_with_room"),
+        *("header_in_a_table", "signed_in_a_block", "ours_with_an_answer_in_it"),
+    ],
+)
+def test_a_quoted_mail_that_stays_leaves_the_signature_too(mail: str) -> None:
+    """Under a signature its words would go too; above one, the signature may be its author's."""
+    signature = "<p>-- </p><p>Ana Lima</p>"
+    for words in (f"{signature}{mail}", f"{mail}{signature}"):
+        html = f"<p>He says:</p>{words}<p>I will not come back.</p>"
+        body = body_of(None, html) or ""
+        assert body == as_read(html)
+        assert "Ana Lima" in body
+        assert body.endswith("I will not come back.")
+
+
+@pytest.mark.parametrize(
+    "sheet",
+    [
+        "<style>b{display:block}</style>",
+        '<LINK rel="stylesheet" href="x">',
+        '<template shadowrootmode="open"><b style="display:flex"><slot></slot></b></template>',
+        '<body style="white-space: pre-line">',  # what a second one says is for the first
+        '<html style="display: flex">',
+    ],
+    ids=["style", "link", "template", "body", "html"],
+)
+def test_what_is_for_the_whole_mail_leaves_no_signature_in_it(sheet: str) -> None:
+    """Also when it stands in the quoted mail, which goes."""
+    words = signed("<p>Kitchen\n<b>Sink</b></p>")
+    quote = f"<p>{entities.escape(GMAIL)}</p><blockquote>{OURS}{{}}</blockquote>"
+    assert goes(f"{words}{quote.format('')}")
+    far = f"<i class='{'a' * 50_000}'></i>{sheet}"  # past what is read for a signature
+    for under in ("", quote.format(""), quote.format(sheet), quote.format(far)):
+        for html in (f"{sheet}{words}{under}", f"{words}{under}{sheet}"):
+            assert not goes(html)
+        assert goes(f"{words}{under}") is (sheet not in under)
+
+
+@pytest.mark.parametrize(
+    ("says", "plain"),
+    [
+        ('http-equiv="Content-Type" content="text/html; charset=utf-8"', True),
+        ("""http-equiv="Content-Security-Policy" content="style-src 'none'\"""", False),
+        ("""content="default-src 'none'" HTTP-EQUIV=content-security-policy""", False),
+    ],
+    ids=["type", "policy", "policy_in_another_order"],
+)
+def test_no_signature_is_known_where_a_policy_may_take_the_styles_away(
+    says: str, plain: bool
+) -> None:
+    """Without its style, the dashes and the words under them are one line."""
+    dashes = '<p style="white-space: pre">-- \nAna Lima</p>'
+    assert goes(f"<html><head><meta {says}></head><body>{signed('', dashes=dashes)}") is plain
+
+
+@pytest.mark.parametrize(
+    ("line", "ended"),
+    [
+        ("<div>{}</div>", True),
+        ("{}<br>", True),
+        ("<div>{}</div> that you come at nine.", True),
+        ("<div>{} that you come at nine.</div>", False),
+        # A browser leaves out the end tag of what is not open, and does what a style says.
+        ("{}</div> that you come at nine.", False),
+        ('{}<br style="display: none"> that you come at nine.', False),
+        ('{}<div style="display: inline"> that you come at nine.</div>', False),
+        ('{}<blockquote style="display: inline"> that you come at nine.</blockquote>', False),
+    ],
+)
+def test_the_line_above_a_quoted_mail_is_known_where_it_has_ended(line: str, ended: bool) -> None:
+    """If it may go on, it may be a sentence: then the words above it are no signature."""
+    opening = line.format(entities.escape(GMAIL))
+    html = f"<p>It leaks.</p><div>-- </div><div>As I read</div>{opening}"
+    assert body_of(None, html) == ("It leaks." if ended else as_read(html))
+    assert "As I read" in (as_read(html) or "")
+
+
+@pytest.mark.parametrize("words", ["My answers are below.", "Mis respuestas est\u00e1n abajo:"])
+def test_the_answer_that_is_below_is_no_signature(words: str) -> None:
+    quote = f"<p>{entities.escape(GMAIL)}</p><blockquote>{OURS}</blockquote>"
+    for html in (
+        f"<p>{words}</p><div>-- </div><p>It leaks.</p>",
+        f"<p>{words}</p><div>-- </div><p>It leaks.</p>{quote}",
+    ):
+        body = body_of(None, html) or ""
+        assert body == as_read(html)
+        assert "It leaks." in body
+    # Here the signature says it, or the quoted mail does.
+    for html in (f"<p>{words}</p>", f"<p>Ana Lima</p>{quote.replace(OURS, words)}"):
+        assert goes(f"<p>It leaks.</p><div>-- </div>{html}")
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        *('class="gmail_signature" dir="ltr"', "class=moz-signature", 'id="AppleMailSignature"'),
+        *("ID=Signature", "class='a ms-outlook-mobile-Signature b'", 'class="bloop_sign"'),
+        *('data-smartmail="gmail_signature"', 'data-marker="__SIG_PRE__"', "id=_rc_sig"),
+        *('data-sigid="123" id="Zm-_Id_-Sgn"', "class='signatureBlock'"),
+    ],
+)
+def test_words_out_of_what_an_app_calls_a_signature_are_no_part_of_it(mark: str) -> None:
+    """The person typed them, under it or between it and the dashes."""
+    opening, earlier = entities.escape(GMAIL), f"<div {mark}>-- <br>The team</div>"
+    quote = f"<p>{opening}</p><blockquote>{OURS}{earlier}</blockquote>"
+    for signature in (
+        f"<div {mark}>-- <br>{{}}<b>Ana <i>Lima</i></b></div>",
+        f"<div>-- </div>{{}}<div {mark}><div>Ana Lima</div>\n</div>",
+        f"<span {mark}>-- </span><br>{{}}<div {mark}>Ana Lima</div>",
+        f"<div><p {mark}>-- </p>{{}}<p><span {mark}>Ana Lima</span>\n</p></div>",
+    ):
+        for blank in ("", "<br>", "\n<div>&nbsp;<br></div>\n<p></p>"):
+            for end in ("", quote):
+                assert goes(f"<p>It leaks.</p>{signature.format(blank)}{blank}{end}")
+        for html in (
+            f"{signature.format('')} Please send it.",
+            f"{signature.format('')}<br><p>Please send it.</p>",
+            f"{signature.format('')}<p>Please send it.</p>{quote}",
+            f"{signature.format('</div><div>Please send it.</div><div>')}",
+            f"{signature.format('</div><div>Please send it.</div><div>')}{quote}",
+        ):
+            whole = f"<p>It leaks.</p><div>{html}</div>"
+            assert "send it" in (as_read(whole) or "")
+            assert body_of(None, whole) == as_read(whole), html
+    # The app's own may stand anywhere: above the dashes, in the quoted mail, or under it.
+    words, table = "<div>-- </div><p>Please send it.</p>", f"<table><tr><td>{OURS}</table>"
+    for html in (
+        f"<p>It leaks.</p><p {mark}>Ana Lima</p>{words}",
+        f"<p>It leaks.</p><p {mark}><br></p>{words}",
+        f"<p>It leaks.</p>{words}{quote}",
+        f"<p>It leaks.</p>{words}<p>{opening}</p>{table}<p {mark}>Ana Lima</p>",
+    ):
+        assert "send it" in (as_read(html) or "")
+        assert body_of(None, html) == as_read(html), html
+
+
+@pytest.mark.parametrize(
+    "under",
+    [
+        '<p><a class="a" href="https://example.com/signature">Ana Lima</a></p>',
+        '<p class="design" id="signal" data-a="assigned">Ana Lima</p>',
+        "<p>The signature of Ana Lima</p>",
+        "<p class='a'>Ana</p> class='<b>signature</b>'",
+    ],
+    ids=["a_link", "other_words", "a_text", "a_value_that_ended"],
+)
+def test_only_the_mark_of_an_app_tells_what_its_signature_is(under: str) -> None:
+    assert goes(signed(under))
+
+
+@pytest.mark.parametrize("space", ["\r", "\f", "\x1f", "\x85", "\u2028", "\u2029"])
+def test_a_space_that_cannot_be_stored_never_joins_its_sides_in_html(space: str) -> None:
+    html = f"<p>Order 12{space}34 Main St</p><pre>Order 12{space}34 Main St</pre>"
+    assert body_of(None, html) == "Order 12 34 Main St\n\nOrder 12 34 Main St"
+
+
+# Each is read to its end for its text, and gives a part of the reader of signatures much to do.
+LONG_SIGNATURES = {
+    "a_long_word": "w" * 190_000,
+    "a_long_line": "w " * 95_000,
+    "no_break_spaces": "\xa0" * 190_000,
+    "tabs": "<pre>" + "\t" * 190_000 + "</pre>",
+    "lines_of_a_pre": "<pre>" + "-- \n" * 47_000 + "</pre>",
+    "lines_in_open_elements": "<b>" * 97 + "<pre>" + "\n" * 190_000 + "</pre>",
+    "delimiters": "<div>-- </div>" * 24_000,
+    "breaks": "<br>" * 48_000,
+    "elements": "<i></i>" * 24_000,
+    "open_elements": "<b>" * 24_000 + "</b>" * 24_000,
+    "almost_opening_lines": f"<div>On {'1 ' * 95}</div>" * 990,
+    "almost_headers": "<div>From: a<br>Date: b</div>" * 490,
+    "almost_addresses": "<p>a: " + "&lt;a@" * 30_000 + "</p>",
+    "references": "<p>" + "&#65;" * 38_000 + "</p>",
+    "blanks_in_the_name_of_a_font": f"<p style='font-family: a{' ' * 100_000}!'></p>",
+    "blanks_in_a_quoted_name": f"<p style='font-family: \"a{' ' * 100_000}'></p>",
+    "names_of_fonts": f"<p style='font-family: {'a, ' * 100_000}'></p>",
+    "margins": f"<p style='margin: {'0 ' * 100_000}!'></p>",
+    "a_long_color": f"<p style='color: rgb({'0, ' * 100_000}'></p>",
+    "styles": f"<p style='{'color: #112233;' * 100_000}'></p>",
+    "attributes": "<p" + "".join(f" a-{number}=b" for number in range(100_000)) + "></p>",
+    "blanks_in_a_tag": "<p" + " " * 1_000_000 + "></p>",
+    "a_long_value": f"<p class='{'a' * 1_000_000}'></p>",
+    "almost_marks": f"Ana<p class='{'sig9sign9' * 100_000}'></p>",
+    "values_that_never_end": "Ana<p" + ' id="s' * 160_000 + "></p>",
+}
+
+
+@pytest.mark.parametrize("under", LONG_SIGNATURES.values(), ids=LONG_SIGNATURES)
+@pytest.mark.usefixtures("far_limits")
+def test_no_signature_costs_more_than_the_length_of_its_mail(under: str) -> None:
+    html = f"<p>It leaks.</p><div>-- </div>{under}"
+    assert not html_to_text(html)[1]
+    started = time.perf_counter()
+    kept_of(None, html)
+    assert time.perf_counter() - started < LINEAR_SECONDS
+
+
+# --- Markup ----------------------------------------------------------------------------------
 
 
 # Each has a ">" that ends no tag, for it is in a value.

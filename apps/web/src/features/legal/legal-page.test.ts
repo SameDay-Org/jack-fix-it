@@ -115,7 +115,7 @@ describe("the privacy policy on support messages (#712)", () => {
         "We keep them until you ask us to delete them, or for as long as the law requires.",
         "To ask, write to support@johngotit.com.",
       ],
-      "Version privacy-v2",
+      "Version privacy-v3",
     ],
     [
       "es",
@@ -126,7 +126,7 @@ describe("the privacy policy on support messages (#712)", () => {
         "Los conservamos hasta que nos pida eliminarlos, o durante el tiempo que exija la ley.",
         "Para pedirlo, escriba a support@johngotit.com.",
       ],
-      "Versión privacy-v2",
+      "Versión privacy-v3",
     ],
   ] as const)(
     "%s says what the form collects, why, who sees it, how long and how to ask for deletion",

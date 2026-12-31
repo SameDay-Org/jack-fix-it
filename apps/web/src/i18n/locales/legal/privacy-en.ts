@@ -1,8 +1,9 @@
-// privacy-v2 in English (#638), as Cesar approved it for publication. The page renders this
-// Markdown as is (../markdown.ts); a change to the text is a new version.
+// privacy-v3 in English (#638), as Cesar approved it for publication. The page renders this
+// Markdown as is (../markdown.ts); a change to the text is a new version. v3 changed a word
+// of the Spanish only (#967): of this text, nothing but the version line.
 export const PRIVACY_EN = `# John Got It Privacy Policy
 
-**Version:** privacy-v2
+**Version:** privacy-v3
 **Effective:** the date shown in the app for this version
 
 This Privacy Policy explains how Same Day Auto Group LLC, a Florida limited liability company doing business as John Got It ("John Got It," "we," "us," or "our"), collects, uses, shares, keeps, and protects personal information when you use the John Got It mobile app, the John Got It website, and related services (together, the "Platform"). It applies to Customers and to Pros. It is part of our Terms of Service and, for Pros, our Pro Agreement.
