@@ -241,7 +241,7 @@ actions (#736), and the BDC's email and the pro's push (#737).
   `invalid_message`. Logs carry ids and a body's length, never a body or a cursor.
 - **Account deletion** (`support_chat/erasure.py`, run by `accounts.eraser` for every role).
   The rows stay. The subject of each of the pro's chats and the body of every message in them,
-  the team's too, become `ERASED_TEXT` (privacy-v2 7.2: an answer repeats the pro's name or
+  the team's too, become `ERASED_TEXT` (privacy-v3 7.2: an answer repeats the pro's name or
   phone), and so does anything the account sent as a pro elsewhere. A chat still
   `requested` or `open` is closed with `closed_by_id` NULL. It runs three statements in that
   order (subjects, bodies, the close): the first locks the pro's chats until the commit, so a
