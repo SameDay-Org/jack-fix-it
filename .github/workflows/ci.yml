@@ -75,9 +75,11 @@ jobs:
       - run: uv sync
       # In every job and outside the split (#999). The proof that the jobs together run every
       # test once is itself a test, so it runs in one job only, and a matrix that lost that job
-      # would lose the proof with it. This check says the matrix is every shard of its count;
-      # with that true, the job that holds the proof runs. Inside the split this step would
-      # select nothing in three jobs, so PYTEST_SHARD is emptied for it.
+      # would lose the proof with it. This check says the matrix is every shard of its count
+      # and nothing else: an `exclude`, an `include` or a second list beside it changes the jobs
+      # GitHub runs and is refused. With that true, the job that holds the proof runs. Inside
+      # the split this step would select nothing in three jobs, so PYTEST_SHARD is emptied for
+      # it.
       - name: Shard matrix matches the shard count
         env:
           PYTEST_SHARD: ""
