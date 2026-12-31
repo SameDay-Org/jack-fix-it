@@ -48,6 +48,7 @@ tags that are read are bounded.
 
 import html
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import Final, NamedTuple
@@ -660,6 +661,17 @@ _BLOCKS: Final = frozenset(
         "ul",
     }
 )
+# The elements that leave their words on the line that they are in, unless their style takes them
+# out of it. So do those with a ":" in their name, which are Office's ("o:p"). Any other that is not
+# in `_BLOCKS` may end a line: a "center", a picture as wide as the window, a name of nobody's.
+_IN_LINE: Final = frozenset(
+    {"a", "b", "code", "em", "font", "i", "s", "small", "span", "strong", "sub", "sup", "u", "wbr"}
+)
+_OUT_OF_LINE: Final = re.compile(
+    r"(?:display\s*:(?!\s*inline\s*[;!\"'])|float\s*:(?!\s*none)"
+    r"|position\s*:(?!\s*(?:relative|static)))",
+    re.IGNORECASE,
+)
 # The data of a picture that is written into the markup, on one line or on many: it shows no words,
 # and is often longer than all the rest of the mail. No word is as long as a piece of it.
 _PICTURE_DATA: Final = re.compile(r";base64,(?:\s*+[A-Za-z0-9+/=%]{40,}+)++")
@@ -676,6 +688,10 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     grows with the length whatever the markup is (nothing closed, a thousand comments, a tag that
     never ends).
 
+    A block may hold a quote typed with its ">" and the answers to it, each on a line of its own. In
+    a block with such a line, a line of the source is one here too, as in a text part, and so is
+    what follows a tag that may start one.
+
     An element that closes itself ("<title/>", as XML writes it) holds nothing. HTML, outside an
     SVG, reads it as an open one, which would take all the words after it.
 
@@ -683,7 +699,9 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     characters of hostile markup, and gives a comment or a tag that is broken as text; that of a
     later version does not, and which one runs differs by machine."""
     lines: list[str] = []
-    line: list[str] = []
+    line: list[str | None] = []  # its texts; None where a tag may start a line of its own
+    # For the end tags: whether a style took each open element out of the line, by its name.
+    out_of_line: defaultdict[str, list[bool]] = defaultdict(list)
     quoted = templates = gathered = position = 0
     if len(markup) > MARKUP_INPUT_MAX:
         markup = _PICTURE_DATA.sub("", markup)
@@ -691,12 +709,19 @@ def html_to_text(markup: str) -> tuple[str, bool]:
     markup = markup[:MARKUP_INPUT_MAX]
 
     def end_line() -> None:
-        words = " ".join("".join(line).split())
+        rows = ["".join(filter(None, line))]
+        if not quoted and ">" in rows[0]:
+            apart = "".join("\n" if text is None else text for text in line)
+            apart = _LINE_BREAKS.sub("\n", apart).strip()
+            if any(map(_is_quoted, _clean(apart).split("\n"))):
+                rows = apart.split("\n")
         line.clear()
-        if words:
-            lines.append(f"> {words}" if quoted else words)
-        elif lines and lines[-1]:
-            lines.append("")
+        for row in rows:
+            words = " ".join(row.split())
+            if words:
+                lines.append(f"> {words}" if quoted else words)
+            elif lines and lines[-1]:
+                lines.append("")
 
     for _ in range(MARKUP_STEPS_MAX):
         opening = markup.find("<", position)
@@ -731,6 +756,14 @@ def html_to_text(markup: str) -> tuple[str, bool]:
             end_line()
             if name == "blockquote":
                 quoted = max(0, quoted + is_start - is_end)
+        elif not templates:
+            if is_end:
+                is_out = bool(out_of_line[name]) and out_of_line[name].pop()
+            else:
+                is_out = _OUT_OF_LINE.search(tag[0]) is not None
+                out_of_line[name].append(is_out)
+            if is_out or (name not in _IN_LINE and ":" not in name):
+                line.append(None)
     else:
         unread = position < len(markup)
     end_line()

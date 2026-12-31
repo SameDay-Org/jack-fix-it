@@ -1916,6 +1916,94 @@ def test_the_quote_of_an_html_mail_is_taken_off() -> None:
     assert (body_of(None, gmail), body_of(None, outlook)) == ("Works now", "Works now")
 
 
+def under_our_line(block: str) -> str:
+    """An HTML mail: the person's words, the line above a quote, and then `block`."""
+    return f"<p>It leaks.</p><p>{entities.escape(GMAIL)}</p>{block}"
+
+
+# Under the line above a quote: the marked lines, and where the answers are.
+ANSWERED = {
+    "under": ["> Which sink?", "The kitchen one."],
+    "under_a_blank_line": ["> Which sink?", "", "The kitchen one."],
+    "between": ["> Which sink?", "The kitchen one.", "> When?", "Monday."],
+    "above": ["The kitchen one.", "> Which sink?"],
+}
+UNANSWERED = {
+    "a_line": ["> Which sink?"],
+    "lines": ["> Which sink?", "> When?", "", ">> It leaks."],
+    "a_phone": ["> Which sink?", "", "Sent from my iPhone"],
+}
+# One block, with what stands between two of its lines.
+ONE_BLOCK = {
+    "pre": ("<pre>{}</pre>", "\n"),
+    "pre_with_a_break_first": ("<pre>\r\n{}\r\n</pre>", "\r\n"),
+    "style": ('<div style="white-space: pre-wrap">{}</div>', "\n"),
+    "unknown_style": ('<div class="a">{}</div>', "\n"),
+    "reference": ("<pre>{}</pre>", "&#10;"),
+    "line_separator": ("<p>{}</p>", "\u2028"),
+    "inside_words": ("<pre><b>{}</b></pre>", "</b>\n<b>"),
+    "mark_that_is_removed": ("<pre>\ufeff{}</pre>", "\n"),
+    "picture": ("<div>{}</div>", '<img src="cid:a">'),
+    "center": ("<div>{}</div>", "<center></center>"),
+    "unknown_name": ("<div>{}</div>", "<x-row></x-row>"),
+    "display": ("<div>{}</div>", '<span style="display:block"></span>'),
+    "inline_block": ("<div>{}</div>", '<a style="display: inline-block"></a>'),
+    "float": ("<div>{}</div>", '<b STYLE="FLOAT : left"></b>'),
+    "position": ("<div>{}</div>", '<i style="position:absolute"></i>'),
+}
+
+
+def in_one_block(form: str, lines: list[str]) -> str:
+    block, joint = ONE_BLOCK[form]
+    return under_our_line(block.format(joint.join(map(entities.escape, lines))))
+
+
+@pytest.mark.parametrize("lines", ANSWERED.values(), ids=ANSWERED)
+@pytest.mark.parametrize("form", ONE_BLOCK)
+def test_an_answer_in_the_block_of_a_typed_quote_stays(form: str, lines: list[str]) -> None:
+    """As in a text part, whose words are the same."""
+    typed = body_of("\n".join(["It leaks.", "", GMAIL, *lines]))
+    kept = body_of(None, in_one_block(form, lines))
+    assert typed is not None
+    assert kept is not None
+    assert "The kitchen one." in kept.split("\n")
+    assert kept.split() == typed.split()
+
+
+@pytest.mark.parametrize("lines", UNANSWERED.values(), ids=UNANSWERED)
+@pytest.mark.parametrize("form", ONE_BLOCK)
+def test_a_typed_quote_with_no_answer_in_its_block_goes(form: str, lines: list[str]) -> None:
+    assert body_of(None, in_one_block(form, lines)) == "It leaks."
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        *("a", "b", "code", "em", "font", "i", "s", "small", "span", "strong", "sub", "sup", "u"),
+        *("wbr", "o:p", "B", "span style='color: red; border: 0'", "a rel=nofollow href='x'"),
+        *("span style='display: inline'", "span style='display:inline !important; float:none'"),
+        *('b style="position: relative"', "b style='position:static'"),
+    ],
+)
+def test_a_tag_that_stays_on_the_line_of_a_typed_quote_starts_no_answer(tag: str) -> None:
+    name = tag.split()[0]
+    quote = f"<p>&gt; Which <{tag}>sink</{name}>, Ana &lt;<{tag}>a@b.example</{name}>&gt;?</p>"
+    assert body_of(None, under_our_line(quote)) == "It leaks."
+
+
+@pytest.mark.parametrize("before", ["", "<br>", "<b>", "<span></span>"])
+def test_what_follows_an_element_that_is_a_line_is_not_on_it(before: str) -> None:
+    """Its end tag does not say so: it is known by its start tag. Any other one of the same name
+    ends no line."""
+    quote = f'<p><span style="display: block">{before}&gt; Which sink?</span>{{}}</p>'
+    assert body_of(None, under_our_line(quote.format(""))) == "It leaks."
+    kept = body_of(None, under_our_line(quote.format("The kitchen one.")))
+    assert kept is not None
+    assert kept.endswith("\n> Which sink?\nThe kitchen one.")
+    later = quote.format("") + "<p>&gt; The <span>kitchen</span> one?</p>"
+    assert body_of(None, under_our_line(later)) == "It leaks."
+
+
 # --- The signature of an HTML mail ----------------------------------------------------------
 
 
@@ -2961,6 +3049,14 @@ def test_what_never_ends_shows_nothing(rest: str) -> None:
         ("<p-x>Hi</p-x> there", "Hi there"),
         ("<P\nclass=x>Hi</P\n>there", "Hi\nthere"),
         ("<br/>Hi<br/>there", "Hi\nthere"),
+        # A block is one line, unless a line of it is a quote typed with its ">" (not in a quote's
+        # own element, where all is quoted).
+        ("<pre>Hi\n\nthere</pre>", "Hi there"),
+        ("<p>5 > 4\n, 3<center>2</center></p>", "5 > 4 , 32"),
+        ("<pre>\n> Hi\n\n\n  there  you\n</pre>!", "> Hi\n\nthere you\n!"),
+        ("<p>Hi\r\n > there<img>you</p>", "Hi\n> there\nyou"),
+        ("<blockquote>> Hi\nthere</blockquote>", "> > Hi there"),
+        ("<p>> Hi<template><center>a</center></template> there</p>", "> Hi there"),
         # References: text in a text, and never made of the texts of two elements.
         ('&lt;img alt="alto > ancho"&gt;', '<img alt="alto > ancho">'),
         ("Q&#x<b>amp;</b>A", "Q&#xamp;A"),
@@ -3020,6 +3116,11 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "&#7777777" * (MARKUP_MAX // 9),
         ";base64," * (MARKUP_MAX // 8 + 1),  # past the limit: only then is one looked for
         (";base64," + " " * 500 + "a" * 39 + "!") * (MARKUP_MAX // 548 + 1),
+        "<pre>" + ">a\n" * (MARKUP_MAX // 3),
+        "<p>" + "a\n>" * (MARKUP_MAX // 4),
+        "<b style='float:left'>>a" * (MARKUP_MAX // 24),
+        "<b " + "display " * (MARKUP_MAX // 8),
+        "<b display" + " " * MARKUP_MAX,
     ],
     ids=[
         "opening",
@@ -3045,6 +3146,11 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "many_references",
         "pictures_without_data",
         "almost_pictures",
+        "typed_quotes",
+        "typed_quotes_under_words",
+        "elements_out_of_their_line",
+        "names_of_a_style",
+        "spaces_in_a_style",
     ],
 )
 @pytest.mark.usefixtures("far_limits")
