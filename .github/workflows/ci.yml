@@ -27,8 +27,8 @@ jobs:
   # two when one job reached its 25-minute limit; #993 made four when a half did, which failed
   # a production deploy). tests/sharding.py makes the split from the files alone, so the jobs
   # agree, and tests/test_sharding.py reads the shards below and proves that together they are
-  # the whole suite. The checks before the tests run once, in the first job. Standard runners
-  # only.
+  # the whole suite. The checks before the tests run once, in the first job; the shard matrix
+  # check runs in every job (#999). Standard runners only.
   api:
     name: api (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
@@ -73,6 +73,15 @@ jobs:
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
       - run: uv sync
+      # In every job and outside the split (#999). The proof that the jobs together run every
+      # test once is itself a test, so it runs in one job only, and a matrix that lost that job
+      # would lose the proof with it. This check says the matrix is every shard of its count;
+      # with that true, the job that holds the proof runs. Inside the split this step would
+      # select nothing in three jobs, so PYTEST_SHARD is emptied for it.
+      - name: Shard matrix matches the shard count
+        env:
+          PYTEST_SHARD: ""
+        run: uv run pytest -q tests/test_sharding.py::test_the_ci_matrix_is_every_shard_of_its_count
       - if: matrix.shard == 1
         run: uv run ruff check .
       - if: matrix.shard == 1

@@ -99,6 +99,70 @@ def test_ci_shards_are_the_matrix_over_the_count_and_a_mismatch_is_refused() -> 
         _ci_shards(job.format(shards="1, 2", env="1/2"))
 
 
+# The test CI runs in every api job, outside the split (#999): ci.yml names it by this id.
+MATRIX_CHECK = "tests/test_sharding.py::test_the_ci_matrix_is_every_shard_of_its_count"
+
+
+def test_the_ci_matrix_is_every_shard_of_its_count() -> None:
+    """ci.yml's api matrix is shards 1 to the count its env names. The proof at the end of
+    this file says the shards together are the whole suite, but it is a test in one of them:
+    a matrix that lost that job would lose the proof with it. So CI runs this one test in
+    every api job, outside the split (#999); with it true, the job that holds the proof
+    runs."""
+    assert len(_ci_shards(CI_WORKFLOW.read_text(encoding="utf-8"))) > 1
+
+
+def _ci_matrix_check_step(workflow: str) -> str:
+    """The workflow step that runs MATRIX_CHECK. It must run in every job (no `if:`) and
+    outside the split (PYTEST_SHARD emptied for the step): the split leaves the test to one
+    job, which is the job a broken matrix may have lost."""
+    command = rf"^ *run: uv run pytest .*{re.escape(MATRIX_CHECK)}\r?$"
+    steps = [
+        step
+        for step in re.split(r"^      - ", workflow, flags=re.MULTILINE)
+        if re.search(command, step, re.MULTILINE)
+    ]
+    assert len(steps) == 1, "ci.yml must run the matrix check in exactly one step"
+    (step,) = steps
+    assert not re.search(r"^ *if:", step, re.MULTILINE), "the matrix check runs in every job"
+    assert re.search(r'^ *PYTEST_SHARD: ""\r?$', step, re.MULTILINE), (
+        "the matrix check runs outside the split"
+    )
+    return step
+
+
+def test_ci_runs_the_matrix_check_in_every_api_job_outside_the_split() -> None:
+    assert _ci_matrix_check_step(CI_WORKFLOW.read_text(encoding="utf-8"))
+
+    steps = (
+        "    steps:\n"
+        "      - run: uv sync\n"
+        "      # A comment that names {check} is not a step.\n"
+        "      - {condition}name: Shard matrix matches the shard count\n"
+        "        env:\n"
+        "          {env}\n"
+        "        run: uv run pytest -q {command}\n"
+        "      - if: matrix.shard == 1\n"
+        "        run: uv run ruff check .\n"
+    )
+    unset, only_first = 'PYTEST_SHARD: ""', "if: matrix.shard == 1\n        "
+
+    def read(condition: str = "", env: str = unset, command: str = MATRIX_CHECK) -> str:
+        return _ci_matrix_check_step(
+            steps.format(check=MATRIX_CHECK, condition=condition, env=env, command=command)
+        )
+
+    assert read().startswith("name: Shard matrix")
+    # The step gone, limited to some jobs, or left inside the split: each ends the guard.
+    with pytest.raises(AssertionError, match="exactly one step"):
+        read(command="tests/test_sharding.py")
+    with pytest.raises(AssertionError, match="every job"):
+        read(condition=only_first)
+    for inside in ("OTHER: x", "PYTEST_SHARD: 1/4", "PYTEST_SHARD: ${{ matrix.shard }}/4"):
+        with pytest.raises(AssertionError, match="outside the split"):
+            read(env=inside)
+
+
 def test_the_ci_shards_run_every_test_once() -> None:
     """CI's api jobs (PYTEST_SHARD 1/N to N/N, as ci.yml names them) together collect exactly
     what one run collects, with nothing in two of them."""
