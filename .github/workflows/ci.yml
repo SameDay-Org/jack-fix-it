@@ -77,9 +77,11 @@ jobs:
       # test once is itself a test, so it runs in one job only, and a matrix that lost that job
       # would lose the proof with it. This check says the matrix is every shard of its count
       # and nothing else: an `exclude`, an `include` or a second list beside it changes the jobs
-      # GitHub runs and is refused. With that true, the job that holds the proof runs. Inside
-      # the split this step would select nothing in three jobs, so PYTEST_SHARD is emptied for
-      # it.
+      # GitHub runs and is refused. With that true, the job that holds the proof runs. It also
+      # says the last step below is a name and the plain `uv run pytest`, nothing else (#1001):
+      # an `if:` or an `env:` on it, or another command, would skip tests inside a job that
+      # still runs and stays green. Inside the split this step would select nothing in three
+      # jobs, so PYTEST_SHARD is emptied for it.
       - name: Shard matrix matches the shard count
         env:
           PYTEST_SHARD: ""
