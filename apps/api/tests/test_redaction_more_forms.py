@@ -607,6 +607,7 @@ NO_MAILBOXES: Final[list[tuple[str, str | None]]] = [
     ("our tool sendgmail is test_only", None),
     ("the folder/gmail compras is empty", None),
     ("the wifi/comcast net is down today", None),
+    ("the wifi/comcast net is down today, so gmail com too", None),
     ("my gmail is from 2009", None),
     ("my gmail address is wrong on the invoice", None),
     ("gmail is great", None),
@@ -867,6 +868,24 @@ HOSTILE: Final = {
     "loose_names": "ana;gmail com " * 358,
     "loose_spaces": "ana" + " " * 2500 + "gmail" + " " * 2500 + "com",
 }
+# The rules for a name read only a text with a provider in it (_needless): these, after one.
+_NAMES: Final = (
+    "at_joints", "at_and_dot_joints", "long_joints", "bracketed", "percent_signs", "dashes",
+    "dashes_in_one_word", "glued_words", "small_words_apart",
+)  # fmt: skip
+_PLAIN: Final = {
+    "spaces": "a" + " " * 5000,
+    "words": "the sink leaks and we need a plumber soon " * 120,
+    "letters": "a" * 5000,
+    "low_lines": "a_" * 2500,
+    "dots": "a." * 2500,
+}
+HOSTILE.update(
+    {
+        f"provider_and_{name}": f"gmail com, atgmaildotx att.x {text}"
+        for name, text in ({name: HOSTILE[name] for name in _NAMES} | _PLAIN).items()
+    }
+)
 
 
 @pytest.mark.parametrize("text", HOSTILE.values(), ids=HOSTILE.keys())

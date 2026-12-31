@@ -49,7 +49,7 @@ anchored so a 2,000-character input (the description limit) is handled in millis
 import bisect
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Final, Protocol
 
@@ -336,6 +336,8 @@ _EMAIL_JOINT: Final = re.compile(
     rf"|(?<=\w)%40(?=[a-z])",
     _FLAGS,
 )
+# Each of those joints has one: a text without any is not read once more.
+_ONE_JOINT_MARK: Final = re.compile(_JOINT_MARK)
 # A whole address with no mark at its joints: "janeatgmaildotcom" (#978).
 GLUED_WORDS_EMAIL: Final = re.compile(
     rf"{_START}{_MARKED}[\w+][\w.%+\-{_MARKS}]{{2,}}?(?:at|arroba){_PROVIDERS}(?:dot|punto)"
@@ -942,18 +944,30 @@ def _joined_masks(text: str, *, addresses: bool = True) -> list[tuple[int, int]]
     """Where _JOINED_STEPS and _MORE_STEPS mask `text` (cleaned), and where the rules for an email
     do once the marks around its joints are spaces (_EMAIL_JOINT, #978). Without `addresses`, it is
     an address field (_in_an_address)."""
-    spaced = _EMAIL_JOINT.sub(_email_joint, text)
+    readings = [(text, (*_JOINED_STEPS, *_MORE_STEPS))]
+    if _ONE_JOINT_MARK.search(text) is not None:
+        spaced = _EMAIL_JOINT.sub(_email_joint, text)
+        if spaced != text:
+            readings.append((spaced, _SPACED_STEPS))
     masked: list[tuple[int, int]] = []
-    for read, steps in (
-        (text, (*_JOINED_STEPS, *_MORE_STEPS)),
-        (spaced, _SPACED_STEPS if spaced != text else ()),
-    ):
+    for read, steps in readings:
+        needless = _needless(read)
         for search, rule in steps:
+            if search in needless:
+                continue
             if search in _UNMARKED_FIRST:
                 masked += _unmarked_spans(search, rule, read)
             careful = not addresses and search in _BARE_NUMBERS
             masked += _spans(search, _in_an_address(rule) if careful else rule, read)
     return masked
+
+
+def _needless(text: str) -> Collection[_Search]:
+    """The rules of _CORES that match nothing in `text`, with its marks or without them."""
+    unmarked = text.translate(_NO_MARKS)
+    if _PROVIDER_NAMED.search(unmarked) is None:
+        return _CORES.keys()
+    return {search for search, core in _CORES.items() if core.search(unmarked) is None}
 
 
 def _email_joint(match: re.Match[str]) -> str:
@@ -1869,6 +1883,19 @@ _MORE_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
     (JOINED_MIXED_PHONE, _whole(_mask_mixed_phone)),
     *_NAME_STEPS,
 )
+# What each match of these rules has in it: a text without it is not read by the rule (_needless).
+# Few texts name a provider, and each of the rules costs a look at every place where a word may
+# start (#978). No core has a mark in it, or says what comes after it: it is searched without the
+# marks, which a rule may read as the end of a word.
+_PROVIDER_NAMED: Final = re.compile(rf"{_PROVIDERS}|att", _FLAGS)
+_CORES: Final[dict[_Search, re.Pattern[str]]] = {
+    JOINED_NAME: re.compile(rf"(?:{_PROVIDERS}|att){_SPELLED_DOT}", _FLAGS),
+    LOOSELY_JOINED_NAME: re.compile(rf"{_MAIL_PROVIDERS}\s?[.,]?\s?(?:com|net)", _FLAGS),
+    GLUED_WORDS_EMAIL: re.compile(rf"(?:at|arroba){_PROVIDERS}(?:dot|punto)", _FLAGS),
+    NAME_NEAR_PROVIDER: _PROVIDER_NAMED,
+    PROVIDER_NEAR_NAME: _PROVIDER_NAMED,
+}
+_NO_MARKS: Final = dict.fromkeys(map(ord, _MARK_CHARS))
 # Of both, those that read bare numbers: they take more care in an address field (#978).
 _BARE_NUMBERS: Final = frozenset({JOINED_PHONE, NAMED_PHONE, USUAL_PHONE, JOINED_MOBILE})
 # What reads a text once more with spaces for the marks around the joints of an address (#978).

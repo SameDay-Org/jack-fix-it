@@ -633,6 +633,66 @@ def test_the_new_rules_never_show_what_was_hidden(
     assert by_more > 50
 
 
+def test_no_rule_is_passed_over_on_what_it_matches() -> None:
+    """Every way the rules of _CORES write a provider, with the joints and ends each one takes."""
+    ends = [f"{a}{mark}{b}" for a in ("", " ") for mark in ("", ".", ",") for b in ("", " ")]
+    dots = (".", " dot ", " punto ", "(dot)", " [punto] ")
+    mails, companies = ("gmail", "g mail", "Yahoo"), ("comcast", "Verizon")
+    texts = {
+        redaction.JOINED_NAME: [
+            f"jdoe88#{provider}{dot}net" for provider in (*mails, *companies, "att") for dot in dots
+        ],
+        redaction.LOOSELY_JOINED_NAME: [
+            f"jdoe88#{mail}{end}{tld}" for mail in mails for end in ends for tld in ("com", "net")
+        ],
+        redaction.GLUED_WORDS_EMAIL: [
+            f"jdoe{at}{provider}{dot}com"
+            for at in ("at", "arroba")
+            for provider in (*mails, *companies)
+            for dot in ("dot", "punto")
+        ],
+        redaction.NAME_NEAR_PROVIDER: [f"jdoe88 de {mail}" for mail in mails],
+        redaction.PROVIDER_NEAR_NAME: [f"{mail}: jdoe88" for mail in mails],
+    }
+    assert texts.keys() == redaction._CORES.keys()
+    for rule, matched in texts.items():
+        for text in matched:
+            assert rule.search(text) is not None, text
+            for typed in (text, TITLO.join(text)):
+                assert rule not in redaction._needless(typed), ascii(typed)
+    for mark in (*MARKS, "_", "ª", "º", "•"):
+        assert redaction._EMAIL_JOINT.search(f"jdoe88{mark}at{mark}gmail") is not None, mark
+        assert redaction._ONE_JOINT_MARK.search(f"jdoe88{mark}at{mark}gmail") is not None, mark
+
+
+def test_a_rule_that_is_passed_over_matches_nothing() -> None:
+    """A text without what each match of a rule has in it is not read by the rule (_needless), nor
+    once more when it has no mark for a joint: that saves time, and may change nothing."""
+    rng = random.Random(9781)  # noqa: S311 - reproducible test data, not secrets
+    pieces = (
+        "ana_lopez7", "jdoe88", " ", " ", "at", "arroba", "gmail", "g", "mail", "yahoo", "proton",
+        "att", "verizon", ".", ",", "com", "net", "dot", "punto", "es", "one", "is", TITLO, "@",
+        "#", "(", ")", "_", "•", "%40", ":", "att.net", "305", "atgmail", "dotcom", "arrobaverizon",
+    )  # fmt: skip
+    read = dict.fromkeys(redaction._CORES, 0)
+    without_joint = 0
+    for _ in range(4000):
+        text = _clean("".join(rng.choice(pieces) for _ in range(rng.randint(3, 12))))
+        unmarked = "".join(char for char in text if char not in redaction._MARK_CHARS)
+        needless = redaction._needless(text)
+        for rule in redaction._CORES:
+            if rule in needless:
+                assert rule.search(text) is None, ascii(text)
+                assert rule.search(unmarked) is None, ascii(text)
+            read[rule] += rule not in needless
+        if redaction._ONE_JOINT_MARK.search(text) is None:
+            without_joint += 1
+            assert redaction._EMAIL_JOINT.search(text) is None, ascii(text)
+    # Both happen: no rule reads every text, and each reads some.
+    assert all(20 < count < 3500 for count in read.values()), read.values()
+    assert without_joint > 100
+
+
 # The two rules are pinned by what they mask, too: a form added to one of them would move the
 # baseline above with it.
 
