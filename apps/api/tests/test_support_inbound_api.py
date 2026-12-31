@@ -663,6 +663,104 @@ async def test_same_webhook_twice_stores_exactly_one_message(
     assert reasons == [Dropped.DUPLICATE.value] * 2
 
 
+async def body_delivered_twice(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    world: JobWorld,
+    ticket: tuple[uuid.UUID, str],
+) -> str:
+    """The text of a mail that is delivered twice: stored once, with one audit row, and what staff
+    read."""
+    ticket_id, address = ticket
+    payload = event(address)
+    for _ in range(2):
+        assert (await deliver(client, payload)).status_code == 200
+    [message] = await inbound_of(session, ticket_id)
+    assert len(await inbound_audits(session, ticket_id)) == 1
+    [shown] = (await detail(client, world, ticket_id))["inbound_messages"]
+    assert (shown["body"], shown["truncated"]) == (message.body, message.truncated)
+    assert message.body is not None
+    assert not message.truncated
+    return message.body
+
+
+@pytest.mark.parametrize("whose", ["this_ticket", "another_ticket"])
+@pytest.mark.parametrize(
+    "copied",
+    [
+        "help-878+{}{}@support.example.com",
+        "help-878+<b>{}{}</b>@support.example.com",
+        "help-878+<mark>{}{}</mark>@support.example.com",
+        "help-878+{}<x-a>{}</x-a>@support.example.com",
+        "help-878%2B<x-a>{}{}</x-a>@support.example.com",
+        "<x-a>help-878</x-a>+{}{}@<x-a>support.example.com</x-a>",
+        'help-878+<span style="display:block">{}{}</span>@support.example.com',
+    ],
+    ids=["plain", "bold", "marked", "in_two", "in_a_link", "name_and_host", "on_its_own_line"],
+)
+async def test_an_answer_beside_a_copied_reply_address_is_kept_without_the_token(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    copied: str,
+    whose: str,
+) -> None:
+    """In a block that is read line by line, where a tag may start a line inside the address."""
+    token = token_of(thread[1]) if whose == "this_ticket" else "fedcba9876543210" * 2
+    said = f"{ANSWER}\nOr write to luis@example.com, or call 305-555-0142."
+    header = f"&gt; To: {copied.format(token[:14], token[14:])}"
+    reader.answer = content(text=None, html=f"<p>Hello.</p><pre>{header}\n{said}</pre>")
+    caplog.set_level(logging.INFO)
+
+    body = await body_delivered_twice(db_client, db_session, world, thread)
+
+    assert body.startswith("Hello.\n\n> To:")
+    assert "help-878" in body
+    assert body.endswith(f"\n{said}")
+    assert token not in re.sub("[^0-9a-z]", "", body)
+    assert token not in logged(caplog)
+
+
+@pytest.mark.parametrize("style", ["display:block", "display&#58;block", "display/**/:block"])
+@pytest.mark.parametrize(
+    ("block", "kept"),
+    [
+        (f'&gt; Which day?<span style="{{}}">{ANSWER}</span>', f"> Which day?\n{ANSWER}"),
+        (f'<span style="{{}}">&gt; Which day?</span>{ANSWER}', f"> Which day?\n{ANSWER}"),
+        (
+            f'&gt; Which day?<span style="{{}}">{ANSWER}</span>&gt; What time?',
+            f"> Which day?\n{ANSWER}\n> What time?",
+        ),
+        ('&gt; Which <span style="font-family: &quot;Segoe UI&quot;">day</span>?', None),
+    ],
+    ids=["under", "after_its_end", "between", "no_answer"],
+)
+async def test_an_answer_that_a_style_puts_under_a_quoted_line_is_kept(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    block: str,
+    kept: str | None,
+    style: str,
+) -> None:
+    """However the style is written. A quoted line that is only formatted goes with the quote."""
+    opening = f"<p>Hello.</p><p>{escape(OURS_QUOTED.splitlines()[0])}</p>"
+    reader.answer = content(text=None, html=f"{opening}<div>{block.format(style)}</div>")
+
+    body = await body_delivered_twice(db_client, db_session, world, thread)
+
+    if kept is None:
+        assert body == "Hello."
+    else:
+        assert body.startswith("Hello.\n")
+        assert body.endswith(f" wrote:\n\n{kept}")
+
+
 async def test_one_email_addressed_to_a_second_ticket_later_is_stored_once(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -1348,6 +1446,97 @@ async def test_photos_sent_alone_are_stored_without_text_and_with_their_number(
     assert (served["body"], served["truncated"], served["attachment_count"]) == (None, False, 2)
     assert "zq878-file" not in json.dumps(shown)
     assert "zq878-file" not in logged(caplog)
+
+
+@pytest.mark.parametrize("whose", ["this_ticket", "another_ticket"])
+@pytest.mark.parametrize(
+    ("block", "joint"),
+    [("<div>{}</div>", "<br>"), ("<p>{}</p>", "</p><p>"), ("<pre>{}</pre>", "\n")],
+    ids=["breaks", "paragraphs", "one_block"],
+)
+async def test_photos_over_a_quoted_header_have_no_text_when_it_is_of_the_ticket(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    block: str,
+    joint: str,
+    whose: str,
+) -> None:
+    """The person's own last mail, quoted: the token in its "To:" says that it was to this ticket.
+    Delivered twice, stored once. One to another ticket stays, without its token."""
+    ticket_id, address = thread
+    of_ticket = whose == "this_ticket"
+    token = token_of(address) if of_ticket else "fedcba9876543210" * 2
+    lines = [
+        f"> From: Ana Lima <{PERSON}>",
+        "> Sent: Tuesday, December 1, 2026",
+        f"> To: John Got It <{address.replace(token_of(address), token)}>",
+        "> Subject: Re: Your message",
+        "> It leaks zq878-quoted-sentinel.",
+    ]
+    html = block.format(joint.join(map(escape, lines)))
+    reader.answer = content(text=None, html=html, attachments=2)
+    payload = event(address)
+    caplog.set_level(logging.DEBUG)
+
+    for _ in range(2):
+        assert (await deliver(db_client, payload)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    [audit] = await inbound_audits(db_session, ticket_id)
+    [served] = (await detail(db_client, world, ticket_id))["inbound_messages"]
+    assert (served["body"], served["attachment_count"]) == (message.body, 2)
+    assert audit.after is not None
+    assert audit.after["attachments"] == 2
+    if of_ticket:
+        assert message.body is None
+    else:
+        assert message.body is not None
+        assert message.body.split() == "\n".join(lines).replace(f"+{token}", "").split()
+    assert token not in logged(caplog)
+
+
+@pytest.mark.parametrize("joint", ["<br>", "</p><p>", "\n"], ids=["breaks", "paragraphs", "lines"])
+async def test_an_answer_that_names_another_tickets_address_is_kept_without_its_token(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    sender: FakeSender,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    joint: str,
+) -> None:
+    """Whatever does not show in the address: neither the table nor the panel, for an agent or an
+    admin, holds what gives the other ticket's token back."""
+    ticket_id, address = thread
+    other = await answered(db_client, world, sender, (await visitor_ticket(db_session)).id)
+    token = token_of(other)
+    assert token != token_of(address)
+    copied = other.replace(token, f"{token[:16]}\u2060{token[16:]}")
+    rows = ["> Earlier question", f"Come on Friday, {copied} says", "> Another question"]
+    form = "<pre>{}</pre>" if joint == "\n" else "<p>{}</p>"
+    html = f"<p>It still leaks.</p>{form.format(joint.join(map(escape, rows)))}"
+    reader.answer = content(text=None, html=html)
+    caplog.set_level(logging.DEBUG)
+
+    assert (await deliver(db_client, event(address))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.body is not None
+    assert f"Come on Friday, {other.replace(f'+{token}', '')} says" in message.body
+    texts = [message.body, logged(caplog)]
+    for staff in (world.agent, world.admin):
+        response = await db_client.get(f"{STAFF}/{ticket_id}", headers=staff.headers)
+        [served] = response.json()["inbound_messages"]
+        assert served["body"] == message.body
+        texts.append(served["body"])
+    for text in texts:
+        assert token not in re.sub("[^0-9a-f]", "", text.lower())
+        assert token[:16] not in text
 
 
 async def test_a_photo_with_a_text_too_long_to_be_read_is_not_said_to_have_none(

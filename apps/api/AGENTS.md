@@ -944,7 +944,13 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   wrote:" too: a line like it is a mail's only with nothing but our name and our address after the
   date, or with a short name and our address in "<...>". A mail passed on stays whole. What no
   rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
-  sentence taken out is an answer nobody reads. The signature of an HTML part errs on staying too:
+  sentence taken out is an answer nobody reads. So a block of HTML with a typed ">" at the start of
+  a line is read line by line, as a text part is, and a tag that may start a line there does
+  (`_IN_LINE` has the ones that do not; a style in doubt does). It never cuts a ticket's address in
+  two (`with_whole_addresses`). A token says whose a quoted mail is, so it stays in the text until
+  that is decided, and goes right after, before the text is cut to a length (`without_tokens`,
+  `without_cut_token`): any ticket's, for the mail may name another one, with the address compared
+  as it reads, there too (`_WRAPPED`). The signature of an HTML part errs on staying too:
   `_html_signature` looks for it with a reader of its own, which stops at the first element,
   attribute or style that is not on its short lists, or at a limit (`_SHOWN_MARKUP_MAX`,
   `_SHOWN_LINES_MAX`), and only the end of what is kept can go. Before one more is put on a list,
