@@ -345,6 +345,7 @@ async def test_a_row_recorded_by_hand_is_read_like_any_other(
     """The money runbook inserts rows with names AuditAction does not have
     (docs/stripe-money.md), and the log may hold older ones no code knows. An admin types their
     reason in SQL, where nothing masks it."""
+    unknown = await wrote(db_session, world.admin, "made.up", at=NOON - SECOND)
     known = await wrote(
         db_session,
         world.admin,
@@ -352,7 +353,6 @@ async def test_a_row_recorded_by_hand_is_read_like_any_other(
         AuditEntityType.DISPUTE,
         reason=RESOLUTION_NOTE,
     )
-    unknown = await wrote(db_session, world.admin, "made.up", at=NOON - SECOND)
 
     items = (await read(db_client, world.admin, PATH))["items"]
 
@@ -367,6 +367,7 @@ async def test_a_row_the_system_wrote_names_nobody(
 ) -> None:
     """A person's email answer, stored on their ticket (#878): the only row with no actor. It
     says the ticket went back to open, which no other row does."""
+    by_staff = await wrote(db_session, world.agent, CLAIM, at=NOON - SECOND)
     ticket = await add_ticket(db_session, TicketTopic.PAYMENT)
     row = await wrote(
         db_session,
@@ -376,7 +377,6 @@ async def test_a_row_the_system_wrote_names_nobody(
         ticket,
         after={"status": "open", "inbound_message_id": str(uuid.uuid4()), "attachments": 1},
     )
-    by_staff = await wrote(db_session, world.agent, CLAIM, at=NOON - SECOND)
 
     (answer, claim) = (await read(db_client, world.admin, PATH))["items"]
 

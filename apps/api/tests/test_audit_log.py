@@ -64,7 +64,8 @@ async def test_of_two_changes_at_once_the_one_made_last_has_the_later_time(
             statement = select(AuditLog.created_at, AuditLog.written_order).where(
                 AuditLog.entity_id == TICKET.id
             )
-            made.append((await session.execute(statement)).one().tuple())
+            time, number = (await session.execute(statement)).one()
+            made.append((time, number))
 
     [(first_time, first), (last_time, last)] = made
     assert first_time < last_time
