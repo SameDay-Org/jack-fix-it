@@ -32,8 +32,9 @@ Admins read the log itself (#727: a staff member's activity, the search of the w
 reads are NOT audited: a row per look would bury what was done under who looked at it, in the
 very log being read. The activity module logs who read whose rows and of which days, and how
 many rows a list answered. The rows do show `reason`, staff's free text (a dispute's resolution
-note among it, shown elsewhere only by the dispute's own audited read): `entries` masks the
-contact details in it on every read (app.redaction, #72), and the stored row stays as written.
+note among it, shown elsewhere only by the dispute's own audited read). Its contact details are
+masked before it is stored (app.redaction, #984), and `entries` masks them on every read too: a
+row written before, or by hand in SQL, holds what was typed and is never rewritten.
 
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
 (names, emails, phones, addresses) or secrets.
