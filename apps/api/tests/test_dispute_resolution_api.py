@@ -90,6 +90,7 @@ from tests.job_world import (
     job_row,
 )
 from tests.job_world import make_job as make_world_job
+from tests.log_fields import logged_text
 from tests.test_disputes_api import FakeStorage, RecordingQueue
 from tests.test_stripe_webhooks_api import _serving, sign
 from tests.test_transfers import ACCOUNT, FakeStripeTransfers, add_payment
@@ -1210,27 +1211,36 @@ NOTES: Final = pytest.mark.parametrize(
     ],
     ids=["with contacts", "ordinary", "with a dimension"],
 )
+DECISIONS: Final = pytest.mark.parametrize(
+    ("decision", "release"),
+    [("release", None), ("refund", None), ("partial", ODD_RELEASE)],
+    ids=["release", "refund", "partial"],
+)
 
 
 @NOTES
-@pytest.mark.parametrize("decision", ["release", "refund"])
+@DECISIONS
 async def test_the_note_is_stored_with_its_contacts_masked(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     refunds: FakeStripeRefunds,
+    caplog: pytest.LogCaptureFixture,
     decision: str,
+    release: int | None,
     typed: str,
     shown: str,
 ) -> None:
     """On the dispute, on its refund and as the reason of every audit row the request writes: they
-    outlive the account the note is about (#984). With no contact in it, the note as typed."""
+    outlive the account the note is about (#984). With no contact in it, the note as typed. No
+    word of it in the log."""
+    caplog.set_level(logging.INFO)
     case = await disputed(db_session, world)
-    resolved = await resolve(db_client, world, case, decision, note=typed)
+    resolved = await resolve(db_client, world, case, decision, release, note=typed)
     assert resolved.status_code == 200, resolved.text
 
     assert (await dispute_row(db_session, case)).resolution_note == shown
-    refunded = decision == "refund"
+    refunded = decision != "release"
     stored = [refund.resolution_note for refund in await refund_rows(db_session, case)]
     assert stored == ([shown] if refunded else [])
     written = {
@@ -1241,6 +1251,9 @@ async def test_the_note_is_stored_with_its_contacts_masked(
         "dispute.refund_request": [shown] if refunded else [],
         "dispute.resolve": [shown],
     }
+    logged = logged_text(caplog.records)
+    assert logged.count("dispute_resolved") == 1
+    assert "zq979" not in logged  # the word that every note here starts with
 
 
 async def test_a_refund_asked_for_before_settles_with_its_note_masked(
@@ -1305,19 +1318,25 @@ async def test_the_note_is_masked_off_the_event_loop_before_it_is_stored(
 
 
 @NOTES
+@DECISIONS
 async def test_staff_read_the_note_with_its_contacts_masked(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
     world: JobWorld,
     refunds: FakeStripeRefunds,
+    caplog: pytest.LogCaptureFixture,
+    decision: str,
+    release: int | None,
     typed: str,
     shown: str,
 ) -> None:
     """A note written before #984 is stored as the admin typed it, and is not rewritten: masked on
-    the read, as the reasons of the audit log (#979). With no contact in it, staff read what was
-    typed, whatever the redactor makes of its signs."""
+    the read, as the reasons of the audit log (#979), whatever was decided. With no contact in it,
+    staff read what was typed, whatever the redactor makes of its signs. The log says who read it,
+    with no word of the note."""
+    caplog.set_level(logging.INFO)
     case = await disputed(db_session, world)
-    assert (await resolve(db_client, world, case, "release")).status_code == 200
+    assert (await resolve(db_client, world, case, decision, release)).status_code == 200
     await db_session.execute(
         update(Dispute).where(Dispute.id == case.dispute_id).values(resolution_note=typed)
     )
@@ -1329,6 +1348,9 @@ async def test_staff_read_the_note_with_its_contacts_masked(
         assert read.json()["resolution_note"] == shown
 
     assert (await dispute_row(db_session, case)).resolution_note == typed
+    logged = logged_text(caplog.records)
+    assert logged.count("dispute_read_by_staff") == 2
+    assert "zq979" not in logged  # the word that every note here starts with
 
 
 async def test_the_note_is_masked_off_the_event_loop(
@@ -1340,6 +1362,7 @@ async def test_the_note_is_masked_off_the_event_loop(
 ) -> None:
     """As the reasons of the audit log (#528): in a worker thread, so a long note never holds the
     event loop (the thread the test, and so the app, runs on). An open dispute has no note."""
+    assert vars(dispute_staff)["redact_contacts"] is redact_contacts  # the shared one, no copy
     still_open = await disputed(db_session, world)
     case = await disputed(db_session, world)
     assert (await resolve(db_client, world, case, "release")).status_code == 200
