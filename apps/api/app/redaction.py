@@ -233,8 +233,9 @@ _WORD_TLDS: Final = frozenset(
 _NO_WORD_TLDS: Final = frozenset({"com", "net", "org", "edu", "gov"})
 # Mail providers whose name alone, with no TLD, is an address ("jdoe@gmail"), and the internet
 # companies that give a mailbox too ("jdoe@comcast").
-_MAIL_PROVIDERS: Final = r"(?:gmail|g\s?mail|hotmail|yahoo|outlook|icloud|aol|msn|proton(?:mail)?)"
-_PROVIDERS: Final = rf"(?:{_MAIL_PROVIDERS}|comcast|bellsouth|earthlink|verizon|att\.net)"
+_MAIL_NAMES: Final = r"gmail|g\s?mail|hotmail|yahoo|outlook|icloud|aol|msn|proton(?:mail)?"
+_MAIL_PROVIDERS: Final = rf"(?:{_MAIL_NAMES})"
+_PROVIDERS: Final = rf"(?:{_MAIL_NAMES}|comcast|bellsouth|earthlink|verizon|att\.net)"
 # Never start inside a word, a dotted chain or a marked token: a start after a mark would scan
 # the token again from every mark ("a" + U+0483 repeated), so the lookbehind refuses it and the
 # leftmost start takes the whole token, marks included. A token may begin with a spacing mark
@@ -303,16 +304,21 @@ GLUED_EMAIL: Final = re.compile(
 )
 # A name before a known provider and its TLD, whatever marks join them, not only an "@" (#962):
 # one to three marks, around "at", "arroba" or "a" or not, glued to both; a bracketed "a" or "@"
-# after a space; or a space, with such marks on either side or none (_mask_joined_name). The TLD may
-# be typed loosely ("gmail com", #978).
+# after a space; or a space, with such marks on either side or none (_mask_joined_name).
 _NAME_JOINT: Final = rf"{_JOINT_MARK}{{1,3}}+(?:(?:at|arroba|a){_JOINT_MARK}{{1,3}}+)?"
-JOINED_NAME: Final = re.compile(
+_NAME_JOINED: Final = (
     rf"{_START}{_MARKED}(?P<name>[\w+][\w.%+\-{_MARKS}]{{2,}}?)"
     rf"(?:{_NAME_JOINT}|\s+[(\[{{<]\s*[a@]\s*[)\]}}>]\s*"
     rf"|(?P<space>(?:{_NAME_JOINT})?\s++(?:{_NAME_JOINT}\s*+)?))"
-    rf"(?:{_PROVIDERS}{_SPELLED_DOT}(?P<tld>{_TLD_END})|att{_SPELLED_DOT}net(?![a-z0-9])"
-    rf"|{_MAIL_PROVIDERS}\s?[.,]?\s?(?:com|net)\b)",
+)
+JOINED_NAME: Final = re.compile(
+    rf"{_NAME_JOINED}"
+    rf"(?:{_PROVIDERS}{_SPELLED_DOT}(?P<tld>{_TLD_END})|att{_SPELLED_DOT}net(?![a-z0-9]))",
     _FLAGS,
+)
+# The same with the TLD typed loosely (#978).
+LOOSELY_JOINED_NAME: Final = re.compile(
+    rf"{_NAME_JOINED}{_MAIL_PROVIDERS}\s?[.,]?\s?(?P<tld>com|net)\b", _FLAGS
 )
 # The marks that stand for the "@" also with spaces around them, and the word itself between any
 # two. A comma, a dash or a bracket is not one: a sentence puts those between a word and a provider.
@@ -601,17 +607,19 @@ PHONE_GROUPS: Final = frozenset(
 # emoji is one), with or without spaces around them, or spaces alone. A 1 before the area code is
 # part of the phone when it is glued to it or after a plus: a 1 that stands apart can be a unit's
 # number ("Apt 1, 305-555-0199"), and a sign before every number is a sum ("+1245 +340 +1800").
-# The area code is no service code (N11) nor one the numbering plan keeps for later (N9X). The last
-# seven digits may be together (#978). _mask_joined_phone judges the rest.
+# The area code is no service code (N11) nor one the numbering plan keeps for later (N9X).
+# _mask_joined_phone judges the rest.
 _JOINT: Final = rf"(?:\s++|\s*+(?:(?>[^\x00-\x7f\w\s{_BULLET}]++|{_JOINT_MARK})\s*+){{1,3}}?)"
 _AREA: Final = r"(?!\d11|\d9|[01])\d{3}"
 _EXCHANGE: Final = r"(?![01])\d{3}"
-JOINED_PHONE: Final = re.compile(
+_AREA_JOINED: Final = (
     rf"(?:(?P<plus>\+)(?!1,?\d{{3}},?\s+[+-]\d)1{_JOINT}??|1)?"
     rf"(?P<bracket>[(\[{{<]\s?(?=\d{{3}}\s?[)\]}}>]))?"
-    rf"(?P<area>{_AREA})(?:\s?[)\]}}>])?{_JOINT}"
-    rf"(?P<exchange>{_EXCHANGE}){_JOINT}??(?P<line>\d{{4}})(?![\d%])"
+    rf"(?P<area>{_AREA})(?:\s?[)\]}}>])?{_JOINT}(?P<exchange>{_EXCHANGE})"
 )
+JOINED_PHONE: Final = re.compile(rf"{_AREA_JOINED}{_JOINT}(?P<line>\d{{4}})(?![\d%])")
+# The same, also with the last seven digits together (#978, _mask_named_phone).
+NAMED_PHONE: Final = re.compile(rf"{_AREA_JOINED}{_JOINT}??(?P<line>\d{{4}})(?![\d%])")
 # The same phone in its usual forms, whatever stands beside it (#978): all together, with one mark,
 # or with a space or a bracket after the area code. The rule for digit runs passes it over after the
 # number of a unit or a code ("Unit B2 305-555-0199"), before a percentage ("305-555-0199 10% off")
@@ -647,11 +655,11 @@ _LISTED: Final = re.compile(r"[,+&]|\s[^\d\s]|[^\d\s]\s|([^\d\s])(?!\1)[^\d\s]")
 # The numbers of a list are close to each other: beside two under 1,000, one from here up is a
 # phone's last group, unless they are amounts.
 _FAR_FROM_A_LIST: Final = 3000
-# What says that they are amounts (_are_amounts): a "$", a plus or a minus among them (a window is
-# rated "+55.5/-60.1"); before them, a "$" (not the end of another price: "80$ 245, 318, 7642") or a
-# number and a plus; after them, a "$", cents, or a word of money or size that _MEASURE_AFTER has
-# not (DIGIT_RUN's rule reads that list too, and a word more there would show phones it masks).
-_AMOUNTS: Final = re.compile(r"[$+]|/-")
+# What says that they are amounts (_are_amounts): a "$" or a plus among them; before them, a "$"
+# (not the end of another price: "80$ 245, 318, 7642") or a number and a plus; after them, a "$",
+# cents, or a word of money or size that _MEASURE_AFTER has not (DIGIT_RUN's rule reads that list
+# too, and a word more there would show phones it masks).
+_AMOUNTS: Final = re.compile(r"[$+]")
 _BEFORE_AMOUNTS: Final = re.compile(r"(?:(?<![\d$])(?<!\d\s)\$|\d\s?\+)\s?$")
 _AFTER_AMOUNTS: Final = re.compile(
     r"[.,]\d\d(?!\d)|\s?(?:\$(?!\s?\d)|(?:ft|m|pies)[2²]|"
@@ -663,19 +671,20 @@ _CUE_PREFIXES: Final = frozenset(
     {"cell", "cel", "tel", "ph", "phone", "call", "txt", "text", "wa", "whatsapp", "movil",
      "móvil", "celular", "telefono", "teléfono"}
 )  # fmt: skip
-# The words and signs before a number that say it is a phone: "call me at", "mi cel es". Not "ph", a
-# motor's phase too ("1 ph 208/230, 1075 rpm").
-_PHONE_SIGNS: Final = chr(0x260E) + chr(0x1F4DE) + chr(0x1F4F1)
+# The words before a number that say it is a phone: "call me at", "mi cel es". Not "ph", a motor's
+# phase too ("1 ph 208/230, 1075 rpm").
 _PHONE_WORDS: Final = re.compile(
-    rf"(?:[{_PHONE_SIGNS}]|\b(?:{'|'.join(sorted(_CUE_PREFIXES - {'ph'}))}|cellphone|telephone|"
-    r"mobile|telf|sms|msj|mensaje|whats\sapp|wasap|guasap|wpp|wsp|dial|contact|hit\s+me\s+up|"
+    rf"\b(?:{'|'.join(sorted(_CUE_PREFIXES - {'ph'}))}|cellphone|telephone|mobile|telf|sms|msj|"
+    r"mensaje|whats\sapp|wasap|guasap|wpp|wsp|dial|contact|hit\s+me\s+up|"
     r"reach(?:\s+out(?:\s+to\s+(?:me|us))?)?|"
     r"ll[aá]m[ae][rn]?(?:me|nos)?|(?:m[aá]r(?:ca|que)|escr[ií]b[ae]|cont[aá]ct[ae])(?:me|nos)|"
-    r"local[ií]za(?:s|me|nos)|(?:my|mi)\s+(?:number|n[uú]mero|#)))"
+    r"local[ií]za(?:s|me|nos)|(?:my|mi)\s+(?:number|n[uú]mero|#))"
     r"(?:\W+(?:me|us|him|her|back|number|n[uú]mero|s|is|es|at|on|al|el|en|now|1))*\W*$",
     _FLAGS,
 )
 _PHONE_WORDS_REACH: Final = 40  # characters before the number, so each one is judged in a glance
+# A sign says so too: a telephone, a receiver, a mobile (#978).
+_PHONE_SIGN: Final = re.compile(rf"[{chr(0x260E)}{chr(0x1F4DE)}{chr(0x1F4F1)}]\W*$")
 # How a phone starts that is one whatever its groups are: a plus or a bracket.
 _SURE_START: Final = re.compile(r"\+|1?\s?[(\[{<]")
 _DOTTED_QUAD: Final = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
@@ -904,7 +913,7 @@ def redact_contacts(text: str) -> RedactionResult:
     new drive belts" keeps "new drive belts", "2 Amazon.com Key pads" keeps "Key pads". A phone
     that took its number leaves it as the rules in order read it ("APT" before a phone's mask).
     A handle longer than a platform allows is masked to the end of its token (#241), and the
-    contacts other marks join are read apart and masked on top (_JOINED_STEPS, #962, #978).
+    contacts other marks join are read apart and masked on top (_joined_masks, #962, #978).
     Last, every character the filter before #240 masks is masked too (_floor_masks), so the
     text never shows more than that filter showed, whatever the rules above miss (#240, until
     #267)."""
@@ -916,8 +925,8 @@ def redact_contacts(text: str) -> RedactionResult:
 def _hidden(text: str, *, addresses: bool = True) -> list[tuple[int, int]]:
     """Where redact_contacts masks `text` (cleaned): the rules in order with the contacts they
     cut, the rest of each handle longer than its rule reads (_TOKEN_RESTS, #241), the contacts
-    other marks join (_JOINED_STEPS, #962), and the floor. Without `addresses`, no address rule
-    runs, and those of _JOINED_STEPS take more care (redact_address_contacts)."""
+    other marks join (_joined_masks), and the floor. Without `addresses`, no address rule runs, and
+    those that read bare numbers take more care (redact_address_contacts)."""
     masked, cutting, rest = _masks_in_order(text, _STEPS if addresses else _CONTACT_STEPS)
     if masked:
         found = [span for search, rule in _PHONE_STEPS for span in _spans(search, rule, text)]
@@ -925,20 +934,25 @@ def _hidden(text: str, *, addresses: bool = True) -> list[tuple[int, int]]:
             cut_steps = _CUT_STEPS if addresses else (_REVERSE_HANDLE_STEP,)
             found += _cut_spans(text, _Apart.of(cutting), _Apart.of(masked), cut_steps)
         masked = _joined(masked, found)
-    masked += rest + _joined_masks(text, _JOINED_STEPS if addresses else _ADDRESS_FIELD_STEPS)
+    masked += rest + _joined_masks(text, addresses=addresses)
     return masked + _floor_masks(text, addresses=addresses)
 
 
-def _joined_masks(text: str, steps: tuple[tuple[_Search, _Rule], ...]) -> list[tuple[int, int]]:
-    """Where `steps` (_JOINED_STEPS) mask `text` (cleaned), and where the rules for an email do once
-    the marks around its joints are spaces (_EMAIL_JOINT, #978)."""
+def _joined_masks(text: str, *, addresses: bool = True) -> list[tuple[int, int]]:
+    """Where _JOINED_STEPS and _MORE_STEPS mask `text` (cleaned), and where the rules for an email
+    do once the marks around its joints are spaces (_EMAIL_JOINT, #978). Without `addresses`, it is
+    an address field (_in_an_address)."""
     spaced = _EMAIL_JOINT.sub(_email_joint, text)
     masked: list[tuple[int, int]] = []
-    for read, rules in ((text, steps), (spaced, _SPACED_STEPS if spaced != text else ())):
-        for search, rule in rules:
+    for read, steps in (
+        (text, (*_JOINED_STEPS, *_MORE_STEPS)),
+        (spaced, _SPACED_STEPS if spaced != text else ()),
+    ):
+        for search, rule in steps:
             if search in _UNMARKED_FIRST:
                 masked += _unmarked_spans(search, rule, read)
-            masked += _spans(search, rule, read)
+            careful = not addresses and search in _BARE_NUMBERS
+            masked += _spans(search, _in_an_address(rule) if careful else rule, read)
     return masked
 
 
@@ -1273,25 +1287,23 @@ def _mask_mixed_phone(match: re.Match[str]) -> str | None:
 
 
 def _mask_joined_phone(match: re.Match[str]) -> str | None:
-    """Three numbers grouped as a US phone (JOINED_PHONE), or two with the last seven digits
-    together: those after a phone word, or glued by their mark ("unit 412, 5550199" can be two
-    numbers). Of the three, amounts are rarely written with "+1", with the first three digits in
-    brackets, or with a last group that starts with 0: those are taken for phones. The others are
-    measures before a measure word, unless a phone word is before them, and else phones by either of
-    two signs: a last group far from the other two (_FAR_FROM_A_LIST), or how they are written:
-    after a phone word, not like a list (_LISTED), or the last seven digits as in any phone. When
-    every group ends in 0, 5 or 9, as prices and times do, it takes both."""
+    """Three numbers grouped as a US phone (JOINED_PHONE). Amounts are rarely written with "+1",
+    with the first three digits in brackets, or with a last group that starts with 0: those are
+    taken for phones. The others are measures before a measure word, unless a phone word is before
+    them, and else phones by either of two signs: a last group far from the other two
+    (_FAR_FROM_A_LIST), or how they are written: after a phone word, not like a list (_LISTED), or
+    the last seven digits as in any phone. When every group ends in 0, 5 or 9, as prices and times
+    do, it takes both."""
     typed = match.group()
-    if DIGIT_RUN.fullmatch(typed) is not None or _after_a_code(match):
-        return None  # left to the rules before and after this one, or the end of a longer number
-    together = match.end("exchange") == match.start("line")
-    if match["plus"] or match["bracket"] or (int(match["line"]) < 1000 and not together):
+    if DIGIT_RUN.fullmatch(typed) is not None or _glued_to_a_code(match):
+        return None  # left to the rule before this one, or the end of a longer number or code
+    if match["plus"] or match["bracket"] or int(match["line"]) < 1000:
         return MASK
-    named = _names_a_phone(match.string, match.start())
-    if _measured(match.string, match.end()) and not named:
+    reach = max(0, match.start() - _PHONE_WORDS_REACH)
+    named = _PHONE_WORDS.search(match.string, reach, match.start()) is not None
+    measure = _MEASURE_AFTER.match(match.string, match.end())
+    if measure is not None and measure["inch"] is None and not named:
         return None
-    if together:
-        return MASK if named or re.search(r"\s", typed) is None else None
     amounts = _are_amounts(match)
     signs = (
         not amounts and int(match["line"]) >= _FAR_FROM_A_LIST,
@@ -1304,14 +1316,38 @@ def _mask_joined_phone(match: re.Match[str]) -> str | None:
     return MASK if (all(signs) if like_prices else any(signs)) else None
 
 
+def _mask_named_phone(match: re.Match[str]) -> str | None:
+    """What JOINED_PHONE's rule leaves (NAMED_PHONE): the groups after any sign or word for a phone,
+    unless they are like prices, as there; and an area code and seven digits together. A unit's
+    number and a code can stand like those two, so a plus, a bracket or a phone word must be before
+    them, or marks alone between them and no measure after."""
+    typed = match.group()
+    if DIGIT_RUN.fullmatch(typed) is not None or _after_a_code(match):
+        return None
+    named = _names_a_phone(match.string, match.start())
+    if match.end("exchange") == match.start("line"):
+        glued = re.search(r"\s", typed) is None and not _measured(match.string, match.end())
+        return MASK if match["plus"] or match["bracket"] or named or glued else None
+    far = int(match["line"]) >= _FAR_FROM_A_LIST and not _are_amounts(match)
+    like_prices = _like_prices(match.group("area", "exchange", "line"))
+    return MASK if named and (far or not like_prices) else None
+
+
+def _like_prices(groups: Iterable[str]) -> bool:
+    """Every number ends in 0, 5 or 9, as prices, sizes and times do."""
+    return all(int(group) % 10 in (0, 5, 9) for group in groups)
+
+
 def _marks_glue(typed: str) -> bool:
     """Marks join the groups of `typed`, and not as a list is written (_LISTED)."""
     return re.search(r"[^\d\s]", typed) is not None and _LISTED.search(typed) is None
 
 
 def _names_a_phone(text: str, start: int) -> bool:
-    """The words right before `start` say that a phone comes next (_PHONE_WORDS)."""
-    return _PHONE_WORDS.search(text, max(0, start - _PHONE_WORDS_REACH), start) is not None
+    """The words or the sign right before `start` say that a phone comes next (_PHONE_WORDS)."""
+    reach = max(0, start - _PHONE_WORDS_REACH)
+    words = _PHONE_WORDS.search(text, reach, start) or _PHONE_SIGN.search(text, reach, start)
+    return words is not None
 
 
 def _after_a_code(match: re.Match[str]) -> bool:
@@ -1344,8 +1380,7 @@ def _mask_usual_phone(match: re.Match[str]) -> str | None:
         or groups[-1][0] == "0"
     ):
         return MASK
-    like_prices = all(int(group) % 10 in (0, 5, 9) for group in groups)
-    return None if like_prices or measured or _are_amounts(match) else MASK
+    return None if _like_prices(groups) or measured or _are_amounts(match) else MASK
 
 
 def _mask_joined_mobile(match: re.Match[str]) -> str | None:
@@ -1356,6 +1391,8 @@ def _mask_joined_mobile(match: re.Match[str]) -> str | None:
     minutes, unless all are pairs; "0412 & 0414" are two units); marks that glue its groups, with no
     space ("53-54-55-56-57" is a list); or a phone word before it."""
     typed, text, start = match.group(), match.string, match.start()
+    if "/-" in typed:
+        return None
     if match["abroad"] == "+":
         return MASK if _AMOUNTS.search(typed, 1) is None else None
     if _after_a_code(match) or _are_amounts(match):
@@ -1386,11 +1423,12 @@ def _mask_worded_phone(match: re.Match[str]) -> list[tuple[int, int]]:
     numbered = len(numerals) > 3 and "123456789".startswith(numerals)
     if len(numerals) == len(digits) or numbered or re.search(r"\d\s?/\s?\d", typed) is not None:
         return []
-    while len(digits) > 10 and digits[0].group().isdigit():
-        digits.pop(0)
-    while len(digits) > 10 and digits[-1].group().isdigit():
-        digits.pop()
-    return [(match.start() + digits[0].start(), match.start() + digits[-1].end())]
+    first, last = 0, len(digits) - 1
+    while last - first >= 10 and digits[first].group().isdigit():
+        first += 1
+    while last - first >= 10 and digits[last].group().isdigit():
+        last -= 1
+    return [(match.start() + digits[first].start(), match.start() + digits[last].end())]
 
 
 def _in_an_address(rule: _Rule) -> _Rule:
@@ -1792,8 +1830,8 @@ _EMAIL_AND_URL_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
     (URL, _whole(_mask_url)),
 )
 # Every rule in order but the address ones, which come last: an address field shown to the pro of a
-# paid job runs these, _ADDRESS_FIELD_STEPS, _SPACED_STEPS and the floor's
-# (redact_address_contacts).
+# paid job runs these, _JOINED_STEPS and _MORE_STEPS (with care, _BARE_NUMBERS), _SPACED_STEPS and
+# the floor's (redact_address_contacts).
 _CONTACT_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
     *_EMAIL_AND_URL_STEPS,
     *_PHONE_STEPS,
@@ -1807,35 +1845,39 @@ _STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
     *_ADDRESS_STEPS,
     (UNIT_OR_BOX, _whole(_mask)),
 )
-# The rules for the contacts other marks join (#962), and for those the rules in order pass over for
-# what stands beside them (#978). They read the text without the masks of the rules in order, and
-# theirs go on top of those (_hidden), so what those rules hide stays hidden and a text without such
-# a contact reads as before.
-_NAME_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
+# The rules for the contacts other marks join (#962). They read the text without the masks of the
+# rules in order, and theirs go on top of those (_hidden), so what those rules hide stays hidden
+# and a text without such a contact reads as before.
+_JOINED_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
+    (JOINED_PHONE, _whole(_mask_joined_phone)),
     (JOINED_NAME, _whole(_mask_joined_name)),
+)
+# More forms (#978), on top of those in the same way. A rule finds its matches one after the other
+# (_spans), so another form added to one can take the place of a match that it had: a new form is a
+# rule of its own here, and the rules above stay as they are.
+_NAME_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
+    (LOOSELY_JOINED_NAME, _whole(_mask_joined_name)),
     (GLUED_WORDS_EMAIL, _whole(_mask)),
     (NAME_NEAR_PROVIDER, _whole(_mask_name_near_provider)),
     (PROVIDER_NEAR_NAME, _whole(_mask_name_near_provider)),
 )
-_JOINED_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
-    (JOINED_PHONE, _whole(_mask_joined_phone)),
+_MORE_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
+    (NAMED_PHONE, _whole(_mask_named_phone)),
     (USUAL_PHONE, _whole(_mask_usual_phone)),
     (JOINED_MOBILE, _whole(_mask_joined_mobile)),
     (WORDED_PHONE, _mask_worded_phone),
     (JOINED_MIXED_PHONE, _whole(_mask_mixed_phone)),
     *_NAME_STEPS,
 )
-# _JOINED_STEPS for an address field, with more care where they read bare numbers (#978).
-_ADDRESS_FIELD_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = tuple(
-    (search, _in_an_address(rule) if search in (JOINED_PHONE, USUAL_PHONE, JOINED_MOBILE) else rule)
-    for search, rule in _JOINED_STEPS
-)
+# Of both, those that read bare numbers: they take more care in an address field (#978).
+_BARE_NUMBERS: Final = frozenset({JOINED_PHONE, NAMED_PHONE, USUAL_PHONE, JOINED_MOBILE})
 # What reads a text once more with spaces for the marks around the joints of an address (#978).
 _SPACED_STEPS: Final[tuple[tuple[_Search, _Rule], ...]] = (
     *(
         (_SPACED_SPELLED_EMAILS if search is _SPELLED_EMAILS else search, rule)
         for search, rule in _EMAIL_STEPS
     ),
+    (JOINED_NAME, _whole(_mask_joined_name)),
     *_NAME_STEPS,
 )
 # The floor's rules but its address ones, which run last there too.
@@ -1858,7 +1900,8 @@ _FLOOR_CONTACT_STEPS: Final = tuple(
 # the marks make a contact. Only a text with a mark pays for the extra run.
 _UNMARKED_FIRST: Final[frozenset[_Search]] = frozenset(
     {PLAIN_EMAIL, SPACED_EMAIL, _SPELLED_EMAILS, _SPACED_SPELLED_EMAILS, PROVIDER_EMAIL,
-     JOINED_NAME, GLUED_WORDS_EMAIL, NAME_NEAR_PROVIDER, PROVIDER_NEAR_NAME, URL, _SPELLED_URLS}
+     JOINED_NAME, LOOSELY_JOINED_NAME, GLUED_WORDS_EMAIL, NAME_NEAR_PROVIDER, PROVIDER_NEAR_NAME,
+     URL, _SPELLED_URLS}
 )  # fmt: skip
 # The rest of a handle longer than its rule reads (#241). The handle rules count characters, up
 # to a platform's maximum: 30 after "@" or a platform word, 20 in a cashtag. That is where a

@@ -578,27 +578,30 @@ def _hidden_positions(text: str) -> set[int]:
     return {place for start, end in _hidden(_clean(text)) for place in range(start, end)}
 
 
-@pytest.fixture
-def hidden_before(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], set[int]]:
-    """What the redactor hides of a text without the rules on top of the older ones, these two and
-    those of #978."""
+# The rules on top of the older ones: these two, and those of #978 on top of both.
+_ON_TOP: Final = ("_JOINED_STEPS", "_MORE_STEPS", "_SPACED_STEPS")
 
-    def read(text: str) -> set[int]:
+
+@pytest.fixture
+def hidden_without(monkeypatch: pytest.MonkeyPatch) -> Callable[..., set[int]]:
+    """What the redactor hides of a text without some of the rules on top."""
+
+    def read(text: str, *steps: str) -> set[int]:
         with monkeypatch.context() as patch:
-            patch.setattr(redaction, "_JOINED_STEPS", ())
-            patch.setattr(redaction, "_SPACED_STEPS", ())
+            for name in steps:
+                patch.setattr(redaction, name, ())
             return _hidden_positions(text)
 
     return read
 
 
 def test_the_texts_of_the_older_rules_read_as_before(
-    hidden_before: Callable[[str], set[int]],
+    hidden_without: Callable[..., set[int]],
 ) -> None:
     older = [text for text, _ in POSITIVE] + NEGATIVE + KNOWN_FALSE_POSITIVES
     assert len(older) > 250
     for text in older:
-        assert _hidden_positions(text) == hidden_before(text), text
+        assert _hidden_positions(text) == hidden_without(text, *_ON_TOP), text
 
 
 _PIECES: Final = (
@@ -607,23 +610,52 @@ _PIECES: Final = (
     "gmail.com", "at", "(a)", "call me at", "Ocean Dr", "Apt 4B", "calle 8", "sq ft", "https://",
     "www.", "wa.me/", "$", "dot com", "two", "oh", "é", TITLO, "305;555;0142", "245, 318, 7642",
     "analopez#gmail.com", "ana_yahoo.com/", "1250 ", "-at-", "(@)", "%40", "-dot-", "dotcom",
-    "ana_lopez", " de ", "+58", "0414", "123", "4567", "B2 ", "10%", "one", "five",
+    "ana_lopez", " de ", "+58", "0414", "123", "4567", "B2 ", "10%", "one", "five", "/-",
+    "gmailcom",
 )  # fmt: skip
 
 
 def test_the_new_rules_never_show_what_was_hidden(
-    hidden_before: Callable[[str], set[int]],
+    hidden_without: Callable[..., set[int]],
 ) -> None:
-    """On seeded sentences: every character the redactor hid without the rules on top is hidden
-    with them."""
+    """On seeded sentences: every character the redactor hid without the rules on top is hidden with
+    these two, and every one that it hid with these two is hidden with those of #978."""
     rng = random.Random(9620)  # noqa: S311 - reproducible test data, not secrets
-    changed = 0
+    by_these = by_more = 0
     for _ in range(2000):
         text = "".join(rng.choice(_PIECES) for _ in range(rng.randint(3, 14)))
-        before, now = hidden_before(text), _hidden_positions(text)
-        assert before <= now, ascii(text)
-        changed += before < now
-    assert changed > 300  # the sentences do reach the rules
+        older, with_these = hidden_without(text, *_ON_TOP), hidden_without(text, *_ON_TOP[1:])
+        now = _hidden_positions(text)
+        assert older <= with_these <= now, ascii(text)
+        by_these += older < with_these
+        by_more += with_these < now
+    assert by_these > 200  # the sentences do reach the rules
+    assert by_more > 50
+
+
+# The two rules are pinned by what they mask, too: a form added to one of them would move the
+# baseline above with it.
+
+
+@pytest.mark.parametrize("two", [a + b for a in "/:;," for b in "-/."], ids=ascii)
+def test_two_marks_at_either_joint_of_a_phone(two: str) -> None:
+    for mark in OTHER_MARKS:
+        for phone in (f"245{two}318{mark}7642", f"245{mark}318{two}7642"):
+            for sentence in ("{}", "it is {} ok"):
+                text, expected = sentence.format(phone), _clean(sentence.format(MASK))
+                assert redact_contacts(text) == RedactionResult(expected, True), text
+                assert redact_text(text, KnownValues()) == RedactionResult(expected, True), text
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=MARK_IDS)
+def test_a_name_beside_two_providers_is_masked_whole(mark: str) -> None:
+    for before in ("gmailcom.", "gmail com+", "hotmail,net-", "yahoo,com+"):
+        for start in ("User:", "ana/", "mi correo-"):
+            text = f"{start}{before}ana_lopez7{mark}yahoo.com"
+            for result in (redact_contacts(text), redact_text(text, KnownValues())):
+                assert result.redacted, text
+                assert "lopez" not in result.text, text
+                assert "7" not in result.text, text
 
 
 EMOJI: Final = chr(0x1F525)

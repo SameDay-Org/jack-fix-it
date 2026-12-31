@@ -1,5 +1,5 @@
 """The contact redactor, more forms (#978): the rules that joined those of #962 on top of the older
-ones (app.redaction._JOINED_STEPS), and the care they take in an address field.
+ones (app.redaction._MORE_STEPS), and the care they take in an address field.
 
 Each rule has a set it masks and a set of ordinary lines it leaves alone: lists, sums, sizes,
 fittings, percentages, dates, model codes, plates, people talking about their mail, and the units,
@@ -271,6 +271,11 @@ def test_a_telephone_sign_is_a_phone_word() -> None:
         for phone in ("0414, 12, 345, 67", "245, 3187642", "245, 318, 1764"):
             assert_masked(f"{chr(sign)} {{}} thanks", phone)
         assert_masked(f"{chr(sign)} {{}} lbs of tile", "245-318-7642")
+        assert_masked(f"{chr(sign)} {{}} thanks", "245, 315, 7640")
+        for text in (
+            "245, 315, 1760 thanks", "245, 315, 7640 dollars", "at the gate, sizes 245, 318, 1764",
+        ):  # fmt: skip
+            assert_as_typed(f"{chr(sign)} {text}")
 
 
 NO_PHONES: Final = [
@@ -316,6 +321,8 @@ NO_PHONES: Final = [
     "332 520 1050% more",
     "it is 245 318 20% more",
     "7% 8% 9%",
+    "245;3187642% off",
+    "sizes 245, 318, 1764 in stock",
     "450 650 1250 20% deposit",
     "were 245 319 1799 20% off",
     "the quotes were $245 318 1764 10% less",
@@ -418,7 +425,7 @@ OTHER_JOINTS: Final = [
     "analopez#gmail, com", "analopez#gmail ,com", "analopez;;at;acme;dot;com",
     "analopez--at--acme--dot--com", "analopez---at---acme---dot---com", "analopez-at-acme-dot-es",
     "analopez, arroba, acme, punto, es", "analopez-en-gmail.com",
-    f"b{TITLO}-analopez -at- acme -dot- com",
+    f"b{TITLO}-analopez -at- acme -dot- com", "analopez;yahoo-dot-es", "analopez # gmail-dot-es",
 ]  # fmt: skip
 
 
@@ -513,6 +520,7 @@ def test_a_mark_in_the_name_of_the_provider() -> None:
     for typed in (
         f"ana_lopez on gm{TITLO}ail", f"gm{TITLO}ail: ana_lopez", f"analopezatgm{TITLO}aildotcom",
         f"analopez-at-gm{TITLO}ail-dot-com", f"analopez-at-acme-dot-c{TITLO}om",
+        f"analopez;gm{TITLO}ail com",
     ):  # fmt: skip
         assert_masked("send it to {} please", typed)
 
@@ -855,6 +863,9 @@ HOSTILE: Final = {
     "place_words": "Apt " * 1250,
     "place_words_together": "gatecodeapt" * 455,
     "phone_words": "call me at " * 455,
+    "phone_signs": f"{chr(0x260E)} 245;318;7642 " * 334,
+    "loose_names": "ana;gmail com " * 358,
+    "loose_spaces": "ana" + " " * 2500 + "gmail" + " " * 2500 + "com",
 }
 
 
