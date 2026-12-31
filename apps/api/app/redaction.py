@@ -788,18 +788,15 @@ UNIT_OR_BOX: Final = re.compile(
 )
 
 # What stands before a number in an address field (#978, _surely_a_phone): the word for a place or a
-# "#", so the number is the place's own; the number of a place, told already, or its letter ("Apt
-# 12, ", "gate code is 4455, ", "Bldg B, "); or nothing, a street or a bare number, where a place's
-# number can follow.
+# "#", so the number is the place's own; the number of a place, told already ("Apt 12, ", "gate code
+# is 4455, "); or nothing, a street or a bare number, where a place's number can follow.
 _PLACE_WORDS: Final = (
     r"\b(?:apartamento|apartment|apto|apt|departamento|depto|unidad(?:es)?|unit|suite|ste|bldg|"
     r"building|edificio|edif|townhouse|th|penthouse|ph|torre|tower|piso|floor|room|lote?|casa|house|"
     r"gate|port[oó]n|puerta|door|call\s?box|lock\s?box|code|c[oó]digo)s?"
 )
 _ITS_NUMBER_NEXT: Final = re.compile(rf"(?:{_PLACE_WORDS}|#)\W{{0,3}}$", _FLAGS)
-_ITS_NUMBER_TOLD: Final = re.compile(
-    r"(?:[^\W\d_]|#)\W{0,4}(?:[\w/.-]{0,9}\d[\w/.-]{0,9}|\b[^\W\d_])[^\w#]{1,3}$"
-)
+_ITS_NUMBER_TOLD: Final = re.compile(r"(?:[^\W\d_]|#)\W{0,4}[\w/.-]{0,9}\d[\w/.-]{0,9}[^\w#]{1,3}$")
 _PLACE_CAN_FOLLOW: Final = re.compile(rf"(?:^|\b{_SUFFIX}|\d\w{{0,3}})\W{{0,3}}$", _FLAGS)
 
 # A measure right after a digit run: the run is a quantity, not a phone. Only unambiguous
