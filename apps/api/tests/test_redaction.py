@@ -18,6 +18,7 @@ import pytest
 from app import redaction, redaction_legacy
 from app.redaction import (
     _MARK_RANGES,
+    _MOST_READINGS,
     _SPELLED_EMAILS,
     _SPELLED_URLS,
     MASK,
@@ -35,6 +36,7 @@ from app.redaction import (
     redact_contacts,
     redact_known,
     redact_text,
+    without_contacts,
 )
 from tests import redaction_c6facaa as c6facaa
 from tests.contact_overlaps import (
@@ -2410,3 +2412,49 @@ def test_the_glued_code_decision_of_each_pass(module: ModuleType, prefix: str, c
     *_, match = module.DIGIT_RUN.finditer(prefix + "3055550199")  # the number's run
 
     assert module._glued_to_a_code(match) is code
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "",
+        "Paid 2 of 3 on 12/03 at 8:30: $350 back",
+        "Replaced a 2\u00d74 stud \u2013 photos 2 and 3",
+        f"{MASK} replaced a 2\u00d74 stud \u2013 photos 2 and 3",
+    ],
+    ids=["empty", "ordinary", "with a dimension", "with a mask"],
+)
+def test_text_to_store_with_no_contact_is_as_typed(typed: str) -> None:
+    assert without_contacts(typed) == typed
+
+
+@pytest.mark.parametrize("contacts", [1, 2, _MOST_READINGS - 1])
+def test_text_to_store_is_stable(monkeypatch: pytest.MonkeyPatch, contacts: int) -> None:
+    """Whatever the redactor needs for it (here a reading for each contact), and the words around
+    the contacts stay (#984)."""
+
+    def one_a_reading(text: str) -> RedactionResult:
+        return RedactionResult(text.replace("<contact>", MASK, 1), "<contact>" in text)
+
+    monkeypatch.setattr(redaction, "redact_contacts", one_a_reading)
+    stored = without_contacts("the leak" + " <contact>" * contacts + " again")
+
+    assert stored == "the leak" + f" {MASK}" * contacts + " again"
+    assert without_contacts(stored) == stored
+
+
+def test_text_to_store_that_does_not_settle_is_the_mask_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a fixed number of readings: its time has a limit, and nothing still changing is
+    stored (#984)."""
+    read: list[str] = []
+
+    def never_settled(text: str) -> RedactionResult:
+        read.append(text)
+        return RedactionResult(f"{text} {MASK}", True)
+
+    monkeypatch.setattr(redaction, "redact_contacts", never_settled)
+
+    assert without_contacts("the leak") == MASK
+    assert len(read) == _MOST_READINGS

@@ -636,9 +636,10 @@ them idempotent: they can run twice.
     `AuditService.entries`, the one read of it, masks contacts (`redact_contacts`, #72) in a
     worker thread, and that read of a dispute masks the note the same way (one with no contact
     is shown as stored). The stored rows are never rewritten: since #984 `AuditService` masks
-    every reason before it is stored (`without_contacts`: as typed when it has no contact), but a
-    row written before, or by hand in SQL, holds what was typed. Another read of `reason` must mask
-    it too.
+    every reason before it is stored (`without_contacts`: as typed when it has no contact, else
+    masked until it is stable, so every column with the same note holds the same text), but a row
+    written before, or by hand in SQL, holds what was typed. Another read of `reason` must mask it
+    too.
   - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
     override of a payment, a tip or a payout account, and what an account's own holder did);
     `tests/test_activity_kinds.py` fails for a new action until it is in one. An action that sets

@@ -85,6 +85,7 @@ async def write_reason(session: AsyncSession, write: Write, reason: str | None) 
     ],
     ids=["with contacts", "ordinary", "with a dimension"],
 )
+@pytest.mark.usefixtures("readings")
 async def test_a_reason_is_stored_with_its_contacts_masked(
     db_session: AsyncSession, write: Write, typed: str, stored: str
 ) -> None:

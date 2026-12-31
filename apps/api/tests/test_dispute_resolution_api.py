@@ -1220,6 +1220,7 @@ DECISIONS: Final = pytest.mark.parametrize(
 
 @NOTES
 @DECISIONS
+@pytest.mark.usefixtures("readings")
 async def test_the_note_is_stored_with_its_contacts_masked(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -1256,6 +1257,7 @@ async def test_the_note_is_stored_with_its_contacts_masked(
     assert "zq979" not in logged  # the word that every note here starts with
 
 
+@pytest.mark.usefixtures("readings")
 async def test_a_refund_asked_for_before_settles_with_its_note_masked(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
