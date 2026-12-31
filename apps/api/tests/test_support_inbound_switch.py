@@ -13,11 +13,13 @@ from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import SUPPORT_OWN_ADDRESSES_MAX, Settings
 from app.integrations.resend_inbound import (
     ResendReceivedEmailReader,
     get_received_email_reader,
 )
+from app.modules.support.addresses import reads_as_ours, reply_address, reply_tokens
+from app.modules.support.inbound import InboundConfig
 from app.modules.support.models import SupportTicket, SupportTicketInboundMessage, TicketStatus
 from app.rate_limit import get_rate_limiter
 from tests.conftest import TEST_WEB_SERVICE_SETTINGS, InMemoryRateLimiter, make_settings
@@ -227,6 +229,116 @@ def test_on_without_what_it_needs_the_app_does_not_start(
     messages = " ".join(error["msg"] for error in refused.value.errors())
     for secret in (SECRET, API_KEY, "zq-not-whsec", "whsec_zq!!"):
         assert secret not in messages
+
+
+# --- SUPPORT_OWN_ADDRESSES (#986) ----------------------------------------------------------------
+
+
+def test_no_further_address_is_ours_by_default_and_an_empty_value_lists_none() -> None:
+    assert make_settings().support_own_addresses == []
+    for empty in ("", " ", ",", " , ,"):
+        assert make_settings(support_own_addresses=empty).support_own_addresses == []
+
+
+def test_own_addresses_are_read_from_the_variable_as_a_csv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SUPPORT_OWN_ADDRESSES", " Support@Example.org,team-878@example.org ,")
+
+    assert make_settings().support_own_addresses == ["Support@Example.org", "team-878@example.org"]
+    monkeypatch.setenv("SUPPORT_OWN_ADDRESSES", "")  # as apps/api/.env.example has it
+    assert make_settings().support_own_addresses == []
+
+    most = ",".join(f"a{number}@example.org" for number in range(SUPPORT_OWN_ADDRESSES_MAX))
+    listed = make_settings(support_own_addresses=most).support_own_addresses
+    assert len(listed) == SUPPORT_OWN_ADDRESSES_MAX
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Support <a@example.org>",
+        "a@example.org; b@example.org",
+        "a@example.org b@example.org",
+        "a@example.org\nb@example.org",
+        "a@example.org,not-an-address",
+        "a@example.org,b@",
+        "a@example.org,@example.org",
+        'a@example.org,"b,c"@example.org',
+        "a@example.org,j\u0430ck@example.org",
+        "a@example.org,b\u200b@example.org",
+        f"a@example.org,{'b' * 65}@example.org",
+        ",".join(f"a{number}@example.org" for number in range(SUPPORT_OWN_ADDRESSES_MAX + 1)),
+    ],
+    ids=[
+        "a_display_name",
+        "semicolons",
+        "spaces",
+        "a_line_break",
+        "no_domain_at_all",
+        "no_domain",
+        "no_local_part",
+        "a_quoted_comma",
+        "a_look_alike_letter",
+        "a_character_that_does_not_show",
+        "a_local_part_of_65",
+        "one_more_than_the_most",
+    ],
+)
+def test_a_bad_own_address_stops_startup_with_the_switch_on_or_off(value: str) -> None:
+    """An entry that is no address would never match a mail: the mailbox it was meant for would
+    pass for a person's, and nothing would say so. The message names the setting, no entry."""
+    for switch in ({}, ON):
+        with pytest.raises(ValidationError, match="SUPPORT_OWN_ADDRESSES must be") as refused:
+            make_settings(**switch, support_own_addresses=value)
+        assert "example.org" not in str(refused.value)
+
+
+def test_the_accounts_own_resend_address_takes_the_token_and_the_public_mailbox_is_ours() -> None:
+    """Resend gives an account a receiving domain of its own, "<account>.resend.app", that takes
+    any local part. SUPPORT_REPLY_TO may be an address there, as production has it (#986), with
+    the public mailbox, which the API then receives nothing for, listed as ours."""
+    settings = make_settings(
+        **ON,
+        support_reply_to="support@wilunlioi.resend.app",
+        support_own_addresses="support@johngotit.com",
+        email_from="John Got It <no-reply@mail.example.com>",
+    )
+    config = InboundConfig.from_settings(settings)
+
+    address = reply_address(config.reply_to, TOKEN)
+    assert address == f"support+{TOKEN}@wilunlioi.resend.app"
+    assert reply_tokens([address], config.reply_to) == {TOKEN}
+    # As a mail app may write it back: with a name, in another letter case.
+    again = f"Support <SUPPORT+{TOKEN}@Wilunlioi.Resend.App>"
+    assert reply_tokens(["someone@else.example", again], config.reply_to) == {TOKEN}
+    # Another account's domain there, the bare one, or the public mailbox with a token: no ticket.
+    for other in (
+        "other.resend.app",
+        "resend.app",
+        "wilunlioi.resend.app.example.com",
+        "johngotit.com",
+    ):
+        assert reply_tokens([f"support+{TOKEN}@{other}"], config.reply_to) == set()
+
+    assert config.own_addresses == {
+        "support@wilunlioi.resend.app",
+        "support@johngotit.com",
+        "no-reply@mail.example.com",
+    }
+    for ours in (
+        "support@johngotit.com",
+        "Support@JohnGotIt.com",
+        address,
+        "support@wilunlioi.resend.app",
+    ):
+        assert reads_as_ours(ours, config.own_addresses)
+    for theirs in (
+        "support@other.resend.app",
+        "person@wilunlioi.resend.app",
+        "support@johngotit.co",
+    ):
+        assert not reads_as_ours(theirs, config.own_addresses)
 
 
 def test_the_longest_reply_to_that_leaves_room_for_the_token_starts() -> None:
