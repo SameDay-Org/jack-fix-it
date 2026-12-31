@@ -34,7 +34,7 @@ from app.integrations.resend_inbound import (
 from app.modules.audit.models import AuditLog
 from app.modules.audit.types import AuditAction, AuditEntityType
 from app.modules.support.erasure import erase_messages
-from app.modules.support.inbound import Dropped
+from app.modules.support.inbound import Dropped, InboundConfig
 from app.modules.support.models import (
     SupportTicket,
     SupportTicketInboundMessage,
@@ -73,6 +73,8 @@ OTHER_KEY: Final = signing_key(
 )
 REPLY_TO: Final = "help-878@support.example.com"
 EMAIL_FROM: Final = "John Got It <no-reply@mail.example.com>"
+# SUPPORT_OWN_ADDRESSES (#986): the public mailbox, once SUPPORT_REPLY_TO is on a subdomain.
+OWN_ADDRESSES: Final = "Support@Example.org, team-878@example.org"
 PER_TICKET: Final = 3
 HOURLY: Final = 5
 READS_PER_TICKET: Final = 4
@@ -133,11 +135,18 @@ class FakeReader:
 
 
 @pytest.fixture
-def settings() -> Settings:
+def own_addresses() -> str:
+    """SUPPORT_OWN_ADDRESSES as the environment has it; a test's parameter of this name is it."""
+    return OWN_ADDRESSES
+
+
+@pytest.fixture
+def settings(own_addresses: str) -> Settings:
     return make_settings(
         **TEST_WEB_SERVICE_SETTINGS,
         support_reply_to=REPLY_TO,
         email_from=EMAIL_FROM,
+        support_own_addresses=own_addresses,
         resend_api_key="re_test_sending_key_not_real",
         # Far away: no staff reply in these tests is refused.
         support_reply_max_per_ticket=20,
@@ -1070,6 +1079,12 @@ async def test_a_persons_mail_with_ordinary_headers_is_stored(
         (REPLY_TO, Dropped.OWN_SENDER),
         ("No-Reply@Mail.Example.com", Dropped.OWN_SENDER),  # EMAIL_FROM's address
         ("help-878+0123456789abcdef0123456789abcdef@support.example.com", Dropped.OWN_SENDER),
+        # SUPPORT_OWN_ADDRESSES (#986): each entry, whatever the capitals, the name or the tag.
+        ("support@example.org", Dropped.OWN_SENDER),
+        ("SUPPORT@EXAMPLE.ORG", Dropped.OWN_SENDER),
+        ("John Got It Support <Support@Example.org>", Dropped.OWN_SENDER),
+        ("support+billing@example.org", Dropped.OWN_SENDER),
+        ("Team-878@example.org", Dropped.OWN_SENDER),
         (None, Dropped.NO_SENDER),
         ("", Dropped.NO_SENDER),
         ("not an address", Dropped.NO_SENDER),
@@ -1152,6 +1167,72 @@ async def test_a_sender_that_reads_as_our_own_address_stores_nothing(
 
     assert reader.asked == []
     await nothing_was_stored(db_session, ticket_id)
+
+
+# --- SUPPORT_OWN_ADDRESSES (#986): further addresses of ours -----------------------------------
+
+PUBLIC_MAILBOX: Final = "support@example.org"
+PUBLIC_QUOTED: Final = (
+    f"{ANSWER}\n\nOn Tue, Dec 1, 2026 at 10:00 AM Support <Support@EXAMPLE.org> wrote:\n"
+    "> Thanks for writing zq878-quoted-sentinel.\n> We reset your sign-in."
+)
+
+
+def test_our_addresses_are_the_two_settings_and_the_listed_ones(settings: Settings) -> None:
+    ours = {REPLY_TO, "no-reply@mail.example.com"}
+
+    assert InboundConfig.from_settings(settings).own_addresses == {
+        *ours,
+        PUBLIC_MAILBOX,
+        "team-878@example.org",
+    }
+    none_listed = settings.model_copy(update={"support_own_addresses": []})
+    assert InboundConfig.from_settings(none_listed).own_addresses == ours
+
+
+@pytest.mark.parametrize("own_addresses", ["", " , ,"], ids=["empty", "blanks"])
+async def test_with_no_address_listed_only_the_two_settings_are_ours(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Empty, the default: the two addresses are dropped as before, and the mailbox that the
+    list is for is anybody's. That is what the list changes."""
+    ticket_id, address = thread
+    for own in (REPLY_TO, "no-reply@mail.example.com"):
+        await expect_dropped(db_client, caplog, event(address, **{"from": own}), Dropped.OWN_SENDER)
+    await nothing_was_stored(db_session, ticket_id)
+
+    answer = event(address, **{"from": PUBLIC_MAILBOX})
+    assert (await deliver(db_client, answer)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.sender_email == PUBLIC_MAILBOX
+
+
+@pytest.mark.parametrize(
+    ("own_addresses", "kept"),
+    [(OWN_ADDRESSES, ANSWER), ("", PUBLIC_QUOTED)],
+    ids=["listed", "not_listed"],
+)
+async def test_a_quoted_mail_of_a_listed_address_is_ours(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    kept: str,
+) -> None:
+    """The same list tells the reader which quoted mail is ours: it goes, as the quote of a
+    mail from EMAIL_FROM's address does. Not listed, it is a stranger's and stays."""
+    ticket_id, address = thread
+    reader.answer = content(text=PUBLIC_QUOTED)
+
+    assert (await deliver(db_client, event(address))).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert message.body == kept
 
 
 async def test_a_sender_is_stored_without_what_a_reader_does_not_see(
@@ -1299,10 +1380,22 @@ LONG_QUOTE: Final = OURS_QUOTED + "\n> Old service information." * 2_300
 # Nothing but the quote is found in what is read of it: it is kept, as far as a text is.
 QUOTE_KEPT: Final = LONG_QUOTE[:10_000].rstrip()
 INSIDE_THE_TAGS: Final = "<p></p>" * 4_998 + f"<p>{REPLY}</p>"  # 9,998 tags of the 10,000
-# An HTML part with nothing of the person's: the line a phone adds, or only the quote of our mail.
+# An HTML part with nothing of the person's: the line a phone adds, only the quote of our mail, or
+# a signature.
 PHONE_LINE: Final = "Sent from my iPhone"
 PHONE_HTML: Final = f"<p>{PHONE_LINE}</p>"
 QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
+SIGNATURE_HTML: Final = "<div>-- <br>Ana Lima<br>305-555-0100</div>"
+SIGNATURE: Final = "--\nAna Lima\n305-555-0100"  # as it is read, when nothing else is there
+# None is a signature: the dashes share their line with the answer, for a line break of the source
+# shows as a space; they are an empty value of a table; or there are more lines under them than a
+# signature has, with the blank ones of the mail.
+SAME_LINE_HTML: Final = f"<p>-- \n{REPLY}</p>"
+SAME_LINE_CRLF_HTML: Final = f"<div>-- \r\n  <strong>{REPLY}</strong></div>"
+TABLE_HTML: Final = f"<table><tr><td><p>--&nbsp;</p></td></tr></table><p>{REPLY}</p>"
+LINES: Final = ["Monday", "", "", *(f"Room {number}" for number in range(1, 10)), REPLY]  # 13
+LINES_HTML: Final = "<div>-- </div>" + "".join(f"<div>{line or '<br>'}</div>" for line in LINES)
+LINES_KEPT: Final = "\n".join(["-- ", *LINES]).replace("\n\n\n", "\n\n")
 
 
 @pytest.mark.parametrize(
@@ -1328,14 +1421,26 @@ QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
         (content(text=BLANK_LINES + REPLY, html=PHONE_HTML), PHONE_LINE, True),
         (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML, attachments=1), OURS_QUOTED, True),
         (content(text=BLANK_LINES + REPLY, html=QUOTE_HTML), OURS_QUOTED, True),
+        (content(text=BLANK_LINES + REPLY, html=SIGNATURE_HTML, attachments=1), SIGNATURE, True),
+        (content(text=BLANK_LINES + REPLY, html=SIGNATURE_HTML), SIGNATURE, True),
         # All of it was read: the answer, whole.
         (content(text=REPLY, attachments=1), REPLY, False),
         (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>", attachments=1), REPLY, False),
         (content(text="\n" * (50_000 - len(REPLY)) + REPLY, attachments=1), REPLY, False),
         (content(text=None, html=INSIDE_THE_TAGS, attachments=1), REPLY, False),
+        (content(text=BLANK_LINES + REPLY, html=f"<p>{REPLY}</p>{SIGNATURE_HTML}"), REPLY, False),
+        (content(text=None, html=SAME_LINE_HTML, attachments=1), f"-- {REPLY}", False),
+        (content(text=None, html=SAME_LINE_CRLF_HTML, attachments=1), f"-- {REPLY}", False),
+        (content(text=BLANK_LINES + REPLY, html=SAME_LINE_HTML), f"-- {REPLY}", False),
+        (content(text=None, html=f"<p>Hi</p>{SAME_LINE_HTML}"), f"Hi\n\n-- {REPLY}", False),
+        (content(text=None, html=TABLE_HTML, attachments=1), f"--\n\n{REPLY}", False),
+        (content(text=None, html=f"<p>Hi</p>{TABLE_HTML}"), f"Hi\n\n--\n\n{REPLY}", False),
+        (content(text=None, html=LINES_HTML, attachments=1), LINES_KEPT, False),
+        (content(text=None, html=f"<p>Hi</p>{LINES_HTML}"), f"Hi\n\n{LINES_KEPT}", False),
         # All of it was read, and nothing in it is the person's: a photo sent alone; with no file,
         # all of it.
         (content(text="\n" * 50_000, html=PHONE_HTML, attachments=1), None, False),
+        (content(text="\n" * 50_000, html=SIGNATURE_HTML, attachments=1), None, False),
         (content(text="\n" * 50_000, html=QUOTE_HTML), OURS_QUOTED, False),
     ],
     ids=[
@@ -1355,11 +1460,23 @@ QUOTE_HTML: Final = "<p>" + escape(OURS_QUOTED).replace("\n", "<br>") + "</p>"
         "blank_lines_and_phone_line_no_file",
         "blank_lines_and_quote",
         "blank_lines_and_quote_no_file",
+        "blank_lines_and_signature",
+        "blank_lines_and_signature_no_file",
         "short",
         "blank_lines_and_html",
         "just_inside_the_text_limit",
         "just_inside_the_tags_limit",
+        "blank_lines_and_signed_html_no_file",
+        "dashes_on_the_line_of_the_answer",
+        "dashes_on_the_line_of_the_answer_crlf",
+        "blank_lines_and_dashes_on_the_line_of_the_answer_no_file",
+        "greeting_then_dashes_on_the_line_of_the_answer_no_file",
+        "dashes_in_a_table",
+        "greeting_then_dashes_in_a_table_no_file",
+        "dashes_and_thirteen_lines",
+        "greeting_then_dashes_and_thirteen_lines_no_file",
         "whole_blank_text_and_phone_line",
+        "whole_blank_text_and_signature",
         "whole_blank_text_and_quote_no_file",
     ],
 )
@@ -1393,6 +1510,56 @@ async def test_an_answer_past_what_is_read_is_never_lost_in_silence(
         truncated,
         files,
     )
+
+
+@pytest.mark.parametrize("lines", [12, 13])
+@pytest.mark.parametrize(
+    ("pair", "known"),
+    [
+        ("<div>Kitchen</div><div>Sink</div>", True),
+        ("<p>Kitchen<br>Sink</p>", True),
+        ("<pre>Kitchen\nSink</pre>", True),
+        ('<p style="white-space:pre-line">Kitchen\nSink</p>', True),
+        (
+            '<p><span style="display:block">Kitchen</span>'
+            '<span style="display:block">Sink</span></p>',
+            False,
+        ),
+        ('<p>Kitchen<span style="display:block">Sink</span></p>', False),
+        ("<center>Kitchen</center><center>Sink</center>", False),
+    ],
+    ids=["blocks", "break", "pre", "kept_break", "two_styles", "one_style", "centers"],
+)
+async def test_the_last_words_go_only_with_a_signature_whose_lines_are_known(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    pair: str,
+    known: bool,
+    lines: int,
+) -> None:
+    """A signature has 12 lines at most. Where a style or an element may give words a line of
+    their own, their number is not known, and all of them stay."""
+    ticket_id, address = thread
+    rooms = "".join(f"<div>Room {number}</div>" for number in range(1, lines - 2))
+    html = f"<p>It still leaks.</p><div>-- </div>{pair}{rooms}<div>{REPLY}</div>"
+    reader.answer = content(text=None, html=html, attachments=1)
+    payload = event(address)
+
+    for _ in range(2):  # delivered again: still one
+        assert (await deliver(db_client, payload)).status_code == 200
+
+    [message] = await inbound_of(db_session, ticket_id)
+    assert len(await inbound_audits(db_session, ticket_id)) == 1
+    assert (message.truncated, message.attachment_count) == (False, 1)
+    body = message.body or ""
+    goes = known and lines == 12
+    assert (body == "It still leaks.") is goes
+    assert goes or (body.startswith("It still leaks.\n\n--") and body.endswith(REPLY))
+    [served] = (await detail(db_client, world, ticket_id))["inbound_messages"]
+    assert (served["body"], served["truncated"], served["attachment_count"]) == (body, False, 1)
 
 
 @pytest.mark.parametrize(

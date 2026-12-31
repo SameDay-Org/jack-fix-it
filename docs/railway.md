@@ -145,34 +145,43 @@ webhook made earlier only gets 404s, and Resend turns off one whose deliveries a
 the switch would then go on, the answers would stay in the mailbox for its 30 days, and nothing
 would say so.
 
-**Before step 1, in staging too: which Resend account receives (open, #916, Cesar).** Steps 1 and 2
-bring two risks to the account they are done in, with the switch still off:
+**Which Resend account receives (decided, #916: the one account, on a domain apart).** The
+account that sends also receives, never on `johngotit.com` itself: on the domain Resend gives the
+account, `<anything>@<the account's name>.resend.app` (nothing to add to the DNS; production and
+staging use it), or on a subdomain of ours, whose MX record is the subdomain's alone. Either way
+the mail of the domain itself, `support@johngotit.com` included, goes where it went. A person who
+answers a reply then writes to an address of that other domain, which their mail app shows. Steps
+1 and 2 bring two risks to that account, with the switch still off:
 
 - **The quota.** Received mail spends the same one as sent mail: the month's and, on the free plan,
   the 100 emails of the day. Anyone can write to a domain that receives, so on the free plan about
-  100 mails from a stranger stop the password reset codes until midnight UTC.
+  100 mails from a stranger stop the password reset codes until midnight UTC. A paid plan has no
+  daily limit, only the month's.
 - **The key.** The one that reads received mail can do anything on its account: read the emails
-  already sent, reset codes included, and create more keys.
+  already sent, reset codes included, and create more keys. Guard it as what it is, a key to the
+  whole account.
 
-The two ways:
+And two variables of the **api** change with the switch, in the same change as the three below:
 
-- **A second Resend account that only receives (recommended),** on a subdomain of its own. The steps
-  below are done in that account, and `SUPPORT_REPLY_TO` on the **api** becomes an address of the
-  subdomain, in the same change as the three variables. **One change in the code comes first:** the
-  api knows as ours only the addresses of `SUPPORT_REPLY_TO` and `EMAIL_FROM`, so it would show a
-  mail that claims to come from `support@johngotit.com` as a person's answer. Ask for it before the
-  switch goes on. The reset codes are out of a stranger's reach only once the account that sends
-  them receives nothing: turn receiving off there, after `support@johngotit.com`, the address that
-  the site and the app show, has a mailbox elsewhere. On the free plan the second account takes 100
-  mails a day, and an answer that arrives above them never reaches its ticket ("The quota", below).
-- **One account:** first a paid plan, which has no daily limit, only the month's; and guard that key
-  as what it is, a key to the whole account.
+- **`SUPPORT_REPLY_TO`** becomes an address of the domain that receives, with any part before
+  the @ (`support@<the account's name>.resend.app`). Never before the switch and never without
+  it: off, a reply's `Reply-To` is that address as it is, with no token, and an answer to it
+  reaches no ticket and no mailbox that anyone reads. Turning the switch off later puts the
+  public mailbox's address back, in one change.
+- **`SUPPORT_OWN_ADDRESSES`** (#986) lists `support@johngotit.com`, the address that the site and
+  the app show. The api knows as ours the addresses of `SUPPORT_REPLY_TO` and `EMAIL_FROM` and the
+  ones this lists; once the first is on another domain, a mail that claims to come from the public
+  mailbox would otherwise show in its ticket as a person's answer. Several are separated by
+  commas, 20 at most, each exactly one plain ASCII address: anything else stops the api and the
+  worker at startup (unset: none).
 
-In Resend, in the account that receives:
+In Resend:
 
-1. **Receiving domain.** The domain of `SUPPORT_REPLY_TO` must be one Resend receives mail for
-   (Domains > the domain > Receiving; its MX record points to Resend). Receiving is a catch-all:
-   every address of that domain arrives, so the token's addresses need nothing of their own.
+1. **Receiving domain.** The domain of `SUPPORT_REPLY_TO` must be one Resend receives mail for:
+   the account's own `.resend.app` one, which needs nothing, or a subdomain of ours (Domains > the
+   domain > Receiving; its MX record points to Resend, and it is the subdomain's only one).
+   Receiving is a catch-all: every address of that domain arrives, so the token's addresses need
+   nothing of their own.
 2. **API key.** API Keys > Create, permission **Full access**: a sending-only key cannot read
    received mail, and Resend has no permission that only reads. It is a second key, for
    `SUPPORT_INBOUND_API_KEY` alone; `RESEND_API_KEY` stays sending-only.
@@ -180,7 +189,7 @@ In Resend, in the account that receives:
    `email.received` and no other. Its signing secret (`whsec_...`) is
    `SUPPORT_INBOUND_WEBHOOK_SECRET`.
 
-In Railway, on the **api** service only (the worker needs none of it), the three together in one
+In Railway, on the **api** service only (the worker needs none of it), the five together in one
 change:
 
 | Variable                         | Value                                                         | Secret | Source |
@@ -188,6 +197,8 @@ change:
 | `SUPPORT_INBOUND_ENABLED`        | `true`                                                        | no     | #878   |
 | `SUPPORT_INBOUND_WEBHOOK_SECRET` | the webhook's signing secret, `whsec_...`                     | yes    | #878   |
 | `SUPPORT_INBOUND_API_KEY`        | the Full access key; the api only reads received mail with it | yes    | #878   |
+| `SUPPORT_REPLY_TO`               | an address of the domain that receives                        | no     | #775   |
+| `SUPPORT_OWN_ADDRESSES`          | `support@johngotit.com`, the public mailbox                   | no     | #986   |
 
 With the switch on, a service does not start without the two secrets, when `SUPPORT_REPLY_TO`'s
 part before the @ is longer than 31 characters (the token is added to it, and an address allows
@@ -196,9 +207,10 @@ the switch there or as a shared variable: without the secrets the worker would s
 
 Then check it in that environment, production too: the webhook shows as enabled in Resend; reply
 to a ticket from the panel, answer that email, and the answer shows in the ticket, which is open
-again. To turn it off, set `SUPPORT_INBOUND_ENABLED=false` and disable the webhook in Resend:
-answers to emails already sent still reach the mailbox, and only the mailbox (30 days). To turn it
-on again, enable the webhook too, and check again.
+again. To turn it off, set `SUPPORT_INBOUND_ENABLED=false`, put `SUPPORT_REPLY_TO` back to the
+public mailbox's address in the same change, and disable the webhook in Resend: answers to
+emails already sent still reach Resend's mailbox, and only that one (30 days). To turn it on again,
+both variables and the webhook too, and check again.
 
 What to know when it runs:
 
@@ -220,7 +232,8 @@ What to know when it runs:
   without its text: below.)
 - **What is dropped:** a mail with no ticket's token, or with the tokens of two tickets, for a
   ticket whose writer deleted their account, from a delivery system, from the address of
-  `SUPPORT_REPLY_TO` or of `EMAIL_FROM` (or one that reads the same: with a tag after a plus, or
+  `SUPPORT_REPLY_TO` or of `EMAIL_FROM` or one that `SUPPORT_OWN_ADDRESSES` lists (or one that
+  reads the same: with a tag after a plus, or
   that differs only in capitals, accents, hyphens, dots, the style of its letters or characters
   that do not show) or from no address at all, marked as automatic, read to its end with no text
   and no file, too large to read (over 2 MB of text), one Resend does not give (below), a second
@@ -816,6 +829,37 @@ page carries none of them.
   Where the query fails because `staff_permissions` does not exist, no build with #723 has
   run yet: that same deploy creates the table and gives the permissions to the agents of that
   moment. Run `check` right after it.
+
+- **A new version of a legal document** (#967 took the three to v3). The api's constants and the
+  site's texts go out in one merge, and the api and the web deploy on their own, in no set order.
+  No page fails meanwhile, but until both are live one of two things happens. The api first: the
+  app asks accounts to accept a version whose page still shows the text before it. The web first:
+  the site shows the new text while the api still records the version before it.
+
+  In production, pin the api so that only the second can happen, and for as short as you make it:
+  1. Before the release, set `TERMS_VERSION`, `PRIVACY_VERSION` and `PRO_AGREEMENT_VERSION` on
+     the **api** to the ids in force until then. They replace the constants; the worker reads
+     none of them.
+  2. Release, and wait for the web's deploy.
+  3. Open the three pages (`/terms`, `/privacy`, `/pro-agreement`): each one shows its new id
+     under the title. All three, before the next step.
+  4. Remove the three variables in one change. The api deploys again.
+  5. When that deploy is live, confirm that the api serves the new ids: an account that opens
+     the app is asked to accept, and `GET /v1/me/terms` with its token lists them.
+
+  The pins do not close everything. From the moment the site shows the new texts until step 5,
+  a person who signs up reads the new text, and the api records the version before it. Nothing
+  looks wrong to them. After step 5 they are asked once more, as every account is, and that
+  acceptance is recorded under the new version. This lasts as long as steps 3 and 4 take, plus
+  one deploy of the api: minutes, so do them without a pause. The pins choose this case over the
+  other on purpose: nobody is ever asked to accept a text that the site does not show yet. And
+  with the pins left in place, the new version is never asked.
+
+  From step 5 on, every customer and pro is asked once, at the app's next start or token
+  refresh, to accept again before any screen opens; nobody is asked on the web, and staff accept
+  nothing. The app opens the production site for the texts in every build, so on staging the api
+  asks for the new version from the merge to `develop` on, while the page shows the one in
+  production.
 
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.

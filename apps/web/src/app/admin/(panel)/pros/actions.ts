@@ -16,6 +16,7 @@ export type ReviewError =
   | "not_approvable"
   | "pro_deleted"
   | "forbidden"
+  | "unconfirmed"
   | "unavailable";
 /** `saved` once a decision went through, so the control can say so. */
 export type ReviewState = { error: ReviewError | null; saved: boolean };
@@ -23,7 +24,8 @@ export type ReviewState = { error: ReviewError | null; saved: boolean };
 type Review = { decision: Decision; reason?: string };
 
 function errorOf(failure: unknown): ReviewError {
-  if (!(failure instanceof ApiError)) return "unavailable"; // network or configuration
+  // No answer from the API, or an error that may have come after it was saved (#953).
+  if (!(failure instanceof ApiError) || failure.status >= 500) return "unconfirmed";
   if (failure.status === 404) return "not_found";
   if (failure.status === 403) return "forbidden";
   // The pro's account was deleted (#607): nothing is left to review, whatever was asked.
@@ -54,12 +56,17 @@ function refresh(proId: string): void {
   revalidatePath(PROS_PATH);
 }
 
-/** The refusals that mean the page is out of date: it is read again, so it shows why. */
+/**
+ * The refusals that mean the page is out of date, or may be: it is read again, so it shows why. A
+ * decision that went through after all is then shown and no longer offered; left as it was, the
+ * page would have a rejection's reason written again, and another reason is another decision.
+ */
 const STALE: readonly ReviewError[] = [
   "not_approvable",
   "already_reviewed",
   "not_found",
   "pro_deleted",
+  "unconfirmed",
 ];
 
 /**

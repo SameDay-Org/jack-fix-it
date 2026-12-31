@@ -1,8 +1,9 @@
-// terms-v2 in English (#638), as Cesar approved it for publication. The page renders this
-// Markdown as is (../markdown.ts); a change to the text is a new version.
+// terms-v3 in English (#638), as Cesar approved it for publication. The page renders this
+// Markdown as is (../markdown.ts); a change to the text is a new version. v3 changed a word
+// of the Spanish only (#967): of this text, nothing but the version line.
 export const TERMS_EN = `# John Got It Terms of Service
 
-**Version:** terms-v2
+**Version:** terms-v3
 **Last updated:** the date shown in the app for this version
 
 Please read these Terms of Service ("Terms") carefully. They are a binding contract between you and Same Day Auto Group LLC, a Florida limited liability company doing business as John Got It ("John Got It," "we," "us," or "our"). By creating an account, or by using the John Got It mobile app, the John Got It website, or any related service (together, the "Platform"), you agree to these Terms, the Privacy Policy, and, if you are a service professional, the Pro Agreement. If you do not agree, do not create an account and do not use the Platform.

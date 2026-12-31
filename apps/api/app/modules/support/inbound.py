@@ -177,7 +177,9 @@ class InboundConfig:
         secret = settings.support_inbound_webhook_secret
         if secret is None:  # Settings refuses this while the switch is on
             raise RuntimeError("SUPPORT_INBOUND_WEBHOOK_SECRET is not set")
+        # SUPPORT_REPLY_TO's, EMAIL_FROM's and the further ones of SUPPORT_OWN_ADDRESSES (#986).
         own = {settings.support_reply_to.lower()}
+        own.update(address.lower() for address in settings.support_own_addresses)
         sender = address_of(settings.email_from or "")
         if sender is not None:
             own.add(sender.lower())

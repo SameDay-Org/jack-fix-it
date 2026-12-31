@@ -219,6 +219,8 @@ export default async function RequestPage({ params }: { params: Promise<{ reques
       held: t("admin.requests.assignment.errors.held"),
       not_found: t("admin.requests.assignment.errors.not_found"),
       forbidden: t("admin.requests.assignment.errors.forbidden"),
+      // The card's own words for it: like its other actions, this one reads the card again.
+      unconfirmed: t("admin.requests.ops.errors.unconfirmed"),
       unavailable: t("admin.requests.assignment.errors.unavailable"),
     },
   };

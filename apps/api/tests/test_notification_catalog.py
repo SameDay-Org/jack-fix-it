@@ -215,11 +215,39 @@ def test_catalog_keys_exist_in_en_and_es_with_only_public_code() -> None:
     assert catalog.render("en", "push.new_quote.body", params) == (
         "A pro sent a quote for JF-000124."
     )
-    # "Presupuesto", as the app's Spanish locale calls a quote.
+    # "Cotización", the Spanish word for a quote in the app and on the site (#937).
     assert catalog.render("es", "push.new_request.body", params) == (
-        "La solicitud JF-000124 espera tu presupuesto."
+        "La solicitud JF-000124 espera tu cotización."
     )
-    assert catalog.render("es", "push.new_quote.title", params) == "Tienes un nuevo presupuesto"
+    assert catalog.render("es", "push.new_quote.title", params) == "Tienes una nueva cotización"
+    assert catalog.render("es", "push.new_quote.body", params) == (
+        "Un profesional envió una cotización para JF-000124."
+    )
+
+
+QUOTE_KEYS = (
+    "push.new_request.body",
+    "push.new_quote.title",
+    "push.new_quote.body",
+    "push.request_cancelled.body",
+    "push.quote_accepted.title",
+    "push.quote_accepted.body",
+)
+
+
+def test_a_quote_is_a_cotizacion_in_spanish_never_a_presupuesto() -> None:
+    """The Spanish word rule (#937, #957): "cotización" and "cotizar". No Spanish push says
+    "presupuesto", in the plural or in capitals either."""
+    spanish = catalog.CATALOG["es"]
+
+    assert [key for key, text in spanish.items() if "presupuest" in text.casefold()] == []
+    # The texts about a quote say the word, so the list above is not empty for want of them.
+    for key in QUOTE_KEYS:
+        assert "cotización" in spanish[key], key
+        assert "quote" in catalog.CATALOG["en"][key], key
+    assert catalog.render("es", "push.request_cancelled.body", {"public_code": "JF-000124"}) == (
+        "El cliente canceló la solicitud JF-000124. Ya no necesita cotización."
+    )
 
 
 def test_quote_accepted_copy_in_en_and_es() -> None:
@@ -232,9 +260,9 @@ def test_quote_accepted_copy_in_en_and_es() -> None:
         "The customer accepted your quote for JF-000124. "
         "We'll confirm the job once payment goes through."
     )
-    assert catalog.render("es", "push.quote_accepted.title", params) == "Aceptaron tu presupuesto"
+    assert catalog.render("es", "push.quote_accepted.title", params) == "Aceptaron tu cotización"
     assert catalog.render("es", "push.quote_accepted.body", params) == (
-        "El cliente aceptó tu presupuesto para JF-000124. "
+        "El cliente aceptó tu cotización para JF-000124. "
         "Confirmaremos el trabajo cuando se procese el pago."
     )
 

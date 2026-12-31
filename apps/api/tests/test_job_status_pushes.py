@@ -688,7 +688,7 @@ async def test_a_canceled_payment_with_no_quote_left_pushes_the_same_true_copy(
     for locale in ("en", "es"):
         body = catalog.render(locale, "push.booking_not_completed.body", params)
         assert "quote" not in body
-        assert "presupuesto" not in body
+        assert "cotiza" not in body  # "cotización", "cotizar": the Spanish for it (#957)
 
 
 async def test_a_succeeded_event_that_adopts_its_intent_still_pushes_both(market: Market) -> None:

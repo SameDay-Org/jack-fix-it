@@ -632,8 +632,9 @@ them idempotent: they can run twice.
   - **Reasons.** `reason` is staff's free text (a dispute's resolution note among it, shown
     elsewhere only by the audited `GET /v1/admin/disputes/{id}`), so it may hold a contact.
     `AuditService.entries`, the one read of it, masks contacts (`redact_contacts`, #72) in a
-    worker thread. The stored rows are never rewritten: the reason of a pro's rejection, of a
-    document's and of a fee override is masked before it is stored, any other is stored as
+    worker thread, and that read of a dispute masks the note the same way (one with no contact
+    is shown as stored). The stored rows are never rewritten: the reason of a pro's rejection, of
+    a document's and of a fee override is masked before it is stored, any other is stored as
     typed. Another read of `reason` must mask it too.
   - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
     override of a payment, a tip or a payout account, and what an account's own holder did);
@@ -894,7 +895,9 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
 - **An address is compared as it reads** (`support/addresses.py`): what does not show is taken out
   when it is read, and `reads_as_ours` compares its letters and digits alone, with a tag after a
   plus or without. A letter that only looks like one of ours (of another alphabet, say) can still
-  pass: the panel says that the sender is not verified.
+  pass: the panel says that the sender is not verified. Ours are the addresses of
+  `SUPPORT_REPLY_TO` and `EMAIL_FROM` and the ones `SUPPORT_OWN_ADDRESSES` lists (#986): one set,
+  `InboundConfig.own_addresses`, for the sender that is dropped and for the quote that is left out.
 - **The token is the only key.** `support_tickets.reply_token` (128 random bits) goes out in the
   `Reply-To` (`support/addresses.py`) and is matched among the recipients. Never match on the
   sender's address, the subject or a ticket id: anyone can write those. Never log the token, put
@@ -918,17 +921,17 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
 - **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
   (`tests/test_support_inbound_races.py`). The caps on stored answers count audit rows, as the
   replies' daily cap does.
-- **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
+- **The text is a stranger's.** `support/inbound_text.py` keeps text only, in steps that are
   linear in its input, with no unbounded backtracking. It runs on the event loop, so what one
   crafted mail can hold up is bounded by `PARSE_INPUT_MAX`, `MARKUP_INPUT_MAX` and
-  `MARKUP_STEPS_MAX`: measure before raising one. What a limit leaves unread is said, never
+  `MARKUP_STEPS_MAX`: measure before raising one. What one of them leaves unread is said, never
   guessed: the mail is stored as cut (`truncated`), with no text (`body` NULL) when nothing shows
   in the part that was read, for the answer may be in the rest. Only a mail read to its end is
   dropped as empty, or kept as a photo sent alone: a text part that was cut still counts when the
-  HTML part is read in its place, unless that part holds words of the person's (a phone's line or
-  the quote of our mail is none). The panel shows the text as text. HTML is read
-  as its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
-  `html_to_text` says why.
+  HTML part is read in its place, unless that part holds words of the person's (a signature that
+  is found, a phone's line or the quote of our mail is none). The panel shows the text as text.
+  HTML is read as its standard reads it (a ">" in a quoted attribute ends no tag), and not with
+  `html.parser`: `html_to_text` says why.
 - **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
   is of this thread and no words of the person's are found in it. Of this thread is a mail from
   our address (from our name, when no address is shown), and the sender's own to the ticket's
@@ -937,7 +940,11 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   wrote:" too: a line like it is a mail's only with nothing but our name and our address after the
   date, or with a short name and our address in "<...>". A mail passed on stays whole. What no
   rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
-  sentence taken out is an answer nobody reads. A new mail app's form goes into
+  sentence taken out is an answer nobody reads. The signature of an HTML part errs on staying too:
+  `_html_signature` looks for it with a reader of its own, which stops at the first element,
+  attribute or style that is not on its short lists, or at a limit (`_SHOWN_MARKUP_MAX`,
+  `_SHOWN_LINES_MAX`), and only the end of what is kept can go. Before one more is put on a list,
+  look at what a browser does with it. A new mail app's form goes into
   `tests/test_support_inbound_text.py` first.
 - **No text is null.** A mail of files where no text was found besides the quote (a photo sent
   alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
