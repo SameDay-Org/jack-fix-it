@@ -30,7 +30,10 @@ jobs:
   api:
     name: api (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # one job ran all the tests: median 7, slowest 23 min (#613)
+    # 40 since 2026-12-31 (#993): each half took 17 to 24 min on six develop commits, and the
+    # limit of 25 cut the second half twice at 98%, which failed a production deploy. Less
+    # than the "about twice" above on purpose: #993 decides whether a third job follows.
+    timeout-minutes: 40
     strategy:
       # Both halves report even when one fails, so a review sees every failure at once.
       fail-fast: false
