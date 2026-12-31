@@ -578,25 +578,30 @@ def _hidden_positions(text: str) -> set[int]:
     return {place for start, end in _hidden(_clean(text)) for place in range(start, end)}
 
 
-@pytest.fixture
-def hidden_before(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], set[int]]:
-    """What the redactor hides of a text without the two rules."""
+# The rules on top of the older ones: these two, and those of #978 on top of both.
+_ON_TOP: Final = ("_JOINED_STEPS", "_MORE_STEPS", "_SPACED_STEPS")
 
-    def read(text: str) -> set[int]:
+
+@pytest.fixture
+def hidden_without(monkeypatch: pytest.MonkeyPatch) -> Callable[..., set[int]]:
+    """What the redactor hides of a text without some of the rules on top."""
+
+    def read(text: str, *steps: str) -> set[int]:
         with monkeypatch.context() as patch:
-            patch.setattr(redaction, "_JOINED_STEPS", ())
+            for name in steps:
+                patch.setattr(redaction, name, ())
             return _hidden_positions(text)
 
     return read
 
 
 def test_the_texts_of_the_older_rules_read_as_before(
-    hidden_before: Callable[[str], set[int]],
+    hidden_without: Callable[..., set[int]],
 ) -> None:
     older = [text for text, _ in POSITIVE] + NEGATIVE + KNOWN_FALSE_POSITIVES
     assert len(older) > 250
     for text in older:
-        assert _hidden_positions(text) == hidden_before(text), text
+        assert _hidden_positions(text) == hidden_without(text, *_ON_TOP), text
 
 
 _PIECES: Final = (
@@ -604,23 +609,113 @@ _PIECES: Final = (
     "(", ")", "#", "=", "/", ": ", "@", "_", "•", "analopez", "jdoe1", "insta", "gmail", ".com",
     "gmail.com", "at", "(a)", "call me at", "Ocean Dr", "Apt 4B", "calle 8", "sq ft", "https://",
     "www.", "wa.me/", "$", "dot com", "two", "oh", "é", TITLO, "305;555;0142", "245, 318, 7642",
-    "analopez#gmail.com", "ana_yahoo.com/", "1250 ",
+    "analopez#gmail.com", "ana_yahoo.com/", "1250 ", "-at-", "(@)", "%40", "-dot-", "dotcom",
+    "ana_lopez", " de ", "+58", "0414", "123", "4567", "B2 ", "10%", "one", "five", "/-",
+    "gmailcom",
 )  # fmt: skip
 
 
 def test_the_new_rules_never_show_what_was_hidden(
-    hidden_before: Callable[[str], set[int]],
+    hidden_without: Callable[..., set[int]],
 ) -> None:
-    """On seeded sentences: every character the redactor hid without the two rules is hidden with
-    them."""
+    """On seeded sentences: every character the redactor hid without the rules on top is hidden with
+    these two, and every one that it hid with these two is hidden with those of #978."""
     rng = random.Random(9620)  # noqa: S311 - reproducible test data, not secrets
-    changed = 0
+    by_these = by_more = 0
     for _ in range(2000):
         text = "".join(rng.choice(_PIECES) for _ in range(rng.randint(3, 14)))
-        before, now = hidden_before(text), _hidden_positions(text)
-        assert before <= now, ascii(text)
-        changed += before < now
-    assert changed > 300  # the sentences do reach the rules
+        older, with_these = hidden_without(text, *_ON_TOP), hidden_without(text, *_ON_TOP[1:])
+        now = _hidden_positions(text)
+        assert older <= with_these <= now, ascii(text)
+        by_these += older < with_these
+        by_more += with_these < now
+    assert by_these > 200  # the sentences do reach the rules
+    assert by_more > 50
+
+
+def test_no_rule_is_passed_over_on_what_it_matches() -> None:
+    """Every way the rules of _CORES write a provider, with the joints and ends each one takes."""
+    ends = [f"{a}{mark}{b}" for a in ("", " ") for mark in ("", ".", ",") for b in ("", " ")]
+    dots = (".", " dot ", " punto ", "(dot)", " [punto] ")
+    mails, companies = ("gmail", "g mail", "Yahoo"), ("comcast", "Verizon")
+    texts = {
+        redaction.JOINED_NAME: [
+            f"jdoe88#{provider}{dot}net" for provider in (*mails, *companies, "att") for dot in dots
+        ],
+        redaction.LOOSELY_JOINED_NAME: [
+            f"jdoe88#{mail}{end}{tld}" for mail in mails for end in ends for tld in ("com", "net")
+        ],
+        redaction.GLUED_WORDS_EMAIL: [
+            f"jdoe{at}{provider}{dot}com"
+            for at in ("at", "arroba")
+            for provider in (*mails, *companies)
+            for dot in ("dot", "punto")
+        ],
+        redaction.NAME_NEAR_PROVIDER: [f"jdoe88 de {mail}" for mail in mails],
+        redaction.PROVIDER_NEAR_NAME: [f"{mail}: jdoe88" for mail in mails],
+    }
+    assert texts.keys() == redaction._CORES.keys()
+    for rule, matched in texts.items():
+        for text in matched:
+            assert rule.search(text) is not None, text
+            for typed in (text, TITLO.join(text)):
+                assert rule not in redaction._needless(typed), ascii(typed)
+    for mark in (*MARKS, "_", "ª", "º", "•"):
+        assert redaction._EMAIL_JOINT.search(f"jdoe88{mark}at{mark}gmail") is not None, mark
+        assert redaction._ONE_JOINT_MARK.search(f"jdoe88{mark}at{mark}gmail") is not None, mark
+
+
+def test_a_rule_that_is_passed_over_matches_nothing() -> None:
+    """A text without what each match of a rule has in it is not read by the rule (_needless), nor
+    once more when it has no mark for a joint: that saves time, and may change nothing."""
+    rng = random.Random(9781)  # noqa: S311 - reproducible test data, not secrets
+    pieces = (
+        "ana_lopez7", "jdoe88", " ", " ", "at", "arroba", "gmail", "g", "mail", "yahoo", "proton",
+        "att", "verizon", ".", ",", "com", "net", "dot", "punto", "es", "one", "is", TITLO, "@",
+        "#", "(", ")", "_", "•", "%40", ":", "att.net", "305", "atgmail", "dotcom", "arrobaverizon",
+    )  # fmt: skip
+    read = dict.fromkeys(redaction._CORES, 0)
+    without_joint = 0
+    for _ in range(4000):
+        text = _clean("".join(rng.choice(pieces) for _ in range(rng.randint(3, 12))))
+        unmarked = "".join(char for char in text if char not in redaction._MARK_CHARS)
+        needless = redaction._needless(text)
+        for rule in redaction._CORES:
+            if rule in needless:
+                assert rule.search(text) is None, ascii(text)
+                assert rule.search(unmarked) is None, ascii(text)
+            read[rule] += rule not in needless
+        if redaction._ONE_JOINT_MARK.search(text) is None:
+            without_joint += 1
+            assert redaction._EMAIL_JOINT.search(text) is None, ascii(text)
+    # Both happen: no rule reads every text, and each reads some.
+    assert all(20 < count < 3500 for count in read.values()), read.values()
+    assert without_joint > 100
+
+
+# The two rules are pinned by what they mask, too: a form added to one of them would move the
+# baseline above with it.
+
+
+@pytest.mark.parametrize("two", [a + b for a in "/:;," for b in "-/."], ids=ascii)
+def test_two_marks_at_either_joint_of_a_phone(two: str) -> None:
+    for mark in OTHER_MARKS:
+        for phone in (f"245{two}318{mark}7642", f"245{mark}318{two}7642"):
+            for sentence in ("{}", "it is {} ok"):
+                text, expected = sentence.format(phone), _clean(sentence.format(MASK))
+                assert redact_contacts(text) == RedactionResult(expected, True), text
+                assert redact_text(text, KnownValues()) == RedactionResult(expected, True), text
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=MARK_IDS)
+def test_a_name_beside_two_providers_is_masked_whole(mark: str) -> None:
+    for before in ("gmailcom.", "gmail com+", "hotmail,net-", "yahoo,com+"):
+        for start in ("User:", "ana/", "mi correo-"):
+            text = f"{start}{before}ana_lopez7{mark}yahoo.com"
+            for result in (redact_contacts(text), redact_text(text, KnownValues())):
+                assert result.redacted, text
+                assert "lopez" not in result.text, text
+                assert "7" not in result.text, text
 
 
 EMOJI: Final = chr(0x1F525)
