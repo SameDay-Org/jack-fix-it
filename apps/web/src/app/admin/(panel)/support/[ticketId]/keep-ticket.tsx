@@ -17,7 +17,10 @@ import type { TicketStatus } from "../tickets";
 type Since = {
   /** The status that the API confirmed last; null once a reply may have moved it since. */
   status?: TicketStatus | null;
-  /** The thread on screen misses a reply, or what became of its email: it is not to be kept. */
+  /**
+   * The ticket on screen is not to be kept: its thread misses a reply, or what became of its email,
+   * or the reader may not read it any more.
+   */
   lost?: true;
 };
 
@@ -53,8 +56,10 @@ export const useTicketOnScreen = () => useContext(TicketOnScreen);
  * on the status, and after a reply that was stored, or a new try of its email, nothing is kept. A
  * ticket that is read always wins over all of it.
  *
- * Only for a ticket that could not be read. One that is gone, or that the reader may not read any
- * more, is another page, and this goes with all it holds. The page gives it a `key` of the staff
+ * Only while nothing says that the reader may not read it. A ticket that is gone, a read that is
+ * refused, and a list of what the reader may do that is without support are all drawn without this,
+ * so it goes with all it holds. After an action that was refused (`lost`) it keeps nothing either,
+ * since the reads that follow may fail and say nothing. The page gives it a `key` of the staff
  * member and the ticket, so it never shows one person what another was writing.
  */
 export function KeepTicket({

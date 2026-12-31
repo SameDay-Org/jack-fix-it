@@ -40,11 +40,14 @@ const EMAIL_LINK =
 const ADDRESS_IN_LINE =
   "-mx-0.5 inline-flex max-w-full overflow-hidden px-0.5 py-1 leading-[normal]";
 
-/** The ticket, or why there is none to show. */
+/**
+ * The ticket, or why there is none to show: "error" when the API gave no answer or failed itself, so
+ * nothing is said of the ticket or of the reader; "refused" for any other answer.
+ */
 async function loadTicket(
   auth: RequestInit,
   ticketId: string,
-): Promise<Ticket | "not_found" | "no_access" | "error"> {
+): Promise<Ticket | "not_found" | "no_access" | "refused" | "error"> {
   try {
     return await apiGet("/v1/admin/support/tickets/{ticket_id}", {
       ...auth,
@@ -52,7 +55,8 @@ async function loadTicket(
     });
   } catch (failure) {
     if (lacksPermission(failure)) return "no_access";
-    return failure instanceof ApiError && failure.status === 404 ? "not_found" : "error";
+    if (!(failure instanceof ApiError) || failure.status >= 500) return "error";
+    return failure.status === 404 ? "not_found" : "refused";
   }
 }
 
@@ -73,9 +77,14 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   const ticket = isUuid(ticketId) ? await loadTicket(await staffAuth(), ticketId) : "not_found";
   // A ticket that does not exist answers 404, with its own heading (not-found.tsx, #494).
   if (ticket === "not_found") notFound();
-  if (ticket === "no_access") return <NoAccess title={t("admin.support.title")} t={t} />;
-  const opensRequests = (await myPermissions())?.includes("manage_requests") ?? true;
-  const visitor = ticket !== "error" && ticket.role === "visitor";
+  const permissions = await myPermissions();
+  // A ticket that could not be read does not say whether the reader may read it: the list does.
+  const barred = ticket === "error" && permissions?.includes("support_chat") === false;
+  if (ticket === "no_access" || barred) {
+    return <NoAccess title={t("admin.support.title")} t={t} />;
+  }
+  const opensRequests = permissions?.includes("manage_requests") ?? true;
+  const visitor = typeof ticket !== "string" && ticket.role === "visitor";
   const email = visitor ? ticket.contact_email : null;
   const mailto = email ? contactLinks({ phone: null, email }).mailto : null;
   // Both languages end with the address: the full stop goes in its box with it, and no word may.
@@ -83,7 +92,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
     email: "{{email}}",
   }).split("{{email}}");
   const writer =
-    ticket === "error"
+    typeof ticket === "string"
       ? ""
       : visitor
         ? (ticket.contact_name ?? t("admin.support.noName"))
@@ -94,15 +103,21 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   // claims an address, and nobody verified it); a visitor's goes to the address they typed. With
   // neither there is nobody to answer.
   const noReply =
-    ticket === "error"
+    typeof ticket === "string"
       ? null
       : ticket.user_deleted
         ? t("admin.support.reply.deleted")
         : visitor && !email
           ? t("admin.support.reply.noAddress")
           : null;
-  // The same one in both branches below, so the ticket it holds outlives a read that failed.
+  // The same one in two branches below, so the ticket it holds outlives a read that failed. Not one
+  // that was refused: that draws no KeepTicket, and a later one starts with nothing.
   const kept = `${user.id} ${ticketId}`;
+  const notRead = (
+    <Card role="alert">
+      <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
+    </Card>
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -113,12 +128,10 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         <ArrowLeft aria-hidden className="size-4" />
         {t("admin.support.detail.back")}
       </Link>
-      {ticket === "error" ? (
-        <KeepTicket key={kept}>
-          <Card role="alert">
-            <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
-          </Card>
-        </KeepTicket>
+      {ticket === "refused" ? (
+        notRead
+      ) : ticket === "error" ? (
+        <KeepTicket key={kept}>{notRead}</KeepTicket>
       ) : (
         <KeepTicket key={kept} read>
           <Card className="flex flex-col gap-6">

@@ -147,9 +147,12 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
 
   /** The ticket as the API has it, whether it can be read, and what the next writes answer. */
   let now: Status;
-  let onRead: () => Response;
+  let onRead: () => Response | Promise<Response>;
   let answers: Array<() => Response | Promise<Response>>;
   let who: () => Response;
+  /** What the reader may do, as the API says it. */
+  let mine: () => Response;
+  const may = (...permissions: string[]) => Response.json({ role: "agent", permissions });
   /** Each status that was sent to the API. */
   let sent: string[];
   let words: typeof en.admin.support;
@@ -194,10 +197,12 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
       { en, es }[lang].admin.support,
     ];
     who = () => me("agent", lang);
+    mine = () => may("support_chat");
     const write = (saved: () => Response) => (answers.shift() ?? saved)();
     const routed = routeFetch({
       "/v1/auth/refresh": () => Response.json(auth("agent")),
       "/v1/auth/me": () => who(),
+      "/v1/admin/me": () => mine(),
       [TICKET]: () => onRead(),
       [REPLIES]: () => write(() => Response.json(reply(), { status: 201 })),
       [RESEND]: () => write(() => Response.json(reply())),
@@ -347,6 +352,78 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     await redraw(true);
     await redraw(false);
     expect(seen()).toEqual([[words.detail.loadError], ["Closed"], ""]);
+  });
+
+  const refused = (status: number, code: string) => () => failure(status, code);
+  const outage = refused(503, "busy");
+  const silence = () => Promise.reject(new TypeError("no answer"));
+  it.each([
+    ["it fails", "may read it", outage, () => may("support_chat")],
+    ["it gives no answer", "may read it", silence, () => may("support_chat")],
+    ["it fails", "may do what is not known", outage, outage],
+  ])("keeps the ticket when %s and the reader %s", async (_, __, on, list) => {
+    await start("open");
+    [onRead, mine] = [on, list];
+    await read();
+    expect(seen()).toEqual([[words.detail.loadError], ["Open"], "Half a reply"]);
+  });
+
+  it.each(
+    (["en", "es"] as const).flatMap((lang) =>
+      (
+        [
+          ["the ticket answers 401", refused(401, "invalid_token"), () => may("support_chat")],
+          ["the ticket answers 403", refused(403, "forbidden"), () => may("support_chat")],
+          ["the list is without it", outage, () => may("manage_requests")],
+          ["the list is empty", silence, () => may()],
+          ["the list answers 401", outage, refused(401, "invalid_token")],
+          ["the list answers 403", outage, refused(403, "forbidden")],
+        ] as const
+      ).map((row) => [lang, ...row] as const),
+    ),
+  )(
+    "keeps nothing when the reader may not read it any more (%s): %s",
+    async (lang, _, on, list) => {
+      await start("open", lang);
+      [onRead, mine] = [on, list];
+      await read();
+      expect([field(), texts("[aria-pressed]"), texts("dl")]).toEqual([null, [], []]);
+      expect(texts('[role="alert"]')).toHaveLength(1);
+
+      // They may again, but it is still not read: nothing of it comes back before it is.
+      mine = () => may("support_chat");
+      await redraw(false);
+      expect([seen(), texts("dl")]).toEqual([[[words.detail.loadError], [], undefined], []]);
+      await redraw(true);
+      expect(seen()).toEqual([[], [words.status.open], ""]);
+    },
+  );
+
+  it.each([
+    ["Closed", 403, "permission_required", "Your account can't change tickets."],
+    ["Closed", 401, "invalid_token", "We couldn't save the status. Try again in a moment."],
+    ["Closed", 404, "ticket_not_found", "This ticket no longer exists."],
+    ["Send reply", 403, "permission_required", "Your account can't answer tickets."],
+    ["Send reply", 404, "ticket_not_found", "This ticket no longer exists."],
+  ])("keeps nothing after %s was refused with a %i, whatever is known", async (...row) => {
+    const [name, status, code, why] = row;
+    await start("open");
+    mine = () => failure(503);
+    answers = [refused(status, code)];
+    await press(name, () => texts('[role="alert"]').length === 1);
+    // The page is as it was read, and says why.
+    expect(seen()).toEqual([[why], ["Open"], "Half a reply"]);
+    await redraw(false);
+    expect(seen()).toEqual([[words.detail.loadError], [], undefined]);
+
+    // On a ticket that is an older one already, it goes with the answer.
+    await redraw(true);
+    await type("Half a reply");
+    await redraw(false);
+    expect(seen()[2]).toBe("Half a reply");
+    answers = [refused(status, code)];
+    await press(name, () => field() === null);
+    expect(seen()).toEqual([[words.detail.loadError], [], undefined]);
   });
 
   it("keeps a ticket that was read with the answer, as Next draws them: in one go", async () => {

@@ -49,7 +49,9 @@ export function StatusControl({
     initialState,
   );
   const [asked, setAsked] = useState<TicketStatus | null>(null);
-  useTell(state, state.saved && asked ? { status: asked } : null);
+  // Refused: this account, or the ticket, may be gone from here, and the next read may not say so.
+  const refused = state.error !== null && state.error !== "unconfirmed";
+  useTell(state, refused ? { lost: true } : state.saved && asked ? { status: asked } : null);
   const { kept, since } = useTicketOnScreen();
   const shown = kept && since.status !== undefined ? since.status : status;
   const settled = state.error === "unconfirmed" && asked === shown;

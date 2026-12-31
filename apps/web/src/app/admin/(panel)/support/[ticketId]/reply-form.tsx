@@ -143,9 +143,11 @@ function ReplyFields({
   const shown = thread.find((reply) => reply.id === state.replyId)?.email_status ?? state.email;
   const done = state.email !== null && shown === state.email ? text.done[state.email] : "";
   // A reply that was stored is not in a thread read before it. One that may have been has its text
-  // here still, and may have moved the ticket's status.
+  // here still, and may have moved the ticket's status. An account that may not answer, or a ticket
+  // that is gone, keeps nothing.
   const doubt = state.error === "unavailable" ? { status: null } : null;
-  useTell(state, state.email ? { lost: true } : doubt);
+  const refused = state.error === "forbidden" || state.error === "not_found";
+  useTell(state, state.email || refused ? { lost: true } : doubt);
   const idle = pending || body.trim() === "";
   // Not while a new try is on its way: the same refusal again is then said again.
   const error = state.error && !pending ? text.errors[state.error] : null;
