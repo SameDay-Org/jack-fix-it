@@ -43,6 +43,13 @@ const listen = (server, host) =>
     server.once("error", reject);
     server.listen(0, host, resolve);
   });
+// Where the servers that stand for the allowed host listen: the guards' own address, and the
+// first one a guard tries for `localhost`. The system gives each port number once per
+// address, so on one address no guard can get a number these servers hold. Listening on the
+// NAME `localhost` put them on [::1] where that comes first; a guard that then got the same
+// number on 127.0.0.1 answered in the server's place, with its own "Bad Request" (#1002: once
+// in CI, 6 times in 60,000 requests when looped). The pages are still asked for by the name.
+const ALLOWED_ADDRESS = "127.0.0.1";
 
 // ---- The other host: whatever arrives is a leak. ----
 const leaks = { connections: 0, requests: [] };
@@ -107,7 +114,7 @@ let browser;
 before(async () => {
   await listen(other, "127.0.0.1");
   elsewhere = `http://127.0.0.1:${other.address().port}`;
-  await listen(allowed, "localhost");
+  await listen(allowed, ALLOWED_ADDRESS);
   origin = `http://localhost:${allowed.address().port}`;
   guard = await startGuard(new Set(["localhost"]));
   browser = await launchGuarded(chromium, guard, { channel: CHANNEL, headless: true });
@@ -372,7 +379,7 @@ async function rawServer(answer) {
     socket.on("error", () => {});
     socket.once("data", () => socket.end(answer));
   });
-  await listen(server, "localhost");
+  await listen(server, ALLOWED_ADDRESS);
   return server;
 }
 
@@ -573,6 +580,32 @@ function tunnelThrough(proxy, authority) {
     socket.on("close", () => resolve(seen.split("\r\n")[0] || "closed"));
   });
 }
+
+test("the allowed server listens on the guards' address, where no guard can get its port number", () => {
+  assert.equal(allowed.address().address, ALLOWED_ADDRESS);
+  assert.equal(new URL(guard.url).hostname, ALLOWED_ADDRESS);
+});
+
+test("a server for localhost on [::1] loses to a guard that holds its port number on 127.0.0.1", async (t) => {
+  // The failure of #1002, made on purpose, and the reason for ALLOWED_ADDRESS: a server on the
+  // other loopback address, at the guard's own port number. The request for it reaches the
+  // guard itself, which refuses the bare path it is then sent.
+  const { port } = new URL(guard.url);
+  const { server, seen } = sink("reached by the name alone");
+  try {
+    await listenAt(server, "::1", Number(port));
+  } catch (error) {
+    t.skip(`this machine does not let a server listen on [::1]:${port} (${error.code})`);
+    return;
+  }
+  try {
+    const answer = await throughProxy(guard, `http://localhost:${port}/page`);
+    assert.deepEqual(answer, { status: 400, text: "Bad Request (the demo tour's host guard)" });
+    assert.equal(seen.connections, 0);
+  } finally {
+    await closeServer(server);
+  }
+});
 
 test("a resolver that sends localhost elsewhere is never asked: a form, a request and a tunnel stay on loopback", async () => {
   const address = strayAddress();
