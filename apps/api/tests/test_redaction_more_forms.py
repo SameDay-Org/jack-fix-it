@@ -100,6 +100,7 @@ def test_a_number_after_a_phone_from_abroad_stays() -> None:
         ("it is {} if you need it", "0414; 1; 2; 3; 4; 5; 6; 7"),  # one digit at a time
         ("it is {} if you need it", "53 51 02 34 56"),  # in pairs
         ("it is {} if you need it", "53.51.02.34.56"),
+        ("it is {} if you need it", "04141234567"),  # with no joint at all
         ("mi cel es {}, gracias", "0414, 12, 345, 67"),  # after a phone word
         ("mi cel es {}, gracias", "53, 51, 12, 34, 56"),
         ("MOVIL{}", "0414;12;345;67"),  # also glued to it
@@ -118,6 +119,7 @@ NO_MOBILES: Final = [
     "sizes 53, 55, 02, 04, 06 in stock",
     "sizes 53 550 600 75 in stock",
     "sizes 0414, 1, 0, 234, 56 so far",
+    "sizes 0414,12,345,67 so far",
     "jobs 53;4501;4502 are done",
     "jobs 153;5501;5502 are done",
     "Building 53: 5301, 5302",
@@ -249,6 +251,7 @@ def test_a_number_before_a_measure_word() -> None:
     for phone in ("(245) 318-7642", "+1 245-318-7642", "245-318-0142", "245 3187642", "2453187642"):
         assert_masked("it is {} sq ft and more", phone)
     assert_masked("call me at {} amps and more", "245-318-7642")
+    assert_masked("it is {} sq ft and more", "( 2453187642")
     assert_masked("{} square footage is 900", "245-318-7642")
     for text in (
         "it is 595-635-3870 mm", "rooms of 245 318 1764 square feet", "a run of 245 318 1764 yards",
@@ -289,6 +292,7 @@ NO_PHONES: Final = [
     # An area code or an exchange that no phone has.
     "it is 295;318;7642 if you need it",
     "it is 245;118;7642 if you need it",
+    "it is 211;318;7642 if you need it",
     # The rows of a plate.
     "Serial 2457245013\nVolts 208/230\nAmps 22",
     "Serial 1907245013\nVolts 208/230\nAmps 22",
@@ -303,6 +307,7 @@ NO_PHONES: Final = [
     "Breaker QO260 120/240 60 10kA",
     "firmware V2 192.168.10.25",
     "a 2453187642btu unit",
+    "it is 245 318 7642 metros",
     # Percentages, prices and dates.
     "it went up 1000000000% lol",
     "it is 2457245013% more",
@@ -376,6 +381,8 @@ NO_WORDED_PHONES: Final = [
     "rooms one/two/three/four are done",
     "one; two; three; four; five; six; seven; eight; nine",
     "1) three\n2) two\n3) one\n4) zero\n5) two",
+    "stone two four five three one eight seven six four",
+    "two four five three one eight seven six four twofold",
     "1) tres\n2) dos\n3) uno\n4) cero\n5) dos",
     "1: two, 2: one, 3: three, 4: two, 5: one",
 ]
@@ -425,7 +432,8 @@ def test_a_mark_before_an_email_does_not_show_it(mark: str) -> None:
     for typed in (
         "analopez@acme.com", "88analopez@acme.com", "analopez at acme dot com",
         "analopez at acme dot net", "analopez at acme dot org", "analopez at acme dot edu",
-        "analopez at acme dot gov", "analopez at gmail.com", "analopez#gmail.com",
+        "analopez at acme dot gov", "analopez at gmail.com", "analopez en gmail com",
+        "analopez arroba acme punto es", "analopez#gmail.com",
         "ana_lopez on gmail", "yahoo.com: ana_lopez",
     ):  # fmt: skip
         assert_masked(f"send it to {mark}{{}} please", typed)
@@ -483,6 +491,7 @@ def test_each_word_between_a_provider_and_its_mailbox(word: str) -> None:
     for provider in ("gmail", "yahoo.com", "yahoo.net", "yahoo.es", "yahoo.mx", "yahoo.me"):
         assert_masked("send it to {} please", f"{provider} {word} ana_lopez")
         assert_masked("send it to {} please", f"{provider} {word} {word}.lopez")
+        assert_masked("send it to {} please", f"{provider} {word} {word}-ana_lopez")
 
 
 def test_the_mail_of_an_internet_company() -> None:
@@ -672,6 +681,7 @@ BARE_NUMBERS: Final = [
     "12B 245, 318, 7642",
     "Apt 53;5123-4567",
     "Gate 245 318 7642 yard",
+    "8240 NW 36th St 245 318 7642 yard",
 ]
 
 
