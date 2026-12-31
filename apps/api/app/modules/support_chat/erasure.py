@@ -2,7 +2,7 @@
 the conversation: ids, statuses, timestamps, the assignee, the read markers), but the text of
 the pro's chats goes, the team's side too. An answer repeats the pro's name, phone or payout
 details, this chat is not redacted, and the privacy policy keeps no support conversation after
-a deletion (privacy-v2 7.2 and 7.3; ops.erasure does the same to the BDC's notes on a deleted
+a deletion (privacy-v3 7.2 and 7.3; ops.erasure does the same to the BDC's notes on a deleted
 customer's requests). So the subject of each of their chats and the body of every message in
 them are replaced, whoever wrote it, and so is anything they sent as a pro elsewhere. A chat
 still requested or open is closed with no closer: nobody is left to answer it, and the inbox
