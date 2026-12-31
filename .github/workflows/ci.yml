@@ -32,9 +32,9 @@ jobs:
   api:
     name: api (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # PREDICTED, 2026-12-31 (#993): from the per-file times of develop's run on 1006dfa8, a
-    # quarter takes 8 to 11 min of tests, about 12 with the setup. The measured times replace
-    # this line before review.
+    # Back to 25 with four jobs (#993, 2026-12-31): on that change's own CI run they took
+    # 8 min 14 s to 13 min 20 s. In two jobs a half took 16 to 25 min and was cut by this same
+    # limit, so it was 40 for a few hours in between.
     timeout-minutes: 25
     strategy:
       # Every job reports even when one fails, so a review sees every failure at once.
