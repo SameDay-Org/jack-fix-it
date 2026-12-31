@@ -65,21 +65,29 @@ def _collected(shard: str | None) -> Counter[str]:
     return Counter(line.partition("[")[0] for line in run.stdout.splitlines() if "::" in line)
 
 
-def _under(lines: list[str], key: str) -> list[str]:
-    """The lines nested under the one line that reads `key`: those after it that are indented
-    deeper, up to the first that is not. Blank lines and comments are left out."""
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _under_at(lines: list[str], key: str) -> list[int]:
+    """Where the lines nested under the one line that reads `key` are: those after it that
+    are indented deeper, up to the first that is not. Blank lines and comments are left out."""
     at = [index for index, line in enumerate(lines) if line.strip() == key]
     assert len(at) == 1, f"ci.yml must have exactly one `{key}` line for the api jobs"
-    depth = len(lines[at[0]]) - len(lines[at[0]].lstrip())
-    nested: list[str] = []
-    for line in lines[at[0] + 1 :]:
-        text = line.strip()
+    nested: list[int] = []
+    for index in range(at[0] + 1, len(lines)):
+        text = lines[index].strip()
         if not text or text.startswith("#"):
             continue
-        if len(line) - len(line.lstrip()) <= depth:
+        if _indent(lines[index]) <= _indent(lines[at[0]]):
             break
-        nested.append(line)
+        nested.append(index)
     return nested
+
+
+def _under(lines: list[str], key: str) -> list[str]:
+    """The lines nested under the one line that reads `key` (see `_under_at`)."""
+    return [lines[index] for index in _under_at(lines, key)]
 
 
 def _ci_shards(workflow: str) -> list[str]:
@@ -98,8 +106,8 @@ def _ci_shards(workflow: str) -> list[str]:
         f"the jobs GitHub runs must be that list, and it holds {matrix}"
     )
     counts = [
-        found.group(1)
-        for line in api
+        (found.group(1), index)
+        for index, line in enumerate(api)
         if (
             found := re.fullmatch(r"PYTEST_SHARD: \$\{\{ matrix\.shard \}\}/([0-9]+)", line.strip())
         )
@@ -108,9 +116,14 @@ def _ci_shards(workflow: str) -> list[str]:
         "the api job must set PYTEST_SHARD to `<matrix.shard>/<count>` once; "
         f"it does {len(counts)} times"
     )
+    count, at = counts[0]
+    assert api[at + 1 :] == [] or _indent(api[at + 1]) <= _indent(api[at]), (
+        "the api job's PYTEST_SHARD must end on its own line: YAML reads a deeper line after "
+        f"it as more of the value, and it is followed by {api[at + 1].strip()!r}"
+    )
     shards = [int(shard) for shard in listed.group(1).split(",")]
-    assert shards == list(range(1, int(counts[0]) + 1))
-    return [f"{shard}/{counts[0]}" for shard in shards]
+    assert shards == list(range(1, int(count) + 1))
+    return [f"{shard}/{count}" for shard in shards]
 
 
 def test_ci_shards_are_the_matrix_over_the_count_and_a_mismatch_is_refused() -> None:
@@ -170,10 +183,33 @@ def test_ci_shards_are_the_matrix_over_the_count_and_a_mismatch_is_refused() -> 
         _ci_shards("jobs: {}\n")
     with pytest.raises(AssertionError, match="PYTEST_SHARD"):
         _ci_shards(job.format(shards="1, 2", beside="", env="1/2"))
+    # More of the count on a deeper line: YAML reads `<matrix.shard>/3 0`, which is no count.
+    with pytest.raises(AssertionError, match="must end on its own line"):
+        _ci_shards(whole.replace("/3\n", "/3\n        0\n"))
     # A second count in the api job (a step's own, say) is not one count.
     step = "    steps:\n      - env:\n          PYTEST_SHARD: ${{ matrix.shard }}/2\n"
     with pytest.raises(AssertionError, match="it does 2 times"):
         read("1, 2, 3", 3, step)
+
+
+def _api_lines(workflow: str) -> tuple[list[str], list[str], list[int]]:
+    """The workflow's lines as written, the same without their line ends, and where the api
+    job's lines are among them: what a test needs to change one line of that job."""
+    lines = workflow.splitlines(keepends=True)
+    bare = [line.rstrip("\r\n") for line in lines]
+    return lines, bare, _under_at(bare, "api:")
+
+
+def _with_job_excluded(workflow: str, shard: str) -> str:
+    """`workflow` with `shard` excluded beside the api job's own list: the edit GitHub reads
+    as "do not run that job". It looks where `_ci_shards` looks, so another job's `shard`
+    list, wherever it is, is left alone (#1001)."""
+    lines, bare, api = _api_lines(workflow)
+    (listed,) = _under_at([bare[index] for index in api], "matrix:")
+    at = api[listed]
+    indent = " " * _indent(bare[at])
+    exclusion = f"{indent}exclude:\n{indent}  - shard: {shard}\n"
+    return "".join(lines[: at + 1]) + exclusion + "".join(lines[at + 1 :])
 
 
 def test_a_job_excluded_beside_the_complete_matrix_is_refused() -> None:
@@ -182,15 +218,227 @@ def test_a_job_excluded_beside_the_complete_matrix_is_refused() -> None:
     holds the proof, the proof goes with it, and with it that job's tests."""
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
     shards = _ci_shards(workflow)  # the control: the workflow as it is passes
-    listed = re.search(r"^( +)shard: \[[0-9, ]+\]\r?\n", workflow, re.MULTILINE)
-    assert listed is not None
 
     for shard in shards:  # whichever job holds the proof
-        index, indent = shard.partition("/")[0], listed.group(1)
-        exclusion = f"{indent}exclude:\n{indent}  - shard: {index}\n"
-        excluded = workflow[: listed.end()] + exclusion + workflow[listed.end() :]
         with pytest.raises(AssertionError, match="nothing else"):
-            _ci_shards(excluded)
+            _ci_shards(_with_job_excluded(workflow, shard.partition("/")[0]))
+
+    # Another job with a `shard` list of its own, before the api job (#1001): the exclusion
+    # still goes to the api job's list. Put in the other job's, it would leave the api matrix
+    # whole and nothing would be refused.
+    earlier = "jobs:\n  lint:\n    strategy:\n      matrix:\n        shard: [1, 2]\n"
+    crowded, placed = re.subn(r"^jobs:\r?\n", earlier, workflow, count=1, flags=re.MULTILINE)
+    assert placed == 1
+    assert _ci_shards(crowded) == shards  # the control: the other job's list does not count
+    with pytest.raises(AssertionError, match="nothing else"):
+        _ci_shards(_with_job_excluded(crowded, "1"))
+
+
+# What the api job's last step runs: the whole suite, of which PYTEST_SHARD keeps one share.
+TESTS_COMMAND = "run: uv run pytest"
+
+
+def _api_steps(workflow: str) -> list[list[str]]:
+    """The api job's steps, each as ALL of its lines, with the indentation counted from the
+    step's own keys: a key of the step starts at column 0 (the dash of the first one is left
+    out), and a line nested or continued under a key keeps the spaces it has beyond that.
+
+    Every line counts. YAML reads a deeper line after `run: uv run pytest` as more of the same
+    command (`uv run pytest -k ...`), so a reader that kept the step's keys alone could not
+    tell where a command ends (#1001, found in review)."""
+    api = _under(workflow.splitlines(), "api:")
+    listed = _under(api, "steps:")
+    assert listed, "the api job's steps must be a list nested under its `steps:`"
+    dash = _indent(listed[0])
+    steps: list[list[str]] = []
+    for line in listed:
+        starts = _indent(line) == dash
+        assert line[dash:].startswith("- ") if starts else _indent(line) >= dash + 2, (
+            f"a line of the api job's steps is neither a step nor inside one: {line.strip()!r}"
+        )
+        if starts:
+            steps.append([])
+        steps[-1].append(line[dash + 2 :].rstrip())
+    return steps
+
+
+def _ci_tests_step(workflow: str) -> list[str]:
+    """The api job's step that runs the tests, as its own lines: the one step whose command
+    is the plain `uv run pytest`, which may hold a name and nothing else, on any line.
+
+    An `if:` on that step, an `env:` (a fixed PYTEST_SHARD, say), a `continue-on-error:` or
+    another command (a path, `-k`, `|| true`) skips or forgives tests inside a job that still
+    runs and stays green, and so does PYTEST_ADDOPTS wherever the workflow sets it (#1001).
+    The matrix check cannot see that: it is about which jobs run.
+
+    A `continue-on-error:` of the job itself is refused too: every test would run, and a
+    failing job would leave the run green, which is what a deploy waits for."""
+    api = _under(workflow.splitlines(), "api:")
+    own = [line.strip().partition(":")[0] for line in api if _indent(line) == _indent(api[0])]
+    assert not any("continue-on-error" in key for key in own), (
+        "the api job must not set `continue-on-error:`: a failing job would leave the run green"
+    )
+    plain = [step for step in _api_steps(workflow) if TESTS_COMMAND in step]
+    assert len(plain) == 1, (
+        "the api job must run the tests in exactly one step whose command is the plain "
+        f"`uv run pytest`; it has {len(plain)}"
+    )
+    beside = [line for line in plain[0] if line != TESTS_COMMAND and not line.startswith("name: ")]
+    assert not beside, (
+        f"the step that runs the tests may hold a name and the command only: it also holds {beside}"
+    )
+    written = [line for line in workflow.splitlines() if not line.lstrip().startswith("#")]
+    assert not any("PYTEST_ADDOPTS" in line for line in written), (
+        "ci.yml must not set PYTEST_ADDOPTS anywhere: it changes what the tests command runs"
+    )
+    return plain[0]
+
+
+def test_the_ci_tests_step_is_the_plain_command_and_nothing_else() -> None:
+    # Not the api job's tests step: a comment, the steps before it, and another job's pytest.
+    job = (
+        "{top}"
+        "jobs:\n"
+        "  api:\n"
+        "{own}"
+        "    env:\n"
+        "      APP_ENV: test\n"
+        "{env}"
+        "    steps:\n"
+        "      - run: uv sync\n"
+        "      - if: matrix.shard == 1\n"
+        "        run: uv run ruff check .\n"
+        "{before}"
+        "      # The tests.\n"
+        "      - name: Tests (quarter ${{{{ matrix.shard }}}} of 4)\n"
+        "{beside}"
+        "        run: {command}\n"
+        "{after}"
+        "  js:\n"
+        "    steps:\n"
+        "      - if: github.ref == 'refs/heads/develop'\n"
+        "        run: uv run pytest -k other\n"
+    )
+
+    def read(
+        command: str = "uv run pytest",
+        beside: str = "",
+        env: str = "",
+        before: str = "",
+        top: str = "",
+        own: str = "",
+        after: str = "",
+    ) -> list[str]:
+        made = job.format(
+            command=command, beside=beside, env=env, before=before, top=top, own=own, after=after
+        )
+        return _ci_tests_step(made)
+
+    assert read() == ["name: Tests (quarter ${{ matrix.shard }} of 4)", "run: uv run pytest"]
+    # One more key on the step: it runs in some jobs only, on another share, or its failure
+    # no longer fails the job.
+    for beside in (
+        "        if: matrix.shard != 1\n",
+        "        if: github.event_name == 'push'\n",
+        "        env:\n          PYTEST_SHARD: 1/4\n",
+        "        continue-on-error: true\n",
+        "        working-directory: tests/unit\n",
+    ):
+        with pytest.raises(AssertionError, match="a name and the command only"):
+            read(beside=beside)
+    # Another command: part of the suite, or a failure forgiven.
+    for command in (
+        "uv run pytest -k fast",
+        "uv run pytest tests/test_sharding.py",
+        "uv run pytest || true",
+        "|\n          uv run pytest",
+    ):
+        with pytest.raises(AssertionError, match="exactly one step"):
+            read(command=command)
+    # More of the command on a deeper line, one space deeper being enough: YAML reads
+    # `uv run pytest -k ...`, and the line that names the command still reads plain. The same
+    # under the name.
+    for after in (
+        "          -k 'not test_sharding'\n",
+        "          tests/test_sharding.py\n",
+        "          --collect-only\n",
+        "          || true\n",
+        "         -x\n",
+    ):
+        with pytest.raises(AssertionError, match="a name and the command only"):
+            read(after=after)
+    with pytest.raises(AssertionError, match="a name and the command only"):
+        read(beside="          and more\n")
+    with pytest.raises(AssertionError, match="neither a step nor inside one"):
+        read(after="       -x\n")
+    assert read(after="          # A comment is not more of the command.\n")
+    # The plain command twice, and the same command changed from the job's env.
+    with pytest.raises(AssertionError, match="it has 2"):
+        read(before="      - run: uv run pytest\n")
+    for options in (
+        {"env": "      PYTEST_ADDOPTS: -k fast\n"},
+        {"top": "env:\n  PYTEST_ADDOPTS: -k fast\n"},  # for every job of the workflow
+        {"before": "      - run: echo PYTEST_ADDOPTS=-x >> $GITHUB_ENV\n"},  # for later steps
+    ):
+        with pytest.raises(AssertionError, match="PYTEST_ADDOPTS"):
+            read(**options)
+    assert read(top="# PYTEST_ADDOPTS is set nowhere in this workflow.\n")  # a comment sets nothing
+    # The job forgives its own failure, for every shard or for one: the run stays green.
+    for own in (
+        "    continue-on-error: true\n",
+        "    continue-on-error: ${{ matrix.shard == 3 }}\n",
+        '    "continue-on-error": true\n',
+    ):
+        with pytest.raises(AssertionError, match="a failing job would leave the run green"):
+            read(own=own)
+    # The control: the same key on another step is that step's business (a cache that may miss).
+    assert read(before="      - run: restore the cache\n        continue-on-error: true\n")
+    with pytest.raises(AssertionError, match="exactly one `steps:` line"):
+        _ci_tests_step("jobs:\n  api:\n    env:\n      APP_ENV: test\n")
+
+
+def _with_tests_step_changed(
+    workflow: str, beside: str = "", command: str = "", more: str = ""
+) -> str:
+    """`workflow` with one more key on the api job's tests step, another command in it, or
+    `more` of its command on a deeper line."""
+    lines, bare, api = _api_lines(workflow)
+    (at,) = [index for index in api if bare[index].strip() == TESTS_COMMAND]
+    indent = " " * _indent(bare[at])
+    added = f"{indent}{beside}\n" if beside else ""
+    run = f"{indent}run: {command}\n" if command else lines[at]
+    continued = f"{indent}  {more}\n" if more else ""
+    return "".join(lines[:at]) + added + run + continued + "".join(lines[at + 1 :])
+
+
+def test_a_condition_or_another_command_on_the_tests_step_is_refused() -> None:
+    """On ci.yml itself (#1001): every job still runs and is green, and one of them, or each
+    of them, runs no tests or not all. When that job holds the proof, the proof goes too."""
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert _ci_tests_step(workflow)  # the control: the workflow as it is passes
+    shards = range(1, len(_ci_shards(workflow)) + 1)
+
+    for beside in (
+        *(f"if: matrix.shard != {shard}" for shard in shards),  # whichever holds the proof
+        "if: matrix.shard == 1",
+        "continue-on-error: true",
+    ):
+        with pytest.raises(AssertionError, match="a name and the command only"):
+            _ci_tests_step(_with_tests_step_changed(workflow, beside=beside))
+    for command in ("uv run pytest -k fast", "uv run pytest || true"):
+        with pytest.raises(AssertionError, match="exactly one step"):
+            _ci_tests_step(_with_tests_step_changed(workflow, command=command))
+    # The case found in review: the command's own line unchanged, more of it one line below.
+    for more in ("-k 'not test_sharding'", "tests/test_sharding.py", "--collect-only", "|| true"):
+        with pytest.raises(AssertionError, match="a name and the command only"):
+            _ci_tests_step(_with_tests_step_changed(workflow, more=more))
+
+    # Every test runs, and the job that fails does not fail the run: the key on the job itself.
+    lines, bare, api = _api_lines(workflow)
+    for forgiven in ("true", "${{ matrix.shard == 2 }}"):
+        key = f"{' ' * _indent(bare[api[0]])}continue-on-error: {forgiven}\n"
+        with pytest.raises(AssertionError, match="a failing job would leave the run green"):
+            _ci_tests_step("".join(lines[: api[0]]) + key + "".join(lines[api[0] :]))
 
 
 # The test CI runs in every api job, outside the split (#999): ci.yml names it by this id.
@@ -202,25 +450,63 @@ def test_the_ci_matrix_is_every_shard_of_its_count() -> None:
     jobs GitHub runs are those shards. The proof at the end of this file says the shards
     together are the whole suite, but it is a test in one of them: a matrix that lost that
     job would lose the proof with it. So CI runs this one test in every api job, outside the
-    split (#999); with it true, the job that holds the proof runs."""
-    assert len(_ci_shards(CI_WORKFLOW.read_text(encoding="utf-8"))) > 1
+    split (#999); with it true, the job that holds the proof runs.
+
+    And each job runs its share: the step that runs the tests is the plain command and nothing
+    else (#1001). It is checked here, not in a test of its own, because a test in the split
+    can sit in the very job whose tests are skipped."""
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert len(_ci_shards(workflow)) > 1
+    assert _ci_tests_step(workflow)
 
 
-def _ci_matrix_check_step(workflow: str) -> str:
-    """The workflow step that runs MATRIX_CHECK. It must run in every job (no `if:`) and
-    outside the split (PYTEST_SHARD emptied for the step): the split leaves the test to one
-    job, which is the job a broken matrix may have lost."""
-    command = rf"^ *run: uv run pytest .*{re.escape(MATRIX_CHECK)}\r?$"
-    steps = [
-        step
-        for step in re.split(r"^      - ", workflow, flags=re.MULTILINE)
-        if re.search(command, step, re.MULTILINE)
-    ]
+def test_the_per_job_check_refuses_a_job_left_out_and_a_tests_step_that_may_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test CI runs in every job is the one that must say no: the readers above are its
+    parts, and a part it stopped asking would be tested here and enforced nowhere. So it runs
+    against ci.yml with a job excluded, with the tests step under a condition, and with more of
+    its command on a deeper line (which leaves this file's own tests out of every job)."""
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    changed = tmp_path / "ci.yml"
+    monkeypatch.setattr(sys.modules[__name__], "CI_WORKFLOW", changed)
+
+    for broken, why in (
+        (_with_job_excluded(workflow, "1"), "nothing else"),
+        (_with_tests_step_changed(workflow, beside="if: matrix.shard != 1"), "the command only"),
+        (_with_tests_step_changed(workflow, more="-k 'not test_sharding'"), "the command only"),
+    ):
+        changed.write_bytes(broken.encode("utf-8"))
+        with pytest.raises(AssertionError, match=why):
+            test_the_ci_matrix_is_every_shard_of_its_count()
+    changed.write_bytes(workflow.encode("utf-8"))
+    test_the_ci_matrix_is_every_shard_of_its_count()  # the control: ci.yml as it is passes
+
+
+# The per-job step's command, whole: nothing before the test's id but `-q`, nothing after it.
+MATRIX_COMMAND = f"run: uv run pytest -q {MATRIX_CHECK}"
+
+
+def _ci_matrix_check_step(workflow: str) -> list[str]:
+    """The api job's step that runs MATRIX_CHECK, as its own lines. It must run in every job
+    (no `if:`) and outside the split (PYTEST_SHARD emptied for the step): the split leaves the
+    test to one job, which is the job a broken matrix may have lost. And its failure must fail
+    the job (no `continue-on-error:`), or the check says no and nothing stops.
+
+    The step is a name, that env and that command, and nothing else on any line: a key in
+    quotes (`"if":`), a key this reader does not know, or more of the command on a deeper line
+    (`|| true`) is refused, not read past (#1001, found in review)."""
+    steps = [step for step in _api_steps(workflow) if any(MATRIX_CHECK in line for line in step)]
     assert len(steps) == 1, "ci.yml must run the matrix check in exactly one step"
     (step,) = steps
-    assert not re.search(r"^ *if:", step, re.MULTILINE), "the matrix check runs in every job"
-    assert re.search(r'^ *PYTEST_SHARD: ""\r?$', step, re.MULTILINE), (
-        "the matrix check runs outside the split"
+    keys = [line.partition(":")[0].strip("\"'") for line in step if not line.startswith(" ")]
+    assert "if" not in keys, "the matrix check runs in every job"
+    assert "continue-on-error" not in keys, "a matrix check that fails must fail its job"
+    body = [line for line in step if not line.startswith("name: ")]
+    assert '  PYTEST_SHARD: ""' in body, "the matrix check runs outside the split"
+    assert body == ["env:", '  PYTEST_SHARD: ""', MATRIX_COMMAND], (
+        "the matrix check step may hold a name, the env that empties PYTEST_SHARD and its "
+        f"command only: it holds {body}"
     )
     return step
 
@@ -229,29 +515,55 @@ def test_ci_runs_the_matrix_check_in_every_api_job_outside_the_split() -> None:
     assert _ci_matrix_check_step(CI_WORKFLOW.read_text(encoding="utf-8"))
 
     steps = (
+        "jobs:\n"
+        "  api:\n"
         "    steps:\n"
         "      - run: uv sync\n"
         "      # A comment that names {check} is not a step.\n"
         "      - {condition}name: Shard matrix matches the shard count\n"
         "        env:\n"
         "          {env}\n"
-        "        run: uv run pytest -q {command}\n"
+        "        run: uv run pytest {command}\n"
+        "{after}"
         "      - if: matrix.shard == 1\n"
         "        run: uv run ruff check .\n"
     )
     unset, only_first = 'PYTEST_SHARD: ""', "if: matrix.shard == 1\n        "
+    quiet = f"-q {MATRIX_CHECK}"
 
-    def read(condition: str = "", env: str = unset, command: str = MATRIX_CHECK) -> str:
-        return _ci_matrix_check_step(
-            steps.format(check=MATRIX_CHECK, condition=condition, env=env, command=command)
+    def read(
+        condition: str = "", env: str = unset, command: str = quiet, after: str = ""
+    ) -> list[str]:
+        made = steps.format(
+            check=MATRIX_CHECK, condition=condition, env=env, command=command, after=after
         )
+        return _ci_matrix_check_step(made)
 
-    assert read().startswith("name: Shard matrix")
+    assert read()[0].startswith("name: Shard matrix")
     # The step gone, limited to some jobs, or left inside the split: each ends the guard.
     with pytest.raises(AssertionError, match="exactly one step"):
-        read(command="tests/test_sharding.py")
+        read(command="-q tests/test_sharding.py")
     with pytest.raises(AssertionError, match="every job"):
         read(condition=only_first)
+    with pytest.raises(AssertionError, match="must fail its job"):
+        read(condition="continue-on-error: true\n        ")
+    # The same two keys in quotes are the same keys.
+    with pytest.raises(AssertionError, match="every job"):
+        read(condition='"if": matrix.shard != 4\n        ')
+    with pytest.raises(AssertionError, match="must fail its job"):
+        read(condition="'continue-on-error': true\n        ")
+    # Anything else on the step: more of the command on a deeper line (YAML reads it as the
+    # same command), another command, a key this reader does not know, a second variable.
+    for changed in (
+        {"after": "          || true\n"},
+        {"after": "          --collect-only\n"},
+        {"command": f"-q {MATRIX_CHECK} || true"},
+        {"command": f"--co {MATRIX_CHECK}"},
+        {"condition": "shell: bash\n        "},
+        {"env": f"{unset}\n          OTHER: x"},
+    ):
+        with pytest.raises(AssertionError, match="its command only"):
+            read(**changed)
     for inside in ("OTHER: x", "PYTEST_SHARD: 1/4", "PYTEST_SHARD: ${{ matrix.shard }}/4"):
         with pytest.raises(AssertionError, match="outside the split"):
             read(env=inside)
