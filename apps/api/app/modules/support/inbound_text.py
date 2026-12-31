@@ -29,7 +29,8 @@ sentence taken out is an answer nobody reads. So:
 What no rule can tell, and is taken off:
 - an answer typed inside a quote that is not marked, or on a marked line itself, when nothing above
   the quote says so;
-- words typed under the signature;
+- words typed under the signature, unless it is the HTML part that is read, and its app marks what
+  its signature is;
 - a mail of ours that Outlook forwards, or the person pastes, which looks like the quote of a reply;
 - a stranger's mail that shows our exact name and no address;
 - a sentence that is, word for word, what a mail app writes above a quote of ours;
@@ -41,14 +42,15 @@ A quoted header may hold the ticket's reply address: its token, a secret, is tak
 
 Every step is linear in the input: the start of a line, of a fixed length, is what is compared
 with a mark; a pattern repeats one class of characters or a bounded number of times; HTML is
-walked once, always forward; and the text, the markup and the tags that are read are bounded.
+walked always forward, for its text and then for its signature; and the text, the markup and the
+tags that are read are bounded.
 """
 
 import html
 import re
 from dataclasses import dataclass, field
 from itertools import takewhile
-from typing import Final
+from typing import Final, NamedTuple
 
 from app.modules.support.addresses import SEEN, UNSAFE_CHARACTERS, without_tokens
 
@@ -58,7 +60,8 @@ from app.modules.support.addresses import SEEN, UNSAFE_CHARACTERS, without_token
 # one found. Far above what is kept, so a long quote under a short answer is still recognized; of
 # 3,500 HTML parts of public lists, the longest has 247,000 characters, and 5,097 is the most tags
 # in one. What is past a limit is dropped unread, and `MessageText.truncated` says so: with an empty
-# `body` when nothing shows before it, for the answer may be in the rest.
+# `body` when nothing shows before it, for the answer may be in the rest. What is read for the
+# signature has limits of its own, and adds less than 0.1 s to that.
 PARSE_INPUT_MAX: Final = 50_000
 MARKUP_INPUT_MAX: Final = 500_000
 MARKUP_STEPS_MAX: Final = 10_000
@@ -315,17 +318,24 @@ def message_text(
     unread = len(text) > PARSE_INPUT_MAX
     whole = _clean(text)
     text_cut = False
+    signed = None
     if not _has_words(whole):
         # The HTML part is read in its place.
         text_cut = unread
         text, cut = html_to_text(html_body or "")
-        whole = _clean(text)
+        # A line of it ends in a space only where a character was taken out: that is no "-- ".
+        whole = "\n".join(map(str.rstrip, _clean(text).split("\n")))
         unread = cut or len(text) > PARSE_INPUT_MAX
-    own = _without_tokens("\n".join(_own_lines(whole.split("\n"), thread)), thread)
+        signed = None if unread else _html_signature(html_body or "")
+    lines = _own_lines(whole.split("\n"), thread)
+    if signed is not None:
+        lines = _without_html_signature(lines, *signed)
+    own = _without_tokens("\n".join(lines), thread)
     has_own = _has_words(own)
     # A text part that was cut still counts, unless the HTML part holds words of the person's: that
-    # part, whole, is then the mail. With nothing in it, or only a phone's line or the quote of our
-    # mail, the person's words may be in what was not read of the text part.
+    # part, whole, is then the mail. With nothing in it, or only a signature that is known, a
+    # phone's line or the quote of our mail, the person's words may be in what was not read of the
+    # text part.
     unread = unread or (text_cut and not has_own)
     kept = own if has_own else _without_tokens(whole, thread)
     if unread:
@@ -725,3 +735,287 @@ def html_to_text(markup: str) -> tuple[str, bool]:
         unread = position < len(markup)
     end_line()
     return "\n".join(lines), unread or cut
+
+
+# The signature of an HTML mail. What `html_to_text` gives does not tell it from the person's words:
+# its delimiter has lost its space, one blank line stands for any number of them, and a `pre` is one
+# line. So the lines that a browser shows are read apart, and only as far as they are sure: up to
+# the first thing that is not named here. Any other thing may give words a line of their own, hide
+# them or put them beside others, and no list of those would be whole. These are the ones that real
+# signatures are made of; before one more is named, look at what a browser does with it. A signature
+# that is not found stays with the person's words, as it was read: that is noise.
+# The third ones hold no words, or the whole mail: where they end says nothing.
+_PLAIN_BLOCKS: Final = frozenset({"blockquote", "div", "p", "pre"})
+_PLAIN_WORDS: Final = frozenset({"a", "b", "em", "font", "i", "span", "strong", "u"})
+_NOT_FOLLOWED: Final = frozenset({"body", "br", "head", "html", "meta"})
+# A tag with any other character may not be what it looks like: a form feed ends a value that has no
+# quotes, and the sign of the kelvin is a "k" in small letters.
+_TAG_CHARACTERS: Final = re.compile("[\t\n -~]+")
+_ATTRIBUTE: Final = re.compile(
+    r"""[ \t\n]++([A-Za-z][\w.:-]*+)(?:=(?:"([^"]*+)"|'([^']*+)'|([^ \t\n"'>]++)))?+"""
+)
+_PLAIN_ATTRIBUTES: Final = re.compile(  # one with a "-" or a ":" in its name is an app's own
+    r"charset|class|clear|color|cols|content|dir|face|href|id|target|type|[a-z]+[-:][\w.:-]*"
+)
+_FONT_SIZES: Final = frozenset("1234")
+# How an app marks the element of its signature, in small letters: "gmail_signature", "zm-_id_-sgn"
+# (Zoho), "__sig_pre__" (Zimbra), "_rc_sig" (Roundcube), "bloop_sign" (Airmail). An iPhone's
+# "linebreakatbeginningofsignature" is a "br": it does not say which words are.
+_SIGN: Final = "s(?:(?<!ofs)ignature|(?<![a-z]s)(?:ign?|gn)(?![a-z]))"
+_MARKED: Final = re.compile(
+    rf"""\s(?:class|id|data-[\w-]+)=(?:"[^"<>]*{_SIGN}|'[^'<>]*{_SIGN}|[^\s"'<>]*{_SIGN})"""
+)
+# A declaration of a style, whole and in small letters. The letters are of 8 to 24 pixels, so that
+# they are seen, and a line of a text part is about one of a window; nothing has room at its sides.
+# A line break in the quotes of a font's name spoils all that comes after it.
+_FONT: Final = r"""(?:[\w\s-]++|"[\w -]++"|'[\w -]++')"""
+_PLAIN_STYLE: Final = re.compile(
+    rf"""\s*+(?:
+        (?:background-)?color\s*+:\s*+(?:\#[\da-f]{{6}}|rgb\(\s*+\d++(?:\s*+,\s*+\d++){{2}}\s*+\))
+      | font-family\s*+:\s*+{_FONT}(?:\s*+,\s*+{_FONT})*+
+      | font-size\s*+:\s*+(?:(?:x-)?(?:small|large)|medium
+          |(?:[89]|1\d|2[0-3])(?:\.\d+)?px|(?:[6-9]|1[0-7])(?:\.\d+)?pt)
+      | (?:font-(?:style|weight)|(?:-webkit-)?line-break|(?:overflow|word)-wrap|-webkit-nbsp-mode)
+        \s*+:[\w\s-]*+
+      | (?:margin|padding)(?:-(?:bottom|left|right|top))?\s*+:(?:\s*+0(?:px)?)++
+      | (?P<keeps>white-space)\s*+:\s*+pre(?:-line|-wrap)?  # the line breaks of the source
+    )?\s*+""",
+    re.VERBOSE,
+)
+# How many elements may be open at once, the mail itself being the first: past 512 a browser puts
+# one beside its parent. And how much of a mail is read for its signature, in lines and in
+# characters of markup: far more than any answer has, and little of what one mail may cost.
+_OPEN_MAX: Final = 100
+_SHOWN_LINES_MAX: Final = 1_000
+_SHOWN_MARKUP_MAX: Final = 50_000
+# What is for the whole mail, the words above it too: a style sheet; a `body` whose attributes a
+# browser gives to the one that it is in; a `template` that may stand for all of its parent.
+_FOR_ALL: Final = re.compile("<(?:body|html|link|style|template)", re.IGNORECASE)
+# The characters that are taken out of a text, or that may end a line. A reference to one more of
+# them is nothing for `html.unescape`.
+_ODD: Final = re.compile(f"{UNSAFE_CHARACTERS.pattern}|[\u2028\u2029]")
+_REFERENCE: Final = re.compile(r"&#(?:[0-9]+|[xX][0-9a-fA-F]+);?")
+_WHITE_SPACE: Final = re.compile("[ \t\n]+")
+# An address as an app shows it above a quoted mail, in any language, on a line with a ":". A
+# signature may have one too, without it ("Ana Lima <a@b.c>") or without brackets.
+_ADDRESS_IN_A_LINE: Final = re.compile(r"[<\[][^\s<>@\[\]]+@[^\s<>@\[\]]+[>\]]")
+# How an app breaks a long line of a text part: between two words, and a longer word in it.
+_TEXT_LINE: Final = re.compile(r".{1,72}(?: |$)|.{72}")
+
+
+def _html_signature(markup: str) -> tuple[list[str], list[str]] | None:
+    """Of a mail whose person's words end in a signature: the lines above its delimiter, and the
+    ones under it. None when it has none, or in doubt. There is no doubt when only lines of words
+    stand under the delimiter, up to the end of the mail or to the line that an app writes above a
+    quoted one; and nothing says that the person typed any of them. So the signature under a quote
+    is not found."""
+    markup = markup.replace("\r\n", "\n").replace("\r", "\n")
+    shown, stop = _shown_lines(markup)
+    lines = shown.lines
+    if len(lines) > _SHOWN_LINES_MAX:
+        return None
+    end = next((place for place in range(len(lines)) if _may_quote(lines, place)), len(lines))
+    sure = stop is None if end == len(lines) else _opening(lines, end) is not None
+    if not sure or (stop is not None and _FOR_ALL.search(markup, stop) is not None):
+        return None
+    start = end  # of the lines under the delimiter
+    while start and "".join(SEEN.findall(lines[start - 1])) != "--":
+        start -= 1
+    if lines[start - 1 : start] != [_SIGNATURE]:  # no dashes, or two that a person drew
+        return None
+    above = lines[: start - 1]
+    # The person typed some of them: what is above says so; or the app marks its signature, here or
+    # anywhere else in the mail, and they are out of it.
+    others = any(start <= place < end for place in shown.unsigned)
+    if _says_below(above) or (others and _MARKED.search(markup.lower()) is not None):
+        return None
+    return above, _trimmed(lines[start:end])
+
+
+def _may_quote(lines: list[str], place: int) -> bool:
+    """Whether a mail is quoted from this line on, or may be, in a way that the rules do not know:
+    the line says who wrote it, or shows an address in a field ("Von: Luis <a@b.c>")."""
+    line = lines[place]
+    mark = _mark(line)
+    return (
+        _is_quoted(line)
+        or _opening(lines, place) is not None
+        or mark.startswith(_HEADER_FROM)
+        or mark.endswith(_ATTRIBUTION_ENDS)
+        or mark.lstrip("-_ ").startswith((*_FORWARDED, *_ORIGINAL_MESSAGE))
+        or (":" in mark and _ADDRESS_IN_A_LINE.search(line) is not None)
+    )
+
+
+def _without_html_signature(lines: list[str], above: list[str], under: list[str]) -> list[str]:
+    """`lines`, what is kept of an HTML mail, without the signature that they end with. They must
+    be, but for their spaces, what stands `above` its delimiter, the delimiter and what is `under`
+    it: so nothing else goes, but for a phone's line. One with too many lines stays, written line
+    under line as in a text part."""
+    for signature in (under, _without_ending(under)):  # a phone's line may have been taken off
+        ending = f"--{_unspaced(signature)}"
+        if _unspaced(lines) != _unspaced(above) + ending:
+            continue
+        place, length = len(lines), 0
+        while length < len(ending):
+            place -= 1
+            length += len(_unspaced(lines[place : place + 1]))
+        if length > len(ending):
+            break  # its delimiter is inside a line, as in a `pre` with the person's words
+        if sum(len(_TEXT_LINE.findall(line)) or 1 for line in under) <= _SIGNATURE_LINES_MAX:
+            return _without_ending(lines[:place])
+        return [*lines[:place], _SIGNATURE, *(" ".join(line.split()) for line in signature)]
+    return lines
+
+
+def _unspaced(lines: list[str]) -> str:
+    return "".join("".join(lines).split())
+
+
+class _Element(NamedTuple):
+    name: str
+    names: frozenset[str]  # its own, and those of all that it is in
+    keeps: bool  # the line breaks of the source show in it
+    signs: bool  # the app marks it as its signature, or one that it is in
+
+
+class _Shown:
+    """The lines that a browser shows of a mail made of plain things, each closed where its own end
+    tag is. In them a delimiter is "-- ", and what is in a quote is marked with ">"."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.unsigned: set[int] = set()  # the ones with words out of what the app marks
+        self._line: list[str] = []  # what shows on this line, if anything does
+        self._before = ""  # a space of the source before it, which does not show
+        self._open = [_Element("", frozenset(), keeps=False, signs=False)]
+
+    def write(self, text: str) -> None:
+        if self._open[-1].keeps:
+            lines = text.expandtabs().split("\n", _SHOWN_LINES_MAX)
+        else:
+            # Any white space shows as one space. A "\t" is one that ends no delimiter: a line
+            # break, or more than a space.
+            text = _WHITE_SPACE.sub(
+                lambda run: " " if run[0].partition("\n")[0] == " " else "\t", text
+            )
+            if not self._line:
+                self._before = " " if text.startswith(" ") else self._before
+                text = text.lstrip(" \t")
+            lines = [text]
+        for number, line in enumerate(lines):
+            if number:
+                self._end_line()
+            if line:
+                self._line.append(line)
+            if _has_words(line) and not self._open[-1].signs:
+                self.unsigned.add(len(self.lines))
+
+    def _end_line(self) -> None:
+        words = self._before + "".join(self._line).strip("\t").replace("\t", " ")
+        if "blockquote" in self._open[-1].names:
+            words = f"> {words}"
+        self.lines.append(_SIGNATURE if words == "--\xa0" else words)
+        self._line, self._before = [], ""
+
+    def end_block(self) -> None:
+        if self._line:
+            self._end_line()
+        self._before = ""
+
+    def read(self, tag: re.Match[str]) -> bool:
+        """Whether this tag is plain; and what it does. One that says something unknown ends no
+        line, for a browser may go on with it; a quote's leaves its ">"."""
+        name, is_end = tag["name"].lower(), bool(tag["end"])
+        keeps = _keeps_lines(name, tag)
+        if keeps is None:
+            if name == "blockquote":
+                self.lines.append(">")
+            return False
+        if name == "br":
+            self._end_line()
+        if name in _NOT_FOLLOWED:
+            return not keeps and (not is_end or name in ("body", "head", "html"))
+        parent, is_block = self._open[-1], name in _PLAIN_BLOCKS
+        if is_end and name != parent.name:
+            return False
+        if is_block:
+            self.end_block()
+        if is_end:
+            self._open.pop()
+            return True
+        # A browser closes a `p` where a block starts, and an `a` where another one does. And an end
+        # tag out of its place, far below, takes a block out of an element of words: the line breaks
+        # that show for that one would no longer show in the block.
+        closes = "a" if name == "a" else "p" if is_block else None
+        stays = closes not in parent.names and not (
+            is_block and parent.keeps and parent.name in _PLAIN_WORDS
+        )
+        signs = parent.signs or _MARKED.search(tag[0].lower()) is not None
+        self._open.append(_Element(name, parent.names | {name}, parent.keeps or keeps, signs))
+        return stays and tag["closed"] is None and len(self._open) <= _OPEN_MAX
+
+
+def _keeps_lines(name: str, tag: re.Match[str]) -> bool | None:
+    """Whether the line breaks of the source show in the element of this tag; None when the tag is
+    not plain."""
+    if name not in _PLAIN_BLOCKS | _PLAIN_WORDS | _NOT_FOLLOWED:
+        return None
+    if _TAG_CHARACTERS.fullmatch(tag[0]) is None:
+        return None
+    keeps, place, keys = name == "pre", tag.end("name"), set[str]()
+    while attribute := _ATTRIBUTE.match(tag.string, place, tag.end()):
+        place = attribute.end()
+        key, value = attribute[1].lower(), attribute[2] or attribute[3] or attribute[4] or ""
+        if key == "style":
+            value = value.replace("&quot;", '"').replace("&#39;", "'").lower()
+            styles = [_PLAIN_STYLE.fullmatch(declaration) for declaration in value.split(";")]
+            plain = None not in styles
+            keeps = any(known is not None and known["keeps"] for known in styles) or keeps
+        elif key == "size" and name == "font":
+            plain = value in _FONT_SIZES
+        elif key == "http-equiv":  # another one may be a policy that takes every style away
+            plain = value.lower() == "content-type"
+        else:
+            plain = _PLAIN_ATTRIBUTES.fullmatch(key) is not None
+        if not plain or key in keys:  # of two with the same name a browser reads the first
+            return None
+        keys.add(key)
+    # The ">" that ends the tag comes next: a mail may end before it.
+    rest = tag.string[place : tag.end() + 1]
+    return keeps if rest.strip(" \t\n/") == ">" else None
+
+
+def _shown_lines(markup: str) -> tuple[_Shown, int | None]:
+    """What a browser shows of `markup`, up to the first thing that is not plain or to the limits;
+    and where that is, None at the end of the mail."""
+    shown = _Shown()
+    is_cut, markup = len(markup) > _SHOWN_MARKUP_MAX, markup[:_SHOWN_MARKUP_MAX]
+    position, pre_start = 0, -1
+    while len(shown.lines) <= _SHOWN_LINES_MAX:
+        opening = markup.find("<", position)
+        if opening == -1 and is_cut:
+            break
+        source = markup[position : None if opening == -1 else opening]
+        text = "\0" if _LONG_REFERENCE.search(source) else html.unescape(source)
+        if _ODD.search(text) or not all(map(html.unescape, _REFERENCE.findall(source))):
+            break
+        # A line break right after "<pre>" does not show.
+        shown.write(text.removeprefix("\n") if position == pre_start else text)
+        if opening == -1:
+            shown.end_block()
+            return shown, None
+        position = opening
+        tag = _TAG.match(markup, position)
+        if tag is not None:
+            if not shown.read(tag):
+                break
+            position = tag.end() + 1
+            if tag["name"].lower() == "pre" and not tag["end"]:
+                pre_start = position
+        else:
+            unshown = _UNSHOWN.match(markup, position)
+            if unshown is None or unshown[0].startswith("<![CDATA["):
+                break
+            position = unshown.end()
+    return shown, position

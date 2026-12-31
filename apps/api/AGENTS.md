@@ -921,17 +921,17 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
 - **Locks:** the ticket's row, then the hourly cap's advisory lock, and nothing else
   (`tests/test_support_inbound_races.py`). The caps on stored answers count audit rows, as the
   replies' daily cap does.
-- **The text is a stranger's.** `support/inbound_text.py` keeps text only, in one pass that is
+- **The text is a stranger's.** `support/inbound_text.py` keeps text only, in steps that are
   linear in its input, with no unbounded backtracking. It runs on the event loop, so what one
   crafted mail can hold up is bounded by `PARSE_INPUT_MAX`, `MARKUP_INPUT_MAX` and
-  `MARKUP_STEPS_MAX`: measure before raising one. What a limit leaves unread is said, never
+  `MARKUP_STEPS_MAX`: measure before raising one. What one of them leaves unread is said, never
   guessed: the mail is stored as cut (`truncated`), with no text (`body` NULL) when nothing shows
   in the part that was read, for the answer may be in the rest. Only a mail read to its end is
   dropped as empty, or kept as a photo sent alone: a text part that was cut still counts when the
-  HTML part is read in its place, unless that part holds words of the person's (a phone's line or
-  the quote of our mail is none). The panel shows the text as text. HTML is read
-  as its standard reads it (a ">" in a quoted attribute ends no tag), and not with `html.parser`:
-  `html_to_text` says why.
+  HTML part is read in its place, unless that part holds words of the person's (a signature that
+  is found, a phone's line or the quote of our mail is none). The panel shows the text as text.
+  HTML is read as its standard reads it (a ">" in a quoted attribute ends no tag), and not with
+  `html.parser`: `html_to_text` says why.
 - **Taking the quote off errs on keeping it.** The first mail quoted decides: it goes only when it
   is of this thread and no words of the person's are found in it. Of this thread is a mail from
   our address (from our name, when no address is shown), and the sender's own to the ticket's
@@ -940,7 +940,11 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   wrote:" too: a line like it is a mail's only with nothing but our name and our address after the
   date, or with a short name and our address in "<...>". A mail passed on stays whole. What no
   rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
-  sentence taken out is an answer nobody reads. A new mail app's form goes into
+  sentence taken out is an answer nobody reads. The signature of an HTML part errs on staying too:
+  `_html_signature` looks for it with a reader of its own, which stops at the first element,
+  attribute or style that is not on its short lists, or at a limit (`_SHOWN_MARKUP_MAX`,
+  `_SHOWN_LINES_MAX`), and only the end of what is kept can go. Before one more is put on a list,
+  look at what a browser does with it. A new mail app's form goes into
   `tests/test_support_inbound_text.py` first.
 - **No text is null.** A mail of files where no text was found besides the quote (a photo sent
   alone) is stored with `body` null and `attachment_count`: the panel words it in EN and ES, and
