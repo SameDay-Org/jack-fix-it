@@ -1,8 +1,9 @@
-// pro-agreement-v2 in Spanish (#638): the translation of pro-agreement-en.ts. Section numbers and defined terms
-// match the English, which controls on any conflict. A change to the text is a new version.
+// pro-agreement-v3 in Spanish (#638): the translation of pro-agreement-en.ts. Section numbers and defined terms
+// match the English, which controls on any conflict. A change to the text is a new version:
+// v3 calls a quote a "cotización", the word the app and the site use (#967).
 export const PRO_AGREEMENT_ES = `# Acuerdo para Profesionales de John Got It
 
-**Versión:** pro-agreement-v2
+**Versión:** pro-agreement-v3
 **Vigencia:** la fecha que se muestra en la app para esta versión
 
 Este Acuerdo para Profesionales (el "Acuerdo") es un contrato vinculante entre usted, el profesional que se registra como Profesional en la app o en el sitio web de John Got It ("usted" o el "Profesional"), y Same Day Auto Group LLC, una sociedad de responsabilidad limitada de Florida que opera bajo el nombre comercial John Got It ("John Got It", "nosotros" o "nuestro"). Debe leerlo, aceptarlo y cumplirlo para crear una cuenta de Profesional y para aceptar cualquier trabajo. Se aplica junto con los Términos de Servicio de John Got It (los "Términos") y la Política de Privacidad de John Got It, que también están vigentes para usted. Si este Acuerdo y los Términos entran en conflicto sobre las obligaciones de un Profesional, prevalece este Acuerdo. Los términos en mayúscula inicial tienen el significado que tienen en los Términos.
@@ -15,7 +16,7 @@ Este Acuerdo está disponible en todo momento en la app y en nuestro sitio web, 
 
 **1.1 Contratista independiente.** Usted es un negocio independiente. No es nuestro empleado, agente, socio, franquiciado ni socio en una empresa conjunta, y nada en la Plataforma crea ninguna de esas relaciones. No tiene derecho a beneficios de empleado de nuestra parte, y no está obligado a trabajar un número mínimo de horas ni a aceptar un número mínimo de trabajos.
 
-**1.2 Su control.** Usted decide cuándo está disponible, qué trabajos presupuestar, cómo realizar su trabajo, qué herramientas y métodos usar, qué materiales aportar y cómo fijar el precio de sus presupuestos dentro de las reglas de la Plataforma. Puede trabajar para otras plataformas y para sus propios clientes, sujeto a la Sección 6.
+**1.2 Su control.** Usted decide cuándo está disponible, qué trabajos cotizar, cómo realizar su trabajo, qué herramientas y métodos usar, qué materiales aportar y cómo fijar el precio de sus cotizaciones dentro de las reglas de la Plataforma. Puede trabajar para otras plataformas y para sus propios clientes, sujeto a la Sección 6.
 
 **1.3 Su responsabilidad.** Usted es responsable de sus propios impuestos, registros comerciales, licencias, permisos, seguros, equipos, vehículo y de cualquier empleado o subcontratista que use. No debe usar a un empleado o subcontratista en un trabajo de la Plataforma salvo que el cliente del trabajo lo acepte en el chat del trabajo, y usted sigue siendo responsable de su trabajo y su conducta.
 
@@ -31,7 +32,7 @@ Este Acuerdo está disponible en todo momento en la app y en nuestro sitio web, 
 
 **2.3 Verificación.** Revisamos los elementos de verificación que se muestran en la app para su cuenta, que pueden incluir su identidad, su número de teléfono móvil, su condición de empresa o de trabajador por cuenta propia, su cuenta bancaria a través de Stripe y cualquier licencia o permiso que requiera una categoría. Cada verificación se marca en la app con la fecha en que se revisó. Una verificación no es una garantía de su competencia, su seguro o su historial, como explican los Términos.
 
-**2.4 Categorías.** Puede aceptar trabajos solo en las categorías de servicio para las que su cuenta está verificada y para las que tiene cualquier licencia o permiso que exija la ley aplicable. Si no tiene una licencia o un permiso requeridos para una categoría, no debe presupuestar ni aceptar un trabajo en esa categoría.
+**2.4 Categorías.** Puede aceptar trabajos solo en las categorías de servicio para las que su cuenta está verificada y para las que tiene cualquier licencia o permiso que exija la ley aplicable. Si no tiene una licencia o un permiso requeridos para una categoría, no debe cotizar ni aceptar un trabajo en esa categoría.
 
 **2.5 Derecho a suspender durante una revisión.** Podemos pausar su posibilidad de aceptar trabajos mientras una revisión, una queja o una verificación de pago esté abierta. Le diremos cuándo hay una revisión abierta, en la medida en que podamos, y le diremos el resultado.
 
@@ -49,17 +50,17 @@ Este Acuerdo está disponible en todo momento en la app y en nuestro sitio web, 
 
 ---
 
-## 4. Presupuestos y precios
+## 4. Cotizaciones y precios
 
-**4.1 Los presupuestos son ofertas.** Un presupuesto indica el precio y el horario del trabajo descrito en la solicitud. Una vez que un Cliente lo acepta, el presupuesto pasa a formar parte del Acuerdo de Trabajo entre usted y el Cliente.
+**4.1 Las cotizaciones son ofertas.** Una cotización indica el precio y el horario del trabajo descrito en la solicitud. Una vez que un Cliente la acepta, la cotización pasa a formar parte del Acuerdo de Trabajo entre usted y el Cliente.
 
-**4.2 Su precio es su precio.** No puede pedir al Cliente un pago fuera de la Plataforma, y no puede agregar un cargo después de la aceptación salvo mediante un nuevo presupuesto que el Cliente acepte.
+**4.2 Su precio es su precio.** No puede pedir al Cliente un pago fuera de la Plataforma, y no puede agregar un cargo después de la aceptación salvo mediante una nueva cotización que el Cliente acepte.
 
-**4.3 Información sobre la comisión.** La Plataforma cobra una comisión de servicio sobre el precio del trabajo, que se descuenta de su pago. La comisión depende de su nivel, que la Plataforma fija según sus trabajos completados y su calificación: 15% para un Profesional nuevo; 12% después de 10 trabajos completados con una calificación de 4.5 o más; 10% después de 25 trabajos completados con una calificación de 4.7 o más; 8% después de 50 trabajos completados con una calificación de 4.8 o más; 5% después de 100 trabajos completados con una calificación de 4.9 o más (el mínimo). Los niveles se recalculan cada mes con sus últimos doce meses, y si su calificación baja, usted vuelve al nivel que corresponde a esa calificación. La comisión de una reserva queda fijada cuando se acepta su presupuesto. La app muestra la comisión y el pago que recibirá antes de que usted acepte una reserva. La comisión de procesamiento de tarjetas de Stripe sobre el pago del Cliente la paga la Plataforma y no reduce su pago.
+**4.3 Información sobre la comisión.** La Plataforma cobra una comisión de servicio sobre el precio del trabajo, que se descuenta de su pago. La comisión depende de su nivel, que la Plataforma fija según sus trabajos completados y su calificación: 15% para un Profesional nuevo; 12% después de 10 trabajos completados con una calificación de 4.5 o más; 10% después de 25 trabajos completados con una calificación de 4.7 o más; 8% después de 50 trabajos completados con una calificación de 4.8 o más; 5% después de 100 trabajos completados con una calificación de 4.9 o más (el mínimo). Los niveles se recalculan cada mes con sus últimos doce meses, y si su calificación baja, usted vuelve al nivel que corresponde a esa calificación. La comisión de una reserva queda fijada cuando se acepta su cotización. La app muestra la comisión y el pago que recibirá antes de que usted acepte una reserva. La comisión de procesamiento de tarjetas de Stripe sobre el pago del Cliente la paga la Plataforma y no reduce su pago.
 
 **4.4 Propinas.** Las propinas se le pagan completas. La Plataforma no cobra comisión sobre las propinas.
 
-**4.5 Alcance exacto.** Describa su trabajo y su alcance con exactitud en su presupuesto. Un trabajo que no pueda completar dentro del alcance presupuestado debe hablarse en el chat del trabajo antes de empezar cualquier trabajo adicional.
+**4.5 Alcance exacto.** Describa su trabajo y su alcance con exactitud en su cotización. Un trabajo que no pueda completar dentro del alcance cotizado debe hablarse en el chat del trabajo antes de empezar cualquier trabajo adicional.
 
 ---
 
@@ -85,9 +86,9 @@ Este Acuerdo está disponible en todo momento en la app y en nuestro sitio web, 
 
 ## 6. Mantener a los clientes en la Plataforma
 
-**6.1 Chat y contacto.** Hasta que se acepte un presupuesto, no debe compartir su número de teléfono, su dirección de correo electrónico, su usuario de redes sociales, su sitio web, un enlace de pago ni ningún otro dato de contacto fuera de la Plataforma, y no debe pedirle al Cliente los suyos.
+**6.1 Chat y contacto.** Hasta que se acepte una cotización, no debe compartir su número de teléfono, su dirección de correo electrónico, su usuario de redes sociales, su sitio web, un enlace de pago ni ningún otro dato de contacto fuera de la Plataforma, y no debe pedirle al Cliente los suyos.
 
-**6.2 Después de la contratación.** Después de que se acepta un presupuesto, coordine el trabajo a través del chat del trabajo. La Plataforma puede ocultar de los mensajes del chat los datos que considere privados.
+**6.2 Después de la contratación.** Después de que se acepta una cotización, coordine el trabajo a través del chat del trabajo. La Plataforma puede ocultar de los mensajes del chat los datos que considere privados.
 
 **6.3 Sin trabajo fuera de la Plataforma para clientes de la Plataforma.** Durante doce (12) meses después de su último trabajo con un Cliente que conoció a través de la Plataforma, no debe realizar, ni ofrecerse a realizar, trabajos para ese Cliente fuera de la Plataforma, y no debe pedir a ese Cliente que le pague fuera de la Plataforma. Esta Sección no impide que un Cliente lo contacte por iniciativa propia para contratarlo para trabajos fuera de la Plataforma, pero usted no debe solicitarlo y debe avisarnos si ocurre.
 

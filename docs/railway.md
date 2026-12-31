@@ -830,6 +830,37 @@ page carries none of them.
   run yet: that same deploy creates the table and gives the permissions to the agents of that
   moment. Run `check` right after it.
 
+- **A new version of a legal document** (#967 took the three to v3). The api's constants and the
+  site's texts go out in one merge, and the api and the web deploy on their own, in no set order.
+  No page fails meanwhile, but until both are live one of two things happens. The api first: the
+  app asks accounts to accept a version whose page still shows the text before it. The web first:
+  the site shows the new text while the api still records the version before it.
+
+  In production, pin the api so that only the second can happen, and for as short as you make it:
+  1. Before the release, set `TERMS_VERSION`, `PRIVACY_VERSION` and `PRO_AGREEMENT_VERSION` on
+     the **api** to the ids in force until then. They replace the constants; the worker reads
+     none of them.
+  2. Release, and wait for the web's deploy.
+  3. Open the three pages (`/terms`, `/privacy`, `/pro-agreement`): each one shows its new id
+     under the title. All three, before the next step.
+  4. Remove the three variables in one change. The api deploys again.
+  5. When that deploy is live, confirm that the api serves the new ids: an account that opens
+     the app is asked to accept, and `GET /v1/me/terms` with its token lists them.
+
+  The pins do not close everything. From the moment the site shows the new texts until step 5,
+  a person who signs up reads the new text, and the api records the version before it. Nothing
+  looks wrong to them. After step 5 they are asked once more, as every account is, and that
+  acceptance is recorded under the new version. This lasts as long as steps 3 and 4 take, plus
+  one deploy of the api: minutes, so do them without a pause. The pins choose this case over the
+  other on purpose: nobody is ever asked to accept a text that the site does not show yet. And
+  with the pins left in place, the new version is never asked.
+
+  From step 5 on, every customer and pro is asked once, at the app's next start or token
+  refresh, to accept again before any screen opens; nobody is asked on the web, and staff accept
+  nothing. The app opens the production site for the texts in every build, so on staging the api
+  asks for the new version from the merge to `develop` on, while the page shows the one in
+  production.
+
 - Rollback: redeploy a previous deployment from the service's history. In production only a
   human does this.
 - Rolling the api back to a build with #723 and without #724 is safe for the permissions (one
