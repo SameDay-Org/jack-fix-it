@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,7 @@ vi.mock("next/cache", () => ({ revalidatePath }));
 
 import { me, reply, REPLY_ID, signIn, ticket, TICKET_ID } from "../support-test-helpers";
 import type { Reply, Ticket } from "../tickets";
+import { KeepTicket, useTell } from "./keep-ticket";
 import TicketPage from "./page";
 
 const TICKET = `/v1/admin/support/tickets/${TICKET_ID}`;
@@ -225,6 +226,9 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     // Not shown as closed, since nobody said so; and nothing takes the page away.
     expect(seen()).toEqual([[doubt], [words.status.in_progress], "Half a reply"]);
     expect(reread()).toBe(0);
+    // The pressed one does nothing: the doubt is about the other one, and stays.
+    await act(async () => button(words.status.in_progress)?.click());
+    expect(seen()[0]).toEqual([doubt]);
 
     await change("closed");
     await redraw(true);
@@ -343,6 +347,20 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     await redraw(true);
     await redraw(false);
     expect(seen()).toEqual([[words.detail.loadError], ["Closed"], ""]);
+  });
+
+  it("keeps a ticket that was read with the answer, as Next draws them: in one go", async () => {
+    const Answered = ({ answer }: { answer: { stored: boolean } }) => {
+      useTell(answer, answer.stored ? { lost: true } : null);
+      return "The ticket";
+    };
+    const draw = (props: ComponentProps<typeof KeepTicket>) =>
+      act(async () => root.render(createElement(KeepTicket, props)));
+    for (const stored of [false, true]) {
+      await draw({ read: true, children: createElement(Answered, { answer: { stored } }) });
+    }
+    await draw({ children: "Not read. " });
+    expect(container.textContent).toBe("Not read. The ticket");
   });
 
   it("keeps a reply that was not stored, or may have been: then no status is known", async () => {
