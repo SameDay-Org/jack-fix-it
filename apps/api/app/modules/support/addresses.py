@@ -36,8 +36,6 @@ _DOTLESS: Final = {0x0131: "i", 0x0237: "j"}
 # An address, whole: one "@", no space and no bracket. The wide "@" and the small one read as it:
 # "support@ours.com@theirs.com" would show our address.
 _ADDRESS: Final = re.compile(r"[^\s<>@\uff20\ufe6b]+@[^\s<>@\uff20\ufe6b]+")
-# A plus as it is written in an address, or in a link to one.
-_PLUS: Final = r"(?:\+|%2b)"
 # What may stand between two characters of an address that a mail app broke: a line break with the
 # marks of a quote, a soft break of quoted-printable, a character that does not show. That is
 # whatever is not a-z or 0-9: a list of them is slow to compile, and each mail has its token.
@@ -110,16 +108,24 @@ def without_tokens(text: str, reply_to: str, token: str) -> str:
     of any ticket, after SUPPORT_REPLY_TO's local part, which stays, whatever comes next (some
     apps show that part alone, as the name); and `token`, the ticket's own, wherever it is and
     however `_BROKEN` breaks it. Letter case is ignored."""
-    local = _PLUS.join(re.escape(part) for part in reply_to.rpartition("@")[0].split("+"))
-    text = re.sub(
-        rf"({local}){_PLUS}[0-9a-f]{{{SUPPORT_REPLY_TOKEN_LENGTH}}}(?![0-9a-f])",
-        r"\1",
-        text,
-        flags=re.IGNORECASE,
-    )
+    text = without_tagged_tokens(text, reply_to)
     own = re.compile(_BROKEN.join(token), re.IGNORECASE)
     # Again, with a mark in its place: one typed around another closed up when that one went.
     return own.sub("\ufffd", own.sub("", text))
+
+
+def without_tagged_tokens(text: str, reply_to: str, *, mark: str = "") -> str:
+    """`text` without the reply tokens of any ticket after SUPPORT_REPLY_TO's local part, which
+    stays. `mark`, a character, may stand between any two of the address's: whoever adds one to a
+    text takes the tokens out before it becomes a space or a line break, which end an address."""
+    between = f"{re.escape(mark)}*+" if mark else ""
+    plus = rf"(?:\+|%{between}2{between}b)"  # as in an address, or in a link to one
+    local = between.join(
+        plus if char == "+" else re.escape(char) for char in reply_to.rpartition("@")[0]
+    )
+    digits = rf"[0-9a-f](?:{between}[0-9a-f]){{{SUPPORT_REPLY_TOKEN_LENGTH - 1}}}"
+    tagged = rf"({local}){between}{plus}{between}{digits}(?![0-9a-f])"
+    return re.sub(tagged, r"\1", text, flags=re.IGNORECASE)
 
 
 def clean_line(value: str, *, max_chars: int) -> str:

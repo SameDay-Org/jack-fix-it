@@ -1412,6 +1412,50 @@ def test_a_token_is_taken_out_however_a_mail_app_copies_it(copied: str, left: st
     assert without_tokens(f"To: {copied}", REPLY_TO, TOKEN) == f"To: {left}"
 
 
+@pytest.mark.parametrize(
+    "token", [TOKEN, TOKEN.upper(), OTHER_TOKEN], ids=["own", "own_in_capitals", "other"]
+)
+@pytest.mark.parametrize("tag", ["mark", "x-a", "center", 'span style="display:block"'], ids=repr)
+def test_a_tag_in_a_copied_address_leaves_no_token(tag: str, token: str) -> None:
+    """In a block that is read line by line, where a tag may start one: the token of any ticket goes
+    before the address is broken there. Any other address stays, and so does the answer."""
+    end = f"</{tag.split()[0]}>"
+    host = "support.example.com"
+    for address in (
+        f"help+<{tag}>{token}{end}@{host}",
+        f"help<{tag}>+{end}{token}@{host}",
+        f"help+{token[:9]}<{tag}>{token[9:]}{end}@{host}",
+        f"h<{tag}>elp%{end}2B{token[:1]}<{tag}>{token[1:]}{end}@{host}",
+        f"<{tag}>help{end}+{token}<{tag}>@{host}{end}",
+        f"help+{token[:9]}<{tag}>{end}<{tag}>{end}{token[9:]}@{host}",
+        f"help+\ufeff<{tag}>{token[:20]}\ufffc{token[20:]}{end}@{host}",
+    ):
+        rows = f"&gt; To: {address}\nThursday. Ask luis@example.com\nor +1 305 555 0142."
+        kept = body_of(None, f"<p>It leaks.</p><pre>{rows}</pre>")
+        assert kept is not None
+        assert token.lower() not in "".join(re.findall("[0-9a-z]", kept.lower()))
+        assert "\nThursday. Ask luis@example.com\nor +1 305 555 0142." in kept
+
+
+def test_a_number_after_our_name_is_no_token_when_real_spaces_part_it() -> None:
+    """Only what the reader itself put there is looked through."""
+    digits = "1 305 555 0142 305 555 0143 305 555 0144 2"
+    assert len(digits.replace(" ", "")) == len(TOKEN)
+    kept = body_of(
+        None, f"<pre>&gt; Hi\nhelp +{digits}\nhelp+{digits.replace(' ', '<br/> ')}</pre>"
+    )
+    assert kept is not None
+    assert kept.startswith(f"> Hi\nhelp +{digits}\nhelp+1\n305\n")
+
+
+def test_a_limit_inside_a_token_that_a_tag_breaks_leaves_no_part_of_it() -> None:
+    for cut in (8, 20, 31):
+        start = "&gt; Hi\nIt leaks. "
+        blank = "\n" * (PARSE_INPUT_MAX - len(start) - cut)
+        kept = kept_of(None, f"<pre>{start}{blank}{TOKEN[:5]}<x-a>{TOKEN[5:]}</x-a></pre>")
+        assert kept == MessageText(body="> Hi\nIt leaks.", truncated=True, own=True), cut
+
+
 def test_a_limit_inside_the_token_leaves_no_part_of_it() -> None:
     """With 31 of its 32 characters in the panel, anyone there could guess the last."""
     cut_text = MessageText(body="It leaks.", truncated=True, own=True)
@@ -1947,9 +1991,13 @@ ONE_BLOCK = {
     "center": ("<div>{}</div>", "<center></center>"),
     "unknown_name": ("<div>{}</div>", "<x-row></x-row>"),
     "display": ("<div>{}</div>", '<span style="display:block"></span>'),
+    "reference_in_a_style": ("<div>{}</div>", '<span style="display&#58;block"></span>'),
+    "long_reference": ("<div>{}</div>", '<span style="display&#0000000058;block"></span>'),
+    "comment_in_a_style": ("<div>{}</div>", '<span style="display/**/:block"></span>'),
+    "escape_in_a_style": ("<div>{}</div>", r'<span style="displa\79 :block"></span>'),
     "inline_block": ("<div>{}</div>", '<a style="display: inline-block"></a>'),
     "float": ("<div>{}</div>", '<b STYLE="FLOAT : left"></b>'),
-    "position": ("<div>{}</div>", '<i style="position:absolute"></i>'),
+    "position": ("<div>{}</div>", '<i style="position:relative; top: 2em"></i>'),
 }
 
 
@@ -1979,10 +2027,12 @@ def test_a_typed_quote_with_no_answer_in_its_block_goes(form: str, lines: list[s
 @pytest.mark.parametrize(
     "tag",
     [
-        *("a", "b", "code", "em", "font", "i", "s", "small", "span", "strong", "sub", "sup", "u"),
-        *("wbr", "o:p", "B", "span style='color: red; border: 0'", "a rel=nofollow href='x'"),
+        *("a", "abbr", "acronym", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn"),
+        *("em", "font", "i", "ins", "kbd", "label", "mark", "nobr", "q", "s", "samp", "small"),
+        *("span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr", "o:p", "B"),
+        *("span style='color: red; border: 0'", 'a rel=nofollow href="https://a.example/*&#92;"'),
         *("span style='display: inline'", "span style='display:inline !important; float:none'"),
-        *('b style="position: relative"', "b style='position:static'"),
+        *("b style='position:static'", "b style='font-family: &quot;Segoe UI&quot;, Arial'"),
     ],
 )
 def test_a_tag_that_stays_on_the_line_of_a_typed_quote_starts_no_answer(tag: str) -> None:
@@ -1992,10 +2042,13 @@ def test_a_tag_that_stays_on_the_line_of_a_typed_quote_starts_no_answer(tag: str
 
 
 @pytest.mark.parametrize("before", ["", "<br>", "<b>", "<span></span>"])
-def test_what_follows_an_element_that_is_a_line_is_not_on_it(before: str) -> None:
+@pytest.mark.parametrize(
+    "style", ["display: block", "display&colon;block", "display/* a */: block"], ids=repr
+)
+def test_what_follows_an_element_that_is_a_line_is_not_on_it(style: str, before: str) -> None:
     """Its end tag does not say so: it is known by its start tag. Any other one of the same name
     ends no line."""
-    quote = f'<p><span style="display: block">{before}&gt; Which sink?</span>{{}}</p>'
+    quote = f'<p><span style="{style}">{before}&gt; Which sink?</span>{{}}</p>'
     assert body_of(None, under_our_line(quote.format(""))) == "It leaks."
     kept = body_of(None, under_our_line(quote.format("The kitchen one.")))
     assert kept is not None
@@ -3121,6 +3174,11 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "<b style='float:left'>>a" * (MARKUP_MAX // 24),
         "<b " + "display " * (MARKUP_MAX // 8),
         "<b display" + " " * MARKUP_MAX,
+        "<b style=" + "display&#32;" * (MARKUP_MAX // 12) + ">",
+        "<b style='" + "&#" + "7" * MARKUP_MAX + "'>",
+        "<p>&gt; " + "help+<x>0" * (MARKUP_MAX // 9),
+        "<p>&gt; h" + "<x>" * (MARKUP_MAX // 3),
+        "<p>&gt; help+" + "<x>0" * (MARKUP_MAX // 4),
     ],
     ids=[
         "opening",
@@ -3151,6 +3209,11 @@ def test_markup_that_is_wrong_still_gives_text(markup: str) -> None:
         "elements_out_of_their_line",
         "names_of_a_style",
         "spaces_in_a_style",
+        "references_in_a_style",
+        "a_long_reference_in_a_style",
+        "addresses_with_tags",
+        "a_name_with_tags",
+        "a_token_of_tags",
     ],
 )
 @pytest.mark.usefixtures("far_limits")

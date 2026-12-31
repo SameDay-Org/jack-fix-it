@@ -663,6 +663,104 @@ async def test_same_webhook_twice_stores_exactly_one_message(
     assert reasons == [Dropped.DUPLICATE.value] * 2
 
 
+async def body_delivered_twice(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    world: JobWorld,
+    ticket: tuple[uuid.UUID, str],
+) -> str:
+    """The text of a mail that is delivered twice: stored once, with one audit row, and what staff
+    read."""
+    ticket_id, address = ticket
+    payload = event(address)
+    for _ in range(2):
+        assert (await deliver(client, payload)).status_code == 200
+    [message] = await inbound_of(session, ticket_id)
+    assert len(await inbound_audits(session, ticket_id)) == 1
+    [shown] = (await detail(client, world, ticket_id))["inbound_messages"]
+    assert (shown["body"], shown["truncated"]) == (message.body, message.truncated)
+    assert message.body is not None
+    assert not message.truncated
+    return message.body
+
+
+@pytest.mark.parametrize("whose", ["this_ticket", "another_ticket"])
+@pytest.mark.parametrize(
+    "copied",
+    [
+        "help-878+{}{}@support.example.com",
+        "help-878+<b>{}{}</b>@support.example.com",
+        "help-878+<mark>{}{}</mark>@support.example.com",
+        "help-878+{}<x-a>{}</x-a>@support.example.com",
+        "help-878%2B<x-a>{}{}</x-a>@support.example.com",
+        "<x-a>help-878</x-a>+{}{}@<x-a>support.example.com</x-a>",
+        'help-878+<span style="display:block">{}{}</span>@support.example.com',
+    ],
+    ids=["plain", "bold", "marked", "in_two", "in_a_link", "name_and_host", "on_its_own_line"],
+)
+async def test_an_answer_beside_a_copied_reply_address_is_kept_without_the_token(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    caplog: pytest.LogCaptureFixture,
+    copied: str,
+    whose: str,
+) -> None:
+    """In a block that is read line by line, where a tag may start a line inside the address."""
+    token = token_of(thread[1]) if whose == "this_ticket" else "fedcba9876543210" * 2
+    said = f"{ANSWER}\nOr write to luis@example.com, or call 305-555-0142."
+    header = f"&gt; To: {copied.format(token[:14], token[14:])}"
+    reader.answer = content(text=None, html=f"<p>Hello.</p><pre>{header}\n{said}</pre>")
+    caplog.set_level(logging.INFO)
+
+    body = await body_delivered_twice(db_client, db_session, world, thread)
+
+    assert body.startswith("Hello.\n\n> To:")
+    assert "help-878" in body
+    assert body.endswith(f"\n{said}")
+    assert token not in re.sub("[^0-9a-z]", "", body)
+    assert token not in logged(caplog)
+
+
+@pytest.mark.parametrize("style", ["display:block", "display&#58;block", "display/**/:block"])
+@pytest.mark.parametrize(
+    ("block", "kept"),
+    [
+        (f'&gt; Which day?<span style="{{}}">{ANSWER}</span>', f"> Which day?\n{ANSWER}"),
+        (f'<span style="{{}}">&gt; Which day?</span>{ANSWER}', f"> Which day?\n{ANSWER}"),
+        (
+            f'&gt; Which day?<span style="{{}}">{ANSWER}</span>&gt; What time?',
+            f"> Which day?\n{ANSWER}\n> What time?",
+        ),
+        ('&gt; Which <span style="font-family: &quot;Segoe UI&quot;">day</span>?', None),
+    ],
+    ids=["under", "after_its_end", "between", "no_answer"],
+)
+async def test_an_answer_that_a_style_puts_under_a_quoted_line_is_kept(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    reader: FakeReader,
+    thread: tuple[uuid.UUID, str],
+    block: str,
+    kept: str | None,
+    style: str,
+) -> None:
+    """However the style is written. A quoted line that is only formatted goes with the quote."""
+    opening = f"<p>Hello.</p><p>{escape(OURS_QUOTED.splitlines()[0])}</p>"
+    reader.answer = content(text=None, html=f"{opening}<div>{block.format(style)}</div>")
+
+    body = await body_delivered_twice(db_client, db_session, world, thread)
+
+    if kept is None:
+        assert body == "Hello."
+    else:
+        assert body.startswith("Hello.\n")
+        assert body.endswith(f" wrote:\n\n{kept}")
+
+
 async def test_one_email_addressed_to_a_second_ticket_later_is_stored_once(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,

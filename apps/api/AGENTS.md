@@ -942,7 +942,9 @@ default: 404, and the outbound `Reply-To` is the plain mailbox.
   rule can tell, and is taken off, is listed in the module's doc. A quote left in is noise, a
   sentence taken out is an answer nobody reads. So a block of HTML with a typed ">" at the start of
   a line is read line by line, as a text part is, and a tag that may start a line there does
-  (`_IN_LINE` has the ones that do not). The signature of an HTML part errs on staying too:
+  (`_IN_LINE` has the ones that do not; a style in doubt does). A line started there may cut a
+  reply address in two, so `without_tagged_tokens` runs first. The signature of an HTML part errs
+  on staying too:
   `_html_signature` looks for it with a reader of its own, which stops at the first element,
   attribute or style that is not on its short lists, or at a limit (`_SHOWN_MARKUP_MAX`,
   `_SHOWN_LINES_MAX`), and only the end of what is kept can go. Before one more is put on a list,
