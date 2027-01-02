@@ -7,6 +7,8 @@ export type Ticket = components["schemas"]["StaffSupportTicketOut"];
 /** A reply staff wrote on a ticket, and what became of its email (#776). */
 export type Reply = components["schemas"]["SupportReplyOut"];
 export type ReplyEmailStatus = components["schemas"]["ReplyEmailStatus"];
+/** What the API answers to a reply and to a new try of its email. */
+export type SentReply = components["schemas"]["SupportReplySentOut"];
 /** An answer that came by email (#878): a stranger's text, from the address it claims. */
 export type InboundMessage = components["schemas"]["SupportInboundMessageOut"];
 
@@ -18,8 +20,8 @@ export type InboundMessage = components["schemas"]["SupportInboundMessageOut"];
 export type Since = {
   /** The status that the API confirmed last; null once a reply may have moved it since. */
   status?: TicketStatus | null;
-  /** Not to be kept when it cannot be read: its thread misses a reply, or what became of its email. */
-  lost?: true;
+  /** What became of the email of each reply, by the reply's ID; null when it may have gone out. */
+  emails?: Readonly<Record<string, ReplyEmailStatus | null>>;
   /** Not to be shown until it is read again: the API refused the reader, or the ticket is gone. */
   denied?: true;
 };

@@ -867,6 +867,7 @@
           "sending": "La respuesta se guardó. Su correo todavía se está enviando.",
           "unconfirmed": "La respuesta se guardó, pero no se pudo confirmar su entrega."
         },
+        "notDelivered": "La respuesta se guardó, pero su correo no se entregó.",
         "errors": {
           "blank": "Primero escribe una respuesta.",
           "too_long": "La respuesta es demasiado larga: {{max}} caracteres como máximo.",

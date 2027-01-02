@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error";
 import { act, type ComponentProps, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,8 +12,10 @@ import es from "@/i18n/locales/es.json";
 import { REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 import { auth, bound, FakeCookieJar, MARKER, routeFetch, user } from "@/lib/test-helpers";
 
-const { jar, revalidatePath } = vi.hoisted(() => ({
+const { jar, lost, revalidatePath } = vi.hoisted(() => ({
   jar: { current: null as unknown },
+  /** Why the browser does not get the next answer of an action; null when it does. */
+  lost: { why: null as Error | null },
   revalidatePath: vi.fn<(path: string) => void>(),
 }));
 
@@ -20,7 +23,8 @@ vi.mock("next/headers", () => ({
   cookies: async () => jar.current,
   headers: async () => new Headers(),
 }));
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
   redirect: (url: string) => {
     throw new Error(`redirect to ${url}`);
   },
@@ -29,6 +33,23 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("next/cache", () => ({ revalidatePath }));
+vi.mock("../actions", async (original) => {
+  const real = await original<typeof import("../actions")>();
+  // The action does what it does, and its answer gets lost between the panel and the browser.
+  const may = <Given extends unknown[], Answer>(action: (...given: Given) => Promise<Answer>) =>
+    async function sent(...given: Given): Promise<Answer> {
+      const answer = await action(...given);
+      const { why } = lost;
+      lost.why = null;
+      if (why) throw why;
+      return answer;
+    };
+  return {
+    ...real,
+    setTicketStatus: may(real.setTicketStatus),
+    resendReply: may(real.resendReply),
+  };
+});
 
 import { me, reply, REPLY_ID, signIn, ticket, TICKET_ID } from "../support-test-helpers";
 import type { Reply, Since, Ticket } from "../tickets";
@@ -204,8 +225,8 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
       "/v1/auth/me": () => who(),
       "/v1/admin/me": () => mine(),
       [TICKET]: () => onRead(),
-      [REPLIES]: () => write(() => Response.json(reply(), { status: 201 })),
-      [RESEND]: () => write(() => Response.json(reply())),
+      [REPLIES]: () => write(mailed("sent", 201)),
+      [RESEND]: () => write(mailed("sent")),
     });
     fetchMock.mockImplementation(async (input, init) => {
       if (init?.method !== "PATCH") return routed(input);
@@ -337,23 +358,6 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     expect([field(), container.textContent?.includes(loadError)]).toEqual([null, false]);
   });
 
-  it.each([
-    ["a reply that was stored", "Send reply", undefined],
-    ["a new try of an email", "Try again", undefined],
-    ["a new try that was refused", "Try again", () => failure(409, "reply_already_sent")],
-  ] as const)("keeps nothing after %s, until it is read again", async (_, name, answer) => {
-    stored = [reply({ email_status: "failed" })];
-    await start("open");
-    if (answer) answers = [answer];
-    await press(name, () => reread() === 1);
-    await change("closed");
-    await redraw(false);
-    expect(seen()).toEqual([[words.detail.loadError], [], undefined]);
-    await redraw(true);
-    await redraw(false);
-    expect(seen()).toEqual([[words.detail.loadError], ["Closed"], ""]);
-  });
-
   const refused = (status: number, code: string) => () => failure(status, code);
   const outage = refused(503, "busy");
   const silence = () => Promise.reject(new TypeError("no answer"));
@@ -460,6 +464,234 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     expect(seen()).toEqual(stays ? fresh : [[], [words.status.open], ""]);
   });
 
+  // What became of a reply's email, by the reply's ID: the thread and the form say the same of it,
+  // and no more than what is known.
+  type Email = Reply["email_status"];
+  type Words = typeof words;
+  const OTHER_ID = "8a8b7c6d-1111-4222-8333-944455556666";
+  /** The API's answer once the reply is stored and its email is like that; the ticket has moved. */
+  function mailed(email_status: Email, status = 200): () => Response {
+    return () => {
+      const sent = reply({ email_status });
+      [stored, now] = [[...stored.filter(({ id }) => id !== REPLY_ID), sent], "in_progress"];
+      return Response.json({ ...sent, ticket_status: now }, { status });
+    };
+  }
+  /** That happened, and the answer is another one. */
+  const butSays = (email_status: Email, answer: () => Response | Promise<Response>) => () => {
+    stored = [reply({ email_status })];
+    return answer();
+  };
+  /** What the thread says of a reply's email, under its text; null when it has no such reply. */
+  const about = (id = REPLY_ID) => {
+    const row = document.getElementById(`reply-${id}`)?.closest("li");
+    return row
+      ? [...row.children]
+          .slice(2)
+          .map((one) => one.textContent)
+          .join("")
+      : null;
+  };
+  const again = (w: Words) => `${w.conversation.failed}${w.conversation.retry}`;
+  const doubt = (w: Words) => `${w.conversation.retry}${w.detail.errors.unconfirmed}`;
+  /** Each answer to a new try, what the thread says then, and what the API has. */
+  const TRIES: ReadonlyArray<
+    [string, () => Response | Promise<Response>, (w: Words) => string, Email]
+  > = [
+    ["200 sent", mailed("sent"), (w) => w.conversation.status.sent, "sent"],
+    ["200 sending", mailed("sending"), (w) => w.conversation.status.sending, "sending"],
+    ["200 failed", mailed("failed"), (w) => again(w) + w.conversation.stillFailed, "failed"],
+    [
+      "409 reply_already_sent",
+      butSays("sent", refused(409, "reply_already_sent")),
+      (w) => w.conversation.errors.already_sent,
+      "sent",
+    ],
+    [
+      "409 reply_sending",
+      butSays("sending", refused(409, "reply_sending")),
+      (w) => w.conversation.errors.sending,
+      "sending",
+    ],
+    [
+      "409 reply_unconfirmed",
+      butSays("unconfirmed", refused(409, "reply_unconfirmed")),
+      (w) => w.conversation.errors.unconfirmed,
+      "unconfirmed",
+    ],
+    ...(
+      [
+        [409, "reply_attempt_limit", "attempt_limit"],
+        [409, "no_recipient", "no_recipient"],
+        [429, "staff_reply_limit", "staff_limit"],
+        [429, "support_reply_daily_cap", "daily_cap"],
+      ] as const
+    ).map(([status, code, key]): (typeof TRIES)[number] => [
+      `${status} ${code}`,
+      refused(status, code),
+      (w) => w.conversation.failed + w.conversation.errors[key],
+      "failed",
+    ]),
+    [
+      "422",
+      refused(422, "validation_error"),
+      (w) => again(w) + w.conversation.errors.unavailable,
+      "failed",
+    ],
+    [
+      "429",
+      refused(429, "rate_limited"),
+      (w) => again(w) + w.conversation.errors.unavailable,
+      "failed",
+    ],
+    // It may have gone out: nobody says that it did not, and it can be tried again.
+    ["503", butSays("sent", outage), doubt, "sent"],
+    ["nothing", butSays("sent", silence), doubt, "sent"],
+  ];
+  it.each(
+    (["en", "es"] as const).flatMap((lang) =>
+      [false, true].flatMap((own) => TRIES.map((row) => [lang, own, ...row] as const)),
+    ),
+  )("%s, of a reply from this form: %s: a new try answered %s", async (lang, own, ...row) => {
+    const [, answer, says, has] = row;
+    stored = own ? [] : [reply({ email_status: "failed" })];
+    await start("open", lang);
+    const { conversation, detail, reply: form, status } = words;
+    if (own) {
+      answers = [mailed("failed", 201)];
+      await press(form.send, () => answers.length === 0);
+      await redraw(true);
+      expect([about(), said()]).toEqual([again(words), form.done.failed]);
+      await type("Half a reply");
+    }
+    answers = [answer];
+    await press(conversation.retry, () => answers.length === 0);
+    for (let times = 0; times < 2; times += 1) {
+      await redraw(false);
+      // The form says that it failed for as long as the thread does, and not a moment longer.
+      expect([about(), said()]).toEqual([
+        says(words),
+        own && has === "failed" ? form.done.failed : "",
+      ]);
+      expect(texts('[role="alert"]')[0]).toBe(detail.loadError);
+      expect([texts('[aria-pressed="true"]'), field().value]).toEqual([
+        [status[now]],
+        "Half a reply",
+      ]);
+    }
+    // A ticket that is read has the last word.
+    await redraw(true);
+    expect([about(), said()]).toEqual([
+      has === "failed" ? says(words) : conversation.status[has],
+      own && has === "failed" ? form.done.failed : "",
+    ]);
+  });
+
+  it.each(
+    (["en", "es"] as const).flatMap((lang) =>
+      (["no reply", "another reply", "that reply"] as const).flatMap((thread) =>
+        (["sent", "sending", "unconfirmed", "failed"] as const).map(
+          (email) => [lang, email, thread] as const,
+        ),
+      ),
+    ),
+  )("%s: a reply whose email is %s, over a thread with %s", async (lang, email, thread) => {
+    const other = reply({ id: OTHER_ID, body: "First.", email_status: "failed" });
+    stored = thread === "another reply" ? [other] : [];
+    await start("open", lang);
+    const { conversation, reply: form, status } = words;
+    const listed = thread === "that reply";
+    if (listed) {
+      // Stored, and its answer lost: the thread has it, and the same text is sent again.
+      answers = [() => (mailed("sending")(), failure(503))];
+      await press(form.send, () => answers.length === 0);
+      await redraw(true);
+      expect([about(), field().value]).toEqual([conversation.status.sending, "Half a reply"]);
+    }
+    answers = [mailed(email, listed ? 200 : 201)];
+    await press(form.send, () => answers.length === 0);
+    await redraw(false);
+    const row = email === "failed" ? again(words) : conversation.status[email];
+    // It points to the thread only when that reply is in it: the button there may be another's.
+    expect([about(), said()]).toEqual(
+      listed
+        ? [row, form.done[email]]
+        : [null, email === "failed" ? form.notDelivered : form.done[email]],
+    );
+    expect(about(OTHER_ID)).toBe(thread === "another reply" ? again(words) : null);
+    expect([texts('[aria-pressed="true"]'), field().value]).toEqual([[status.in_progress], ""]);
+
+    await redraw(true);
+    expect([about(), said()]).toEqual([row, form.done[email]]);
+  });
+
+  it("tells one reply's email from another's, and the last answer from those before it", async () => {
+    stored = [reply({ id: OTHER_ID, email_status: "failed" }), reply({ email_status: "failed" })];
+    await start("open");
+    const retry = (id: string) =>
+      [...container.querySelectorAll("button")].filter((one) => one.textContent === "Try again")[
+        stored.findIndex((one) => one.id === id)
+      ];
+    await redraw(false);
+    answers = [outage];
+    await act(async () => retry(REPLY_ID)?.click());
+    await until(() => about() === doubt(words));
+    expect(about(OTHER_ID)).toBe(again(words));
+
+    // Refused for a reason that says nothing of the email: it is as little known as before.
+    answers = [refused(429, "support_reply_daily_cap")];
+    await act(async () => retry(REPLY_ID)?.click());
+    await until(() => about() === words.conversation.errors.daily_cap);
+    await redraw(true);
+    expect(about()).toBe(words.conversation.failed + words.conversation.errors.daily_cap);
+  });
+
+  it("offers the button again once it is read that an email being sent has failed", async () => {
+    stored = [reply({ email_status: "failed" })];
+    await start("open");
+    await redraw(false);
+    answers = [refused(409, "reply_sending")];
+    await press("Try again", () => answers.length === 0);
+    expect(about()).toBe(words.conversation.errors.sending);
+    await redraw(true);
+    expect(about()).toBe(again(words));
+  });
+
+  // The browser never gets the answer: its own connection, or a deploy that does not know the page.
+  const offline = () => new TypeError("Failed to fetch");
+  const deployed = () => new UnrecognizedActionError("Server Action was not found on the server.");
+  it.each(
+    (["en", "es"] as const).flatMap((lang) => [
+      [lang, "may have been done", offline, true] as const,
+      [lang, "was not done", deployed, false] as const,
+    ]),
+  )("keeps the ticket when the answer is lost (%s), and what was asked %s", async (...row) => {
+    const [lang, , why, maybe] = row;
+    stored = [reply({ email_status: "failed" })];
+    await start("in_progress", lang);
+    const { conversation, detail, status } = words;
+    lost.why = why();
+    if (!maybe) answers = [() => Response.json(ticket({ status: now }))];
+    await change("closed");
+    const unsaved = detail.errors[maybe ? "unconfirmed" : "unavailable"];
+    expect(seen()).toEqual([[unsaved], [status.in_progress], "Half a reply"]);
+    await change("closed");
+    await redraw(true);
+    expect(seen()).toEqual([[], [status.closed], "Half a reply"]);
+
+    lost.why = why();
+    answers = [butSays(maybe ? "sent" : "failed", () => Response.json({}))];
+    await press(conversation.retry, () => answers.length === 0 && lost.why === null);
+    expect(about()).toBe(maybe ? doubt(words) : again(words) + conversation.errors.unavailable);
+    expect(field().value).toBe("Half a reply");
+    await redraw(false);
+    expect(field().value).toBe("Half a reply");
+    await redraw(true);
+    expect(about()).toBe(
+      maybe ? conversation.status.sent : again(words) + conversation.errors.unavailable,
+    );
+  });
+
   it("keeps a ticket that was read with the answer, as Next draws them: in one go", async () => {
     const Answered = ({ answer }: { answer: { since: Since | null } }) => {
       useTell(answer, answer.since);
@@ -467,7 +699,7 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     };
     const draw = (children?: ComponentProps<typeof KeepTicket>["children"]) =>
       act(async () => root.render(createElement(KeepTicket, { notRead: "Not read. " }, children)));
-    for (const since of [null, { lost: true }, null, { denied: true }] as const) {
+    for (const since of [null, { emails: { [REPLY_ID]: "sent" } }, { denied: true }] as const) {
       await draw(createElement(Answered, { answer: { since } }));
       expect(container.textContent).toBe("The ticket");
     }

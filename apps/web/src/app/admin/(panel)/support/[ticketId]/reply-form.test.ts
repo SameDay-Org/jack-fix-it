@@ -58,6 +58,7 @@ const TEXT: ReplyFormText = {
     sending: "DONE:sending",
     unconfirmed: "DONE:unconfirmed",
   },
+  notDelivered: "NOT DELIVERED",
   errors: Object.fromEntries(ERRORS.map((key) => [key, `ERROR:${key}`])) as Record<
     ReplyError,
     string
@@ -290,10 +291,13 @@ describe("the reply form (#776)", () => {
       await mount();
       await type("Hello");
       await click();
-      await answer({ sent: 1, email, nonce: NEXT });
+      await answer({ sent: 1, email, replyId: REPLY_ID, nonce: NEXT });
 
-      expect(said()).toBe(`DONE:${email}`);
+      // The thread has no such reply yet: there is nothing to see above (#985).
+      expect(said()).toBe(email === "failed" ? "NOT DELIVERED" : `DONE:${email}`);
       expect(field().value).toBe("");
+      await mount({}, [{ id: REPLY_ID, email_status: email }]);
+      expect(said()).toBe(`DONE:${email}`);
     },
   );
 
@@ -304,7 +308,6 @@ describe("the reply form (#776)", () => {
     await type("Hello");
     await click();
     await answer({ sent: 1, email: "failed", replyId: REPLY_ID, nonce: NEXT });
-    expect(said()).toBe("DONE:failed");
 
     // The page read again after the send: the thread says the same, so the line stays.
     await mount({}, [{ id: REPLY_ID, email_status: "failed" }]);

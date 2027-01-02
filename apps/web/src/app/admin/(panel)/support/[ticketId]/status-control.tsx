@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { setTicketStatus, type StatusError, type StatusState } from "../actions";
 import { TICKET_STATUSES, type TicketStatus } from "../tickets";
 import { useTell, useTicketOnScreen } from "./keep-ticket";
+import { orLost } from "./lost-answer";
 
 export type StatusControlText = {
   label: string;
@@ -17,6 +18,11 @@ export type StatusControlText = {
 };
 
 const initialState: StatusState = { error: null, saved: false, since: null };
+const lostAnswer = (maybe: boolean): StatusState => ({
+  error: maybe ? "unconfirmed" : "unavailable",
+  saved: false,
+  since: null,
+});
 
 /**
  * The ticket's status as three buttons: the current one is pressed, the others move the
@@ -45,7 +51,7 @@ export function StatusControl({
   text: StatusControlText;
 }) {
   const [state, action, pending] = useActionState(
-    setTicketStatus.bind(null, ticketId),
+    orLost(setTicketStatus.bind(null, ticketId), lostAnswer),
     initialState,
   );
   const [asked, setAsked] = useState<TicketStatus | null>(null);
