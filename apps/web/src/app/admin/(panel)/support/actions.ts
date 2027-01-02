@@ -11,8 +11,8 @@ import {
   isTicketStatus,
   isUuid,
   REPLY_MAX_LENGTH,
-  type Reply,
   type ReplyEmailStatus,
+  type SentReply,
   type Since,
   SUPPORT_PATH,
   ticketHref,
@@ -40,6 +40,12 @@ function sinceRefused(failure: unknown): Since | null {
   const gone = failure instanceof ApiError && failure.status === 404;
   return gone || refusesReader(failure) ? { denied: true } : null;
 }
+
+/** What the API says of a reply that is stored: how its email went, and the ticket's status since. */
+const sinceStored = (sent: SentReply): Since => ({
+  status: sent.ticket_status,
+  emails: { [sent.id]: sent.email_status },
+});
 
 function errorOf(failure: unknown): StatusError {
   if (!wasRefused(failure)) return "unconfirmed";
@@ -137,6 +143,13 @@ export type ResendState = {
   since: Since | null;
 };
 
+/** The refusals of a resend that say what became of the email. */
+const REFUSED_AS: Partial<Record<ResendError, ReplyEmailStatus>> = {
+  already_sent: "sent",
+  sending: "sending",
+  unconfirmed: "unconfirmed",
+};
+
 /** What the API's refusals of a reply or of a resend have in common. */
 function refusalOf(
   failure: unknown,
@@ -212,7 +225,7 @@ export async function sendReply(
   const auth = await staffActionAuth();
   const headers = new Headers(auth.headers);
   headers.set("Idempotency-Key", replyKey(ticketId, nonce, body));
-  let stored: Pick<Reply, "id" | "email_status">;
+  let stored: SentReply;
   try {
     stored = await apiPost(
       "/v1/admin/support/tickets/{ticket_id}/replies",
@@ -243,8 +256,7 @@ export async function sendReply(
     replyId: stored.id,
     nonce: randomUUID(),
     text: "",
-    // It is not in a thread that was read before it.
-    since: { lost: true },
+    since: sinceStored(stored),
   };
 }
 
@@ -260,17 +272,19 @@ export async function resendReply(ticketId: string, replyId: string): Promise<Re
   }
   const auth = await staffActionAuth();
   let state: ResendState;
-  // Whatever the answer, a thread that was read before it may not say what became of that email.
-  const lost = { lost: true } as const;
   try {
     const sent = await apiPost(
       "/v1/admin/support/tickets/{ticket_id}/replies/{reply_id}/resend",
       undefined,
       { ...auth, params: { ticket_id: ticketId, reply_id: replyId } },
     );
-    state = { error: null, email: sent.email_status, since: lost };
+    state = { error: null, email: sent.email_status, since: sinceStored(sent) };
   } catch (failure) {
-    state = { error: resendErrorOf(failure), email: null, since: sinceRefused(failure) ?? lost };
+    const error = resendErrorOf(failure);
+    // With no answer, or a 5xx, it may have gone out. Any other refusal says nothing of the email.
+    const email = wasRefused(failure) ? REFUSED_AS[error] : null;
+    const told = email === undefined ? null : { emails: { [replyId]: email } };
+    state = { error, email: null, since: sinceRefused(failure) ?? told };
   }
   // Refused or not, the reply's line is read again: it may have gone out meanwhile.
   revalidatePath(ticketHref(ticketId));

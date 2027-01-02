@@ -272,7 +272,7 @@ describe("sendReply (#776)", () => {
       replyId: REPLY_ID,
       nonce: state.nonce,
       text: "",
-      since: { lost: true },
+      since: { status: "in_progress", emails: { [REPLY_ID]: "sent" } },
     });
     expect(isUuid(state.nonce)).toBe(true);
     expect(state.nonce).not.toBe(NONCE);
@@ -464,7 +464,11 @@ describe("resendReply (#776)", () => {
 
     const state = await resendReply(TICKET_ID, REPLY_ID);
 
-    expect(state).toEqual({ error: null, email: "sent", since: { lost: true } });
+    expect(state).toEqual({
+      error: null,
+      email: "sent",
+      since: { status: "in_progress", emails: { [REPLY_ID]: "sent" } },
+    });
     expect(paths()).toEqual(["/v1/auth/me", RESEND]);
     const [request] = requestsTo(fetchMock.mock.calls, RESEND);
     expect(request?.init?.method).toBe("POST");
@@ -482,25 +486,29 @@ describe("resendReply (#776)", () => {
     expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({
       error: null,
       email: "failed",
-      since: { lost: true },
+      since: { status: "in_progress", emails: { [REPLY_ID]: "failed" } },
     });
   });
 
   it.each([
     [409, "reply_attempt_limit", "attempt_limit"],
-    [409, "reply_already_sent", "already_sent"],
-    [409, "reply_sending", "sending"],
-    [409, "reply_unconfirmed", "unconfirmed"],
+    // What became of the email, and only that: the ticket's status is not in a refusal.
+    [409, "reply_already_sent", "already_sent", { emails: { [REPLY_ID]: "sent" } }],
+    [409, "reply_sending", "sending", { emails: { [REPLY_ID]: "sending" } }],
+    [409, "reply_unconfirmed", "unconfirmed", { emails: { [REPLY_ID]: "unconfirmed" } }],
     [409, "no_recipient", "no_recipient"],
     [429, "staff_reply_limit", "staff_limit"],
     [429, "support_reply_daily_cap", "daily_cap"],
     [404, "reply_not_found", "not_found", { denied: true }],
     [403, "forbidden", "forbidden", { denied: true }],
     [401, "invalid_token", "unavailable", { denied: true }],
-    [500, "internal_error", "unavailable"],
+    [422, "validation_error", "unavailable"],
+    // Nobody knows whether it went out.
+    [500, "internal_error", "unavailable", { emails: { [REPLY_ID]: null } }],
+    [503, "busy", "unavailable", { emails: { [REPLY_ID]: null } }],
   ] as const)(
     "says why the API refused (%i %s), and reads the reply again",
-    async (status, code, error, since: Since = { lost: true }) => {
+    async (status, code, error, since: Since | null = null) => {
       replyApi(() => refusal(status, code));
 
       expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error, email: null, since });

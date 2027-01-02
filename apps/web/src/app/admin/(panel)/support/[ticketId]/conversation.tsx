@@ -1,4 +1,3 @@
-import { Check, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -6,7 +5,7 @@ import { Card, CardTitle } from "@/components/ui/card";
 
 import { LocalTime } from "../../local-time";
 import type { InboundMessage, Reply, ReplyEmailStatus, Ticket } from "../tickets";
-import { Resend, type ResendText } from "./resend";
+import { ReplyEmail, type ResendText } from "./resend";
 
 export type ConversationText = {
   title: string;
@@ -150,11 +149,7 @@ export function Conversation({
   );
 }
 
-/**
- * A reply the team sent. It says what became of its email; one that was not delivered carries the
- * button that tries again, unless nobody can be answered any more (`answerable`): a try that
- * cannot work is not offered.
- */
+/** A reply the team sent, with what became of its email (`ReplyEmail`). */
 function TeamReply({
   ticketId,
   reply,
@@ -182,21 +177,16 @@ function TeamReply({
         </span>
       </p>
       <p className={`${BODY} border border-gray-500/30 bg-white`}>{reply.body}</p>
-      {reply.email_status !== "failed" ? (
-        <p className="flex items-start gap-1 text-sm text-gray-500">
-          {reply.email_status === "sent" ? (
-            <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-green-700" />
-          ) : null}
-          {text.status[reply.email_status]}
-        </p>
-      ) : answerable ? (
-        <Resend ticketId={ticketId} replyId={reply.id} text={text.resend} />
-      ) : (
-        <p className="flex items-center gap-1 text-sm font-semibold text-danger">
-          <TriangleAlert aria-hidden className="size-4 shrink-0" />
-          {text.resend.failed}
-        </p>
-      )}
+      {/* Drawn anew once there is nothing to try: what was said of a try goes with it. */}
+      <ReplyEmail
+        key={answerable && reply.email_status === "failed" ? "try" : "line"}
+        ticketId={ticketId}
+        replyId={reply.id}
+        read={reply.email_status}
+        answerable={answerable}
+        status={text.status}
+        text={text.resend}
+      />
     </li>
   );
 }

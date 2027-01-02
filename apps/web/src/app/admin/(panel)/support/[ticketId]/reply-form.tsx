@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/input";
 
 import { type ReplyError, type ReplyState, sendReply } from "../actions";
 import { REPLY_MAX_LENGTH, type Reply, type ReplyEmailStatus } from "../tickets";
-import { AsRead, useTell } from "./keep-ticket";
+import { AsRead, useEmailOf, useTell } from "./keep-ticket";
 
 export type ReplyFormText = {
   label: string;
@@ -22,6 +22,8 @@ export type ReplyFormText = {
   /** Said on a closed ticket: replying keeps it closed. */
   closedNote: string | null;
   done: Record<ReplyEmailStatus, string>;
+  /** `done.failed` for a reply that is not in the thread on screen: it points to nothing. */
+  notDelivered: string;
   errors: Record<ReplyError, string>;
 };
 
@@ -94,8 +96,8 @@ class KeepReply extends Component<KeepReplyProps, { error: unknown }> {
  * that was not stored keeps its text and says why, even when the browser could not reach the
  * server at all (`KeepReply`); one that was clears the field, and the page reads the ticket
  * again, so the thread shows it with no full reload. The line under the button says what
- * became of that reply's email only while the thread says the same: a new try that delivers
- * it takes the line away, so the page never says two things of one email.
+ * became of that reply's email only while nothing newer says another thing of it (`useEmailOf`):
+ * a new try that delivers it takes the line away, so the page never says two things of one email.
  */
 export function ReplyForm(props: ReplyFormProps) {
   return (
@@ -140,10 +142,12 @@ function ReplyFields({
     setCleared(state.sent);
     setBody("");
   }
-  // The form's last answer, held against the thread as it reads now: the email of a reply
-  // that "was not delivered" may since have gone out (Try again), and one "being sent" ends.
-  const shown = thread.find((reply) => reply.id === state.replyId)?.email_status ?? state.email;
-  const done = state.email !== null && shown === state.email ? text.done[state.email] : "";
+  // The form's last answer, held against what is known now: the email of a reply that "was not
+  // delivered" may since have gone out (Try again), and one "being sent" ends.
+  const listed = thread.find((reply) => reply.id === state.replyId);
+  const email = useEmailOf(state.replyId, listed?.email_status ?? state.email);
+  const words = { ...text.done, failed: listed ? text.done.failed : text.notDelivered };
+  const done = email !== null && email === state.email ? words[email] : "";
   useTell(state, state.since);
   const idle = pending || body.trim() === "";
   // Not while a new try is on its way: the same refusal again is then said again.

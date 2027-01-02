@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 
-import type { Since } from "../tickets";
+import type { ReplyEmailStatus, Since } from "../tickets";
 
 type OnScreen = {
   /** The ticket on screen is an older one: it could not be read again. */
@@ -42,8 +42,9 @@ export const useTicketOnScreen = () => useContext(TicketOnScreen);
  *
  * The ticket it keeps may be older than a change that was just saved, so it goes with what the
  * answers said since (`useTell`): the status control shows that, `AsRead` leaves out what depends
- * on the status, and after a reply that was stored, or a new try of its email, nothing is kept. A
- * ticket that is read always wins over all of it.
+ * on the status, and `useEmailOf` gives what became of each reply's email. A reply that was stored
+ * meanwhile is not in its thread, and only the form speaks of it. A ticket that is read always wins
+ * over all of it.
  *
  * Only while nothing says that the reader may not read it. A ticket that is gone, a read that is
  * refused, and a list of what the reader may do that is without support are all drawn without this,
@@ -68,7 +69,11 @@ export function KeepTicket({
   });
   if (read && children !== reading) setLast({ reading: children, since: {} });
   const tell = useCallback(
-    (news: Since) => setLast((last) => ({ ...last, since: { ...last.since, ...news } })),
+    (news: Since) =>
+      setLast(({ reading, since }) => {
+        const emails = { ...since.emails, ...news.emails };
+        return { reading, since: { ...since, ...news, emails } };
+      }),
     [],
   );
   return (
@@ -80,7 +85,7 @@ export function KeepTicket({
           {notRead}
         </div>
       )}
-      {since.denied || (!read && since.lost) ? null : <Fragment key="ticket">{reading}</Fragment>}
+      {since.denied ? null : <Fragment key="ticket">{reading}</Fragment>}
     </TicketOnScreen>
   );
 }
@@ -88,6 +93,20 @@ export function KeepTicket({
 /** A part of the ticket that depends on its status: left out of a ticket that is an older one. */
 export function AsRead({ children }: { children: ReactNode }) {
   return useTicketOnScreen().kept ? null : children;
+}
+
+/**
+ * What became of a reply's email: what an answer said since the ticket was read, else `read`. Null
+ * when a new try may have sent it and nobody knows. The thread and the form both ask here, so they
+ * never say two things of one email.
+ */
+export function useEmailOf(
+  replyId: string | null,
+  read: ReplyEmailStatus | null,
+): ReplyEmailStatus | null {
+  const { since } = useTicketOnScreen();
+  const answered = replyId === null ? undefined : since.emails?.[replyId];
+  return answered === undefined ? read : answered;
 }
 
 /**

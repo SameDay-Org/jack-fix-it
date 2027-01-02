@@ -13,7 +13,7 @@ const { resendReply } = vi.hoisted(() => ({
 }));
 vi.mock("../actions", () => ({ resendReply }));
 
-import { Resend, type ResendText } from "./resend";
+import { ReplyEmail, type ResendText } from "./resend";
 
 const TICKET_ID = "0f3a5c1e-1111-4222-8333-944455556666";
 const REPLY_ID = "9a8b7c6d-1111-4222-8333-944455556666";
@@ -34,6 +34,7 @@ const TEXT: ResendText = {
   retry: "Try again",
   sending: "Sending…",
   stillFailed: "STILL",
+  doubt: "DOUBT",
   errors: Object.fromEntries(ERRORS.map((key) => [key, `ERROR:${key}`])) as Record<
     ResendError,
     string
@@ -56,7 +57,16 @@ beforeEach(async () => {
   document.body.append(container);
   root = createRoot(container);
   await act(async () =>
-    root.render(createElement(Resend, { ticketId: TICKET_ID, replyId: REPLY_ID, text: TEXT })),
+    root.render(
+      createElement(ReplyEmail, {
+        ticketId: TICKET_ID,
+        replyId: REPLY_ID,
+        read: "failed",
+        answerable: true,
+        status: { sent: "SENT", sending: "ON ITS WAY", unconfirmed: "UNCONFIRMED" },
+        text: TEXT,
+      }),
+    ),
   );
 });
 

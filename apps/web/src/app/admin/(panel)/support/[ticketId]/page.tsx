@@ -236,6 +236,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 retry: t("admin.support.conversation.retry"),
                 sending: t("admin.support.conversation.resending"),
                 stillFailed: t("admin.support.conversation.stillFailed"),
+                doubt: t("admin.support.detail.errors.unconfirmed"),
                 errors: {
                   attempt_limit: t("admin.support.conversation.errors.attempt_limit"),
                   already_sent: t("admin.support.conversation.errors.already_sent"),
@@ -290,6 +291,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                     sending: t("admin.support.reply.done.sending"),
                     unconfirmed: t("admin.support.reply.done.unconfirmed"),
                   },
+                  notDelivered: t("admin.support.reply.notDelivered"),
                   errors: {
                     blank: t("admin.support.reply.errors.blank"),
                     too_long: t("admin.support.reply.errors.too_long", { max: REPLY_MAX_LENGTH }),

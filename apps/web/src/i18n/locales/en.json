@@ -867,6 +867,7 @@
           "sending": "The reply was saved. Its email is still being sent.",
           "unconfirmed": "The reply was saved, but its delivery could not be confirmed."
         },
+        "notDelivered": "The reply was saved, but its email was not delivered.",
         "errors": {
           "blank": "Write a reply first.",
           "too_long": "The reply is too long: {{max}} characters at most.",
