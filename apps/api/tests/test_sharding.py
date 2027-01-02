@@ -318,7 +318,8 @@ def test_a_job_excluded_beside_the_complete_matrix_is_refused() -> None:
     # still goes to the api job's list. Put in the other job's, it would leave the api matrix
     # whole and nothing would be refused.
     earlier = "jobs:\n  lint:\n    strategy:\n      matrix:\n        shard: [1, 2]\n"
-    crowded, placed = re.subn(r"^jobs:\r?\n", earlier, workflow, count=1, flags=re.MULTILINE)
+    top = r"^jobs:[ \t]*(?:#.*)?\r?\n"  # the line, whatever comment or spaces end it
+    crowded, placed = re.subn(top, earlier, workflow, count=1, flags=re.MULTILINE)
     assert placed == 1
     assert _ci_shards(crowded) == shards  # the control: the other job's list does not count
     with pytest.raises(AssertionError, match="nothing else"):
@@ -492,14 +493,18 @@ def _with_tests_step_changed(
     workflow: str, beside: str = "", command: str = "", more: str = ""
 ) -> str:
     """`workflow` with one more key on the api job's tests step, another command in it, or
-    `more` of its command on a deeper line."""
+    `more` of its command on a deeper line.
+
+    The step's command is found as `_api_steps` reads it: a key of a step, on the line of the
+    step's dash or under it. The same text deeper in (an input of an action, say) is not it."""
     lines, bare, api = _api_lines(workflow)
-    (at,) = [index for index in api if bare[index].strip() == TESTS_COMMAND]
-    indent = " " * _indent(bare[at])
-    added = f"{indent}{beside}\n" if beside else ""
-    run = f"{indent}run: {command}\n" if command else lines[at]
-    continued = f"{indent}  {more}\n" if more else ""
-    return "".join(lines[:at]) + added + run + continued + "".join(lines[at + 1 :])
+    listed = [api[index] for index in _under_at([bare[index] for index in api], "steps:")]
+    key = _indent(bare[listed[0]]) + 2
+    (at,) = [index for index in listed if bare[index][key:].rstrip() == TESTS_COMMAND]
+    run = f"{bare[at][:key]}run: {command}\n" if command else lines[at]
+    continued = f"{' ' * key}  {more}\n" if more else ""
+    added = f"{' ' * key}{beside}\n" if beside else ""
+    return "".join(lines[:at]) + run + continued + added + "".join(lines[at + 1 :])
 
 
 def _with_earlier_step(workflow: str, script: str) -> str:
