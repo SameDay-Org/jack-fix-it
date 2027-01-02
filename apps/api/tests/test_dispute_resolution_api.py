@@ -1321,6 +1321,7 @@ async def test_the_note_is_masked_off_the_event_loop_before_it_is_stored(
 
 @NOTES
 @DECISIONS
+@pytest.mark.usefixtures("readings")
 async def test_staff_read_the_note_with_its_contacts_masked(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,

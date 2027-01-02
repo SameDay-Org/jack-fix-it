@@ -588,6 +588,22 @@ async def test_a_reason_is_shown_without_contacts_and_kept_as_typed(
 
 
 @pytest.mark.parametrize("name", ["activity", "search"])
+@pytest.mark.usefixtures("readings")
+async def test_a_reason_already_in_the_log_is_read_with_its_contacts_masked(
+    db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, name: str
+) -> None:
+    """A row from before #984 holds its reason as typed. Its read has the guarantee that the text
+    stored since then has (#1014), and the row is not rewritten."""
+    typed = "zq1014 Ana wrote from ana@example.com and called from 305-555-0142"
+    await wrote(db_session, world.admin, AuditAction.DISPUTE_RESOLVE, reason=typed)
+
+    (item,) = (await read(db_client, world.admin, the_list(name, world.admin.id)))["items"]
+
+    assert item["reason"] == "zq1014 Ana wrote from ••• and called from •••"
+    assert [row.reason for row in await audit_rows(db_session)] == [typed]
+
+
+@pytest.mark.parametrize("name", ["activity", "search"])
 async def test_a_name_that_is_its_accounts_contact_is_withheld(
     db_client: httpx.AsyncClient, db_session: AsyncSession, world: JobWorld, name: str
 ) -> None:
