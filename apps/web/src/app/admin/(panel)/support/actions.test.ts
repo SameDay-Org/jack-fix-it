@@ -41,7 +41,7 @@ import {
   ticket,
   TICKET_ID,
 } from "./support-test-helpers";
-import { isUuid, REPLY_MAX_LENGTH, type ReplyEmailStatus } from "./tickets";
+import { isUuid, REPLY_MAX_LENGTH, type ReplyEmailStatus, type Since } from "./tickets";
 
 const TICKET = `/v1/admin/support/tickets/${TICKET_ID}`;
 const fetchMock = vi.fn<typeof fetch>();
@@ -81,12 +81,29 @@ function form(status: string | null): FormData {
 }
 
 async function submit(status: string | null, ticketId = TICKET_ID) {
-  return setTicketStatus(ticketId, { error: null, saved: false }, form(status));
+  return setTicketStatus(ticketId, { error: null, saved: false, since: null }, form(status));
 }
 
 function paths(): string[] {
   return fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname);
 }
+
+/** What says nothing of whether the change was saved: an error may come after it (#953). */
+const DOUBTS: ReadonlyArray<[string, () => Response]> = [
+  [
+    "no answer",
+    () => {
+      throw new TypeError("fetch failed");
+    },
+  ],
+  [
+    "500",
+    () => Response.json({ error: { code: "internal_error", message: "x" } }, { status: 500 }),
+  ],
+  // Not even the API's own answer.
+  ["502", () => new Response("<html>Bad gateway</html>", { status: 502 })],
+  ["503", () => Response.json({ error: { code: "forbidden", message: "x" } }, { status: 503 })],
+];
 
 describe("setTicketStatus", () => {
   it.each(["open", "in_progress", "closed"])(
@@ -96,7 +113,7 @@ describe("setTicketStatus", () => {
 
       const state = await submit(status);
 
-      expect(state).toEqual({ error: null, saved: true });
+      expect(state).toEqual({ error: null, saved: true, since: { status } });
       // The session is checked first, then the one PATCH.
       expect(paths()).toEqual(["/v1/auth/me", TICKET]);
       const [request] = requestsTo(fetchMock.mock.calls, TICKET);
@@ -123,31 +140,40 @@ describe("setTicketStatus", () => {
 
     const state = await submit(status, ticketId);
 
-    expect(state).toEqual({ error: "unavailable", saved: false });
+    expect(state).toEqual({ error: "unavailable", saved: false, since: null });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it.each([
-    [404, "not_found"],
-    [403, "forbidden"],
-    [401, "unavailable"],
-    [422, "unavailable"],
-    [500, "unavailable"],
-  ] as const)("reports a refusal of the API (%i) and refreshes nothing", async (status, error) => {
-    api(() => Response.json({ error: { code: "x", message: "x" } }, { status }));
+    // Who asks, or the ticket: what was read of it is not to be shown. The rest is about the change.
+    [404, "not_found", { denied: true }],
+    [403, "forbidden", { denied: true }],
+    [401, "unavailable", { denied: true }],
+    [422, "unavailable", null],
+    [429, "unavailable", null],
+  ] as const)(
+    "reports a refusal (%i), and reads again only what it ends",
+    async (status, error, since) => {
+      api(() => Response.json({ error: { code: "x", message: "x" } }, { status }));
 
-    expect(await submit("closed")).toEqual({ error, saved: false });
-    expect(revalidatePath).not.toHaveBeenCalled();
-  });
+      expect(await submit("closed")).toEqual({ error, saved: false, since });
+      const read = revalidatePath.mock.calls.map(([path]) => path);
+      expect(read).toEqual(since ? [`/admin/support/${TICKET_ID}`] : []);
+    },
+  );
 
-  it("reports a network failure", async () => {
-    api(() => {
-      throw new TypeError("fetch failed");
-    });
+  it.each(DOUBTS)(
+    "says it is not known whether it was saved (%s), asked once, and leaves the page as it is",
+    async (_, answer) => {
+      api(answer);
 
-    expect(await submit("closed")).toEqual({ error: "unavailable", saved: false });
-  });
+      expect(await submit("closed")).toEqual({ error: "unconfirmed", saved: false, since: null });
+      expect(requestsTo(fetchMock.mock.calls, TICKET)).toHaveLength(1);
+      // A page that cannot be read again would take a reply being written along with it.
+      expect(revalidatePath).not.toHaveBeenCalled();
+    },
+  );
 
   it("renews an expired access token in place and still changes the status", async () => {
     // Fifteen minutes on a ticket: the access cookie is gone, the refresh cookie is not.
@@ -163,7 +189,7 @@ describe("setTicketStatus", () => {
     const state = await submit("closed");
 
     // No redirect to a session route: the click is applied, with the renewed token.
-    expect(state).toEqual({ error: null, saved: true });
+    expect(state).toEqual({ error: null, saved: true, since: { status: "closed" } });
     expect(paths()).toEqual(["/v1/auth/refresh", "/v1/auth/me", TICKET]);
     const [request] = requestsTo(fetchMock.mock.calls, TICKET);
     expect(new Headers(request?.init?.headers).get("Authorization")).toBe(
@@ -197,6 +223,7 @@ const START: ReplyState = {
   replyId: null,
   nonce: NONCE,
   text: "",
+  since: null,
 };
 
 function replyApi(post: () => Response): void {
@@ -245,6 +272,7 @@ describe("sendReply (#776)", () => {
       replyId: REPLY_ID,
       nonce: state.nonce,
       text: "",
+      since: { lost: true },
     });
     expect(isUuid(state.nonce)).toBe(true);
     expect(state.nonce).not.toBe(NONCE);
@@ -305,19 +333,20 @@ describe("sendReply (#776)", () => {
   });
 
   it.each([
-    [429, "ticket_reply_limit", "ticket_limit"],
-    [429, "staff_reply_limit", "staff_limit"],
-    [429, "support_reply_daily_cap", "daily_cap"],
-    [429, "rate_limited", "unavailable"],
-    [409, "no_recipient", "no_recipient"],
-    [409, "idempotency_key_reused", "unavailable"],
-    [422, "validation_error", "invalid"],
-    [404, "ticket_not_found", "not_found"],
-    [403, "forbidden", "forbidden"],
-    [500, "internal_error", "unavailable"],
+    [429, "ticket_reply_limit", "ticket_limit", null],
+    [429, "staff_reply_limit", "staff_limit", null],
+    [429, "support_reply_daily_cap", "daily_cap", null],
+    [429, "rate_limited", "unavailable", null],
+    [409, "no_recipient", "no_recipient", null],
+    [409, "idempotency_key_reused", "unavailable", null],
+    [422, "validation_error", "invalid", null],
+    [404, "ticket_not_found", "not_found", { denied: true }],
+    [403, "forbidden", "forbidden", { denied: true }],
+    [401, "invalid_token", "unavailable", { denied: true }],
+    [500, "internal_error", "unavailable", { status: null }],
   ] as const)(
     "keeps the text and the nonce when the API refuses (%i %s)",
-    async (status, code, error) => {
+    async (status, code, error, since) => {
       replyApi(() => refusal(status, code));
 
       const state = await sendReply(TICKET_ID, { ...START, sent: 1 }, replyForm("  as typed "));
@@ -330,12 +359,16 @@ describe("sendReply (#776)", () => {
         replyId: null,
         nonce: NONCE,
         text: "  as typed ",
+        since,
       });
       // A refusal that says why stored nothing. One that does not may have stored the reply:
       // the thread is read again (not the list: nothing is known to have changed). So is it
-      // when nobody is left to answer: the page then has no form and says why.
+      // when nobody is left to answer (the page then has no form and says why), and when the
+      // ticket is not to be shown any more.
       expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(
-        error === "unavailable" || error === "no_recipient" ? [`/admin/support/${TICKET_ID}`] : [],
+        since || error === "unavailable" || error === "no_recipient"
+          ? [`/admin/support/${TICKET_ID}`]
+          : [],
       );
     },
   );
@@ -347,7 +380,12 @@ describe("sendReply (#776)", () => {
 
     const state = await sendReply(TICKET_ID, START, replyForm("Hello"));
 
-    expect(state).toEqual({ ...START, error: "unavailable", text: "Hello" });
+    expect(state).toEqual({
+      ...START,
+      error: "unavailable",
+      text: "Hello",
+      since: { status: null },
+    });
     // The reply may have been stored before the answer was lost: the thread is read again.
     expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
       `/admin/support/${TICKET_ID}`,
@@ -426,7 +464,7 @@ describe("resendReply (#776)", () => {
 
     const state = await resendReply(TICKET_ID, REPLY_ID);
 
-    expect(state).toEqual({ error: null, email: "sent" });
+    expect(state).toEqual({ error: null, email: "sent", since: { lost: true } });
     expect(paths()).toEqual(["/v1/auth/me", RESEND]);
     const [request] = requestsTo(fetchMock.mock.calls, RESEND);
     expect(request?.init?.method).toBe("POST");
@@ -441,7 +479,11 @@ describe("resendReply (#776)", () => {
   it("says when the new try was not delivered either", async () => {
     replyApi(() => stored("failed", 200));
 
-    expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error: null, email: "failed" });
+    expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({
+      error: null,
+      email: "failed",
+      since: { lost: true },
+    });
   });
 
   it.each([
@@ -452,15 +494,16 @@ describe("resendReply (#776)", () => {
     [409, "no_recipient", "no_recipient"],
     [429, "staff_reply_limit", "staff_limit"],
     [429, "support_reply_daily_cap", "daily_cap"],
-    [404, "reply_not_found", "not_found"],
-    [403, "forbidden", "forbidden"],
+    [404, "reply_not_found", "not_found", { denied: true }],
+    [403, "forbidden", "forbidden", { denied: true }],
+    [401, "invalid_token", "unavailable", { denied: true }],
     [500, "internal_error", "unavailable"],
   ] as const)(
     "says why the API refused (%i %s), and reads the reply again",
-    async (status, code, error) => {
+    async (status, code, error, since: Since = { lost: true }) => {
       replyApi(() => refusal(status, code));
 
-      expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error, email: null });
+      expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error, email: null, since });
       // It may have gone out meanwhile: the page reads the ticket again either way.
       expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
         `/admin/support/${TICKET_ID}`,
@@ -475,7 +518,11 @@ describe("resendReply (#776)", () => {
   ])("refuses %s before anything is asked", async (_, ticketId, replyId) => {
     replyApi(() => stored());
 
-    expect(await resendReply(ticketId, replyId)).toEqual({ error: "unavailable", email: null });
+    expect(await resendReply(ticketId, replyId)).toEqual({
+      error: "unavailable",
+      email: null,
+      since: null,
+    });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
   });
