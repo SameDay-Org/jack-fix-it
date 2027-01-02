@@ -525,7 +525,7 @@ def _mask_one_contact(text: str) -> RedactionResult:
 def readings(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Text to store is the same however many readings its contacts take (#984)."""
     if request.param:
-        monkeypatch.setattr(redaction, "redact_contacts", _mask_one_contact)
+        monkeypatch.setattr(redaction, "_read_contacts", _mask_one_contact)
 
 
 async def backend_pid(session: AsyncSession) -> int:

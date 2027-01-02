@@ -902,8 +902,46 @@ class RedactionResult:
     redacted: bool  # True when at least one contact detail was masked
 
 
+# The readings a text with a contact gets: the first ones mask what the rules find, the next ones
+# also the rest of each word they still change, and a text not settled after the last is the mask
+# alone (#1014). So the time of a text stays within the budget of #240.
+_READINGS_BY_RULE: Final = 2
+_MOST_READINGS: Final = 6
+_WORD: Final = re.compile(r"\S+")
+
+
+def _settled(text: str, read: Callable[[str], RedactionResult]) -> RedactionResult:
+    """`text` read until a reading has nothing more to mask, so the result is stable: read again,
+    it is the same (#1014). With no contact in it, one reading."""
+    result = read(text)
+    if not result.redacted:
+        return result
+    shown = result.text
+    for reading in range(2, _MOST_READINGS + 1):
+        result = read(shown)
+        if not result.redacted or result.text == shown:
+            return RedactionResult(shown, True)
+        if reading > _READINGS_BY_RULE:
+            shown = _changed_words_masked(shown, result.text)
+        else:
+            shown = result.text
+    return RedactionResult(MASK, True)
+
+
+def _changed_words_masked(before: str, after: str) -> str:
+    """`after` with each word that is not one of `before` masked whole."""
+    kept = set(before.split())
+    return _WORD.sub(lambda word: word[0] if word[0] in kept else MASK, after)
+
+
 def redact_contacts(text: str) -> RedactionResult:
-    """`text` with every contact detail it recognizes replaced by MASK (see the module doc).
+    """`text` with every contact detail it recognizes replaced by MASK (see the module doc), and
+    stable (_settled)."""
+    return _settled(text, _read_contacts)
+
+
+def _read_contacts(text: str) -> RedactionResult:
+    """One reading of redact_contacts.
     The rules run in order, each on the text the ones before it masked. A mask can cut a
     contact a later rule would have read whole: in "call 305 555 0199 at gmail" the email
     takes the last group and leaves six digits, no phone (#257); the URL in "jdoe1 insta dot
@@ -924,23 +962,12 @@ def redact_contacts(text: str) -> RedactionResult:
     return RedactionResult(result, count > 0)
 
 
-# The readings without_contacts gives a text. One with a contact usually settles in two; the limit
-# bounds the time of a text made to need many (#984).
-_MOST_READINGS: Final = 50
-
-
 def without_contacts(text: str) -> str:
     """`text` to store: its contacts masked (redact_contacts), and as typed when it has none, for
-    the redactor writes some signs its own way (a dimension's cross, a long dash). It is read until
-    there is nothing more to mask, so what is stored is stable: every column that holds it, masked
-    once or again, holds the same. A text not settled after _MOST_READINGS is the mask alone."""
-    stored = text
-    for _ in range(_MOST_READINGS):
-        result = redact_contacts(stored)
-        if not result.redacted:
-            return stored
-        stored = result.text
-    return MASK
+    the redactor writes some signs its own way (a dimension's cross, a long dash). Every column
+    that holds it, masked once or again, holds the same (#984)."""
+    result = redact_contacts(text)
+    return result.text if result.redacted else text
 
 
 def _hidden(text: str, *, addresses: bool = True) -> list[tuple[int, int]]:
@@ -2080,10 +2107,15 @@ def redact_known(text: str, known: KnownValues) -> RedactionResult:
 
 
 def redact_text(text: str, known: KnownValues) -> RedactionResult:
-    """Both passes: the known values first, then every pattern of redact_contacts."""
-    first = redact_known(text, known)
-    second = redact_contacts(first.text)
-    return RedactionResult(second.text, first.redacted or second.redacted)
+    """Both passes: the known values first, then every pattern of redact_contacts. Stable, as that
+    is (_settled)."""
+
+    def read(text: str) -> RedactionResult:
+        first = redact_known(text, known)
+        second = _read_contacts(first.text)
+        return RedactionResult(second.text, first.redacted or second.redacted)
+
+    return _settled(text, read)
 
 
 def redact_address_contacts(text: str, known: KnownValues) -> RedactionResult:
@@ -2092,11 +2124,16 @@ def redact_address_contacts(text: str, known: KnownValues) -> RedactionResult:
     first (not the known street: it is the value shown), then redact_contacts without its
     address rules (streets, units, PO boxes), neither those in order nor the floor's, and with care
     for the bare numbers of a unit, a building or a gate (_in_an_address, #978).
-    "Apt 63; contact jane@example.com" keeps "Apt 63; contact"."""
-    first = redact_known(text, KnownValues(emails=known.emails, phones=known.phones))
-    cleaned = _clean(first.text)
-    result, count = _mask_spans(cleaned, _hidden(cleaned, addresses=False))
-    return RedactionResult(result, first.redacted or count > 0)
+    "Apt 63; contact jane@example.com" keeps "Apt 63; contact". Stable, as those are (_settled)."""
+    typed = KnownValues(emails=known.emails, phones=known.phones)
+
+    def read(text: str) -> RedactionResult:
+        first = redact_known(text, typed)
+        cleaned = _clean(first.text)
+        result, count = _mask_spans(cleaned, _hidden(cleaned, addresses=False))
+        return RedactionResult(result, first.redacted or count > 0)
+
+    return _settled(text, read)
 
 
 def _known_patterns(known: KnownValues) -> list[re.Pattern[str]]:

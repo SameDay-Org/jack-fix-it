@@ -32,6 +32,7 @@ from app.redaction import (
     _Replace,
     _replacements,
     _Search,
+    _settled,
     redact_address_contacts,
     redact_contacts,
     redact_known,
@@ -2435,33 +2436,86 @@ def test_text_to_store_that_already_has_a_mask_is_masked_too() -> None:
     assert stored == f"{MASK} wrote again from {MASK}"
 
 
-@pytest.mark.parametrize("contacts", [1, 2, _MOST_READINGS - 1])
-def test_text_to_store_is_stable(monkeypatch: pytest.MonkeyPatch, contacts: int) -> None:
-    """Whatever the redactor needs for it (here a reading for each contact), and the words around
-    the contacts stay (#984)."""
-
-    def one_a_reading(text: str) -> RedactionResult:
-        return RedactionResult(text.replace("<contact>", MASK, 1), "<contact>" in text)
-
-    monkeypatch.setattr(redaction, "redact_contacts", one_a_reading)
-    stored = without_contacts("the leak" + " <contact>" * contacts + " again")
-
-    assert stored == "the leak" + f" {MASK}" * contacts + " again"
-    assert without_contacts(stored) == stored
+SHARED: Final = pytest.mark.parametrize(
+    "shared",
+    [
+        lambda text: redact_contacts(text).text,
+        lambda text: redact_text(text, KnownValues()).text,
+        lambda text: redact_address_contacts(text, KnownValues()).text,
+        without_contacts,
+    ],
+    ids=["contacts", "text", "address", "to store"],
+)
 
 
-def test_text_to_store_that_does_not_settle_is_the_mask_alone(
-    monkeypatch: pytest.MonkeyPatch,
+@SHARED
+@pytest.mark.parametrize("contacts", range(1, _MOST_READINGS))
+def test_what_the_redactor_returns_is_stable(
+    monkeypatch: pytest.MonkeyPatch, shared: Callable[[str], str], contacts: int
 ) -> None:
-    """After a fixed number of readings: its time has a limit, and nothing still changing is
-    stored (#984)."""
+    """Whatever the readings it needs (here one for each contact), and the words around the
+    contacts stay (#1014)."""
+
+    def first_contact(text: str, *, addresses: bool = True) -> list[tuple[int, int]]:
+        start = text.find("<contact>")
+        return [] if start < 0 else [(start, start + len("<contact>"))]
+
+    monkeypatch.setattr(redaction, "_hidden", first_contact)
+    shown = shared("the leak" + " <contact>" * contacts + " again")
+
+    assert shown == "the leak" + f" {MASK}" * contacts + " again"
+    assert shared(shown) == shown
+
+
+def one_a_reading(text: str) -> RedactionResult:
+    return RedactionResult(text.replace("<contact>", MASK, 1), "<contact>" in text)
+
+
+@pytest.mark.parametrize(
+    ("typed", "shown"),
+    [
+        ("the leak/<contact> again", f"the leak/{MASK} again"),
+        ("the leak/<contact>/<contact> again", f"the leak/{MASK}/{MASK} again"),
+        ("the leak/<contact>/<contact>/<contact> again", f"the {MASK} again"),
+        ("the leak/" + "<contact>/" * 200 + " again", f"the {MASK} again"),
+    ],
+    ids=["one", "two", "three", "many"],
+)
+def test_a_word_that_still_changes_is_masked_whole(typed: str, shown: str) -> None:
+    """And only that word: the time has a limit, and the rest of the text is not lost (#1014)."""
+    assert _settled(typed, one_a_reading) == RedactionResult(shown, True)
+
+
+def test_a_text_that_does_not_settle_is_the_mask_alone() -> None:
+    """After a fixed number of readings: nothing still changing is shown or stored (#1014)."""
     read: list[str] = []
 
     def never_settled(text: str) -> RedactionResult:
         read.append(text)
-        return RedactionResult(f"{text} {MASK}", True)
+        return RedactionResult(f"{text} {len(read)}", True)
 
-    monkeypatch.setattr(redaction, "redact_contacts", never_settled)
-
-    assert without_contacts("the leak") == MASK
+    assert _settled("the leak", never_settled) == RedactionResult(MASK, True)
     assert len(read) == _MOST_READINGS
+
+
+def test_a_text_with_no_contact_is_read_once() -> None:
+    read: list[str] = []
+
+    def nothing_found(text: str) -> RedactionResult:
+        read.append(text)
+        return RedactionResult("a 2-4 stud", False)
+
+    assert _settled("a 2\u00d74 stud", nothing_found) == RedactionResult("a 2-4 stud", False)
+    assert len(read) == 1
+
+
+def test_a_reading_that_changes_nothing_ends_it() -> None:
+    """A mask masked again is the same text."""
+    read: list[str] = []
+
+    def the_same(text: str) -> RedactionResult:
+        read.append(text)
+        return RedactionResult(f"call {MASK}", True)
+
+    assert _settled("call <contact>", the_same) == RedactionResult(f"call {MASK}", True)
+    assert len(read) == 2
