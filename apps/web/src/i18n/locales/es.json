@@ -897,6 +897,7 @@
         "errors": {
           "not_found": "Este ticket ya no existe.",
           "forbidden": "Tu cuenta no puede cambiar tickets.",
+          "unconfirmed": "No pudimos confirmarlo. Vuelve a intentarlo: si ya se hizo, lo verás aquí.",
           "unavailable": "No pudimos guardar el estado. Vuelve a intentarlo en un momento."
         }
       }

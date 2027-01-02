@@ -30,6 +30,7 @@ const IDLE: ReplyState = {
   replyId: null,
   nonce: NONCE,
   text: "",
+  since: null,
 };
 const ERRORS: readonly ReplyError[] = [
   "blank",
