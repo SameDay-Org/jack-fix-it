@@ -12,6 +12,7 @@ import { getT } from "@/i18n/server";
 import { ApiError, apiGet, lacksPermission, refusesReader } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 
+import { DropKeptPages } from "../../../kept-pages";
 import { LocalTime } from "../../local-time";
 import { myPermissions } from "../../my-permissions";
 import { NoAccess } from "../../no-access";
@@ -129,7 +130,10 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         {t("admin.support.detail.back")}
       </Link>
       {ticket === "refused" ? (
-        notRead
+        <>
+          <DropKeptPages />
+          {notRead}
+        </>
       ) : ticket === "error" ? (
         <KeepTicket key={kept} notRead={notRead} />
       ) : (

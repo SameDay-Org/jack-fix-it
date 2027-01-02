@@ -26,9 +26,11 @@ vi.mock("next/navigation", async () => {
 
 vi.mock("./actions", () => ({ changePassword }));
 
+import { READER_COOKIE } from "@/lib/reader";
 import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 
-import { metadata as adminMetadata } from "../layout";
+import { DropKeptPages, KeptPages } from "../kept-pages";
+import AdminLayout, { metadata as adminMetadata } from "../layout";
 import { AMOUNT } from "./change";
 import { ChangeForm, type ChangeFormText } from "./change-form";
 import ChangePasswordPage, { generateMetadata } from "./page";
@@ -239,5 +241,20 @@ describe("the page where a temporary password is changed (#857)", () => {
     await expect(ChangePasswordPage()).rejects.toMatchObject({ url: "/admin/session/refresh" });
     cookies.reset({});
     await expect(ChangePasswordPage()).rejects.toMatchObject({ url: "/admin/session/end" });
+  });
+});
+
+describe("the pages that the router kept (#1017)", () => {
+  it("are not shown again once the change of the password is asked for", async () => {
+    signedIn();
+    expect(find(await ChangePasswordPage(), DropKeptPages)).not.toBeNull();
+  });
+
+  it("go by the sign-in that the layout above every panel page is drawn for", async () => {
+    for (const reader of ["a-random-value", undefined]) {
+      cookies.reset(reader === undefined ? {} : { [READER_COOKIE]: reader });
+      const rule = find(await AdminLayout({ children: null }), KeptPages);
+      expect(rule?.props.reader).toBe(reader ?? null);
+    }
   });
 });

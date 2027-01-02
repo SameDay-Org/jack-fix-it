@@ -15,6 +15,8 @@ vi.mock("next/navigation", async () => {
     },
   };
 });
+// Stands in for the part that draws nothing, so that the page's HTML shows it is there (#1017).
+vi.mock("../kept-pages", () => ({ DropKeptPages: () => "[kept pages dropped]" }));
 
 import LoginPage from "../login/page";
 import { MissingRecord } from "./missing-record";
@@ -58,6 +60,8 @@ describe("a panel record that does not exist (#494)", () => {
       const html = await screen(notFound);
       expect(html.match(/<h1\b/g)).toHaveLength(1);
       expect(html).toMatch(new RegExp(`<h1[^>]*>${message}</h1>`));
+      // A page of it that was read before is not shown again (#1017).
+      expect(html.split("[kept pages dropped]")).toHaveLength(2);
       expect(html).toMatch(new RegExp(`<a[^>]*href="${href}"[^>]*>.*${back}</a>`));
     },
   );

@@ -21,6 +21,9 @@
  *   lands late (another tab, a slow network) cannot revive a logout, nor put user A's tokens
  *   under user B's later login: the next render ends the session. The API only ever sees the
  *   raw tokens.
+ * - `jfi_reader` is the one cookie of a session that a script can read (#1017): a random value of
+ *   its own, set and cleared with the session, so that a tab can tell that the session is another
+ *   one. No check of a session looks at it, and the API never gets it.
  * - Both session routes act only on requests from this site (`fromThisSite`): a cross-site
  *   navigation arrives without the Strict cookies, and a Set-Cookie on it would still delete
  *   them in the browser.
@@ -34,7 +37,7 @@
  *   so no page, route handler or action checks it by itself; that page's own checks
  *   (`requirePasswordChange()`, `passwordChangeAuth()`) send every other account to the panel.
  */
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -45,6 +48,7 @@ import type { components } from "@jack/shared";
 
 import { ApiError, apiGet, apiPost } from "./api";
 import { forwardingHeaders } from "./public-form/visitor";
+import { READER_COOKIE } from "./reader";
 import { PATH_HEADER, RETURN_PARAM, safeReturnPath, withReturn } from "./return-path";
 
 export type User = components["schemas"]["UserOut"];
@@ -58,6 +62,8 @@ export const REFRESH_COOKIE = "jfi_rt";
 export const REFRESHED_COOKIE = "jfi_rf";
 export const SESSION_COOKIE = "jfi_sid";
 const SESSION_COOKIES = [ACCESS_COOKIE, REFRESH_COOKIE, REFRESHED_COOKIE, SESSION_COOKIE];
+/** The whole site: a script sees it whichever page the tab was loaded at. */
+const READER_COOKIE_PATH = "/";
 export const PANEL_PATH = "/admin";
 export const LOGIN_PATH = "/admin/login";
 /** Where an account with a temporary password chooses its own (#857). */
@@ -162,14 +168,20 @@ export async function setSession(tokens: AuthResponse, sid: string): Promise<voi
   );
 }
 
-/** A new session: its id, the marker and both tokens. Only from an action or a route. */
+/**
+ * A new session: its id, the marker, both tokens, and the value that tells a tab that it is another
+ * one (`READER_COOKIE`), which lasts as long as the marker. Only from an action or a route.
+ */
 export async function startSession(tokens: AuthResponse): Promise<void> {
   const sid = crypto.randomUUID();
-  (await cookies()).set(
-    SESSION_COOKIE,
-    `${sid}.${tokens.user.id}`,
-    cookieOptions(refreshTokenTtlSeconds()),
-  );
+  const jar = await cookies();
+  const options = cookieOptions(refreshTokenTtlSeconds());
+  jar.set(SESSION_COOKIE, `${sid}.${tokens.user.id}`, options);
+  jar.set(READER_COOKIE, randomBytes(32).toString("base64url"), {
+    ...options,
+    httpOnly: false,
+    path: READER_COOKIE_PATH,
+  });
   await setSession(tokens, sid);
 }
 
@@ -184,6 +196,7 @@ export async function clearSession(): Promise<void> {
   for (const name of SESSION_COOKIES) {
     jar.delete({ name, path: PANEL_PATH });
   }
+  jar.delete({ name: READER_COOKIE, path: READER_COOKIE_PATH });
 }
 
 /**
@@ -202,7 +215,8 @@ export function fromThisSite(request: Request): boolean {
  * Sec-Fetch-Site (Safari before 16.4): with nothing to clear, nothing is cleared (#158 V1).
  */
 export function mayChangeSession(request: NextRequest): boolean {
-  return fromThisSite(request) && SESSION_COOKIES.some((name) => request.cookies.has(name));
+  const own = [...SESSION_COOKIES, READER_COOKIE];
+  return fromThisSite(request) && own.some((name) => request.cookies.has(name));
 }
 
 /**

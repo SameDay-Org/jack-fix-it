@@ -10,6 +10,8 @@ const { location } = vi.hoisted(() => ({ location: { pathname: "/" } }));
 // next/font runs in Next's compiler only: here a class name stands in for the site's font.
 vi.mock("next/font/local", () => ({ default: () => ({ className: "site-font" }) }));
 vi.mock("next/navigation", () => ({ usePathname: () => location.pathname }));
+// The panel's layout reads which sign-in it is drawn for (#1017): none here.
+vi.mock("next/headers", () => ({ cookies: async () => new Map() }));
 
 import AdminLayout from "@/app/admin/layout";
 import AdminError from "@/app/admin/error";

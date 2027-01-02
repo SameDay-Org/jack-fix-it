@@ -30,11 +30,20 @@ apply.
   `/admin/session/end`. Each login gets a session id: `jfi_sid` is `<sid>.<user id>` and only
   login sets it (and the change of a temporary password, which the API answers with a new
   session); the token cookies are `<sid>.<token>` and count only under the current sid, with
-  `/me` answering that user (a late refresh cannot revive a logout or switch user). Both session routes act only on
+  `/me` answering that user (a late refresh cannot revive a logout or switch user). `jfi_reader`
+  (`src/lib/reader.ts`, #1017) is the one cookie of a session that a script can read: a random
+  value per sign-in, at the whole site's path, set and removed with the session. It opens nothing,
+  and no check of a session and no API call may use it. Both session routes act only on
   same-origin requests (`fromThisSite`). Every API call has the `API_TIMEOUT_MS` deadline, body
   included, and sign-out clears the cookies before it revokes. Server actions keep Next's
   Origin check: never set `serverActions.allowedOrigins`. `/admin` responses are
   `Cache-Control: no-store` (`next.config.ts`).
+- The browser's router keeps the panel's pages and draws them again on Back with no request. One
+  rule says when it may (`KeptPages`, `src/app/admin/kept-pages.tsx`, in the layout above every
+  panel route, #1017): while `jfi_reader` is the one the panel was drawn for, and until a page said
+  that something is not the reader's to see; else, and when the cookie is missing, the address is
+  loaded from the server. A page never has a rule of its own: one that says so without `NoAccess` or
+  `MissingRecord` draws a `<DropKeptPages />`.
 - Panel pages that call staff routes take the bearer from `staffAuth()` (`src/lib/session.ts`:
   `requireStaff()` first, then the login's access token) and spread it into `apiGet` /
   `apiPatch`, with `params` for the path's `{placeholders}` and `query` for its query string

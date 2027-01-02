@@ -18,6 +18,7 @@ vi.mock("next/navigation", async () => {
   };
 });
 
+import { READER_COOKIE } from "@/lib/reader";
 import { ACCESS_COOKIE, LOGIN_PATH, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 
 import { GET } from "./route";
@@ -76,6 +77,16 @@ describe("GET /admin/session/end", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
+
+  it("the value that a script can read goes too, also when it is all that is left (#1017)", async () => {
+    const own = { [READER_COOKIE]: "a-random-value" };
+    for (const sent of [own, { ...own, [REFRESH_COOKIE]: bound("rt-1") }]) {
+      cookies.reset(sent);
+
+      expect(await visit("same-origin")).toBe(LOGIN_PATH);
+      expect([...cookies.values.keys()]).toEqual([]);
+    }
+  });
 
   it("an old browser that sends the session cookies is signed out, as today", async () => {
     cookies.reset({
