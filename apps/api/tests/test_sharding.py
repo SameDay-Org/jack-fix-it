@@ -523,23 +523,6 @@ def _without_job_env_line(workflow: str) -> str:
     return "".join(lines[:env] + lines[env + 1 :])
 
 
-def _with_lines_after(workflow: str, after: str, put: str) -> str:
-    """`workflow` with `put` after the one line that reads `after`, its indentation counted."""
-    lines = workflow.splitlines(keepends=True)
-    (at,) = [index for index, line in enumerate(lines) if line.rstrip("\r\n") == after]
-    return "".join(lines[: at + 1]) + put + "".join(lines[at + 1 :])
-
-
-def _taken_from_the_check_step(workflow: str, whole: bool = False) -> tuple[str, str]:
-    """`workflow` without the two lines that empty PYTEST_SHARD for the per-job step (its
-    `env:` and the entry under it), or without the `whole` step (its name above them and its
-    command below too); and the lines taken, as they are written."""
-    lines = workflow.splitlines(keepends=True)
-    (at,) = [index for index, line in enumerate(lines) if line.strip() == f'{SHARD_ENV}: ""']
-    first, last = (at - 2, at + 2) if whole else (at - 1, at + 1)
-    return "".join(lines[:first] + lines[last:]), "".join(lines[first:last])
-
-
 def test_a_condition_or_another_command_on_the_tests_step_is_refused() -> None:
     """On ci.yml itself (#1001): every job still runs and is green, and one of them, or each
     of them, runs no tests or not all. When that job holds the proof, the proof goes too."""
@@ -606,27 +589,16 @@ def test_the_per_job_check_refuses_a_job_left_out_and_a_tests_step_that_may_not_
     an earlier step that writes PYTEST_SHARD for the steps after it (every job would run one
     share), and with the job's `env:` line gone (the count would reach no step).
 
-    And with the two lines that empty PYTEST_SHARD for the per-job step put anywhere else, as
-    they are (#1013, found in review): the workflow still names the variable on two lines,
-    and that step is back inside the split. What names nothing may move: another step's
-    `env:`, one more step, the per-job step itself at another place."""
+    And, on a small workflow made here, with the two lines that empty PYTEST_SHARD for the
+    per-job step put anywhere else, as they are (#1013, found in review): the variable is
+    still named on two lines, and that step is back inside the split. That workflow is not
+    ci.yml's own text on purpose (found in review too): cut out of ci.yml by its lines, these
+    cases failed on a comment or a blank line there that changes nothing. What names nothing
+    may be anywhere: a comment, a blank line, another step's `env:`, one more step, and the
+    per-job step itself at another place."""
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
     changed = tmp_path / "ci.yml"
     monkeypatch.setattr(sys.modules[__name__], "CI_WORKFLOW", changed)
-    sync, lint = "      - run: uv sync", "        run: uv run ruff check ."
-    without, emptying = _taken_from_the_check_step(workflow)
-    entry = emptying.splitlines()[1].strip()
-    elsewhere = (
-        without,  # gone
-        _with_lines_after(without, sync, emptying),  # on the step before
-        _with_lines_after(without, lint, emptying),  # on a step after, one with a condition
-        _with_lines_after(without, sync, f"      - run: echo none\n{emptying}"),  # a new step
-        _with_lines_after(without, "env:", f"  {entry}\n"),  # in the workflow's env
-        _with_lines_after(without, "  js:", f"    env:\n      {entry}\n"),  # in another job
-    )
-    assert all(SHARD_ENV in line for line in emptying.splitlines()[1:])
-    assert all(moved.count(entry) == (moved is not without) for moved in elsewhere)
-    step_gone, step = _taken_from_the_check_step(workflow, whole=True)
 
     for broken, why in (
         (_with_job_excluded(workflow, "1"), "nothing else"),
@@ -634,18 +606,66 @@ def test_the_per_job_check_refuses_a_job_left_out_and_a_tests_step_that_may_not_
         (_with_tests_step_changed(workflow, more="-k 'not test_sharding'"), "the command only"),
         (_with_earlier_step(workflow, 'echo "PYTEST_SHARD=1/4" >> "$GITHUB_ENV"'), "also named in"),
         (_without_job_env_line(workflow), "`env:` of its own: it has 0"),
-        *((moved, "runs outside the split") for moved in elsewhere),
     ):
         changed.write_bytes(broken.encode("utf-8"))
         with pytest.raises(AssertionError, match=why):
             test_the_ci_matrix_is_every_shard_of_its_count()
-    for fine in (
-        workflow,  # the control: ci.yml as it is passes
-        _with_lines_after(workflow, sync, "        env:\n          OTHER: x\n"),
-        _with_lines_after(workflow, sync, "      - run: echo none\n"),
-        _with_lines_after(step_gone, lint, step),
+    changed.write_bytes(workflow.encode("utf-8"))
+    test_the_ci_matrix_is_every_shard_of_its_count()  # the control: ci.yml as it is passes
+
+    def made(steps: str, top: str = "", other: str = "") -> str:
+        """A workflow of the shape the check reads: `steps` before the api job's tests step,
+        `top` before the jobs, `other` in a second job."""
+        return (
+            f"{top}jobs:\n"
+            "  api:\n"
+            "    strategy:\n"
+            "      matrix:\n"
+            "        shard: [1, 2]\n"
+            "    env:\n"
+            "      PYTEST_SHARD: ${{ matrix.shard }}/2\n"
+            f"    steps:\n{steps}"
+            f"      - name: Tests\n        {TESTS_COMMAND}\n"
+            f"  js:\n{other}"
+            "    steps:\n"
+            "      - run: pnpm test\n"
+        )
+
+    sync = "      - run: uv sync\n"
+    lint = "      - if: matrix.shard == 1\n        run: uv run ruff check .\n"
+    name = "      - name: Shard matrix matches the shard count\n"
+    entry = f'{SHARD_ENV}: ""\n'
+    emptying = f"        env:\n          {entry}"
+    command = f"        {MATRIX_COMMAND}\n"
+    bare = name + command  # the per-job step without the lines that empty the variable
+    for steps, top, other in (
+        (sync + bare + lint, "", ""),  # gone
+        (sync + emptying + bare + lint, "", ""),  # on the step before
+        (sync + bare + lint + emptying, "", ""),  # on a step after, one with a condition
+        (sync + "      - run: echo none\n" + emptying + bare + lint, "", ""),  # on a new step
+        (sync + bare + lint, f"env:\n  {entry}", ""),  # in the workflow's env
+        (sync + bare + lint, "", f"    env:\n      {entry}"),  # in another job
     ):
-        changed.write_bytes(fine.encode("utf-8"))
+        changed.write_bytes(made(steps, top, other).encode("utf-8"))
+        with pytest.raises(AssertionError, match="runs outside the split"):
+            test_the_ci_matrix_is_every_shard_of_its_count()
+    check = name + emptying + command
+    # The same step with a comment on it, one inside its `env:` and a blank line after the entry.
+    noted = (
+        f"{name}        # Outside the split.\n        env:\n"
+        f"          # Emptied for this step.\n          {entry}\n{command}"
+    )
+    for steps, top in (
+        (sync + check + lint, ""),  # the control: the workflow made here passes
+        (sync + "        env:\n          OTHER: x\n" + check + lint, ""),  # another step's env
+        (sync + "      - run: echo none\n" + check + lint, ""),  # one more step
+        (check + sync + lint, ""),  # the per-job step first
+        (sync + lint + check, ""),  # and last before the tests
+        # Comments and a blank line: on the step before, on and in the per-job step, and one
+        # that quotes the entry.
+        ("      - run: uv sync  # install\n" + noted + lint, f"# The check has {entry}"),
+    ):
+        changed.write_bytes(made(steps, top).encode("utf-8"))
         test_the_ci_matrix_is_every_shard_of_its_count()
 
 
