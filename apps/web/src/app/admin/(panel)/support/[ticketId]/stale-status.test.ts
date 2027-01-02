@@ -59,6 +59,7 @@ import TicketPage from "./page";
 const TICKET = `/v1/admin/support/tickets/${TICKET_ID}`;
 const REPLIES = `${TICKET}/replies`;
 const RESEND = `${REPLIES}/${REPLY_ID}/resend`;
+const OTHER_ID = "8a8b7c6d-1111-4222-8333-944455556666";
 const NOT_DELIVERED = "The reply was saved, but its email was not delivered. See it above.";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -166,6 +167,7 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
   type Email = Reply["email_status"];
   const failure = (status: number, code = "x") =>
     Response.json({ error: { code, message: "x" } }, { status });
+  const outage = () => failure(503, "busy");
 
   /** The ticket as the API has it, whether it can be read, and what the next writes answer. */
   let now: Status;
@@ -237,6 +239,7 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
       [TICKET]: () => onRead(),
       [REPLIES]: () => write(mailed("sent", 201)),
       [RESEND]: () => write(mailed("sent")),
+      [`${REPLIES}/${OTHER_ID}/resend`]: () => write(outage),
     });
     fetchMock.mockImplementation(async (input, init) => {
       if (init?.method !== "PATCH") return routed(input);
@@ -369,7 +372,6 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
   });
 
   const refused = (status: number, code: string) => () => failure(status, code);
-  const outage = refused(503, "busy");
   const silence = () => Promise.reject(new TypeError("no answer"));
   it.each([
     ["it fails", "may read it", outage, () => may("support_chat")],
@@ -477,7 +479,6 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
   // What became of a reply's email, by the reply's ID: the thread and the form say the same of it,
   // and no more than what is known.
   type Words = typeof words;
-  const OTHER_ID = "8a8b7c6d-1111-4222-8333-944455556666";
   /** That happened, and the answer is another one. */
   const butSays = (email_status: Email, answer: () => Response | Promise<Response>) => () => {
     stored = [reply({ email_status })];
@@ -626,25 +627,32 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     expect([about(), said()]).toEqual([row, form.done[email]]);
   });
 
-  it("tells one reply's email from another's, and the last answer from those before it", async () => {
+  it("adds each answer to those before it: the status, one reply's email and another's", async () => {
     stored = [reply({ id: OTHER_ID, email_status: "failed" }), reply({ email_status: "failed" })];
     await start("open");
-    const retry = (id: string) =>
-      [...container.querySelectorAll("button")].filter((one) => one.textContent === "Try again")[
-        stored.findIndex((one) => one.id === id)
-      ];
+    const retry = async (id: string, answer: () => Response, says: string) => {
+      answers = [answer];
+      const row = document.getElementById(`reply-${id}`)?.closest("li");
+      await act(async () => row?.querySelector("button")?.click());
+      await until(() => about(id) === says);
+      expect(texts('[aria-pressed="true"]')).toEqual(["Closed"]);
+    };
+    await change("closed");
     await redraw(false);
-    answers = [outage];
-    await act(async () => retry(REPLY_ID)?.click());
-    await until(() => about() === doubt(words));
+    const { daily_cap, already_sent } = words.conversation.errors;
+    await retry(REPLY_ID, outage, doubt(words));
     expect(about(OTHER_ID)).toBe(again(words));
+    await retry(REPLY_ID, refused(409, "reply_already_sent"), already_sent);
 
+    await retry(OTHER_ID, outage, doubt(words));
     // Refused for a reason that says nothing of the email: it is as little known as before.
-    answers = [refused(429, "support_reply_daily_cap")];
-    await act(async () => retry(REPLY_ID)?.click());
-    await until(() => about() === words.conversation.errors.daily_cap);
+    await retry(OTHER_ID, refused(429, "support_reply_daily_cap"), daily_cap);
+    expect(about()).toBe(already_sent);
     await redraw(true);
-    expect(about()).toBe(words.conversation.failed + words.conversation.errors.daily_cap);
+    expect([about(OTHER_ID), about()]).toEqual([
+      words.conversation.failed + daily_cap,
+      again(words),
+    ]);
   });
 
   it("offers the button again once it is read that an email being sent has failed", async () => {
@@ -655,6 +663,20 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     await press("Try again", () => answers.length === 0);
     expect(about()).toBe(words.conversation.errors.sending);
     await redraw(true);
+    expect(about()).toBe(again(words));
+  });
+
+  it("says no more of an older try once the email was read as something else", async () => {
+    stored = [reply({ email_status: "failed" })];
+    await start("open");
+    answers = [mailed("failed")];
+    await press("Try again", () => answers.length === 0);
+    await redraw(true);
+    expect(about()).toBe(again(words) + words.conversation.stillFailed);
+    for (const email_status of ["sending", "failed"] as const) {
+      stored = [reply({ email_status })];
+      await redraw(true);
+    }
     expect(about()).toBe(again(words));
   });
 
