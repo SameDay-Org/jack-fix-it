@@ -97,16 +97,16 @@ export function AsRead({ children }: { children: ReactNode }) {
 
 /**
  * What became of a reply's email: what an answer said since the ticket was read, else `read`. Null
- * when a new try may have sent it and nobody knows. `told` is whether it is from such an answer. The
- * thread and the form both ask here, so they never say two things of one email.
+ * when a new try may have sent it and nobody knows. The thread and the form both ask here, so they
+ * never say two things of one email.
  */
 export function useEmailOf(
   replyId: string | null,
   read: ReplyEmailStatus | null,
-): { email: ReplyEmailStatus | null; told: boolean } {
+): ReplyEmailStatus | null {
   const { since } = useTicketOnScreen();
   const answered = replyId === null ? undefined : since.emails?.[replyId];
-  return answered === undefined ? { email: read, told: false } : { email: answered, told: true };
+  return answered === undefined ? read : answered;
 }
 
 /**

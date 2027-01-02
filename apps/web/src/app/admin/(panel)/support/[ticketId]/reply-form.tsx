@@ -145,7 +145,7 @@ function ReplyFields({
   // The form's last answer, held against what is known now: the email of a reply that "was not
   // delivered" may since have gone out (Try again), and one "being sent" ends.
   const listed = thread.find((reply) => reply.id === state.replyId);
-  const { email } = useEmailOf(state.replyId, listed?.email_status ?? state.email);
+  const email = useEmailOf(state.replyId, listed?.email_status ?? state.email);
   const words = { ...text.done, failed: listed ? text.done.failed : text.notDelivered };
   const done = email !== null && email === state.email ? words[email] : "";
   useTell(state, state.since);

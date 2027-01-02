@@ -60,10 +60,10 @@ export function ReplyEmail({
     initialState,
   );
   useTell(state, state.since);
-  const { email, told } = useEmailOf(replyId, read);
-  // A refusal that says what became of the email is as old as that: a ticket read since wins.
+  const email = useEmailOf(replyId, read);
+  // A refusal that says what became of the email counts for as long as that is still so.
   const gave = state.since?.emails?.[replyId] ?? null;
-  const inForce = gave === null || (told && gave === email);
+  const inForce = gave === null || gave === email;
   const error = inForce && !pending ? state.error : null;
 
   if (email !== null && email !== "failed") {
