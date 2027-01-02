@@ -2218,21 +2218,30 @@ def test_floor_never_shows_what_legacy_hides() -> None:
     the cleaned text through the masks (_hidden); none is inside a mask of the floor, and one
     reading gives exactly the cleaned text with those masks. Without the positions, for that
     reading and for the output, which can mask more (#1014): each run of text it shows is part of
-    a run develop's output shows, and the flag holds."""
+    a run develop's output shows, and the flag holds. The output is cleaned once a reading, so it
+    is compared with develop's output cleaned too (an accent typed apart joins its letter)."""
     rng = random.Random(5240)  # noqa: S311 - reproducible test data, not secrets
     exposed: list[tuple[str, str, str]] = []
     for _ in range(20000):
         text = _floor_text(rng)
         cleaned = _clean(text)
         hidden = _hidden(cleaned)
-        reading, result = _read_contacts(text), redact_contacts(text)
+        readings: list[RedactionResult] = []
+
+        def read(text: str, readings: list[RedactionResult] = readings) -> RedactionResult:
+            readings.append(_read_contacts(text))
+            return readings[-1]
+
+        result = _settled(text, read)  # redact_contacts, its first reading kept
+        reading = readings[0]
         legacy = redaction_legacy.redact_contacts(text)
         assert reading.text == _mask_spans(cleaned, hidden)[0]
         shown = set(range(len(cleaned))).difference(*(range(*span) for span in hidden))
         in_floor = shown & set().union(*(range(*span) for span in _floor_masks(cleaned)))
         legacy_runs = _visible_runs(legacy.text)
-        visible = [*_visible_runs(reading.text), *_visible_runs(result.text)]
-        beyond = [run for run in visible if not _within(run, legacy_runs)]
+        beyond = [run for run in _visible_runs(reading.text) if not _within(run, legacy_runs)]
+        legacy_runs += _visible_runs(_clean(legacy.text))
+        beyond += [run for run in _visible_runs(result.text) if not _within(run, legacy_runs)]
         if in_floor or beyond or (legacy.redacted and not result.redacted):
             exposed.append((text, result.text, legacy.text))
 
