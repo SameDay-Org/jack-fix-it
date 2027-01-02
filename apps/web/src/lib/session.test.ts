@@ -31,6 +31,7 @@ vi.mock("next/navigation", async () => {
 });
 
 import { PATH_HEADER } from "./return-path";
+import { READER_COOKIE } from "./reader";
 import {
   ACCESS_COOKIE,
   BUSY_PATH,
@@ -557,13 +558,17 @@ describe("endSession", () => {
       [ACCESS_COOKIE]: bound("at-1"),
       [REFRESH_COOKIE]: bound("rt-1"),
       [REFRESHED_COOKIE]: "1",
+      [READER_COOKIE]: "a-random-value",
     });
     fetchMock.mockImplementation(answer);
 
     await endSession();
 
     expect(cookies.values.size).toBe(0);
-    expect(cookies.deletes.every((call) => call.path === "/admin")).toBe(true);
+    // Each at the path it was set at: a browser keeps one that is taken away at another.
+    for (const { name, path } of cookies.deletes) {
+      expect(path, name).toBe(name === READER_COOKIE ? "/" : "/admin");
+    }
     const [, init] = fetchMock.mock.calls[0]!;
     expect(JSON.parse(String(init?.body))).toEqual({ refresh_token: "rt-1" });
   });

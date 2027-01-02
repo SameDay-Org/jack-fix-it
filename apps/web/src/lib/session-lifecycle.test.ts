@@ -27,6 +27,7 @@ vi.mock("next/navigation", async () => {
   };
 });
 
+import { READER_COOKIE } from "./reader";
 import {
   ACCESS_COOKIE,
   END_PATH,
@@ -115,6 +116,63 @@ describe("the session marker (a new session sets it, a refresh never does)", () 
     });
   });
 
+  it("the value that a script can read is a random one of its own, with the same lifetime (#1017)", async () => {
+    const values = new Set<string>();
+    for (let sign = 0; sign < 50; sign++) {
+      cookies.reset();
+      await startSession(auth("agent"));
+      const set = cookies.sets.filter((call) => call.name === READER_COOKIE);
+      expect(set).toHaveLength(1);
+      expect(set[0]!.options).toEqual({
+        httpOnly: false,
+        sameSite: "strict",
+        path: "/",
+        secure: true,
+        maxAge: Number(REFRESH_TTL),
+      });
+      // 256 random bits, and nothing of the session, its tokens or its holder.
+      const value = set[0]!.value;
+      expect(value).toMatch(/^[\w-]{43}$/);
+      const [sid = ""] = cookies.get(SESSION_COOKIE)!.value.split(".");
+      for (const known of [sid, user("agent").id, TOKENS.access_token, TOKENS.refresh_token]) {
+        expect(value).not.toContain(known);
+        for (const call of cookies.sets) {
+          if (call.name !== READER_COOKIE) expect(call.value).not.toContain(value);
+        }
+      }
+      values.add(value);
+    }
+    expect(values.size).toBe(50); // the same person, and a new one each time
+  });
+
+  it("all but that value stay out of a script's reach", async () => {
+    await startSession(auth("agent"));
+
+    const open = cookies.sets.filter((call) => call.options.httpOnly !== true);
+    expect(open.map((call) => call.name)).toEqual([READER_COOKIE]);
+  });
+
+  it("no check of a session looks at it, and the API never gets it", async () => {
+    for (const reader of [null, "", "reader-probe-4821"]) {
+      cookies.reset(reader === null ? SIGNED_IN : { ...SIGNED_IN, [READER_COOKIE]: reader });
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(
+        routeFetch({
+          "/v1/auth/me": () => Response.json(user("agent")),
+          "/v1/auth/logout": () => new Response(null, { status: 204 }),
+        }),
+      );
+
+      expect((await requireStaff()).id).toBe(user("agent").id);
+      await endSession();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [input, init] of fetchMock.mock.calls) {
+        const sent = JSON.stringify([String(input), [...new Headers(init?.headers)], init?.body]);
+        expect(sent).not.toContain("reader-probe-4821");
+      }
+    }
+  });
+
   it("a refresh never sets it", async () => {
     cookies.reset(SIGNED_IN);
     fetchMock.mockImplementation(
@@ -123,6 +181,8 @@ describe("the session marker (a new session sets it, a refresh never does)", () 
 
     expect(await refreshStaffSession()).toBe(PANEL_PATH);
     expect(cookies.sets.map((call) => call.name)).not.toContain(SESSION_COOKIE);
+    // The same sign-in: what the browser's router keeps is still its own (#1017).
+    expect(cookies.sets.map((call) => call.name)).not.toContain(READER_COOKIE);
   });
 
   it("without it the tokens are not a session: no /me, the session ends", async () => {

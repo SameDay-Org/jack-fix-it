@@ -34,6 +34,7 @@ vi.mock("next/navigation", async () => {
   };
 });
 
+import { READER_COOKIE } from "@/lib/reader";
 import { ACCESS_COOKIE, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/session";
 
 import { changePassword } from "./actions";
@@ -155,6 +156,8 @@ describe("the change of a temporary password (#857)", () => {
     expect(cookies.get(SESSION_COOKIE)?.value).toBe(`${sid}.${user("agent").id}`);
     expect(cookies.get(ACCESS_COOKIE)?.value).toBe(`${sid}.${TOKENS.access_token}`);
     expect(cookies.get(REFRESH_COOKIE)?.value).toBe(`${sid}.${TOKENS.refresh_token}`);
+    // Another session also for the browser's router (#1017).
+    expect(cookies.get(READER_COOKIE)?.value).toMatch(/^[\w-]{43}$/);
     // The API ended the old session itself.
     expect(calledPaths()).not.toContain("/v1/auth/logout");
   });

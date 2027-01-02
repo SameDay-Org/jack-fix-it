@@ -18,6 +18,8 @@ vi.mock("next/navigation", async (original) => ({
   useRouter: () => ({ refresh: () => undefined, push: () => undefined }),
 }));
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "font-probe" }) }));
+// Stands in for the part that draws nothing, so that the page's HTML shows it is there (#1017).
+vi.mock("../kept-pages", () => ({ DropKeptPages: () => "[kept pages dropped]" }));
 
 import { decoded, signIn } from "./support/support-test-helpers";
 
@@ -117,6 +119,8 @@ describe("a page that the reader's permissions do not open (#726)", () => {
         // One way on, the panel's home: no filter, no retry, no way to a list that is closed too.
         expect([...html.matchAll(/href="([^"]*)"/g)].map(([, href]) => href)).toEqual(["/admin"]);
         expect(html).not.toMatch(/<(button|input|select) /);
+        // Nor is a page shown again that was read before it (#1017).
+        expect(html.split("[kept pages dropped]")).toHaveLength(2);
       }
     },
   );
@@ -132,6 +136,21 @@ describe("a page that the reader's permissions do not open (#726)", () => {
       expect(html).not.toContain(en.admin.noAccess.title);
     }
   });
+
+  it.each(Object.keys(PAGES))(
+    "%s: a page that could not be read says nothing of the reader, but for a ticket that was refused (#1017)",
+    async (name) => {
+      for (const [status, code] of [
+        [403, "forbidden"],
+        [401, "invalid_token"],
+        [503, "busy"],
+      ] as const) {
+        refuses(status, code);
+        const refused = name === "support/[ticketId]/page.tsx" && status !== 503;
+        expect((await open(name)).includes("[kept pages dropped]"), code).toBe(refused);
+      }
+    },
+  );
 
   it.each(FILES)("%s answers 403 with nothing in it, never kept", async (name) => {
     const { GET } = await load(name);

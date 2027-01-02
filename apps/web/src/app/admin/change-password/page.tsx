@@ -5,6 +5,7 @@ import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
 import { requirePasswordChange } from "@/lib/session";
 
+import { DropKeptPages } from "../kept-pages";
 import { changePassword } from "./actions";
 import { AMOUNT } from "./change";
 import { ChangeForm } from "./change-form";
@@ -20,7 +21,8 @@ export async function generateMetadata(): Promise<Metadata> {
 /**
  * Where an account with a temporary password chooses its own (#857): the only page such an
  * account can open (lib/session.ts sends it here), so it is outside the panel's frame, on the
- * sign-in's card, with a way to sign out. Any other account goes to the panel.
+ * sign-in's card, with a way to sign out. Any other account goes to the panel. A panel page that
+ * was read before is not shown again (#1017).
  */
 export default async function ChangePasswordPage() {
   const user = await requirePasswordChange();
@@ -32,6 +34,7 @@ export default async function ChangePasswordPage() {
       lang={locale}
       className="flex min-h-dvh items-center justify-center bg-navy-900 px-4 py-10"
     >
+      <DropKeptPages />
       <div className="flex w-full max-w-sm flex-col gap-6">
         <p className="text-center text-2xl font-bold text-white">
           {t("brand.name")} <span className="text-green-500">{t("admin.title")}</span>
