@@ -32,11 +32,13 @@ const wasRefused = (failure: unknown): failure is ApiError =>
 
 /**
  * What a refusal says of the ticket on screen: when it is of who asks, or of the ticket itself
- * (404), that is not to be kept any more. Any other is about what was sent, and says nothing of it.
+ * (404), that is not to be shown any more. Any other is about what was sent, and says nothing of it.
+ * The action then has the page read again too: that also drops the pages that the browser's router
+ * keeps for Back, and a ticket that the reader may still read comes with the answer.
  */
 function sinceRefused(failure: unknown): Since | null {
   const gone = failure instanceof ApiError && failure.status === 404;
-  return gone || refusesReader(failure) ? { lost: true } : null;
+  return gone || refusesReader(failure) ? { denied: true } : null;
 }
 
 function errorOf(failure: unknown): StatusError {
@@ -71,9 +73,11 @@ export async function setTicketStatus(
       { ...auth, params: { ticket_id: ticketId } },
     );
   } catch (failure) {
-    // Not even an `unconfirmed` one reads the page again: the same status can be set again, and that
-    // shows it.
-    return { error: errorOf(failure), saved: false, since: sinceRefused(failure) };
+    const since = sinceRefused(failure);
+    // No other one reads the page again, not even an `unconfirmed` one: the same status can be set
+    // again, and that shows it.
+    if (since) revalidatePath(ticketHref(ticketId));
+    return { error: errorOf(failure), saved: false, since };
   }
   // The page shows the ticket as the API has it now, and the list moves it to its new status.
   revalidatePath(ticketHref(ticketId));
@@ -123,8 +127,15 @@ export type ResendError =
   | "forbidden"
   | "unavailable";
 
-/** `email` is what became of the new try; null before one, and when it was refused. */
-export type ResendState = { error: ResendError | null; email: ReplyEmailStatus | null };
+/**
+ * `email` is what became of the new try; null before one, and when it was refused. `since` is what
+ * the answer says of the ticket on screen.
+ */
+export type ResendState = {
+  error: ResendError | null;
+  email: ReplyEmailStatus | null;
+  since: Since | null;
+};
 
 /** What the API's refusals of a reply or of a resend have in common. */
 function refusalOf(
@@ -214,9 +225,12 @@ export async function sendReply(
     // The thread is read again, so a reply that did go shows, and the same text sent again
     // is that reply to the API (its key), not a second one. Nobody left to answer (the
     // account was just deleted): read again, the page then has no form and says why.
-    if (error === "unavailable" || error === "no_recipient") revalidatePath(ticketHref(ticketId));
     // One that may have been stored may have moved the ticket.
-    return refused(error, wasRefused(failure) ? sinceRefused(failure) : { status: null });
+    const since = wasRefused(failure) ? sinceRefused(failure) : { status: null };
+    if (since || error === "unavailable" || error === "no_recipient") {
+      revalidatePath(ticketHref(ticketId));
+    }
+    return refused(error, since);
   }
   // The page shows the thread and the ticket's status as the API has them now (an open
   // ticket is in progress after its first reply), and the list marks the ticket as answered.
@@ -241,18 +255,22 @@ export async function sendReply(
  * it: a new reply is the way on).
  */
 export async function resendReply(ticketId: string, replyId: string): Promise<ResendState> {
-  if (!isUuid(ticketId) || !isUuid(replyId)) return { error: "unavailable", email: null };
+  if (!isUuid(ticketId) || !isUuid(replyId)) {
+    return { error: "unavailable", email: null, since: null };
+  }
   const auth = await staffActionAuth();
   let state: ResendState;
+  // Whatever the answer, a thread that was read before it may not say what became of that email.
+  const lost = { lost: true } as const;
   try {
     const sent = await apiPost(
       "/v1/admin/support/tickets/{ticket_id}/replies/{reply_id}/resend",
       undefined,
       { ...auth, params: { ticket_id: ticketId, reply_id: replyId } },
     );
-    state = { error: null, email: sent.email_status };
+    state = { error: null, email: sent.email_status, since: lost };
   } catch (failure) {
-    state = { error: resendErrorOf(failure), email: null };
+    state = { error: resendErrorOf(failure), email: null, since: sinceRefused(failure) ?? lost };
   }
   // Refused or not, the reply's line is read again: it may have gone out meanwhile.
   revalidatePath(ticketHref(ticketId));

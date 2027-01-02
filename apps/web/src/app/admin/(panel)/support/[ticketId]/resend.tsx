@@ -16,7 +16,7 @@ export type ResendText = {
   errors: Record<ResendError, string>;
 };
 
-const initialState: ResendState = { error: null, email: null };
+const initialState: ResendState = { error: null, email: null, since: null };
 
 /**
  * The line of a reply whose email was not delivered, with the button that tries again (#776).
@@ -40,8 +40,7 @@ export function Resend({
     resendReply.bind(null, ticketId, replyId),
     initialState,
   );
-  // Whatever the answer, the thread on screen may not say what became of that email.
-  useTell(state, state.error || state.email ? { lost: true } : null);
+  useTell(state, state.since);
   const offered = state.error === null || state.error === "unavailable";
 
   return (

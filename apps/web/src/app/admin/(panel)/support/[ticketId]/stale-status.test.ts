@@ -31,7 +31,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath }));
 
 import { me, reply, REPLY_ID, signIn, ticket, TICKET_ID } from "../support-test-helpers";
-import type { Reply, Ticket } from "../tickets";
+import type { Reply, Since, Ticket } from "../tickets";
 import { KeepTicket, useTell } from "./keep-ticket";
 import TicketPage from "./page";
 
@@ -401,8 +401,8 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     },
   );
 
-  // What each answer to a change and to a reply says, and whether the ticket may stay after it: only
-  // a refusal of the reader (401, 403) or of the ticket (404) ends it, whatever the words are.
+  // What each answer to an action says, and whether the ticket may stay after it: only a refusal of
+  // the reader (401, 403) or of the ticket (404) ends it, whatever the words are, and at once.
   const ANSWERS = [
     ["change", 401, "invalid_token", "unavailable", false],
     ["change", 403, "permission_required", "forbidden", false],
@@ -418,6 +418,9 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     ["reply", 429, "staff_reply_limit", "staff_limit", true],
     ["reply", 429, "rate_limited", "unavailable", true],
     ["reply", 503, "busy", "unavailable", true],
+    ["email", 401, "invalid_token", "unavailable", false],
+    ["email", 403, "permission_required", "forbidden", false],
+    ["email", 404, "ticket_not_found", "not_found", false],
   ] as const;
   it.each(
     (["en", "es"] as const).flatMap((lang) =>
@@ -425,23 +428,27 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     ),
   )("%s, on an older ticket: %s: a %s answered %i %s", async (lang, older, ...row) => {
     const [verb, status, code, key, stays] = row;
+    stored = [reply({ email_status: "failed" })];
     await start("open", lang);
     mine = outage;
     if (older) await redraw(false);
-    const { detail, reply: form } = words;
-    const [name, why] =
-      verb === "change"
-        ? [words.status.closed, detail.errors[key as keyof typeof detail.errors]]
-        : [form.send, form.errors[key as keyof typeof form.errors]];
+    const { detail, reply: form, conversation } = words;
+    const [name, why] = {
+      change: [words.status.closed, detail.errors[key as keyof typeof detail.errors]],
+      reply: [form.send, form.errors[key as keyof typeof form.errors]],
+      email: [conversation.retry, ""],
+    }[verb];
     answers = [refused(status, code)];
     await press(name, () => answers.length === 0);
+    // What ends it is read again too: nothing that the browser keeps of it for Back is used then.
+    if (!stays) expect(reread()).toBe(1);
     // A reply that may have been stored may have moved the ticket: no status is known then.
     const known = verb === "reply" && status === 503 ? [] : [words.status.open];
     const kept = [[detail.loadError, why], known, "Half a reply"];
     const nothing = [[detail.loadError], [], undefined];
-    // On a ticket that was read it says why; on an older one it ends that, or says why there.
-    if (!older) expect(seen()).toEqual([[why], [words.status.open], "Half a reply"]);
-    else expect(seen()).toEqual(stays ? kept : nothing);
+    // Before any new read, on a ticket that was read as on an older one.
+    const fresh = [[why], [words.status.open], "Half a reply"];
+    expect([seen(), texts("dl").length]).toEqual(stays ? [older ? kept : fresh, 1] : [nothing, 0]);
 
     // Not read again, twice: also once they may read it, nothing comes back before it is.
     await redraw(false);
@@ -450,23 +457,21 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     await redraw(false);
     expect([seen(), texts("dl").length]).toEqual(stays ? [kept, 1] : [nothing, 0]);
     await redraw(true);
-    const read = stays
-      ? [[why], [words.status.open], "Half a reply"]
-      : [[], [words.status.open], ""];
-    expect(seen()).toEqual(read);
+    expect(seen()).toEqual(stays ? fresh : [[], [words.status.open], ""]);
   });
 
   it("keeps a ticket that was read with the answer, as Next draws them: in one go", async () => {
-    const Answered = ({ answer }: { answer: { stored: boolean } }) => {
-      useTell(answer, answer.stored ? { lost: true } : null);
+    const Answered = ({ answer }: { answer: { since: Since | null } }) => {
+      useTell(answer, answer.since);
       return "The ticket";
     };
-    const draw = (props: ComponentProps<typeof KeepTicket>) =>
-      act(async () => root.render(createElement(KeepTicket, props)));
-    for (const stored of [false, true]) {
-      await draw({ read: true, children: createElement(Answered, { answer: { stored } }) });
+    const draw = (children?: ComponentProps<typeof KeepTicket>["children"]) =>
+      act(async () => root.render(createElement(KeepTicket, { notRead: "Not read. " }, children)));
+    for (const since of [null, { lost: true }, null, { denied: true }] as const) {
+      await draw(createElement(Answered, { answer: { since } }));
+      expect(container.textContent).toBe("The ticket");
     }
-    await draw({ children: "Not read. " });
+    await draw();
     expect(container.textContent).toBe("Not read. The ticket");
   });
 

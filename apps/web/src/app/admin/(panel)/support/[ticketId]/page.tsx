@@ -131,9 +131,9 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
       {ticket === "refused" ? (
         notRead
       ) : ticket === "error" ? (
-        <KeepTicket key={kept}>{notRead}</KeepTicket>
+        <KeepTicket key={kept} notRead={notRead} />
       ) : (
-        <KeepTicket key={kept} read>
+        <KeepTicket key={kept} notRead={notRead}>
           <Card className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <PanelCrumb label={t(`admin.support.topic.${ticket.topic}`)} />

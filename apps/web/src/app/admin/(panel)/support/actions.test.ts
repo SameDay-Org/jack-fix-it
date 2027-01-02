@@ -41,7 +41,7 @@ import {
   ticket,
   TICKET_ID,
 } from "./support-test-helpers";
-import { isUuid, REPLY_MAX_LENGTH, type ReplyEmailStatus } from "./tickets";
+import { isUuid, REPLY_MAX_LENGTH, type ReplyEmailStatus, type Since } from "./tickets";
 
 const TICKET = `/v1/admin/support/tickets/${TICKET_ID}`;
 const fetchMock = vi.fn<typeof fetch>();
@@ -146,18 +146,22 @@ describe("setTicketStatus", () => {
   });
 
   it.each([
-    // Who asks, or the ticket: what was read of it is not to be kept. The rest is about the change.
-    [404, "not_found", { lost: true }],
-    [403, "forbidden", { lost: true }],
-    [401, "unavailable", { lost: true }],
+    // Who asks, or the ticket: what was read of it is not to be shown. The rest is about the change.
+    [404, "not_found", { denied: true }],
+    [403, "forbidden", { denied: true }],
+    [401, "unavailable", { denied: true }],
     [422, "unavailable", null],
     [429, "unavailable", null],
-  ] as const)("reports a refusal (%i) and refreshes nothing", async (status, error, since) => {
-    api(() => Response.json({ error: { code: "x", message: "x" } }, { status }));
+  ] as const)(
+    "reports a refusal (%i), and reads again only what it ends",
+    async (status, error, since) => {
+      api(() => Response.json({ error: { code: "x", message: "x" } }, { status }));
 
-    expect(await submit("closed")).toEqual({ error, saved: false, since });
-    expect(revalidatePath).not.toHaveBeenCalled();
-  });
+      expect(await submit("closed")).toEqual({ error, saved: false, since });
+      const read = revalidatePath.mock.calls.map(([path]) => path);
+      expect(read).toEqual(since ? [`/admin/support/${TICKET_ID}`] : []);
+    },
+  );
 
   it.each(DOUBTS)(
     "says it is not known whether it was saved (%s), asked once, and leaves the page as it is",
@@ -336,9 +340,9 @@ describe("sendReply (#776)", () => {
     [409, "no_recipient", "no_recipient", null],
     [409, "idempotency_key_reused", "unavailable", null],
     [422, "validation_error", "invalid", null],
-    [404, "ticket_not_found", "not_found", { lost: true }],
-    [403, "forbidden", "forbidden", { lost: true }],
-    [401, "invalid_token", "unavailable", { lost: true }],
+    [404, "ticket_not_found", "not_found", { denied: true }],
+    [403, "forbidden", "forbidden", { denied: true }],
+    [401, "invalid_token", "unavailable", { denied: true }],
     [500, "internal_error", "unavailable", { status: null }],
   ] as const)(
     "keeps the text and the nonce when the API refuses (%i %s)",
@@ -359,9 +363,12 @@ describe("sendReply (#776)", () => {
       });
       // A refusal that says why stored nothing. One that does not may have stored the reply:
       // the thread is read again (not the list: nothing is known to have changed). So is it
-      // when nobody is left to answer: the page then has no form and says why.
+      // when nobody is left to answer (the page then has no form and says why), and when the
+      // ticket is not to be shown any more.
       expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(
-        error === "unavailable" || error === "no_recipient" ? [`/admin/support/${TICKET_ID}`] : [],
+        since || error === "unavailable" || error === "no_recipient"
+          ? [`/admin/support/${TICKET_ID}`]
+          : [],
       );
     },
   );
@@ -457,7 +464,7 @@ describe("resendReply (#776)", () => {
 
     const state = await resendReply(TICKET_ID, REPLY_ID);
 
-    expect(state).toEqual({ error: null, email: "sent" });
+    expect(state).toEqual({ error: null, email: "sent", since: { lost: true } });
     expect(paths()).toEqual(["/v1/auth/me", RESEND]);
     const [request] = requestsTo(fetchMock.mock.calls, RESEND);
     expect(request?.init?.method).toBe("POST");
@@ -472,7 +479,11 @@ describe("resendReply (#776)", () => {
   it("says when the new try was not delivered either", async () => {
     replyApi(() => stored("failed", 200));
 
-    expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error: null, email: "failed" });
+    expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({
+      error: null,
+      email: "failed",
+      since: { lost: true },
+    });
   });
 
   it.each([
@@ -483,15 +494,16 @@ describe("resendReply (#776)", () => {
     [409, "no_recipient", "no_recipient"],
     [429, "staff_reply_limit", "staff_limit"],
     [429, "support_reply_daily_cap", "daily_cap"],
-    [404, "reply_not_found", "not_found"],
-    [403, "forbidden", "forbidden"],
+    [404, "reply_not_found", "not_found", { denied: true }],
+    [403, "forbidden", "forbidden", { denied: true }],
+    [401, "invalid_token", "unavailable", { denied: true }],
     [500, "internal_error", "unavailable"],
   ] as const)(
     "says why the API refused (%i %s), and reads the reply again",
-    async (status, code, error) => {
+    async (status, code, error, since: Since = { lost: true }) => {
       replyApi(() => refusal(status, code));
 
-      expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error, email: null });
+      expect(await resendReply(TICKET_ID, REPLY_ID)).toEqual({ error, email: null, since });
       // It may have gone out meanwhile: the page reads the ticket again either way.
       expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual([
         `/admin/support/${TICKET_ID}`,
@@ -506,7 +518,11 @@ describe("resendReply (#776)", () => {
   ])("refuses %s before anything is asked", async (_, ticketId, replyId) => {
     replyApi(() => stored());
 
-    expect(await resendReply(ticketId, replyId)).toEqual({ error: "unavailable", email: null });
+    expect(await resendReply(ticketId, replyId)).toEqual({
+      error: "unavailable",
+      email: null,
+      since: null,
+    });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
   });

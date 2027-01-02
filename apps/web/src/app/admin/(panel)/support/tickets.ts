@@ -18,11 +18,10 @@ export type InboundMessage = components["schemas"]["SupportInboundMessageOut"];
 export type Since = {
   /** The status that the API confirmed last; null once a reply may have moved it since. */
   status?: TicketStatus | null;
-  /**
-   * The ticket on screen is not to be kept: its thread misses a reply, or what became of its email,
-   * or the reader may not read it any more.
-   */
+  /** Not to be kept when it cannot be read: its thread misses a reply, or what became of its email. */
   lost?: true;
+  /** Not to be shown until it is read again: the API refused the reader, or the ticket is gone. */
+  denied?: true;
 };
 
 /** The longest reply the API takes (SupportReplyIn.body, MESSAGE_MAX_LENGTH); it checks again. */

@@ -47,18 +47,21 @@ export const useTicketOnScreen = () => useContext(TicketOnScreen);
  *
  * Only while nothing says that the reader may not read it. A ticket that is gone, a read that is
  * refused, and a list of what the reader may do that is without support are all drawn without this,
- * so it goes with all it holds. After an action that was refused to the reader (`lost`) it keeps
- * nothing either, since the reads that follow may fail and say nothing. The page gives it a `key` of
- * the staff member and the ticket, so it never shows one person what another was writing.
+ * so it goes with all it holds. An action that is refused to the reader ends it as well (`denied`),
+ * also a ticket that was just read and before any other read, until one newer than that refusal
+ * succeeds. The page gives it a `key` of the staff member and the ticket, so it never shows one
+ * person what another was writing.
  */
 export function KeepTicket({
-  read = false,
+  notRead,
   children,
 }: {
-  /** `children` is the ticket; else it is what to say of one that could not be read. */
-  read?: boolean;
-  children: ReactNode;
+  /** What to say of a ticket that could not be read, or is not to be shown. */
+  notRead: ReactNode;
+  /** The ticket; none when it could not be read. */
+  children?: ReactNode;
 }) {
+  const read = children !== undefined;
   const [{ reading, since }, setLast] = useState<{ reading: ReactNode; since: Since }>({
     reading: null,
     since: {},
@@ -70,14 +73,14 @@ export function KeepTicket({
   );
   return (
     <TicketOnScreen value={{ kept: !read, reading, since, tell }}>
-      {read ? null : (
+      {read && !since.denied ? null : (
         // Under the panel's bar, on a strip of the page's own colour. What takes the focus is scrolled
         // to below both, with room for the three lines it has on the narrowest phone.
         <div className="sticky top-14 z-10 -my-2 bg-panel-canvas py-2 [html:has(&)]:scroll-pt-56">
-          {children}
+          {notRead}
         </div>
       )}
-      {read || !since.lost ? <Fragment key="ticket">{reading}</Fragment> : null}
+      {since.denied || (!read && since.lost) ? null : <Fragment key="ticket">{reading}</Fragment>}
     </TicketOnScreen>
   );
 }
