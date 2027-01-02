@@ -4,11 +4,12 @@ The list shows what triage needs: the request's public code, the reason, the mon
 customer's total, the pro's frozen payout and, once resolved, what each side got), the parties'
 first names and when it was opened (its age). Oldest first, at most REQUEST_LIST_MAX_LIMIT.
 
-A dispute in full adds both sides' text as stored (masked), the deciding admin's note (stored as
-typed, its contacts masked on this read), the photos' safe copies only (signed for
-DOWNLOAD_URL_TTL_SECONDS), the job's history, its payment, refund and transfer. Each such read
-writes an audit_log row first (dispute.read), committed before the answer: a read that cannot be
-audited shows nothing. Reads only: resolving is resolution.py's, for admins.
+A dispute in full adds both sides' text as stored (masked), the deciding admin's note (its
+contacts masked on this read too: one written before #984 is stored as typed), the photos' safe
+copies only (signed for DOWNLOAD_URL_TTL_SECONDS), the job's history, its payment, refund and
+transfer. Each such read writes an audit_log row first (dispute.read), committed before the
+answer: a read that cannot be audited shows nothing. Reads only: resolving is resolution.py's, for
+admins.
 """
 
 import asyncio
