@@ -42,6 +42,9 @@ mark glued inside one is handled, see _UNMARKED_FIRST), and text inside images (
 media). A 10-digit order or serial number is masked like a phone, and so are three numbers in a
 row that read like one: hiding a number is the safe side.
 
+What it returns is stable, for every caller: redacted again, it is the same text (_settled,
+#1014).
+
 The patterns are data in this module; it does no I/O and keeps no state. Every pattern is
 anchored so a 2,000-character input (the description limit) is handled in milliseconds.
 """

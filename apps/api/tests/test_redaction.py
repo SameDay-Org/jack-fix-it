@@ -29,6 +29,7 @@ from app.redaction import (
     _hidden,
     _mask,
     _mask_spans,
+    _read_contacts,
     _Replace,
     _replacements,
     _Search,
@@ -1730,16 +1731,18 @@ def _floor_round(text: str) -> _FloorRound:
         reference=_cpu_seconds(lambda: _REFERENCE_PATTERN.search(_REFERENCE_TEXT)),
         capped=_cpu_seconds(lambda: redact_text(text[:2000], KNOWN)),
         develop=_cpu_seconds(lambda: redaction_legacy.redact_text(text, LEGACY_KNOWN)),
-        whole=_cpu_seconds(lambda: redact_text(text, KNOWN)),
+        whole=_cpu_seconds(lambda: _read_contacts(redact_known(text, KNOWN).text)),
     )
 
 
 def assert_within_the_floor_budget(text: str) -> None:
     """The budget (0.25 s on the dev machine, as a multiple of the reference) at the field cap
-    (2,000 characters: the description, the quote scope and the approach). The whole text may
-    take what develop's filter takes on it, plus that budget: the safety floor runs develop's
-    filter (app.redaction_legacy), which is quadratic on spelled-dot chains (0.3 to 0.5 s at
-    5,000 characters). Cesar's decision on #240 fix round 5; #267 removes the floor.
+    (2,000 characters: the description, the quote scope and the approach), with every reading the
+    text needs (#1014). No caller takes a longer one, so the whole text is timed for one reading,
+    for how the rules grow with it: it may take what develop's filter takes on it, plus that
+    budget, as the safety floor runs develop's filter (app.redaction_legacy), which is quadratic on
+    spelled-dot chains (0.3 to 0.5 s at 5,000 characters). Cesar's decision on #240 fix round 5;
+    #267 removes the floor.
 
     The first round that fits passes: one stalled round cannot fail the budget, and a
     regression that slows redact_text fails every round (#300)."""
@@ -2212,22 +2215,24 @@ def _visible_runs(text: str) -> list[str]:
 def test_floor_never_shows_what_legacy_hides() -> None:
     """The safety floor by construction (fix round 5 on #240): on 20,000 seeded sentences no
     character develop's filter hides shows in the output. Each output character is placed in
-    the cleaned text through the masks (_hidden); none is inside a mask of the floor, and the
-    output is exactly the cleaned text with those masks. Without the positions: each run of
-    text the output shows is part of a run develop's output shows, and the flag holds."""
+    the cleaned text through the masks (_hidden); none is inside a mask of the floor, and one
+    reading gives exactly the cleaned text with those masks. Without the positions, for that
+    reading and for the output, which can mask more (#1014): each run of text it shows is part of
+    a run develop's output shows, and the flag holds."""
     rng = random.Random(5240)  # noqa: S311 - reproducible test data, not secrets
     exposed: list[tuple[str, str, str]] = []
     for _ in range(20000):
         text = _floor_text(rng)
         cleaned = _clean(text)
         hidden = _hidden(cleaned)
-        result = redact_contacts(text)
+        reading, result = _read_contacts(text), redact_contacts(text)
         legacy = redaction_legacy.redact_contacts(text)
-        assert result.text == _mask_spans(cleaned, hidden)[0]
+        assert reading.text == _mask_spans(cleaned, hidden)[0]
         shown = set(range(len(cleaned))).difference(*(range(*span) for span in hidden))
         in_floor = shown & set().union(*(range(*span) for span in _floor_masks(cleaned)))
         legacy_runs = _visible_runs(legacy.text)
-        beyond = [run for run in _visible_runs(result.text) if not _within(run, legacy_runs)]
+        visible = [*_visible_runs(reading.text), *_visible_runs(result.text)]
+        beyond = [run for run in visible if not _within(run, legacy_runs)]
         if in_floor or beyond or (legacy.redacted and not result.redacted):
             exposed.append((text, result.text, legacy.text))
 
