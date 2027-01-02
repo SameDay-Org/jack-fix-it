@@ -682,8 +682,19 @@ async function holdTogether(entries, first = 0) {
   throw new Error(`${PICKS} port numbers picked, none of them free on ${where} together`);
 }
 
-// An address no machine has (192.0.2.0/24 is kept for documentation).
-const NOWHERE = "192.0.2.1";
+/** A server that cannot listen, as on a machine that does not have the address: `listen`
+ * fails with `code`, the way Node reports it. The failure is made here, not looked for in an
+ * address: even an address kept for documentation listens where a machine is set to allow
+ * binds to addresses it does not have (#1013). */
+function unlistenable(code) {
+  const { server } = sink();
+  server.listen = () => {
+    const failure = Object.assign(new Error(`listen ${code}`), { code, syscall: "listen" });
+    process.nextTick(() => server.emit("error", failure));
+    return server;
+  };
+  return server;
+}
 
 test("a port number held on loopback is seen: there a guard finds a server when asked for localhost", async (t) => {
   // What the next test must not meet (#1004), made on purpose: the port number it asks
@@ -759,19 +770,24 @@ test("servers are held together on one port number: a number busy on one address
     await closeServer(occupier.server);
   }
 
-  // An address this machine does not have is left out, and the rest is held all the same.
-  const [here, nowhere] = [sink(), sink()];
-  try {
-    const { port, held } = await holdTogether([
-      ["127.0.0.1", here.server],
-      [NOWHERE, nowhere.server],
-    ]);
-    assert.deepEqual([...held.keys()], ["127.0.0.1"]);
-    assert.equal(here.server.address().port, port);
-    assert.equal(nowhere.server.listening, false);
-  } finally {
-    await closeServer(here.server);
-    await closeServer(nowhere.server);
+  // An address this machine does not have is left out, and the rest is held all the same:
+  // with each of the two failures that mean it, and with that address first and last.
+  for (const code of ["EADDRNOTAVAIL", "EAFNOSUPPORT"]) {
+    for (const order of [
+      ["127.0.0.1", "::1"],
+      ["::1", "127.0.0.1"],
+    ]) {
+      const servers = { "127.0.0.1": sink().server, "::1": unlistenable(code) };
+      try {
+        const { port, held, tried } = await holdTogether(order.map((at) => [at, servers[at]]));
+        assert.deepEqual([...held.keys()], ["127.0.0.1"]);
+        assert.equal(servers["127.0.0.1"].address().port, port);
+        assert.deepEqual(tried, [port]); // no second pick: a missing address is not a busy number
+        assert.equal(servers["::1"].listening, false);
+      } finally {
+        for (const server of Object.values(servers)) await closeServer(server);
+      }
+    }
   }
 
   // A failure that is not about the number is not a reason to pick again: it is thrown as it
