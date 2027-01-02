@@ -163,6 +163,7 @@ describe("the reply form's line and the thread (#862, B1)", () => {
 
 describe("a status, and a ticket that cannot be read again (#985)", () => {
   type Status = Ticket["status"];
+  type Email = Reply["email_status"];
   const failure = (status: number, code = "x") =>
     Response.json({ error: { code, message: "x" } }, { status });
 
@@ -208,6 +209,15 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
     onRead = able ? readable : () => failure(503);
     await read(ticketId);
   };
+
+  /** The API's answer once the reply is stored and its email is like that; the ticket has moved. */
+  function mailed(email_status: Email, status = 200): () => Response {
+    return () => {
+      const sent = reply({ email_status });
+      [stored, now] = [[...stored.filter(({ id }) => id !== REPLY_ID), sent], "in_progress"];
+      return Response.json({ ...sent, ticket_status: now }, { status });
+    };
+  }
 
   async function start(status: Status, lang: "en" | "es" = "en"): Promise<void> {
     [now, onRead, answers, sent, words] = [
@@ -466,17 +476,8 @@ describe("a status, and a ticket that cannot be read again (#985)", () => {
 
   // What became of a reply's email, by the reply's ID: the thread and the form say the same of it,
   // and no more than what is known.
-  type Email = Reply["email_status"];
   type Words = typeof words;
   const OTHER_ID = "8a8b7c6d-1111-4222-8333-944455556666";
-  /** The API's answer once the reply is stored and its email is like that; the ticket has moved. */
-  function mailed(email_status: Email, status = 200): () => Response {
-    return () => {
-      const sent = reply({ email_status });
-      [stored, now] = [[...stored.filter(({ id }) => id !== REPLY_ID), sent], "in_progress"];
-      return Response.json({ ...sent, ticket_status: now }, { status });
-    };
-  }
   /** That happened, and the answer is another one. */
   const butSays = (email_status: Email, answer: () => Response | Promise<Response>) => () => {
     stored = [reply({ email_status })];
