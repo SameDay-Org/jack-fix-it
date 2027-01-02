@@ -3,14 +3,17 @@ staff operator lookup. The scripts' own audit tests are in test_resolve_payment_
 test_resolve_payout_account.py. Staff actions the BDC takes too (#274) go through
 record_staff_action."""
 
+import threading
 import uuid
 from datetime import datetime
+from typing import Final, Literal
 
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.audit import service as audit_service
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import (
@@ -23,6 +26,7 @@ from app.modules.audit.types import (
     OperatorNotAdminError,
 )
 from app.modules.users.types import UserRole, UserStatus
+from app.redaction import without_contacts
 from tests.audit_helpers import OPERATOR_DOMAIN, OPERATOR_EMAIL, AuditRow, audit_rows, make_staff
 from tests.conftest import Committed
 
@@ -44,6 +48,77 @@ async def test_record_adds_one_row_in_the_callers_transaction(db_session: AsyncS
     assert await audit_rows(db_session) == [
         AuditRow(admin, "payment.allow_new_intent", "payment", ENTITY.id, BEFORE, AFTER, "Ticket 1")
     ]
+
+
+Write = Literal["record", "record_outcome", "record_staff_action"]
+WRITES: Final = pytest.mark.parametrize(
+    "write", ["record", "record_outcome", "record_staff_action"]
+)
+
+
+ORDINARY: Final = "zq984 2 of 3 paid on 12/03 at 8:30: $350 back"
+DIMENSION: Final = "zq984 replaced a 2\u00d74 stud \u2013 photos 2 and 3"
+
+
+async def write_reason(session: AsyncSession, write: Write, reason: str | None) -> None:
+    """A row with this reason, through the method `write` names."""
+    admin, audit = await make_staff(session), AuditService(session)
+    action = AuditAction.PAYMENT_INTENT_ALLOW_NEW
+    if write == "record":
+        await audit.record(Operator(admin, reason), action, ENTITY, BEFORE, AFTER)
+    elif write == "record_outcome":
+        await audit.record_outcome(admin, action, ENTITY, BEFORE, AFTER, reason=reason)
+    else:
+        await audit.record_staff_action(admin, action, ENTITY, BEFORE, AFTER, reason=reason)
+
+
+@WRITES
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        (
+            "zq984 Ana wrote from ana@example.com and called from 305-555-0142",
+            "zq984 Ana wrote from ••• and called from •••",
+        ),
+        (ORDINARY, ORDINARY),
+        (DIMENSION, DIMENSION),
+    ],
+    ids=["with contacts", "ordinary", "with a dimension"],
+)
+@pytest.mark.usefixtures("readings")
+async def test_a_reason_is_stored_with_its_contacts_masked(
+    db_session: AsyncSession, write: Write, typed: str, stored: str
+) -> None:
+    """The log is never rewritten, so what staff type in it outlives the account it is about
+    (#984). With no contact in it, the reason as typed."""
+    await write_reason(db_session, write, typed)
+
+    assert [row.reason for row in await audit_rows(db_session)] == [stored]
+
+
+@WRITES
+async def test_a_reason_is_masked_off_the_event_loop(
+    db_session: AsyncSession, write: Write, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As on the reads (#528), and a row with no reason has nothing to mask."""
+    masked: list[tuple[str, int]] = []
+
+    def recording(reason: str) -> str:
+        masked.append((reason, threading.get_ident()))
+        return without_contacts(reason)
+
+    monkeypatch.setattr(audit_service, "without_contacts", recording)
+    await write_reason(db_session, write, "Ticket 1")
+
+    [(reason, thread)] = masked
+    assert reason == "Ticket 1"
+    assert thread != threading.get_ident()
+
+
+async def test_a_row_with_no_reason_has_none(db_session: AsyncSession) -> None:
+    await write_reason(db_session, "record", None)
+
+    assert [row.reason for row in await audit_rows(db_session)] == [None]
 
 
 async def test_of_two_changes_at_once_the_one_made_last_has_the_later_time(

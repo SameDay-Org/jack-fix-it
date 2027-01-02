@@ -10,6 +10,20 @@ export type ReplyEmailStatus = components["schemas"]["ReplyEmailStatus"];
 /** An answer that came by email (#878): a stranger's text, from the address it claims. */
 export type InboundMessage = components["schemas"]["SupportInboundMessageOut"];
 
+/**
+ * What the answers of actions said of the ticket on screen since it was read, for when it cannot be
+ * read again (`KeepTicket`, #985). An action says it apart from its message, which is written for
+ * the staff member: a 401 and a 429 read the same there.
+ */
+export type Since = {
+  /** The status that the API confirmed last; null once a reply may have moved it since. */
+  status?: TicketStatus | null;
+  /** Not to be kept when it cannot be read: its thread misses a reply, or what became of its email. */
+  lost?: true;
+  /** Not to be shown until it is read again: the API refused the reader, or the ticket is gone. */
+  denied?: true;
+};
+
 /** The longest reply the API takes (SupportReplyIn.body, MESSAGE_MAX_LENGTH); it checks again. */
 export const REPLY_MAX_LENGTH = 2000;
 

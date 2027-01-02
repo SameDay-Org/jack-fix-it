@@ -63,7 +63,7 @@ beforeEach(async () => {
 afterEach(async () => {
   // A request a test left waiting is ended: React queues actions one after another, across
   // roots, so one that never ends would hold back every action of the tests after it.
-  await act(async () => finish?.({ error: null, email: null }));
+  await act(async () => finish?.({ error: null, email: null, since: null }));
   act(() => root.unmount());
   container.remove();
   resendReply.mockReset();
@@ -73,7 +73,8 @@ const retry = () => container.querySelector("button");
 const said = () => container.querySelector('[role="status"]')?.textContent;
 const alert = () => container.querySelector('[role="alert"]')?.textContent ?? null;
 const click = () => act(async () => retry()?.click());
-const answer = (state: ResendState) => act(async () => finish?.(state));
+const answer = (state: Omit<ResendState, "since">) =>
+  act(async () => finish?.({ ...state, since: null }));
 
 describe("a reply that was not delivered (#776)", () => {
   it("says so, with a button that tries again and is never disabled", () => {

@@ -17622,7 +17622,7 @@
             "minLength": 1,
             "pattern": "^[^\\x00]*$",
             "title": "Note",
-            "description": "Why, for the record (staff only: never shown to the customer or the pro, never logged). Kept with the dispute and in the audit log."
+            "description": "Why, for the record (staff only: never shown to the customer or the pro, never logged). Kept with the dispute and in the audit log, its contact details masked."
           }
         },
         "additionalProperties": false,
@@ -25449,7 +25449,7 @@
               }
             ],
             "title": "Resolution Note",
-            "description": "The resolving admin's note (staff only)."
+            "description": "The resolving admin's note (staff only), its contact details masked."
           },
           "resolved_by": {
             "anyOf": [

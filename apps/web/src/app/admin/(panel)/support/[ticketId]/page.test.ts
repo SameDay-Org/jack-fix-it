@@ -136,6 +136,8 @@ describe("support ticket page", () => {
   it.each([
     [["support_chat"], false],
     [["manage_requests", "support_chat"], true],
+    // Read a moment after the list was: the ticket is what the API let them read.
+    [[], false],
   ])("with %j, the request's code is a link: %s (#726)", async (permissions, link) => {
     const id = "5e9d0c1b-1111-4222-8333-944455556666";
     fetchMock.mockImplementation(

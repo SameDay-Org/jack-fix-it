@@ -6,6 +6,7 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 
 import { resendReply, type ResendError, type ResendState } from "../actions";
+import { useTell } from "./keep-ticket";
 
 export type ResendText = {
   failed: string;
@@ -15,7 +16,7 @@ export type ResendText = {
   errors: Record<ResendError, string>;
 };
 
-const initialState: ResendState = { error: null, email: null };
+const initialState: ResendState = { error: null, email: null, since: null };
 
 /**
  * The line of a reply whose email was not delivered, with the button that tries again (#776).
@@ -39,6 +40,7 @@ export function Resend({
     resendReply.bind(null, ticketId, replyId),
     initialState,
   );
+  useTell(state, state.since);
   const offered = state.error === null || state.error === "unavailable";
 
   return (

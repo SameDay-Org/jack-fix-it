@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
 import { toLocale } from "@/i18n/locale";
 import { getT } from "@/i18n/server";
-import { ApiError, apiGet, lacksPermission } from "@/lib/api";
+import { ApiError, apiGet, lacksPermission, refusesReader } from "@/lib/api";
 import { requireStaff, staffAuth } from "@/lib/session";
 
 import { LocalTime } from "../../local-time";
@@ -19,6 +19,7 @@ import { contactLinks, requestHref } from "../../queue/queue";
 import { StatusBadge } from "../status-badge";
 import { isUuid, MAILBOX_DAYS, REPLY_MAX_LENGTH, SUPPORT_PATH, type Ticket } from "../tickets";
 import { Boxed, Conversation } from "./conversation";
+import { AsRead, KeepTicket } from "./keep-ticket";
 import { ReplyForm } from "./reply-form";
 import { StatusControl } from "./status-control";
 
@@ -39,11 +40,14 @@ const EMAIL_LINK =
 const ADDRESS_IN_LINE =
   "-mx-0.5 inline-flex max-w-full overflow-hidden px-0.5 py-1 leading-[normal]";
 
-/** The ticket, or why there is none to show. */
+/**
+ * The ticket, or why there is none to show: "refused" when it is not the reader's to see, and "error"
+ * when nothing is said of that (no answer, a failure of the API's own, a limit).
+ */
 async function loadTicket(
   auth: RequestInit,
   ticketId: string,
-): Promise<Ticket | "not_found" | "no_access" | "error"> {
+): Promise<Ticket | "not_found" | "no_access" | "refused" | "error"> {
   try {
     return await apiGet("/v1/admin/support/tickets/{ticket_id}", {
       ...auth,
@@ -51,6 +55,7 @@ async function loadTicket(
     });
   } catch (failure) {
     if (lacksPermission(failure)) return "no_access";
+    if (refusesReader(failure)) return "refused";
     return failure instanceof ApiError && failure.status === 404 ? "not_found" : "error";
   }
 }
@@ -72,9 +77,14 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   const ticket = isUuid(ticketId) ? await loadTicket(await staffAuth(), ticketId) : "not_found";
   // A ticket that does not exist answers 404, with its own heading (not-found.tsx, #494).
   if (ticket === "not_found") notFound();
-  if (ticket === "no_access") return <NoAccess title={t("admin.support.title")} t={t} />;
-  const opensRequests = (await myPermissions())?.includes("manage_requests") ?? true;
-  const visitor = ticket !== "error" && ticket.role === "visitor";
+  const permissions = await myPermissions();
+  // A ticket that could not be read does not say whether the reader may read it: the list does.
+  const barred = ticket === "error" && permissions?.includes("support_chat") === false;
+  if (ticket === "no_access" || barred) {
+    return <NoAccess title={t("admin.support.title")} t={t} />;
+  }
+  const opensRequests = permissions?.includes("manage_requests") ?? true;
+  const visitor = typeof ticket !== "string" && ticket.role === "visitor";
   const email = visitor ? ticket.contact_email : null;
   const mailto = email ? contactLinks({ phone: null, email }).mailto : null;
   // Both languages end with the address: the full stop goes in its box with it, and no word may.
@@ -82,7 +92,7 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
     email: "{{email}}",
   }).split("{{email}}");
   const writer =
-    ticket === "error"
+    typeof ticket === "string"
       ? ""
       : visitor
         ? (ticket.contact_name ?? t("admin.support.noName"))
@@ -93,13 +103,21 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
   // claims an address, and nobody verified it); a visitor's goes to the address they typed. With
   // neither there is nobody to answer.
   const noReply =
-    ticket === "error"
+    typeof ticket === "string"
       ? null
       : ticket.user_deleted
         ? t("admin.support.reply.deleted")
         : visitor && !email
           ? t("admin.support.reply.noAddress")
           : null;
+  // The same one in two branches below, so the ticket it holds outlives a read that failed. Not one
+  // that was refused: that draws no KeepTicket, and a later one starts with nothing.
+  const kept = `${user.id} ${ticketId}`;
+  const notRead = (
+    <Card role="alert">
+      <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
+    </Card>
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -110,19 +128,21 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
         <ArrowLeft aria-hidden className="size-4" />
         {t("admin.support.detail.back")}
       </Link>
-      {ticket === "error" ? (
-        <Card role="alert">
-          <p className="font-semibold text-danger">{t("admin.support.detail.loadError")}</p>
-        </Card>
+      {ticket === "refused" ? (
+        notRead
+      ) : ticket === "error" ? (
+        <KeepTicket key={kept} notRead={notRead} />
       ) : (
-        <>
+        <KeepTicket key={kept} notRead={notRead}>
           <Card className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <PanelCrumb label={t(`admin.support.topic.${ticket.topic}`)} />
               <h1 className="text-2xl font-bold">{t(`admin.support.topic.${ticket.topic}`)}</h1>
-              <StatusBadge status={ticket.status}>
-                {t(`admin.support.status.${ticket.status}`)}
-              </StatusBadge>
+              <AsRead>
+                <StatusBadge status={ticket.status}>
+                  {t(`admin.support.status.${ticket.status}`)}
+                </StatusBadge>
+              </AsRead>
             </div>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
               <dt className="text-gray-500">{t("admin.support.detail.from")}</dt>
@@ -158,12 +178,12 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 <LocalTime iso={ticket.created_at} locale={locale} />
               </dd>
               {ticket.closed_at ? (
-                <>
+                <AsRead>
                   <dt className="text-gray-500">{t("admin.support.detail.closed")}</dt>
                   <dd>
                     <LocalTime iso={ticket.closed_at} locale={locale} />
                   </dd>
-                </>
+                </AsRead>
               ) : null}
               {/* The job by its request code, a link to the request's card (#503) for who may open
                   it (#726); nothing when the API names none. Never the raw job id: staff cannot
@@ -303,12 +323,13 @@ export default async function TicketPage({ params }: { params: Promise<{ ticketI
                 errors: {
                   not_found: t("admin.support.detail.errors.not_found"),
                   forbidden: t("admin.support.detail.errors.forbidden"),
+                  unconfirmed: t("admin.support.detail.errors.unconfirmed"),
                   unavailable: t("admin.support.detail.errors.unavailable"),
                 },
               }}
             />
           </Card>
-        </>
+        </KeepTicket>
       )}
     </div>
   );

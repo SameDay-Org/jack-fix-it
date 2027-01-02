@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request
 from sqlalchemy import URL, delete, make_url, pool, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app import redaction
 from app.config import Settings
 from app.db import Base, get_session
 from app.email_layout import NO_IDENTITY
@@ -36,6 +37,7 @@ from app.modules.uploads.router import get_upload_grants
 from app.modules.users.models import User
 from app.queue import get_job_queue
 from app.rate_limit import RateLimitResult, get_rate_limiter, window_position
+from app.redaction import MASK, RedactionResult
 from tests.sharding import SHARD_ENV, parse_shard, split, weight
 
 API_DIR = Path(__file__).resolve().parents[1]
@@ -509,6 +511,21 @@ async def committed(app: FastAPI, test_database_url: URL) -> AsyncIterator[Commi
 # purpose: it bounds a polled condition, so a pass is as fast as before, and only a machine
 # under load (or a real bug) gets near it; 5 s failed under CI load (#448).
 LOCK_WAIT_DEADLINE_SECONDS = 30
+
+
+def _mask_one_contact(text: str) -> RedactionResult:
+    """A stand-in for the redactor: one contact a reading."""
+    for contact in ("ana@example.com", "305-555-0142"):
+        if contact in text:
+            return RedactionResult(text.replace(contact, MASK, 1), True)
+    return RedactionResult(text, False)
+
+
+@pytest.fixture(params=[False, True], ids=["the redactor", "one contact a reading"])
+def readings(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Text to store is the same however many readings its contacts take (#984)."""
+    if request.param:
+        monkeypatch.setattr(redaction, "redact_contacts", _mask_one_contact)
 
 
 async def backend_pid(session: AsyncSession) -> int:

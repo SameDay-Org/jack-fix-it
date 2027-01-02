@@ -1,5 +1,7 @@
 """The disputes' part of an account deletion (#97): an open dispute blocks it. Disputes are
-kept untouched (their text is stored redacted already); the parties are anonymised in place."""
+kept untouched; the parties are anonymised in place. Both sides' text is stored with its contacts
+masked, and since #984 so is the admin's note: one written before may hold a contact, which no
+read shows (staff.py)."""
 
 import uuid
 

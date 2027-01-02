@@ -924,6 +924,25 @@ def redact_contacts(text: str) -> RedactionResult:
     return RedactionResult(result, count > 0)
 
 
+# The readings without_contacts gives a text. One with a contact usually settles in two; the limit
+# bounds the time of a text made to need many (#984).
+_MOST_READINGS: Final = 50
+
+
+def without_contacts(text: str) -> str:
+    """`text` to store: its contacts masked (redact_contacts), and as typed when it has none, for
+    the redactor writes some signs its own way (a dimension's cross, a long dash). It is read until
+    there is nothing more to mask, so what is stored is stable: every column that holds it, masked
+    once or again, holds the same. A text not settled after _MOST_READINGS is the mask alone."""
+    stored = text
+    for _ in range(_MOST_READINGS):
+        result = redact_contacts(stored)
+        if not result.redacted:
+            return stored
+        stored = result.text
+    return MASK
+
+
 def _hidden(text: str, *, addresses: bool = True) -> list[tuple[int, int]]:
     """Where redact_contacts masks `text` (cleaned): the rules in order with the contacts they
     cut, the rest of each handle longer than its rule reads (_TOKEN_RESTS, #241), the contacts

@@ -67,11 +67,13 @@ the job's lock orders them, and the second reads what the first committed.
 Audit: through AuditService (an active admin: money). The request with `record` (the role
 checked again); its outcome and the settlement with `record_outcome` (the admin was checked when
 asking, and the money moved whatever their role is now). The note is the reason of the rows the
-admin's own request writes. Each side is pushed once, after the commit (one kind per decision),
-never with the note. Logs carry ids and the decision only: no amount, no note, no Stripe object
+admin's own request writes, and it is stored with its contacts masked, there, on the dispute and
+on the refund (#984). Each side is pushed once, after the commit (one kind per decision), never
+with the note. Logs carry ids and the decision only: no amount, no note, no Stripe object
 id.
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -147,6 +149,7 @@ from app.modules.requests.service import CustomerRequestReader
 from app.modules.users.types import UserAccount
 from app.money import partial_refund_cents
 from app.queue import JobQueue
+from app.redaction import without_contacts
 
 logger = logging.getLogger(__name__)
 
@@ -496,9 +499,9 @@ class RefundSettlement:
         """Stripe says the money is back: the decision the row carries out, applied now, under
         the admin who took it."""
         plan = _Plan.of_refund(refund)
-        before, after = await self.write_resolution(
-            locked, plan, by=refund.initiated_by, note=refund.resolution_note
-        )
+        # Masked again: a refund asked for before #984 holds the note as typed.
+        note = await asyncio.to_thread(without_contacts, refund.resolution_note)
+        before, after = await self.write_resolution(locked, plan, by=refund.initiated_by, note=note)
         await self._audit.record_outcome(
             actor.user_id,
             AuditAction.DISPUTE_RESOLVE,
@@ -553,6 +556,8 @@ class DisputeResolver:
     ) -> DisputeResolutionOut:
         """Applies the admin's decision once (see the module doc). Ends every transaction it
         opens."""
+        # Before any lock, and in a worker thread: every row below is written with this one.
+        note = await asyncio.to_thread(without_contacts, data.note)
         locked = await self._lock(dispute_id)
         try:
             plan = _plan(data, locked.job.pro_payout_cents, locked.payment.customer_total_cents)
@@ -562,8 +567,8 @@ class DisputeResolver:
         if locked.dispute.status is DisputeStatus.RESOLVED:
             return await self._replay(locked, plan, queue)
         if plan.customer_refund_cents == 0:
-            return await self._release(admin, locked, plan, data.note, queue)
-        return await self._refund(admin, locked, plan, data.note, queue)
+            return await self._release(admin, locked, plan, note, queue)
+        return await self._refund(admin, locked, plan, note, queue)
 
     async def _lock(self, dispute_id: uuid.UUID) -> Locked:
         """RefundSettlement.lock; on a refusal, the transaction rolled back first."""

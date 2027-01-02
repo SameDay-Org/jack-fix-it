@@ -32,8 +32,9 @@ Admins read the log itself (#727: a staff member's activity, the search of the w
 reads are NOT audited: a row per look would bury what was done under who looked at it, in the
 very log being read. The activity module logs who read whose rows and of which days, and how
 many rows a list answered. The rows do show `reason`, staff's free text (a dispute's resolution
-note among it, shown elsewhere only by the dispute's own audited read): `entries` masks the
-contact details in it on every read (app.redaction, #72), and the stored row stays as written.
+note among it, shown elsewhere only by the dispute's own audited read). Its contact details are
+masked before it is stored (app.redaction, #984), and `entries` masks them on every read too: a
+row written before, or by hand in SQL, holds what was typed and is never rewritten.
 
 before and after carry ids, statuses, Stripe object ids and ISO timestamps only: never PII
 (names, emails, phones, addresses) or secrets.
@@ -65,7 +66,7 @@ from app.modules.audit.types import (
 )
 from app.modules.users.service import UserService
 from app.modules.users.types import UserAccount, UserRole, UserStatus
-from app.redaction import redact_contacts
+from app.redaction import redact_contacts, without_contacts
 
 
 def _active_staff(account: UserAccount | None) -> bool:
@@ -91,6 +92,13 @@ def _masked(entries: Sequence[AuditEntry]) -> list[AuditEntry]:
         entry if entry.reason is None else replace(entry, reason=redact_contacts(entry.reason).text)
         for entry in entries
     ]
+
+
+async def _to_store(reason: str | None) -> str | None:
+    """What staff typed as a reason, its contacts masked before it is written: a row is never
+    rewritten, so what is typed in one outlives the account it is about (#984). In a worker
+    thread, as the reads."""
+    return None if reason is None else await asyncio.to_thread(without_contacts, reason)
 
 
 class AuditService:
@@ -192,7 +200,7 @@ class AuditService:
             entity_id=entity.id,
             before=before,
             after=after,
-            reason=operator.reason,
+            reason=await _to_store(operator.reason),
         )
 
     async def active_staff(self, user_id: uuid.UUID) -> bool:
@@ -243,7 +251,7 @@ class AuditService:
             entity_id=entity.id,
             before=before,
             after=after,
-            reason=reason,
+            reason=await _to_store(reason),
         )
 
     async def record_party_action(
@@ -297,7 +305,7 @@ class AuditService:
             entity_id=entity.id,
             before=before,
             after=after,
-            reason=reason,
+            reason=await _to_store(reason),
         )
 
     async def record_system_event(

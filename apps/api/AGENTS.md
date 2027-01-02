@@ -421,13 +421,15 @@ them idempotent: they can run twice.
   requests, then the user's row FOR UPDATE (a payment's order); the checks read each stage
   before the next. A request the account sent before the deletion may still write after its
   commit: the worker erases the account again after `ACCOUNT_DELETION_SETTLE_SECONDS`. Kept
-  untouched: jobs, payments, transfers, refunds, cancellations, disputes, reviews, quotes, the
-  pros' fee tiers (`pro_fee_tiers`: numbers and dates only, #611) and the audit log. The shared name readers (`UserService.public_names`, `first_names`, `legal_name`)
-  show "Deleted user", and a deleted pro is never hireable. The files' rows go at once; the
-  worker deletes the files from storage (those rows named, and every other upload under
-  `u/<user id>/` but the job and dispute photos; the last pass comes after the upload URLs'
-  lifetime, any media copy and the second erasure) and detaches the cards in Stripe
-  (`accounts.cleanup`: a task after the commit and the
+  untouched: jobs, payments, transfers, refunds, cancellations, disputes, reviews, quotes, the pros'
+  fee tiers (`pro_fee_tiers`: numbers and dates only, #611) and the audit log. What staff type on a
+  dispute, a refund or an audit row outlives the account, so its contacts are masked before it is
+  stored (#984); the rows written before are not rewritten, and every read masks them. The shared
+  name readers (`UserService.public_names`, `first_names`, `legal_name`) show "Deleted user", and a
+  deleted pro is never hireable. The files' rows go at once; the worker deletes the files from
+  storage (those rows named, and every other upload under `u/<user id>/` but the job and dispute
+  photos; the last pass comes after the upload URLs' lifetime, any media copy and the second
+  erasure) and detaches the cards in Stripe (`accounts.cleanup`: a task after the commit and the
   `retry_account_cleanups` sweep, through the `account_deletions` row), never through the orphan
   sweep. A request address keeps its city, state and ZIP and loses its street and point
   (`AddressRepository.erase_for_user`, the one other write `tests/test_address_geocode_guard.py`
@@ -633,9 +635,11 @@ them idempotent: they can run twice.
     elsewhere only by the audited `GET /v1/admin/disputes/{id}`), so it may hold a contact.
     `AuditService.entries`, the one read of it, masks contacts (`redact_contacts`, #72) in a
     worker thread, and that read of a dispute masks the note the same way (one with no contact
-    is shown as stored). The stored rows are never rewritten: the reason of a pro's rejection, of
-    a document's and of a fee override is masked before it is stored, any other is stored as
-    typed. Another read of `reason` must mask it too.
+    is shown as stored). The stored rows are never rewritten: since #984 `AuditService` masks
+    every reason before it is stored (`without_contacts`: as typed when it has no contact, else
+    masked until it is stable, so every column with the same note holds the same text), but a row
+    written before, or by hand in SQL, holds what was typed. Another read of `reason` must mask it
+    too.
   - **Kinds.** `kinds.py` puts every `AuditAction` in one of six kinds or in `WITHOUT_KIND` (an
     override of a payment, a tip or a payout account, and what an account's own holder did);
     `tests/test_activity_kinds.py` fails for a new action until it is in one. An action that sets

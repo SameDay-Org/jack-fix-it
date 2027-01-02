@@ -36,6 +36,7 @@ from app.modules.addresses.models import Address
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import AuditService
 from app.modules.audit.types import AuditAction, Operator
+from app.modules.disputes import resolution as dispute_resolution
 from app.modules.disputes import staff as dispute_staff
 from app.modules.disputes.errors import RefundRepairRefusedError
 from app.modules.disputes.models import (
@@ -72,7 +73,7 @@ from app.modules.webhooks.models import WebhookEvent, WebhookEventStatus
 from app.modules.webhooks.tasks import process_stripe_event
 from app.money import partial_refund_cents
 from app.queue import get_job_queue
-from app.redaction import RedactionResult, redact_contacts
+from app.redaction import RedactionResult, redact_contacts, without_contacts
 from tests.conftest import make_settings
 from tests.helpers import as_status_writer
 from tests.job_world import (
@@ -100,6 +101,10 @@ STUCK: Final = timedelta(minutes=15)
 NOTE: Final = "zq76-note-sentinel: photos show the leak came back"
 ORDINARY_NOTE: Final = "zq979 2 of 3 rooms done on 12/03 at 8:30, photos 4 and 5: $350 back"
 # A cross between the two numbers and a long dash: the redactor's own text has "-" for both.
+CONTACT_NOTE: Final = (
+    "zq979 Ana wrote from ana@example.com and called from 305-555-0142: it leaks again"
+)
+CONTACT_NOTE_MASKED: Final = "zq979 Ana wrote from ••• and called from •••: it leaks again"
 DIMENSION_NOTE: Final = "zq979 replaced a 2\u00d74 stud \u2013 photos 2 and 3"
 DESCRIPTION: Final = "zq76 the sink leaks again"
 REPLY: Final = "zq76 I will come back"
@@ -1197,23 +1202,125 @@ async def test_staff_read_the_list_and_an_audited_dispute_in_full(
     assert unknown.status_code == 404
 
 
-@pytest.mark.parametrize(
+NOTES: Final = pytest.mark.parametrize(
     ("typed", "shown"),
     [
-        (
-            "zq979 Ana wrote from ana@example.com and called from 305-555-0142: it leaks again",
-            "zq979 Ana wrote from ••• and called from •••: it leaks again",
-        ),
+        (CONTACT_NOTE, CONTACT_NOTE_MASKED),
         (ORDINARY_NOTE, ORDINARY_NOTE),
         (DIMENSION_NOTE, DIMENSION_NOTE),
     ],
     ids=["with contacts", "ordinary", "with a dimension"],
 )
-@pytest.mark.parametrize(
+DECISIONS: Final = pytest.mark.parametrize(
     ("decision", "release"),
     [("release", None), ("refund", None), ("partial", ODD_RELEASE)],
     ids=["release", "refund", "partial"],
 )
+
+
+@NOTES
+@DECISIONS
+@pytest.mark.usefixtures("readings")
+async def test_the_note_is_stored_with_its_contacts_masked(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    refunds: FakeStripeRefunds,
+    caplog: pytest.LogCaptureFixture,
+    decision: str,
+    release: int | None,
+    typed: str,
+    shown: str,
+) -> None:
+    """On the dispute, on its refund and as the reason of every audit row the request writes: they
+    outlive the account the note is about (#984). With no contact in it, the note as typed. No
+    word of it in the log."""
+    caplog.set_level(logging.INFO)
+    case = await disputed(db_session, world)
+    resolved = await resolve(db_client, world, case, decision, release, note=typed)
+    assert resolved.status_code == 200, resolved.text
+
+    assert (await dispute_row(db_session, case)).resolution_note == shown
+    refunded = decision != "release"
+    stored = [refund.resolution_note for refund in await refund_rows(db_session, case)]
+    assert stored == ([shown] if refunded else [])
+    written = {
+        action: [row.reason for row in await audits(db_session, case, action)]
+        for action in ("dispute.refund_request", "dispute.resolve")
+    }
+    assert written == {
+        "dispute.refund_request": [shown] if refunded else [],
+        "dispute.resolve": [shown],
+    }
+    logged = logged_text(caplog.records)
+    assert logged.count("dispute_resolved") == 1
+    assert "zq979" not in logged  # the word that every note here starts with
+
+
+@pytest.mark.usefixtures("readings")
+async def test_a_refund_asked_for_before_settles_with_its_note_masked(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    clock: Clock,
+    refunds: FakeStripeRefunds,
+) -> None:
+    """Its row holds the note as it was typed (#984) and is not rewritten: what the settlement
+    writes on the dispute is masked."""
+    case = await disputed(db_session, world)
+    payment = (
+        await db_session.scalars(select(Payment).where(Payment.request_id == case.request_id))
+    ).one()
+    db_session.add(
+        Refund(
+            job_id=case.job_id,
+            payment_id=payment.id,
+            dispute_id=case.dispute_id,
+            amount_cents=TOTAL,
+            currency="usd",
+            idempotency_key=f"dispute:{case.dispute_id}:refund",
+            attempts=1,
+            requested_at=NOW,
+            initiated_by=world.admin.id,
+            pro_release_cents=0,
+            resolution_note=CONTACT_NOTE,
+        )
+    )
+    await db_session.commit()
+
+    clock.now = NOW + STUCK
+    done = await resolve(db_client, world, case, "refund")
+
+    assert done.status_code == 200, done.text
+    assert (await dispute_row(db_session, case)).resolution_note == CONTACT_NOTE_MASKED
+    assert [row.resolution_note for row in await refund_rows(db_session, case)] == [CONTACT_NOTE]
+
+
+async def test_the_note_is_masked_off_the_event_loop_before_it_is_stored(
+    db_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    world: JobWorld,
+    refunds: FakeStripeRefunds,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As on the read (#528): once for the request and once for the settlement, each in a worker
+    thread."""
+    case = await disputed(db_session, world)
+    masked: list[tuple[str, int]] = []
+
+    def recording(note: str) -> str:
+        masked.append((note, threading.get_ident()))
+        return without_contacts(note)
+
+    monkeypatch.setattr(dispute_resolution, "without_contacts", recording)
+    assert (await resolve(db_client, world, case, "refund")).status_code == 200
+
+    assert [note for note, _ in masked] == [NOTE, NOTE]
+    assert threading.get_ident() not in {thread for _, thread in masked}
+
+
+@NOTES
+@DECISIONS
 async def test_staff_read_the_note_with_its_contacts_masked(
     db_client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -1225,13 +1332,17 @@ async def test_staff_read_the_note_with_its_contacts_masked(
     typed: str,
     shown: str,
 ) -> None:
-    """On the read only, as the reasons of the audit log (#979), whatever was decided: the row
-    keeps what the admin typed. With no contact in it, staff read that too, whatever the redactor
-    makes of its signs. The log says who read it, with no word of the note."""
+    """A note written before #984 is stored as the admin typed it, and is not rewritten: masked on
+    the read, as the reasons of the audit log (#979), whatever was decided. With no contact in it,
+    staff read what was typed, whatever the redactor makes of its signs. The log says who read it,
+    with no word of the note."""
     caplog.set_level(logging.INFO)
     case = await disputed(db_session, world)
-    resolved = await resolve(db_client, world, case, decision, release, note=typed)
-    assert resolved.status_code == 200, resolved.text
+    assert (await resolve(db_client, world, case, decision, release)).status_code == 200
+    await db_session.execute(
+        update(Dispute).where(Dispute.id == case.dispute_id).values(resolution_note=typed)
+    )
+    await db_session.commit()
 
     for staff in (world.agent, world.admin):
         read = await db_client.get(f"/v1/admin/disputes/{case.dispute_id}", headers=staff.headers)

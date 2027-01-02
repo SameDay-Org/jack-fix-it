@@ -77,9 +77,18 @@ jobs:
       # test once is itself a test, so it runs in one job only, and a matrix that lost that job
       # would lose the proof with it. This check says the matrix is every shard of its count
       # and nothing else: an `exclude`, an `include` or a second list beside it changes the jobs
-      # GitHub runs and is refused. With that true, the job that holds the proof runs. Inside
-      # the split this step would select nothing in three jobs, so PYTEST_SHARD is emptied for
-      # it.
+      # GitHub runs and is refused. With that true, the job that holds the proof runs. It also
+      # says the last step below is a name and the plain `uv run pytest`, nothing else (#1001):
+      # an `if:` or an `env:` on it, or another command, would skip tests inside a job that
+      # still runs and stays green. It says the share that step gets is the count in this
+      # job's `env:`, and that no other line of this file names PYTEST_SHARD but the one below,
+      # in this step's own `env:` (#1013): a line a step writes to GITHUB_ENV would replace the
+      # count in every job. And it says no `continue-on-error:` is on this job or on that step:
+      # a failure would leave the run green. THIS step's own lines are read by it too, and by a
+      # test inside the split as well, so in one job
+      # (test_ci_runs_the_matrix_check_in_every_api_job_outside_the_split): a check has no say
+      # from a step that is gone or forgiven. Inside the split this step would select nothing
+      # in three jobs, so PYTEST_SHARD is emptied for it.
       - name: Shard matrix matches the shard count
         env:
           PYTEST_SHARD: ""
